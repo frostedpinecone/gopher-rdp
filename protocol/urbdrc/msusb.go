@@ -13,16 +13,16 @@ type MSUSBConfig struct {
 
 // MSUSBInterface represents a Windows USB interface descriptor.
 type MSUSBInterface struct {
-	Length                 uint16
-	NumberOfPipesExpected  uint16
-	InterfaceNumber        uint8
-	AlternateSetting       uint8
-	NumberOfPipes          uint32
-	InterfaceHandle        uint32
-	BInterfaceClass        uint8
-	BInterfaceSubClass     uint8
-	BInterfaceProtocol     uint8
-	Pipes                  []*MSUSBPipe
+	Length                uint16
+	NumberOfPipesExpected uint16
+	InterfaceNumber       uint8
+	AlternateSetting      uint8
+	NumberOfPipes         uint32
+	InterfaceHandle       uint32
+	BInterfaceClass       uint8
+	BInterfaceSubClass    uint8
+	BInterfaceProtocol    uint8
+	Pipes                 []*MSUSBPipe
 }
 
 // MSUSBPipe represents a Windows USB pipe descriptor.
@@ -43,7 +43,7 @@ func ReadMSUSBConfig(data []byte, numInterfaces uint32) (*MSUSBConfig, int) {
 	off := 0
 
 	cfg.Interfaces = make([]*MSUSBInterface, numInterfaces)
-	for i := uint32(0); i < numInterfaces; i++ {
+	for i := range numInterfaces {
 		iface, n := readMSUSBInterface(data[off:])
 		if iface == nil {
 			return nil, 0

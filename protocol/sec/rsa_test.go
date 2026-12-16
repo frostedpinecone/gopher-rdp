@@ -48,7 +48,7 @@ func TestRSAEncrypt_512BitKey(t *testing.T) {
 	// Use a small but realistic test: 64-byte modulus
 	modulus := make([]byte, 72) // 64 + 8 zero padding
 	// Set modulus to a known value (little-endian)
-	for i := 0; i < 64; i++ {
+	for i := range 64 {
 		modulus[i] = 0xFF
 	}
 	modulus[0] = 0xFD // Make it odd and specific

@@ -44,7 +44,7 @@ func RSAEncrypt(plaintext []byte, key *RSAPublicKey) []byte {
 func reverseBytes(b []byte) []byte {
 	n := len(b)
 	out := make([]byte, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		out[i] = b[n-1-i]
 	}
 	return out

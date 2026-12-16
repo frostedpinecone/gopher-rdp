@@ -42,21 +42,20 @@ type Dispatcher struct {
 	// Frame batching state (only accessed from callback goroutine — no lock needed).
 	inPaint    bool
 	frameBatch []bitmapMsg
-
 }
 
 // monitorSession holds per-monitor channels and connection state.
 type monitorSession struct {
-	monitor  MonitorRect
-	conn     *wsConn
-	bitmapCh chan []bitmapMsg
-	cursorCh chan cursorMsg
+	monitor     MonitorRect
+	conn        *wsConn
+	bitmapCh    chan []bitmapMsg
+	cursorCh    chan cursorMsg
 	clipCh      chan string
 	clipImageCh chan []byte
 	audioCh     chan []byte
 	h264Ch      chan []byte // pre-built WS frames for H.264 pass-through
-	done     chan struct{}
-	once     sync.Once
+	done        chan struct{}
+	once        sync.Once
 }
 
 func (s *monitorSession) close() {
@@ -423,15 +422,15 @@ func (d *Dispatcher) Attach(monitorIndex int, conn *wsConn, w, h int) error {
 
 	monRect := *mon // copy current state
 	s := &monitorSession{
-		monitor:  monRect,
-		conn:     conn,
-		bitmapCh: make(chan []bitmapMsg, 512),
-		cursorCh: make(chan cursorMsg, 64),
+		monitor:     monRect,
+		conn:        conn,
+		bitmapCh:    make(chan []bitmapMsg, 512),
+		cursorCh:    make(chan cursorMsg, 64),
 		clipCh:      make(chan string, 4),
 		clipImageCh: make(chan []byte, 4),
 		audioCh:     make(chan []byte, 32),
 		h264Ch:      make(chan []byte, 64),
-		done:     make(chan struct{}),
+		done:        make(chan struct{}),
 	}
 	old := d.sessions[monitorIndex]
 	if old != nil {
@@ -831,7 +830,7 @@ func (d *Dispatcher) runSession(s *monitorSession, monIdx int) {
 			pcm := payload[micHdr:]
 
 			if f, ok := client.AudioInputFormat(); ok {
-				if srcRate != f.SamplesPerSec || srcCh != f.Channels || 16 != f.BitsPerSample {
+				if srcRate != f.SamplesPerSec || srcCh != f.Channels || f.BitsPerSample != 16 {
 					pcm = ResamplePCM(pcm,
 						PCMFormat{Rate: srcRate, Channels: srcCh, Bits: 16},
 						PCMFormat{Rate: f.SamplesPerSec, Channels: f.Channels, Bits: f.BitsPerSample},

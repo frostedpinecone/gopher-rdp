@@ -18,10 +18,10 @@ func TestDecodeRedirectPDU_Enhanced(t *testing.T) {
 	flags := LBTargetNetAddress | LBLoadBalanceInfo | LBUsername | LBDomain
 
 	var buf []byte
-	buf = append(buf, 0, 0) // pad
-	buf = leU16Append(buf, 0x0400)  // redirectIdentifier
-	buf = leU16Append(buf, 0)       // totalLength (ignored by decoder)
-	buf = leU32Append(buf, 42)      // sessionID
+	buf = append(buf, 0, 0)        // pad
+	buf = leU16Append(buf, 0x0400) // redirectIdentifier
+	buf = leU16Append(buf, 0)      // totalLength (ignored by decoder)
+	buf = leU32Append(buf, 42)     // sessionID
 	buf = leU32Append(buf, flags)
 
 	// TargetNetAddress

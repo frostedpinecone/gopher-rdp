@@ -12,36 +12,36 @@ import (
 
 // Serial IOCTL codes (MS-RDPESP 2.2.2, derived from ntddser.h)
 const (
-	ioctlSerialSetBaudRate     uint32 = 0x001B0004
-	ioctlSerialGetBaudRate     uint32 = 0x001B0050
-	ioctlSerialSetLineControl  uint32 = 0x001B000C
-	ioctlSerialGetLineControl  uint32 = 0x001B0054
-	ioctlSerialSetTimeouts     uint32 = 0x001B001C
-	ioctlSerialGetTimeouts     uint32 = 0x001B0020
-	ioctlSerialSetChars        uint32 = 0x001B005C
-	ioctlSerialGetChars        uint32 = 0x001B0058
-	ioctlSerialSetHandflow     uint32 = 0x001B0064
-	ioctlSerialGetHandflow     uint32 = 0x001B0060
-	ioctlSerialSetQueueSize    uint32 = 0x001B0008
-	ioctlSerialSetDTR          uint32 = 0x001B0024
-	ioctlSerialClrDTR          uint32 = 0x001B0028
-	ioctlSerialSetRTS          uint32 = 0x001B0030
-	ioctlSerialClrRTS          uint32 = 0x001B0034
-	ioctlSerialSetBreakOn      uint32 = 0x001B0010
-	ioctlSerialSetBreakOff     uint32 = 0x001B0014
-	ioctlSerialSetXoff         uint32 = 0x001B0038
-	ioctlSerialSetXon          uint32 = 0x001B003C
-	ioctlSerialPurge           uint32 = 0x001B004C
-	ioctlSerialGetWaitMask     uint32 = 0x001B0040
-	ioctlSerialSetWaitMask     uint32 = 0x001B0044
-	ioctlSerialWaitOnMask      uint32 = 0x001B0048
-	ioctlSerialGetModemStatus  uint32 = 0x001B0068
-	ioctlSerialGetDTRRTS       uint32 = 0x001B0078
-	ioctlSerialGetCommStatus   uint32 = 0x001B006C
-	ioctlSerialGetProperties   uint32 = 0x001B0074
-	ioctlSerialResetDevice     uint32 = 0x001B002C
-	ioctlSerialImmediateChar   uint32 = 0x001B0018
-	ioctlSerialConfigSize      uint32 = 0x001B0080
+	ioctlSerialSetBaudRate    uint32 = 0x001B0004
+	ioctlSerialGetBaudRate    uint32 = 0x001B0050
+	ioctlSerialSetLineControl uint32 = 0x001B000C
+	ioctlSerialGetLineControl uint32 = 0x001B0054
+	ioctlSerialSetTimeouts    uint32 = 0x001B001C
+	ioctlSerialGetTimeouts    uint32 = 0x001B0020
+	ioctlSerialSetChars       uint32 = 0x001B005C
+	ioctlSerialGetChars       uint32 = 0x001B0058
+	ioctlSerialSetHandflow    uint32 = 0x001B0064
+	ioctlSerialGetHandflow    uint32 = 0x001B0060
+	ioctlSerialSetQueueSize   uint32 = 0x001B0008
+	ioctlSerialSetDTR         uint32 = 0x001B0024
+	ioctlSerialClrDTR         uint32 = 0x001B0028
+	ioctlSerialSetRTS         uint32 = 0x001B0030
+	ioctlSerialClrRTS         uint32 = 0x001B0034
+	ioctlSerialSetBreakOn     uint32 = 0x001B0010
+	ioctlSerialSetBreakOff    uint32 = 0x001B0014
+	ioctlSerialSetXoff        uint32 = 0x001B0038
+	ioctlSerialSetXon         uint32 = 0x001B003C
+	ioctlSerialPurge          uint32 = 0x001B004C
+	ioctlSerialGetWaitMask    uint32 = 0x001B0040
+	ioctlSerialSetWaitMask    uint32 = 0x001B0044
+	ioctlSerialWaitOnMask     uint32 = 0x001B0048
+	ioctlSerialGetModemStatus uint32 = 0x001B0068
+	ioctlSerialGetDTRRTS      uint32 = 0x001B0078
+	ioctlSerialGetCommStatus  uint32 = 0x001B006C
+	ioctlSerialGetProperties  uint32 = 0x001B0074
+	ioctlSerialResetDevice    uint32 = 0x001B002C
+	ioctlSerialImmediateChar  uint32 = 0x001B0018
+	ioctlSerialConfigSize     uint32 = 0x001B0080
 )
 
 // Windows modem status register bits (MS-RDPESP)
@@ -71,10 +71,10 @@ type SerialDevice struct {
 
 	// Cached state for GET IOCTLs
 	waitMask uint32
-	timeouts [20]byte  // SERIAL_TIMEOUTS (5 x uint32)
-	chars    [6]byte   // SERIAL_CHARS
-	handflow [16]byte  // SERIAL_HANDFLOW
-	dtrRts   uint32    // cached DTR/RTS state for Windows GetDTRRTS
+	timeouts [20]byte // SERIAL_TIMEOUTS (5 x uint32)
+	chars    [6]byte  // SERIAL_CHARS
+	handflow [16]byte // SERIAL_HANDFLOW
+	dtrRts   uint32   // cached DTR/RTS state for Windows GetDTRRTS
 }
 
 // NewSerialDevice creates a new serial port device.

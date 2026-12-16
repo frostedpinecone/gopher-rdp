@@ -76,8 +76,8 @@ type PCSCLiteBackend struct {
 
 	mu         sync.Mutex
 	contexts   map[uint32]*pcscContext // pcscd context handle → connection
-	cardCtx    map[uint32]uint32      // card handle → context handle
-	cardReader map[uint32]string      // card handle → reader name (for Status)
+	cardCtx    map[uint32]uint32       // card handle → context handle
+	cardReader map[uint32]string       // card handle → reader name (for Status)
 }
 
 // NewPCSCLiteBackend creates a pcsclite backend.
@@ -460,9 +460,9 @@ func buildReaderMap(stateData []byte) map[string]readerStateInfo {
 
 // compareReaderStates fills result from states+readerMap, returns true if any changed.
 // Logic mirrors pcsclite's SCardGetStatusChange (winscard_clnt.c):
-//   1. Event counter (upper 16 bits of dwCurrentState, only when non-zero)
-//   2. State flag transitions (EMPTY↔PRESENT, MUTE, EXCLUSIVE↔INUSE)
-//   3. SCARD_STATE_UNAWARE (dwCurrentState == 0) always returns CHANGED
+//  1. Event counter (upper 16 bits of dwCurrentState, only when non-zero)
+//  2. State flag transitions (EMPTY↔PRESENT, MUTE, EXCLUSIVE↔INUSE)
+//  3. SCARD_STATE_UNAWARE (dwCurrentState == 0) always returns CHANGED
 func compareReaderStates(states []ScardReaderState, readerMap map[string]readerStateInfo, result []ScardReaderState) bool {
 	changed := false
 	for i, st := range states {

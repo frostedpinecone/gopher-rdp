@@ -199,7 +199,7 @@ func (d *Decompressor) decompressSegment(dst, seg []byte) ([]byte, error) {
 				if n > limit-pos {
 					return dst, errOutputSize
 				}
-				for i := 0; i < n; i++ {
+				for range n {
 					val, err := d.readBits(8)
 					if err != nil {
 						dst = dst[:pos]
@@ -241,7 +241,7 @@ func (d *Decompressor) decompressSegment(dst, seg []byte) ([]byte, error) {
 				if srcIdx < 0 {
 					srcIdx += historySize
 				}
-				for i := 0; i < length; i++ {
+				for range length {
 					b := d.history[srcIdx%historySize]
 					if pos < cap(dst) {
 						dst = dst[:pos+1]
@@ -320,7 +320,7 @@ func (d *Decompressor) readBits(n int) (uint32, error) {
 	}
 
 	var val uint32
-	for i := 0; i < n; i++ {
+	for range n {
 		byteIdx := d.bitPos >> 3
 		bitIdx := 7 - (d.bitPos & 7) // MSB first
 		val = (val << 1) | uint32((d.bits[byteIdx]>>bitIdx)&1)
@@ -345,13 +345,10 @@ func (d *Decompressor) readToken() (zgfxToken, error) {
 
 	// Peek at up to 9 bits for O(1) lookup
 	avail := int(d.bitsRemain - d.bitPos)
-	lookBits := 9
-	if avail < lookBits {
-		lookBits = avail
-	}
+	lookBits := min(avail, 9)
 
 	var prefix uint32
-	for i := 0; i < lookBits; i++ {
+	for i := range lookBits {
 		byteIdx := (d.bitPos + uint32(i)) >> 3
 		bitIdx := 7 - ((d.bitPos + uint32(i)) & 7)
 		prefix = (prefix << 1) | uint32((d.bits[byteIdx]>>bitIdx)&1)
@@ -381,46 +378,46 @@ type zgfxToken struct {
 // Fields: {prefixBits, tokenType, valueBase, valueBits}
 var tokenTable = [40]zgfxToken{
 	// idx  prefix           type  description
-	{1, 0, 0x00, 8},          // 0:  0          literal (8 extra bits → any byte)
-	{5, 1, 0, 5},             // 1:  10001      match, distance base=0
-	{5, 1, 32, 7},            // 2:  10010      match, distance base=32
-	{5, 1, 160, 9},           // 3:  10011      match, distance base=160
-	{5, 1, 672, 10},          // 4:  10100      match, distance base=672
-	{5, 1, 1696, 12},         // 5:  10101      match, distance base=1696
-	{5, 0, 0x00, 0},          // 6:  11000      literal byte 0x00
-	{5, 0, 0x01, 0},          // 7:  11001      literal byte 0x01
-	{6, 1, 5792, 14},         // 8:  101100     match, distance base=5792
-	{6, 1, 22176, 15},        // 9:  101101     match, distance base=22176
-	{6, 0, 0x02, 0},          // 10: 110100     literal byte 0x02
-	{6, 0, 0x03, 0},          // 11: 110101     literal byte 0x03
-	{6, 0, 0xFF, 0},          // 12: 110110     literal byte 0xFF
-	{7, 1, 54944, 18},        // 13: 1011100    match, distance base=54944
-	{7, 1, 317088, 20},       // 14: 1011101    match, distance base=317088
-	{7, 0, 0x04, 0},          // 15: 1101110    literal byte 0x04
-	{7, 0, 0x05, 0},          // 16: 1101111    literal byte 0x05
-	{7, 0, 0x06, 0},          // 17: 1110000    literal byte 0x06
-	{7, 0, 0x07, 0},          // 18: 1110001    literal byte 0x07
-	{7, 0, 0x08, 0},          // 19: 1110010    literal byte 0x08
-	{7, 0, 0x09, 0},          // 20: 1110011    literal byte 0x09
-	{7, 0, 0x0A, 0},          // 21: 1110100    literal byte 0x0A
-	{7, 0, 0x0B, 0},          // 22: 1110101    literal byte 0x0B
-	{7, 0, 0x3A, 0},          // 23: 1110110    literal byte 0x3A
-	{7, 0, 0x3B, 0},          // 24: 1110111    literal byte 0x3B
-	{7, 0, 0x3C, 0},          // 25: 1111000    literal byte 0x3C
-	{7, 0, 0x3D, 0},          // 26: 1111001    literal byte 0x3D
-	{7, 0, 0x3E, 0},          // 27: 1111010    literal byte 0x3E
-	{7, 0, 0x3F, 0},          // 28: 1111011    literal byte 0x3F
-	{7, 0, 0x40, 0},          // 29: 1111100    literal byte 0x40
-	{7, 0, 0x80, 0},          // 30: 1111101    literal byte 0x80
-	{8, 1, 1365664, 20},      // 31: 10111100   match, distance base=1365664
-	{8, 1, 2414240, 21},      // 32: 10111101   match, distance base=2414240
-	{8, 0, 0x0C, 0},          // 33: 11111100   literal byte 0x0C
-	{8, 0, 0x38, 0},          // 34: 11111101   literal byte 0x38
-	{8, 0, 0x39, 0},          // 35: 11111110   literal byte 0x39
-	{8, 0, 0x66, 0},          // 36: 11111111   literal byte 0x66
-	{9, 1, 4511392, 22},      // 37: 101111100  match, distance base=4511392
-	{9, 1, 8705696, 23},      // 38: 101111101  match, distance base=8705696
-	{9, 1, 17094304, 24},     // 39: 101111110  match, distance base=17094304
+	{1, 0, 0x00, 8},      // 0:  0          literal (8 extra bits → any byte)
+	{5, 1, 0, 5},         // 1:  10001      match, distance base=0
+	{5, 1, 32, 7},        // 2:  10010      match, distance base=32
+	{5, 1, 160, 9},       // 3:  10011      match, distance base=160
+	{5, 1, 672, 10},      // 4:  10100      match, distance base=672
+	{5, 1, 1696, 12},     // 5:  10101      match, distance base=1696
+	{5, 0, 0x00, 0},      // 6:  11000      literal byte 0x00
+	{5, 0, 0x01, 0},      // 7:  11001      literal byte 0x01
+	{6, 1, 5792, 14},     // 8:  101100     match, distance base=5792
+	{6, 1, 22176, 15},    // 9:  101101     match, distance base=22176
+	{6, 0, 0x02, 0},      // 10: 110100     literal byte 0x02
+	{6, 0, 0x03, 0},      // 11: 110101     literal byte 0x03
+	{6, 0, 0xFF, 0},      // 12: 110110     literal byte 0xFF
+	{7, 1, 54944, 18},    // 13: 1011100    match, distance base=54944
+	{7, 1, 317088, 20},   // 14: 1011101    match, distance base=317088
+	{7, 0, 0x04, 0},      // 15: 1101110    literal byte 0x04
+	{7, 0, 0x05, 0},      // 16: 1101111    literal byte 0x05
+	{7, 0, 0x06, 0},      // 17: 1110000    literal byte 0x06
+	{7, 0, 0x07, 0},      // 18: 1110001    literal byte 0x07
+	{7, 0, 0x08, 0},      // 19: 1110010    literal byte 0x08
+	{7, 0, 0x09, 0},      // 20: 1110011    literal byte 0x09
+	{7, 0, 0x0A, 0},      // 21: 1110100    literal byte 0x0A
+	{7, 0, 0x0B, 0},      // 22: 1110101    literal byte 0x0B
+	{7, 0, 0x3A, 0},      // 23: 1110110    literal byte 0x3A
+	{7, 0, 0x3B, 0},      // 24: 1110111    literal byte 0x3B
+	{7, 0, 0x3C, 0},      // 25: 1111000    literal byte 0x3C
+	{7, 0, 0x3D, 0},      // 26: 1111001    literal byte 0x3D
+	{7, 0, 0x3E, 0},      // 27: 1111010    literal byte 0x3E
+	{7, 0, 0x3F, 0},      // 28: 1111011    literal byte 0x3F
+	{7, 0, 0x40, 0},      // 29: 1111100    literal byte 0x40
+	{7, 0, 0x80, 0},      // 30: 1111101    literal byte 0x80
+	{8, 1, 1365664, 20},  // 31: 10111100   match, distance base=1365664
+	{8, 1, 2414240, 21},  // 32: 10111101   match, distance base=2414240
+	{8, 0, 0x0C, 0},      // 33: 11111100   literal byte 0x0C
+	{8, 0, 0x38, 0},      // 34: 11111101   literal byte 0x38
+	{8, 0, 0x39, 0},      // 35: 11111110   literal byte 0x39
+	{8, 0, 0x66, 0},      // 36: 11111111   literal byte 0x66
+	{9, 1, 4511392, 22},  // 37: 101111100  match, distance base=4511392
+	{9, 1, 8705696, 23},  // 38: 101111101  match, distance base=8705696
+	{9, 1, 17094304, 24}, // 39: 101111110  match, distance base=17094304
 }
 
 // Prefix codes matching ZGFX_TOKEN_TABLE.prefixCode values.
@@ -478,7 +475,7 @@ func init() {
 		padBits := 9 - int(tk.prefixBits)
 		base := int(prefix) << padBits
 		count := 1 << padBits
-		for j := 0; j < count; j++ {
+		for j := range count {
 			prefixLookup[base+j] = tk
 		}
 	}

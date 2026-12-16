@@ -28,7 +28,7 @@ func TestPrinterDeviceInterface(t *testing.T) {
 
 func TestPrinterDeviceData(t *testing.T) {
 	tests := []struct {
-		name       string
+		name        string
 		printerName string
 		driverName  string
 		isDefault   bool
@@ -307,7 +307,7 @@ func TestPrinterIPPSubmit(t *testing.T) {
 		if err != nil {
 			t.Errorf("read body: %v", err)
 		}
-		w.WriteHeader(200)
+		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
 
@@ -354,7 +354,7 @@ func TestPrinterIPPAndFile(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ippReceived = true
 		io.Copy(io.Discard, r.Body)
-		w.WriteHeader(200)
+		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
 
@@ -389,7 +389,7 @@ func TestPrinterIPPOnly(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ippReceived = true
 		io.Copy(io.Discard, r.Body)
-		w.WriteHeader(200)
+		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
 

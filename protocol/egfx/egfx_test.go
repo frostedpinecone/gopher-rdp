@@ -81,8 +81,8 @@ func TestCreateAndDeleteSurface(t *testing.T) {
 	// Create surface
 	data := make([]byte, 7)
 	binary.LittleEndian.PutUint16(data[0:2], 1)   // surfaceId
-	binary.LittleEndian.PutUint16(data[2:4], 100)  // width
-	binary.LittleEndian.PutUint16(data[4:6], 200)  // height
+	binary.LittleEndian.PutUint16(data[2:4], 100) // width
+	binary.LittleEndian.PutUint16(data[4:6], 200) // height
 	data[6] = PixelFormatXRGB8888
 
 	h.handleCreateSurface(data)
@@ -100,7 +100,7 @@ func TestCreateAndDeleteSurface(t *testing.T) {
 
 	// Map to output
 	mapData := make([]byte, 12)
-	binary.LittleEndian.PutUint16(mapData[0:2], 1)  // surfaceId
+	binary.LittleEndian.PutUint16(mapData[0:2], 1)   // surfaceId
 	binary.LittleEndian.PutUint32(mapData[4:8], 10)  // outputOriginX
 	binary.LittleEndian.PutUint32(mapData[8:12], 20) // outputOriginY
 
@@ -138,7 +138,7 @@ func TestFrameAcknowledge(t *testing.T) {
 	// Start frame
 	startData := make([]byte, 8)
 	binary.LittleEndian.PutUint32(startData[0:4], 0)  // timestamp
-	binary.LittleEndian.PutUint32(startData[4:8], 42)  // frameId
+	binary.LittleEndian.PutUint32(startData[4:8], 42) // frameId
 	h.handleStartFrame(startData)
 
 	// End frame — ACK is sent asynchronously via ackCh goroutine
@@ -195,8 +195,8 @@ func TestQoEFrameAcknowledge(t *testing.T) {
 
 	// Start frame
 	startData := make([]byte, 8)
-	binary.LittleEndian.PutUint32(startData[0:4], 0)   // timestamp
-	binary.LittleEndian.PutUint32(startData[4:8], 99)  // frameId
+	binary.LittleEndian.PutUint32(startData[0:4], 0)  // timestamp
+	binary.LittleEndian.PutUint32(startData[4:8], 99) // frameId
 	h.handleStartFrame(startData)
 
 	// Brief delay so timeDiffSE is measurable.
@@ -299,10 +299,10 @@ func TestSolidFill(t *testing.T) {
 	// Solid fill: blue(0xFF) green(0x80) red(0x00) alpha(0xFF), rect 2,3→5,7
 	fillData := make([]byte, 16)
 	binary.LittleEndian.PutUint16(fillData[0:2], 1) // surfaceId
-	fillData[2] = 0xFF // B
-	fillData[3] = 0x80 // G
-	fillData[4] = 0x00 // R
-	fillData[5] = 0xFF // A
+	fillData[2] = 0xFF                              // B
+	fillData[3] = 0x80                              // G
+	fillData[4] = 0x00                              // R
+	fillData[5] = 0xFF                              // A
 	binary.LittleEndian.PutUint16(fillData[6:8], 1) // rectCount
 	// rect: left=2, top=3, right=5, bottom=7
 	binary.LittleEndian.PutUint16(fillData[8:10], 2)
@@ -373,7 +373,7 @@ func TestSurfaceToSurfaceOverlap(t *testing.T) {
 	h.handleCreateSurface(createData)
 
 	surf := h.surfaces[1]
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		surf.Data[i*4] = byte(i)
 		surf.Data[i*4+1] = byte(i)
 		surf.Data[i*4+2] = byte(i)
@@ -382,12 +382,12 @@ func TestSurfaceToSurfaceOverlap(t *testing.T) {
 
 	// Copy pixels [0..4] to [2..6] on same surface (overlapping right-shift)
 	// Without overlap handling, this would smear: pixel[2]=pixel[0], pixel[3]=pixel[1](corrupted), ...
-	s2sData := make([]byte, 18) // srcSurf(2)+dstSurf(2)+srcRect(8)+destPtsCount(2)+destPt(4)
-	binary.LittleEndian.PutUint16(s2sData[0:2], 1)  // srcSurfId
-	binary.LittleEndian.PutUint16(s2sData[2:4], 1)  // dstSurfId (same)
-	binary.LittleEndian.PutUint16(s2sData[4:6], 0)  // srcLeft
-	binary.LittleEndian.PutUint16(s2sData[6:8], 0)  // srcTop
-	binary.LittleEndian.PutUint16(s2sData[8:10], 5) // srcRight
+	s2sData := make([]byte, 18)                      // srcSurf(2)+dstSurf(2)+srcRect(8)+destPtsCount(2)+destPt(4)
+	binary.LittleEndian.PutUint16(s2sData[0:2], 1)   // srcSurfId
+	binary.LittleEndian.PutUint16(s2sData[2:4], 1)   // dstSurfId (same)
+	binary.LittleEndian.PutUint16(s2sData[4:6], 0)   // srcLeft
+	binary.LittleEndian.PutUint16(s2sData[6:8], 0)   // srcTop
+	binary.LittleEndian.PutUint16(s2sData[8:10], 5)  // srcRight
 	binary.LittleEndian.PutUint16(s2sData[10:12], 1) // srcBottom
 	binary.LittleEndian.PutUint16(s2sData[12:14], 1) // destPtsCount
 	binary.LittleEndian.PutUint16(s2sData[14:16], 2) // destX
@@ -440,9 +440,9 @@ func TestWireToSurface1Uncompressed(t *testing.T) {
 	}
 
 	wire := make([]byte, 17+len(pixels))
-	binary.LittleEndian.PutUint16(wire[0:2], 5)                // surfaceId
+	binary.LittleEndian.PutUint16(wire[0:2], 5)                 // surfaceId
 	binary.LittleEndian.PutUint16(wire[2:4], CodecUncompressed) // codecId
-	wire[4] = PixelFormatXRGB8888                                // pixelFormat
+	wire[4] = PixelFormatXRGB8888                               // pixelFormat
 	binary.LittleEndian.PutUint16(wire[5:7], 3)                 // left
 	binary.LittleEndian.PutUint16(wire[7:9], 4)                 // top
 	binary.LittleEndian.PutUint16(wire[9:11], 5)                // right
@@ -543,7 +543,7 @@ func TestSendCapsAdvertiseAVCEnabled(t *testing.T) {
 
 	// v10.x caps should have flags=0 (AVC enabled), v8.1 should have AVC420_ENABLED
 	off := 10
-	for i := 0; i < 7; i++ { // v10.7 through v10.0
+	for i := range 7 { // v10.7 through v10.0
 		flags := binary.LittleEndian.Uint32(sent[off+8:])
 		if flags != 0 {
 			t.Fatalf("cap[%d] flags = 0x%08X, want 0 (AVC enabled)", i, flags)
@@ -585,22 +585,22 @@ func TestWireToSurface1AVC420(t *testing.T) {
 	metaSize := 4 + 8 + 2 + len(nalPayload)
 	meta := make([]byte, metaSize)
 	binary.LittleEndian.PutUint32(meta[0:4], numRegions)
-	binary.LittleEndian.PutUint16(meta[4:], 0)   // left
-	binary.LittleEndian.PutUint16(meta[6:], 0)   // top
-	binary.LittleEndian.PutUint16(meta[8:], 100) // right
+	binary.LittleEndian.PutUint16(meta[4:], 0)    // left
+	binary.LittleEndian.PutUint16(meta[6:], 0)    // top
+	binary.LittleEndian.PutUint16(meta[8:], 100)  // right
 	binary.LittleEndian.PutUint16(meta[10:], 100) // bottom
-	meta[12] = 26 // qpVal
-	meta[13] = 85 // qualityVal
+	meta[12] = 26                                 // qpVal
+	meta[13] = 85                                 // qualityVal
 	copy(meta[14:], nalPayload)
 
 	// Build WireToSurface1 PDU
 	wire := make([]byte, 17+len(meta))
-	binary.LittleEndian.PutUint16(wire[0:2], 1)          // surfaceId
+	binary.LittleEndian.PutUint16(wire[0:2], 1)           // surfaceId
 	binary.LittleEndian.PutUint16(wire[2:4], CodecAVC420) // codecId
 	wire[4] = PixelFormatXRGB8888
-	binary.LittleEndian.PutUint16(wire[5:7], 0)   // left
-	binary.LittleEndian.PutUint16(wire[7:9], 0)   // top
-	binary.LittleEndian.PutUint16(wire[9:11], 100) // right
+	binary.LittleEndian.PutUint16(wire[5:7], 0)     // left
+	binary.LittleEndian.PutUint16(wire[7:9], 0)     // top
+	binary.LittleEndian.PutUint16(wire[9:11], 100)  // right
 	binary.LittleEndian.PutUint16(wire[11:13], 100) // bottom
 	binary.LittleEndian.PutUint32(wire[13:17], uint32(len(meta)))
 	copy(wire[17:], meta)
@@ -659,7 +659,7 @@ func TestAVC420FrameBatching(t *testing.T) {
 	h.handleStartFrame(startData)
 
 	// Send two AVC420 WTS1 PDUs within the frame
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		meta := make([]byte, 4+8+2+4) // 1 region + 4 bytes fake NAL
 		binary.LittleEndian.PutUint32(meta[0:4], 1)
 		binary.LittleEndian.PutUint16(meta[4:], 0)

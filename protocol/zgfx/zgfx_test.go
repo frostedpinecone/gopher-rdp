@@ -111,7 +111,7 @@ func TestDecompressCompressedLiteral(t *testing.T) {
 	seg := []byte{
 		0x20,       // flags: COMPRESSED (bit 5 set)
 		0x20, 0x80, // compressed data: literal 'A' in 9 bits + 7 padding
-		7,          // padding bits
+		7, // padding bits
 	}
 
 	src := []byte{0xE0} // single segment
@@ -194,7 +194,7 @@ func TestDecompressErrors(t *testing.T) {
 
 func TestPrefixLookupTable(t *testing.T) {
 	// Verify token 0 (literal with 8 extra bits): prefix bit 0 → indices 0..255
-	for i := 0; i < 256; i++ {
+	for i := range 256 {
 		e := prefixLookup[i]
 		if e.tokenType != 0 || e.prefixBits != 1 || e.valueBits != 8 {
 			t.Fatalf("prefixLookup[%d] = {type=%d, bits=%d, vbits=%d}, want literal(1,8)",

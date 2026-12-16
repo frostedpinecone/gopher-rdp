@@ -57,7 +57,7 @@ func decodeIMAADPCM(src []byte, channels int, samplesPerBlock int, blockAlign in
 	dst = dst[:totalSamples]
 
 	outOff := 0
-	for block := 0; block < totalBlocks; block++ {
+	for block := range totalBlocks {
 		blockStart := block * blockAlign
 		blockEnd := blockStart + blockAlign
 		if blockEnd > len(src) {
@@ -180,13 +180,10 @@ func decodeIMAStereoBlock(blk []byte, samplesPerBlock int, dst []int16, outOff i
 	var predictor [2]int32
 	var stepIndex [2]int32
 
-	for ch := 0; ch < 2; ch++ {
+	for ch := range 2 {
 		off := ch * 4
 		predictor[ch] = int32(int16(binary.LittleEndian.Uint16(blk[off:])))
-		stepIndex[ch] = int32(blk[off+2])
-		if stepIndex[ch] > 88 {
-			stepIndex[ch] = 88
-		}
+		stepIndex[ch] = min(int32(blk[off+2]), 88)
 	}
 
 	// Write initial samples (interleaved: L, R).
@@ -207,7 +204,7 @@ func decodeIMAStereoBlock(blk []byte, samplesPerBlock int, dst []int16, outOff i
 		var chSamples [2][8]int16
 		chCount := [2]int{0, 0}
 
-		for ch := 0; ch < 2; ch++ {
+		for ch := range 2 {
 			pred := predictor[ch]
 			si := stepIndex[ch]
 			cnt := 0
@@ -285,10 +282,7 @@ func decodeIMAStereoBlock(blk []byte, samplesPerBlock int, dst []int16, outOff i
 		}
 
 		// Interleave: L0 R0 L1 R1 ...
-		n := chCount[0]
-		if chCount[1] < n {
-			n = chCount[1]
-		}
+		n := min(chCount[1], chCount[0])
 		// Cap to remaining samples to prevent writing past dst.
 		if remaining := samplesPerBlock - samplesDecoded; n > remaining {
 			n = remaining
@@ -364,7 +358,7 @@ func decodeMSBlock(blk []byte, channels int, samplesPerBlock int, dst []int16, o
 
 	off := 0
 	// Read predictor indices.
-	for ch := 0; ch < channels; ch++ {
+	for ch := range channels {
 		idx := int(blk[off])
 		off++
 		if idx > 6 {
@@ -374,19 +368,19 @@ func decodeMSBlock(blk []byte, channels int, samplesPerBlock int, dst []int16, o
 	}
 
 	// Read deltas.
-	for ch := 0; ch < channels; ch++ {
+	for ch := range channels {
 		delta[ch] = int32(int16(binary.LittleEndian.Uint16(blk[off:])))
 		off += 2
 	}
 
 	// Read samp1 (most recent sample).
-	for ch := 0; ch < channels; ch++ {
+	for ch := range channels {
 		samp1[ch] = int32(int16(binary.LittleEndian.Uint16(blk[off:])))
 		off += 2
 	}
 
 	// Read samp2 (second most recent sample).
-	for ch := 0; ch < channels; ch++ {
+	for ch := range channels {
 		samp2[ch] = int32(int16(binary.LittleEndian.Uint16(blk[off:])))
 		off += 2
 	}
@@ -433,10 +427,7 @@ func decodeMSBlock(blk []byte, channels int, samplesPerBlock int, dst []int16, o
 		if idx < 0 {
 			idx += 16
 		}
-		delta[ch] = (delta[ch] * msAdaptTable[idx]) >> 8
-		if delta[ch] < 16 {
-			delta[ch] = 16
-		}
+		delta[ch] = max((delta[ch]*msAdaptTable[idx])>>8, 16)
 		dst[outOff] = int16(predictor)
 		outOff++
 
@@ -473,10 +464,7 @@ func decodeMSBlock(blk []byte, channels int, samplesPerBlock int, dst []int16, o
 		if idx < 0 {
 			idx += 16
 		}
-		delta[ch] = (delta[ch] * msAdaptTable[idx]) >> 8
-		if delta[ch] < 16 {
-			delta[ch] = 16
-		}
+		delta[ch] = max((delta[ch]*msAdaptTable[idx])>>8, 16)
 		dst[outOff] = int16(predictor)
 		outOff++
 

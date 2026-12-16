@@ -141,10 +141,10 @@ func TestReadVar2(t *testing.T) {
 		val  uint16
 		off  int
 	}{
-		{"1-byte form", []byte{0x05}, 5, 1},               // bit 7 clear → value = 5
-		{"2-byte form", []byte{0x85, 0x03}, 0x0503, 2},    // bit 7 set → ((0x05)<<8)|0x03
-		{"2-byte zero", []byte{0x80, 0x00}, 0, 2},         // bit 7 set, value = 0
-		{"1-byte zero", []byte{0x00}, 0, 1},               // single byte zero
+		{"1-byte form", []byte{0x05}, 5, 1},            // bit 7 clear → value = 5
+		{"2-byte form", []byte{0x85, 0x03}, 0x0503, 2}, // bit 7 set → ((0x05)<<8)|0x03
+		{"2-byte zero", []byte{0x80, 0x00}, 0, 2},      // bit 7 set, value = 0
+		{"1-byte zero", []byte{0x00}, 0, 1},            // single byte zero
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -176,9 +176,9 @@ func TestReadVar4(t *testing.T) {
 		val  uint32
 		off  int
 	}{
-		{"0 extra bytes", []byte{0x05}, 5, 1},                       // top 2 bits = 00, value = 0x05
-		{"1 extra byte", []byte{0x45, 0x03}, 0x0503, 2},             // top 2 bits = 01
-		{"2 extra bytes", []byte{0x85, 0x03, 0x07}, 0x050307, 3},    // top 2 bits = 10
+		{"0 extra bytes", []byte{0x05}, 5, 1},                            // top 2 bits = 00, value = 0x05
+		{"1 extra byte", []byte{0x45, 0x03}, 0x0503, 2},                  // top 2 bits = 01
+		{"2 extra bytes", []byte{0x85, 0x03, 0x07}, 0x050307, 3},         // top 2 bits = 10
 		{"3 extra bytes", []byte{0xC5, 0x03, 0x07, 0x09}, 0x05030709, 4}, // top 2 bits = 11
 	}
 	for _, tt := range tests {
@@ -207,10 +207,10 @@ func TestDecodeCacheBitmapV2_Uncompressed32bpp(t *testing.T) {
 	}
 
 	var secData []byte
-	secData = append(secData, byte(w))              // width
-	secData = append(secData, byte(h))              // height
+	secData = append(secData, byte(w))                     // width
+	secData = append(secData, byte(h))                     // height
 	secData = append(secData, 0x00, byte(len(wirePixels))) // bufsize (u16 BE)
-	secData = append(secData, 0x03)                 // cacheIndex (short format)
+	secData = append(secData, 0x03)                        // cacheIndex (short format)
 	secData = append(secData, wirePixels...)
 
 	// extraFlags: cacheId=1(bits 0-2) | bppMode=6(bits 3-5, for 32bpp: bppBytes=4, mode=4+2=6)
@@ -248,11 +248,11 @@ func TestDecodeCacheBitmapV2_HeightSameAsWidth(t *testing.T) {
 	pixels := make([]byte, w*w*4)
 
 	var secData []byte
-	secData = append(secData, byte(w))                    // width=3
+	secData = append(secData, byte(w)) // width=3
 	// No height field — bmpCache2Square flag
 	bufsize := len(pixels)
 	secData = append(secData, byte(bufsize>>8), byte(bufsize)) // bufsize (u16 BE)
-	secData = append(secData, 0x00)                       // cacheIndex = 0
+	secData = append(secData, 0x00)                            // cacheIndex = 0
 	secData = append(secData, pixels...)
 
 	// extraFlags: cacheId=0 | bppMode=6(bits 3-5) | square(bit 7)

@@ -21,11 +21,11 @@ const (
 	TagConnectResponse = 102 // Application 102, Constructed
 
 	// PER-encoded MCS domain PDU types (first byte)
-	DomainMCSPDUErectDomainRequest = 0x04
-	DomainMCSPDUAttachUserRequest  = 0x28
-	DomainMCSPDUAttachUserConfirm  = 0x2C // top 6 bits: 001011, bottom 2 bits vary
-	DomainMCSPDUChannelJoinRequest = 0x38
-	DomainMCSPDUChannelJoinConfirm = 0x3C // top 6 bits: 001111, bottom 2 bits vary
+	DomainMCSPDUErectDomainRequest          = 0x04
+	DomainMCSPDUAttachUserRequest           = 0x28
+	DomainMCSPDUAttachUserConfirm           = 0x2C // top 6 bits: 001011, bottom 2 bits vary
+	DomainMCSPDUChannelJoinRequest          = 0x38
+	DomainMCSPDUChannelJoinConfirm          = 0x3C // top 6 bits: 001111, bottom 2 bits vary
 	DomainMCSPDUDisconnectProviderUltimatum = 0x20 // top 6 bits: 001000, bottom 2 bits = reason[2:1]
 	DomainMCSPDUSendDataRequest             = 0x64
 	DomainMCSPDUSendDataIndication          = 0x68
@@ -257,7 +257,7 @@ func writePerLength(w *bytes.Buffer, length int) {
 func EncodeErectDomainRequest() []byte {
 	return []byte{
 		DomainMCSPDUErectDomainRequest, // PDU type
-		0x01, 0x00, // subHeight = 0 (PER: length 1, value 0)
+		0x01, 0x00,                     // subHeight = 0 (PER: length 1, value 0)
 		0x01, 0x00, // subInterval = 0 (PER: length 1, value 0)
 	}
 }
@@ -363,4 +363,3 @@ func EncodeSendDataRequest(userID, channelID uint16, data []byte) []byte {
 	copy(buf[off:], data)
 	return buf
 }
-

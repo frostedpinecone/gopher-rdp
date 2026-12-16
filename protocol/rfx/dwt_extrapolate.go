@@ -62,10 +62,11 @@ func inverseDWTExtrapolate(coeffs, tmp []int16) []int16 {
 // buf starts at the level's HL band; output overwrites buf[0:nDst*nDst].
 //
 // Band layout at buf:
-//   HL: nH cols × nL rows (nH*nL elements)
-//   LH: nL cols × nH rows (nL*nH elements)
-//   HH: nH cols × nH rows (nH*nH elements)
-//   LL: nL cols × nL rows (nL*nL elements)
+//
+//	HL: nH cols × nL rows (nH*nL elements)
+//	LH: nL cols × nH rows (nL*nH elements)
+//	HH: nH cols × nH rows (nH*nH elements)
+//	LL: nL cols × nL rows (nL*nL elements)
 func dwtLevelExt(buf, tmp []int16, level int) {
 	nL := extBandL(level)
 	nH := extBandH(level)
@@ -103,7 +104,7 @@ func idwtHoriz(low []int16, lowStep int, high []int16, highStep int,
 	dst []int16, dstStep int, nLow, nHigh, nRows int) {
 
 	nDst := nLow + nHigh
-	for i := 0; i < nRows; i++ {
+	for i := range nRows {
 		pL := low[i*lowStep:][:nLow]
 		pH := high[i*highStep:][:nHigh]
 		pX := dst[i*dstStep:][:nDst]

@@ -66,12 +66,12 @@ const (
 
 // Early capability flags
 const (
-	EarlyCapSupportErrInfoPDU      uint16 = 0x0001
-	EarlyCapWant32BPPSession       uint16 = 0x0002
-	EarlyCapSupportStatusInfoPDU   uint16 = 0x0004
-	EarlyCapStrongAsymmetricKeys   uint16 = 0x0008
-	EarlyCapValidConnectionType    uint16 = 0x0020
-	EarlyCapSupportMonitorLayout   uint16 = 0x0040
+	EarlyCapSupportErrInfoPDU       uint16 = 0x0001
+	EarlyCapWant32BPPSession        uint16 = 0x0002
+	EarlyCapSupportStatusInfoPDU    uint16 = 0x0004
+	EarlyCapStrongAsymmetricKeys    uint16 = 0x0008
+	EarlyCapValidConnectionType     uint16 = 0x0020
+	EarlyCapSupportMonitorLayout    uint16 = 0x0040
 	EarlyCapSupportDynvcGfxProtocol uint16 = 0x0100
 )
 
@@ -102,13 +102,13 @@ const SASSequenceRDP uint16 = 0xAA03
 
 // Channel option flags
 const (
-	ChannelOptionInitialized uint32 = 0x80000000
-	ChannelOptionEncryptRDP  uint32 = 0x40000000
-	ChannelOptionEncryptSC   uint32 = 0x20000000
-	ChannelOptionEncryptCS   uint32 = 0x10000000
-	ChannelOptionPriHigh     uint32 = 0x08000000
-	ChannelOptionPriMed      uint32 = 0x04000000
-	ChannelOptionPriLow      uint32 = 0x02000000
+	ChannelOptionInitialized  uint32 = 0x80000000
+	ChannelOptionEncryptRDP   uint32 = 0x40000000
+	ChannelOptionEncryptSC    uint32 = 0x20000000
+	ChannelOptionEncryptCS    uint32 = 0x10000000
+	ChannelOptionPriHigh      uint32 = 0x08000000
+	ChannelOptionPriMed       uint32 = 0x04000000
+	ChannelOptionPriLow       uint32 = 0x02000000
 	ChannelOptionCompressRDP  uint32 = 0x00800000
 	ChannelOptionCompress     uint32 = 0x00400000
 	ChannelOptionShowProtocol uint32 = 0x00200000
@@ -277,8 +277,8 @@ const (
 
 // ClientClusterData represents the TS_UD_CS_CLUSTER client data block.
 type ClientClusterData struct {
-	Flags                uint32
-	RedirectedSessionID  uint32
+	Flags               uint32
+	RedirectedSessionID uint32
 }
 
 // Encode serializes ClientClusterData to bytes (without header).

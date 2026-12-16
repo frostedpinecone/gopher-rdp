@@ -20,8 +20,8 @@ const (
 	scardIOCTLEstablishContext uint32 = 0x00090014 // fn 5
 	scardIOCTLReleaseContext   uint32 = 0x00090018 // fn 6
 	scardIOCTLIsValidContext   uint32 = 0x0009001C // fn 7
-	scardIOCTLListReadersA    uint32 = 0x00090028 // fn 10
-	scardIOCTLListReadersW    uint32 = 0x0009002C // fn 11
+	scardIOCTLListReadersA     uint32 = 0x00090028 // fn 10
+	scardIOCTLListReadersW     uint32 = 0x0009002C // fn 11
 	scardIOCTLGetStatusChangeA uint32 = 0x000900A0 // fn 40
 	scardIOCTLGetStatusChangeW uint32 = 0x000900A4 // fn 41
 	scardIOCTLCancel           uint32 = 0x000900A8 // fn 42
@@ -251,8 +251,8 @@ func (w *ndrW) writeByteArrayPtr(data []byte) {
 		w.u32(0) // NULL referent
 		return
 	}
-	w.u32(w.nextRef())              // referent ID
-	w.deferU32(uint32(len(data)))   // MaximumCount
+	w.u32(w.nextRef())            // referent ID
+	w.deferU32(uint32(len(data))) // MaximumCount
 	w.deferred = append(w.deferred, data...)
 	// Pad to 4-byte boundary
 	if pad := len(data) % 4; pad != 0 {
@@ -279,12 +279,12 @@ func (w *ndrW) finish() []byte {
 
 // SmartcardDevice represents a redirected smartcard reader.
 type SmartcardDevice struct {
-	id      uint32
-	backend ScardBackend
-	log     *slog.Logger
+	id       uint32
+	backend  ScardBackend
+	log      *slog.Logger
 	mu       sync.Mutex
 	contexts []uint32      // established contexts (for cancel on close)
-	done     chan struct{}  // closed on Close() to unblock goroutines
+	done     chan struct{} // closed on Close() to unblock goroutines
 }
 
 // NewSmartcardDevice creates a new smartcard device.
@@ -664,10 +664,7 @@ func (s *SmartcardDevice) handleGetStatusChange(h *Handler, req *IORequest, data
 			// ReaderState_Return: dwCurrentState(4) + dwEventState(4) + cbAtr(4) + rgbAtr[36]
 			w.deferred = binary.LittleEndian.AppendUint32(w.deferred, rs.CurrentState)
 			w.deferred = binary.LittleEndian.AppendUint32(w.deferred, rs.EventState)
-			cbAtr := uint32(len(rs.ATR))
-			if cbAtr > 36 {
-				cbAtr = 36
-			}
+			cbAtr := min(uint32(len(rs.ATR)), 36)
 			w.deferred = binary.LittleEndian.AppendUint32(w.deferred, cbAtr)
 			var atrBuf [36]byte
 			copy(atrBuf[:], rs.ATR)
@@ -833,16 +830,15 @@ func (s *SmartcardDevice) handleStatus(h *Handler, req *IORequest, data []byte, 
 	var atrBuf [32]byte
 	copy(atrBuf[:], atr)
 	w.inline = append(w.inline, atrBuf[:]...)
-	cbAtr := uint32(len(atr))
-	if cbAtr > 32 {
-		cbAtr = 32
-	}
+	cbAtr := min(uint32(len(atr)), 32)
 	w.u32(cbAtr)
 	s.sendScardResponse(h, req, w.finish())
 }
 
 // Transmit_Call: { REDIR_SCARDHANDLE, SCardIO_Request ioSendPci, cbSendLength,
-//   *pbSendBuffer, *pioRecvPci, fpbRecvBufferIsNULL, cbRecvLength }
+//
+//	*pbSendBuffer, *pioRecvPci, fpbRecvBufferIsNULL, cbRecvLength }
+//
 // Transmit_Return: { ReturnCode, *pioRecvPci, cbRecvLength, *pbRecvBuffer }
 func (s *SmartcardDevice) handleTransmit(h *Handler, req *IORequest, data []byte) {
 	r := ndrRead(data)
@@ -916,8 +912,8 @@ func (s *SmartcardDevice) handleTransmit(h *Handler, req *IORequest, data []byte
 		w.u32(w.nextRef()) // non-NULL
 		// Deferred: SCardIO_Request { dwProtocol, cbExtraBytes, *pbExtraBytes }
 		w.deferU32(binary.LittleEndian.Uint32(recvPCI[0:4])) // dwProtocol
-		w.deferU32(0)                                          // cbExtraBytes
-		w.deferU32(0)                                          // NULL pbExtraBytes
+		w.deferU32(0)                                        // cbExtraBytes
+		w.deferU32(0)                                        // NULL pbExtraBytes
 	} else {
 		w.u32(0) // NULL pioRecvPci
 	}
@@ -937,7 +933,9 @@ func (s *SmartcardDevice) handleTransmit(h *Handler, req *IORequest, data []byte
 }
 
 // Control_Call: { REDIR_SCARDHANDLE, dwControlCode, cbInBufferSize, *pvInBuffer,
-//   fpvOutBufferIsNULL, cbOutBufferSize }
+//
+//	fpvOutBufferIsNULL, cbOutBufferSize }
+//
 // Control_Return: { ReturnCode, cbOutBufferSize, *pvOutBuffer }
 func (s *SmartcardDevice) handleControl(h *Handler, req *IORequest, data []byte) {
 	r := ndrRead(data)
@@ -1016,8 +1014,8 @@ func readRedirContext(data []byte) (ctx uint32, rest []byte, ok bool) {
 
 func writeRedirContext(buf []byte, ctx uint32) []byte {
 	b := make([]byte, 12)
-	binary.LittleEndian.PutUint32(b[0:4], 4)    // cbContext
-	binary.LittleEndian.PutUint32(b[4:8], ctx)   // direct value (for simple encoding)
+	binary.LittleEndian.PutUint32(b[0:4], 4)   // cbContext
+	binary.LittleEndian.PutUint32(b[4:8], ctx) // direct value (for simple encoding)
 	return append(buf, b[:8]...)
 }
 
@@ -1038,7 +1036,7 @@ func readRedirHandle(data []byte) (handle uint32, rest []byte, ok bool) {
 
 func writeRedirHandle(buf []byte, handle uint32) []byte {
 	b := make([]byte, 8)
-	binary.LittleEndian.PutUint32(b[0:4], 4)      // cbHandle
+	binary.LittleEndian.PutUint32(b[0:4], 4) // cbHandle
 	binary.LittleEndian.PutUint32(b[4:8], handle)
 	return append(buf, b...)
 }

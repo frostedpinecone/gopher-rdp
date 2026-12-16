@@ -16,15 +16,15 @@ import (
 
 // Linux usbdevfs ioctl numbers.
 const (
-	usbdevfsControl        = 0xC0185500 // USBDEVFS_CONTROL
-	usbdevfsBulk           = 0xC0185502 // USBDEVFS_BULK
-	usbdevfsSetInterface   = 0x80085504 // USBDEVFS_SETINTERFACE
-	usbdevfsSetConfig      = 0x80045505 // USBDEVFS_SETCONFIGURATION
-	usbdevfsClaimInterface = 0x8004550F // USBDEVFS_CLAIMINTERFACE
-	usbdevfsRelease        = 0x80045510 // USBDEVFS_RELEASEINTERFACE
-	usbdevfsDisconnect     = 0x80045516 // USBDEVFS_DISCONNECT
-	usbdevfsConnect        = 0x80045517 // USBDEVFS_CONNECT
-	usbdevfsClearHalt      = 0x80045515 // USBDEVFS_CLEAR_HALT
+	usbdevfsControl         = 0xC0185500 // USBDEVFS_CONTROL
+	usbdevfsBulk            = 0xC0185502 // USBDEVFS_BULK
+	usbdevfsSetInterface    = 0x80085504 // USBDEVFS_SETINTERFACE
+	usbdevfsSetConfig       = 0x80045505 // USBDEVFS_SETCONFIGURATION
+	usbdevfsClaimInterface  = 0x8004550F // USBDEVFS_CLAIMINTERFACE
+	usbdevfsRelease         = 0x80045510 // USBDEVFS_RELEASEINTERFACE
+	usbdevfsDisconnect      = 0x80045516 // USBDEVFS_DISCONNECT
+	usbdevfsConnect         = 0x80045517 // USBDEVFS_CONNECT
+	usbdevfsClearHalt       = 0x80045515 // USBDEVFS_CLEAR_HALT
 	usbdevfsDisconnectClaim = 0x8108551B // USBDEVFS_DISCONNECT_CLAIM
 )
 
@@ -59,18 +59,18 @@ type usbdevfsBulkTransfer struct {
 
 // usbdevfsSetInterfaceReq matches struct usbdevfs_setinterface.
 type usbdevfsSetInterfaceReq struct {
-	Interface uint32
+	Interface  uint32
 	AltSetting uint32
 }
 
 // LinuxUSBDevice implements USBDevice using Linux usbdevfs.
 type LinuxUSBDevice struct {
-	fd       int
-	busNum   uint8
-	devAddr  uint8
-	devPath  string // e.g. "1-4"
-	desc     DeviceDescriptor
-	rawDesc  [18]byte // raw device descriptor bytes
+	fd        int
+	busNum    uint8
+	devAddr   uint8
+	devPath   string // e.g. "1-4"
+	desc      DeviceDescriptor
+	rawDesc   [18]byte // raw device descriptor bytes
 	composite bool
 
 	// Cached active configuration
@@ -669,7 +669,7 @@ func (d *LinuxUSBDevice) buildMSUSBConfig() *MSUSBConfig {
 
 	// Build ordered interface list
 	cfg.Interfaces = make([]*MSUSBInterface, 0, numIfaces)
-	for i := 0; i < numIfaces; i++ {
+	for i := range numIfaces {
 		if iface, ok := ifaces[uint8(i)]; ok {
 			iface.Length = uint16(msusbInterfaceWriteSize(iface))
 			cfg.Interfaces = append(cfg.Interfaces, iface)

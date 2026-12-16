@@ -1,8 +1,8 @@
 package nla
 
 import (
-	"log/slog"
 	"encoding/hex"
+	"log/slog"
 	"testing"
 )
 

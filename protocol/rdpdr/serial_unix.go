@@ -721,7 +721,7 @@ func (s *SerialDevice) ioctlGetHandflow(h *Handler, req *IORequest, fd int) {
 	var controlHS, flowReplace uint32
 
 	if t.Cflag&crtscts != 0 {
-		controlHS |= 0x08  // SERIAL_CTS_HANDSHAKE
+		controlHS |= 0x08   // SERIAL_CTS_HANDSHAKE
 		flowReplace |= 0x40 // SERIAL_RTS_HANDSHAKE
 	}
 	if t.Cflag&syscall.HUPCL != 0 {

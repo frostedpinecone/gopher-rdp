@@ -58,7 +58,7 @@ func ResamplePCM(src []byte, srcFmt, dstFmt PCMFormat) []byte {
 
 	ratio := float64(srcFmt.Rate) / float64(dstFmt.Rate)
 
-	for i := 0; i < dstFrames; i++ {
+	for i := range dstFrames {
 		srcPos := float64(i) * ratio
 		idx := int(srcPos)
 		frac := srcPos - float64(idx)
@@ -140,31 +140,13 @@ func writeSample(data []byte, frame int, ch uint16, fmt PCMFormat, v float64) {
 	switch fmt.Bits {
 	case 8:
 		// 8-bit unsigned, center at 128
-		s := int(math.Round(v)) + 128
-		if s < 0 {
-			s = 0
-		}
-		if s > 255 {
-			s = 255
-		}
+		s := min(max(int(math.Round(v))+128, 0), 255)
 		data[off] = byte(s)
 	case 16:
-		s := int(math.Round(v))
-		if s > 32767 {
-			s = 32767
-		}
-		if s < -32768 {
-			s = -32768
-		}
+		s := max(min(int(math.Round(v)), 32767), -32768)
 		binary.LittleEndian.PutUint16(data[off:], uint16(int16(s)))
 	case 24:
-		s := int32(math.Round(v))
-		if s > 8388607 {
-			s = 8388607
-		}
-		if s < -8388608 {
-			s = -8388608
-		}
+		s := max(min(int32(math.Round(v)), 8388607), -8388608)
 		u := uint32(s)
 		data[off] = byte(u)
 		data[off+1] = byte(u >> 8)

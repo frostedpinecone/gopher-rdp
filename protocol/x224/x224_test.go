@@ -103,15 +103,15 @@ func TestDecodeConnectionConfirmSuccess(t *testing.T) {
 	// plus the negotiation data (8 bytes) = 14, but LI doesn't count itself
 	// so the negotiation data starts at byte 7 (index 7).
 	var buf bytes.Buffer
-	buf.WriteByte(6)                                           // LI (fixed header only)
-	buf.WriteByte(TypeConnectionConfirm)                       // Type 0xD0
-	binary.Write(&buf, binary.BigEndian, uint16(0))            // DestRef
-	binary.Write(&buf, binary.BigEndian, uint16(0x1234))       // SrcRef
-	buf.WriteByte(0)                                           // Class
-	buf.WriteByte(TypeRDPNegRsp)                               // RDP_NEG_RSP
-	buf.WriteByte(0x00)                                        // Flags
-	binary.Write(&buf, binary.LittleEndian, uint16(8))         // Length
-	binary.Write(&buf, binary.LittleEndian, ProtocolSSL)       // Selected protocol
+	buf.WriteByte(6)                                     // LI (fixed header only)
+	buf.WriteByte(TypeConnectionConfirm)                 // Type 0xD0
+	binary.Write(&buf, binary.BigEndian, uint16(0))      // DestRef
+	binary.Write(&buf, binary.BigEndian, uint16(0x1234)) // SrcRef
+	buf.WriteByte(0)                                     // Class
+	buf.WriteByte(TypeRDPNegRsp)                         // RDP_NEG_RSP
+	buf.WriteByte(0x00)                                  // Flags
+	binary.Write(&buf, binary.LittleEndian, uint16(8))   // Length
+	binary.Write(&buf, binary.LittleEndian, ProtocolSSL) // Selected protocol
 
 	cc, err := DecodeConnectionConfirm(slog.Default(), buf.Bytes())
 	if err != nil {
@@ -132,15 +132,15 @@ func TestDecodeConnectionConfirmLI14(t *testing.T) {
 	// Real servers set LI=14 (6 fixed + 8 negotiation), not LI=6.
 	// Verify parsing works with the larger LI value.
 	var buf bytes.Buffer
-	buf.WriteByte(14)                                          // LI (fixed + negotiation)
-	buf.WriteByte(TypeConnectionConfirm)                       // Type 0xD0
-	binary.Write(&buf, binary.BigEndian, uint16(0))            // DestRef
-	binary.Write(&buf, binary.BigEndian, uint16(0x1234))       // SrcRef
-	buf.WriteByte(0)                                           // Class
-	buf.WriteByte(TypeRDPNegRsp)                               // RDP_NEG_RSP
-	buf.WriteByte(0x1F)                                        // Flags
-	binary.Write(&buf, binary.LittleEndian, uint16(8))         // Length
-	binary.Write(&buf, binary.LittleEndian, ProtocolSSL)       // Selected protocol
+	buf.WriteByte(14)                                    // LI (fixed + negotiation)
+	buf.WriteByte(TypeConnectionConfirm)                 // Type 0xD0
+	binary.Write(&buf, binary.BigEndian, uint16(0))      // DestRef
+	binary.Write(&buf, binary.BigEndian, uint16(0x1234)) // SrcRef
+	buf.WriteByte(0)                                     // Class
+	buf.WriteByte(TypeRDPNegRsp)                         // RDP_NEG_RSP
+	buf.WriteByte(0x1F)                                  // Flags
+	binary.Write(&buf, binary.LittleEndian, uint16(8))   // Length
+	binary.Write(&buf, binary.LittleEndian, ProtocolSSL) // Selected protocol
 
 	cc, err := DecodeConnectionConfirm(slog.Default(), buf.Bytes())
 	if err != nil {

@@ -2,6 +2,7 @@ package orders
 
 import (
 	"encoding/binary"
+
 	"github.com/bouncyball-git/gopher-rdp/protocol/rle"
 )
 
@@ -118,7 +119,7 @@ func readVar4(data []byte, off int) (uint32, int) {
 	if off+extra > len(data) {
 		return 0, -1
 	}
-	for i := 0; i < extra; i++ {
+	for range extra {
 		v = (v << 8) | uint32(data[off])
 		off++
 	}
@@ -185,7 +186,7 @@ func DecodeCacheBitmapV1(
 		} else {
 			decompBuf = make([]byte, rawLen)
 		}
-		for y := 0; y < height; y++ {
+		for y := range height {
 			srcOff := y * rowSize
 			dstOff := (height - y - 1) * rowSize
 			copy(decompBuf[dstOff:dstOff+rowSize], bitmapData[srcOff:srcOff+rowSize])
@@ -227,12 +228,12 @@ func DecodeCacheBitmapV1(
 
 // Bitmap cache V2 extraFlags field layout (MS-RDPEGDI 2.2.2.2.1.3.3).
 const (
-	bmpCache2IDMask     = 0x0007 // bits 0-2: cache ID
-	bmpCache2ModeMask   = 0x0038 // bits 3-5: BPP mode (bppBytes = mode - 2)
-	bmpCache2ModeShift  = 3
-	bmpCache2Square     = 0x0080 // bit 7: height == width
-	bmpCache2Persist    = 0x0100 // bit 8: persistent key present (8 bytes)
-	bmpCache2LongFormat = 0x80   // bit 7 of cacheIndex byte: 2-byte index
+	bmpCache2IDMask      = 0x0007 // bits 0-2: cache ID
+	bmpCache2ModeMask    = 0x0038 // bits 3-5: BPP mode (bppBytes = mode - 2)
+	bmpCache2ModeShift   = 3
+	bmpCache2Square      = 0x0080 // bit 7: height == width
+	bmpCache2Persist     = 0x0100 // bit 8: persistent key present (8 bytes)
+	bmpCache2LongFormat  = 0x80   // bit 7 of cacheIndex byte: 2-byte index
 	bmpCache2BufsizeMask = 0x3FFF
 )
 
@@ -352,7 +353,7 @@ func DecodeCacheBitmapV2(
 		} else {
 			decompBuf = make([]byte, need)
 		}
-		for y := 0; y < h; y++ {
+		for y := range h {
 			srcOff := y * rowSize
 			dstOff := (h - y - 1) * rowSize
 			copy(decompBuf[dstOff:dstOff+rowSize], bitmapData[srcOff:srcOff+rowSize])
@@ -406,7 +407,7 @@ func normalizeToRGBA32(dst, src []byte, width, height, bpp int, pal *[256][3]byt
 		// src is BGR 3 bytes per pixel → dst is RGBA 4 bytes per pixel
 		si := 0
 		di := 0
-		for i := 0; i < nPixels; i++ {
+		for range nPixels {
 			if si+3 > len(src) {
 				break
 			}
@@ -421,7 +422,7 @@ func normalizeToRGBA32(dst, src []byte, width, height, bpp int, pal *[256][3]byt
 		// RGB565: RRRRRGGG GGGBBBBB (little-endian)
 		si := 0
 		di := 0
-		for i := 0; i < nPixels; i++ {
+		for range nPixels {
 			if si+2 > len(src) {
 				break
 			}
@@ -429,9 +430,9 @@ func normalizeToRGBA32(dst, src []byte, width, height, bpp int, pal *[256][3]byt
 			r := uint8((v >> 11) & 0x1F)
 			g := uint8((v >> 5) & 0x3F)
 			b := uint8(v & 0x1F)
-			dst[di] = (r << 3) | (r >> 2)     // R: 5-bit → 8-bit
-			dst[di+1] = (g << 2) | (g >> 4)   // G: 6-bit → 8-bit
-			dst[di+2] = (b << 3) | (b >> 2)   // B: 5-bit → 8-bit
+			dst[di] = (r << 3) | (r >> 2)   // R: 5-bit → 8-bit
+			dst[di+1] = (g << 2) | (g >> 4) // G: 6-bit → 8-bit
+			dst[di+2] = (b << 3) | (b >> 2) // B: 5-bit → 8-bit
 			dst[di+3] = 0xFF
 			si += 2
 			di += 4
@@ -440,7 +441,7 @@ func normalizeToRGBA32(dst, src []byte, width, height, bpp int, pal *[256][3]byt
 		// RGB555: 0RRRRRGGGGGBBBBB (little-endian)
 		si := 0
 		di := 0
-		for i := 0; i < nPixels; i++ {
+		for range nPixels {
 			if si+2 > len(src) {
 				break
 			}
@@ -457,7 +458,7 @@ func normalizeToRGBA32(dst, src []byte, width, height, bpp int, pal *[256][3]byt
 		}
 	case 8:
 		di := 0
-		for i := 0; i < nPixels; i++ {
+		for i := range nPixels {
 			if i >= len(src) {
 				break
 			}

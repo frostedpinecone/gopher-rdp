@@ -64,16 +64,16 @@ func TestDecodeColorPointer(t *testing.T) {
 	xorMask[0], xorMask[1], xorMask[2] = 0, 0, 0xFF // pixel (0,1): B=0, G=0, R=255
 	xorMask[3], xorMask[4], xorMask[5] = 0, 0xFF, 0 // pixel (1,1): B=0, G=255, R=0
 	// Row 1 (top): blue, white
-	xorMask[6], xorMask[7], xorMask[8] = 0xFF, 0, 0    // pixel (0,0): B=255, G=0, R=0
+	xorMask[6], xorMask[7], xorMask[8] = 0xFF, 0, 0         // pixel (0,0): B=255, G=0, R=0
 	xorMask[9], xorMask[10], xorMask[11] = 0xFF, 0xFF, 0xFF // pixel (1,0): white
 
 	// Wire format: cacheIndex(2) hotX(2) hotY(2) w(2) h(2) andLen(2) xorLen(2) xorMask andMask
 	data := make([]byte, 14+len(xorMask)+len(andMask))
-	binary.LittleEndian.PutUint16(data[0:], 3)                    // cacheIndex
-	binary.LittleEndian.PutUint16(data[2:], 1)                    // hotX
-	binary.LittleEndian.PutUint16(data[4:], 0)                    // hotY
-	binary.LittleEndian.PutUint16(data[6:], uint16(w))            // width
-	binary.LittleEndian.PutUint16(data[8:], uint16(h))            // height
+	binary.LittleEndian.PutUint16(data[0:], 3)         // cacheIndex
+	binary.LittleEndian.PutUint16(data[2:], 1)         // hotX
+	binary.LittleEndian.PutUint16(data[4:], 0)         // hotY
+	binary.LittleEndian.PutUint16(data[6:], uint16(w)) // width
+	binary.LittleEndian.PutUint16(data[8:], uint16(h)) // height
 	binary.LittleEndian.PutUint16(data[10:], uint16(len(andMask)))
 	binary.LittleEndian.PutUint16(data[12:], uint16(len(xorMask)))
 	copy(data[14:], xorMask)

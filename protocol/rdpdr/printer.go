@@ -260,7 +260,7 @@ func (p *PrinterDevice) submitIPP(job *printJob) error {
 		httpURL = "http://" + httpURL[6:]
 	}
 
-	req, err := http.NewRequest("POST", httpURL, &buf)
+	req, err := http.NewRequest(http.MethodPost, httpURL, &buf)
 	if err != nil {
 		return fmt.Errorf("ipp: create request: %w", err)
 	}

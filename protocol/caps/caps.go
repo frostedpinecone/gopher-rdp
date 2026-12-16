@@ -111,10 +111,10 @@ func putBitmap(buf []byte, off int, width, height, depth uint16) {
 
 func putOrder(buf []byte, off int) {
 	putCapHeader(buf, off, TypeOrder, orderSize)
-	binary.LittleEndian.PutUint16(buf[off+24:], 1)       // desktopSaveXGranularity
-	binary.LittleEndian.PutUint16(buf[off+26:], 20)      // desktopSaveYGranularity
-	binary.LittleEndian.PutUint16(buf[off+30:], 1)       // maximumOrderLevel
-	binary.LittleEndian.PutUint16(buf[off+34:], 0x002A)  // orderFlags: NEGOTIATE(0x02)|ZEROBOUNDSDELTA(0x08)|COLORINDEX(0x20)
+	binary.LittleEndian.PutUint16(buf[off+24:], 1)      // desktopSaveXGranularity
+	binary.LittleEndian.PutUint16(buf[off+26:], 20)     // desktopSaveYGranularity
+	binary.LittleEndian.PutUint16(buf[off+30:], 1)      // maximumOrderLevel
+	binary.LittleEndian.PutUint16(buf[off+34:], 0x002A) // orderFlags: NEGOTIATE(0x02)|ZEROBOUNDSDELTA(0x08)|COLORINDEX(0x20)
 	// orderSupport[32] starts at offset 36 from cap start
 	// MS-RDPBCGR 2.2.7.1.3 — orderSupport indices
 	buf[off+36+0x00] = 1 // DstBlt
@@ -167,7 +167,7 @@ func putPointer(buf []byte, off int) {
 
 func putInput(buf []byte, off int) {
 	putCapHeader(buf, off, TypeInput, inputSize)
-	binary.LittleEndian.PutUint16(buf[off+4:], 0x0001)    // inputFlags = INPUT_FLAG_SCANCODES
+	binary.LittleEndian.PutUint16(buf[off+4:], 0x0001)     // inputFlags = INPUT_FLAG_SCANCODES
 	binary.LittleEndian.PutUint32(buf[off+8:], 0x00000409) // keyboardLayout
 	binary.LittleEndian.PutUint32(buf[off+12:], 4)         // keyboardType
 	binary.LittleEndian.PutUint32(buf[off+20:], 12)        // keyboardFunctionKey
@@ -211,8 +211,8 @@ func putGlyphCache(buf []byte, off int) {
 
 func putOffscreenBitmapCache(buf []byte, off int) {
 	putCapHeader(buf, off, TypeOffscreenBitmapCache, offscreenBitmapCacheSize)
-	binary.LittleEndian.PutUint32(buf[off+4:], 0)    // offscreenSupportLevel = FALSE (not implemented)
-	binary.LittleEndian.PutUint16(buf[off+8:], 7680) // offscreenCacheSize (KB)
+	binary.LittleEndian.PutUint32(buf[off+4:], 0)     // offscreenSupportLevel = FALSE (not implemented)
+	binary.LittleEndian.PutUint16(buf[off+8:], 7680)  // offscreenCacheSize (KB)
 	binary.LittleEndian.PutUint16(buf[off+10:], 2000) // offscreenCacheEntries
 }
 
@@ -303,32 +303,32 @@ func putBitmapCodecs(buf []byte, off int) {
 	binary.LittleEndian.PutUint16(buf[p:], 49) // codecPropertiesLength
 	p += 2
 	// TS_RFX_CLNT_CAPS_CONTAINER
-	binary.LittleEndian.PutUint32(buf[p:], 49)   // length
-	binary.LittleEndian.PutUint32(buf[p+4:], 1)   // captureFlags = CARDP_CAPS_CAPTURE_NON_CAC
-	binary.LittleEndian.PutUint32(buf[p+8:], 37)  // capsLength
+	binary.LittleEndian.PutUint32(buf[p:], 49)        // length
+	binary.LittleEndian.PutUint32(buf[p+4:], 1)       // captureFlags = CARDP_CAPS_CAPTURE_NON_CAC
+	binary.LittleEndian.PutUint32(buf[p+8:], 37)      // capsLength
 	binary.LittleEndian.PutUint16(buf[p+12:], 0xCBC0) // TS_RFX_CAPS blockType = CBY_CAPS
 	binary.LittleEndian.PutUint32(buf[p+14:], 8)      // TS_RFX_CAPS blockLen
 	binary.LittleEndian.PutUint16(buf[p+18:], 1)      // numCapsets
 	binary.LittleEndian.PutUint16(buf[p+20:], 0xCBC1) // TS_RFX_CAPSET blockType = CBY_CAPSET
 	binary.LittleEndian.PutUint32(buf[p+22:], 29)     // TS_RFX_CAPSET blockLen
-	buf[p+26] = 0x01                                    // codecId = 0x01
+	buf[p+26] = 0x01                                  // codecId = 0x01
 	binary.LittleEndian.PutUint16(buf[p+27:], 0xCFC0) // capsetType = CLY_CAPSET
 	binary.LittleEndian.PutUint16(buf[p+29:], 2)      // numIcaps
 	binary.LittleEndian.PutUint16(buf[p+31:], 8)      // icapLen
 	// ICAP 1: RLGR1
 	binary.LittleEndian.PutUint16(buf[p+33:], 0x0100) // version = CLW_VERSION_1_0
 	binary.LittleEndian.PutUint16(buf[p+35:], 0x0040) // tileSize = CT_TILE_64x64
-	buf[p+37] = 0x00                                    // flags (video mode)
-	buf[p+38] = 0x01                                    // colConvBits = CLW_COL_CONV_ICT
-	buf[p+39] = 0x01                                    // transformBits = CLW_XFORM_DWT_53_A
-	buf[p+40] = 0x01                                    // entropyBits = CLW_ENTROPY_RLGR1
+	buf[p+37] = 0x00                                  // flags (video mode)
+	buf[p+38] = 0x01                                  // colConvBits = CLW_COL_CONV_ICT
+	buf[p+39] = 0x01                                  // transformBits = CLW_XFORM_DWT_53_A
+	buf[p+40] = 0x01                                  // entropyBits = CLW_ENTROPY_RLGR1
 	// ICAP 2: RLGR3
 	binary.LittleEndian.PutUint16(buf[p+41:], 0x0100) // version
 	binary.LittleEndian.PutUint16(buf[p+43:], 0x0040) // tileSize
-	buf[p+45] = 0x00                                    // flags
-	buf[p+46] = 0x01                                    // colConvBits
-	buf[p+47] = 0x01                                    // transformBits
-	buf[p+48] = 0x04                                    // entropyBits = CLW_ENTROPY_RLGR3
+	buf[p+45] = 0x00                                  // flags
+	buf[p+46] = 0x01                                  // colConvBits
+	buf[p+47] = 0x01                                  // transformBits
+	buf[p+48] = 0x04                                  // entropyBits = CLW_ENTROPY_RLGR3
 	p += 49
 
 	// Codec 3: RemoteFX Image (codecID=0x00)
@@ -557,7 +557,7 @@ func BuildConfirmCapabilities(width, height, depth uint16, gfx bool, serverCaps 
 func DecodeCapabilitySets(log *slog.Logger, data []byte, count uint16) ([]CapabilitySet, error) {
 	sets := make([]CapabilitySet, 0, count)
 	off := 0
-	for i := uint16(0); i < count; i++ {
+	for range count {
 		if off+4 > len(data) {
 			return sets, nil // allow partial parse
 		}

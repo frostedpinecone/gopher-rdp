@@ -28,7 +28,7 @@ func TestSessionToken(t *testing.T) {
 			t.Run(path+"/"+tc.token+"/"+tc.origin, func(t *testing.T) {
 				called := false
 				h := WithSessionToken(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true }), "secret")
-				r := httptest.NewRequest("GET", "http://localhost:8080"+path+"?token="+tc.token, nil)
+				r := httptest.NewRequest(http.MethodGet, "http://localhost:8080"+path+"?token="+tc.token, nil)
 				r.Header.Set("Origin", tc.origin)
 				w := httptest.NewRecorder()
 				h.ServeHTTP(w, r)
@@ -61,7 +61,7 @@ func TestViewerTokenRedirects(t *testing.T) {
 		{multi, "/monitor/0"},
 	} {
 		w := httptest.NewRecorder()
-		WithSessionToken(tc.handler, "secret").ServeHTTP(w, httptest.NewRequest("GET", tc.path+"?token=secret", nil))
+		WithSessionToken(tc.handler, "secret").ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path+"?token=secret", nil))
 		if w.Code != http.StatusFound {
 			t.Fatalf("status=%d", w.Code)
 		}
@@ -71,7 +71,7 @@ func TestViewerTokenRedirects(t *testing.T) {
 		}
 	}
 	w := httptest.NewRecorder()
-	WithSessionToken(multi, "secret").ServeHTTP(w, httptest.NewRequest("GET", "/?token=secret", nil))
+	WithSessionToken(multi, "secret").ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/?token=secret", nil))
 	for _, link := range []string{"/monitor/0?token=secret", "/disconnect?token=secret", "/ws/control?token="} {
 		if !strings.Contains(w.Body.String(), link) {
 			t.Fatalf("missing token in %s", link)
@@ -80,7 +80,7 @@ func TestViewerTokenRedirects(t *testing.T) {
 }
 
 func TestWebSocketRejectsForeignOrigin(t *testing.T) {
-	r := httptest.NewRequest("GET", "http://localhost:8080/ws", nil)
+	r := httptest.NewRequest(http.MethodGet, "http://localhost:8080/ws", nil)
 	r.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
 	r.Header.Set("Origin", "https://attacker.invalid")
 	w := httptest.NewRecorder()

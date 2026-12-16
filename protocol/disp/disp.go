@@ -96,11 +96,11 @@ func EncodeMonitorLayout(monitors []MonitorLayout) []byte {
 
 // Handler manages the RDPEDISP protocol over a dynamic virtual channel.
 type Handler struct {
-	sendFn     func([]byte) error // sends on the RDPEDISP dynamic channel
-	log        *slog.Logger
-	caps       *CapsPDU
-	ready      bool // true after caps exchange
-	onReady    func()             // called once when caps are received
+	sendFn  func([]byte) error // sends on the RDPEDISP dynamic channel
+	log     *slog.Logger
+	caps    *CapsPDU
+	ready   bool   // true after caps exchange
+	onReady func() // called once when caps are received
 }
 
 // NewHandler creates an RDPEDISP handler.

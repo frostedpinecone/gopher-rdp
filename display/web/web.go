@@ -23,17 +23,17 @@ var indexHTML embed.FS
 
 // Server→browser message type prefixes.
 const (
-	wsMsgBitmap     byte = 0x01
-	wsMsgCursor     byte = 0x02
-	wsMsgDisconnect byte = 0x03
-	wsMsgResize     byte = 0x04 // server confirms resize: [0x04][w:u16 LE][h:u16 LE]
-	wsMsgClipboard  byte = 0x05 // clipboard text: [0x05][utf8 text...]
-	wsMsgAudio      byte = 0x06 // audio PCM: [0x06][channels:u16 LE][rate:u32 LE][bps:u16 LE][pcm data...]
-	wsMsgAudioInput      byte = 0x07 // audio input: server→client format notification or client→server PCM
-	wsMsgClipboardImage  byte = 0x09 // clipboard image: [0x09][png bytes...]
-	wsMsgH264            byte = 0x0A // H.264 frame: [0x0A][surfId:u16][mode:u8][destRect:8][regions...][nalData...]
-	wsMsgCameraCtrl      byte = 0x0B // server→browser: camera control [0x0B][subtype][params...]
-	wsMsgCameraData      byte = 0x0C // browser→server: camera H.264 [0x0C][nalData...]
+	wsMsgBitmap         byte = 0x01
+	wsMsgCursor         byte = 0x02
+	wsMsgDisconnect     byte = 0x03
+	wsMsgResize         byte = 0x04 // server confirms resize: [0x04][w:u16 LE][h:u16 LE]
+	wsMsgClipboard      byte = 0x05 // clipboard text: [0x05][utf8 text...]
+	wsMsgAudio          byte = 0x06 // audio PCM: [0x06][channels:u16 LE][rate:u32 LE][bps:u16 LE][pcm data...]
+	wsMsgAudioInput     byte = 0x07 // audio input: server→client format notification or client→server PCM
+	wsMsgClipboardImage byte = 0x09 // clipboard image: [0x09][png bytes...]
+	wsMsgH264           byte = 0x0A // H.264 frame: [0x0A][surfId:u16][mode:u8][destRect:8][regions...][nalData...]
+	wsMsgCameraCtrl     byte = 0x0B // server→browser: camera control [0x0B][subtype][params...]
+	wsMsgCameraData     byte = 0x0C // browser→server: camera H.264 [0x0C][nalData...]
 )
 
 // Cursor subtypes (second byte after wsMsgCursor).
@@ -678,7 +678,7 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 			}
 			scancode := binary.LittleEndian.Uint16(payload[1:3])
 			flags := binary.LittleEndian.Uint16(payload[3:5])
-			pressed := flags&0x8000 == 0 // KBDFLAG_RELEASE = 0x8000
+			pressed := flags&0x8000 == 0  // KBDFLAG_RELEASE = 0x8000
 			extended := flags&0x0100 != 0 // KBDFLAG_EXTENDED = 0x0100
 			if err := client.SendKeyboardExtended(scancode, pressed, extended); err != nil {
 				log.Debug("SendKeyboard error", "error", err)
@@ -758,7 +758,7 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 
 			// Resample to server's active format if needed
 			if f, ok := client.AudioInputFormat(); ok {
-				if srcRate != f.SamplesPerSec || srcCh != f.Channels || 16 != f.BitsPerSample {
+				if srcRate != f.SamplesPerSec || srcCh != f.Channels || f.BitsPerSample != 16 {
 					pcm = ResamplePCM(pcm,
 						PCMFormat{Rate: srcRate, Channels: srcCh, Bits: 16},
 						PCMFormat{Rate: f.SamplesPerSec, Channels: f.Channels, Bits: f.BitsPerSample},

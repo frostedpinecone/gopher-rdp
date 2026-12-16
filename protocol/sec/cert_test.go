@@ -14,8 +14,8 @@ import (
 
 // Pre-generated keys and certs, initialized once in TestMain.
 var (
-	testKey1    *rsa.PrivateKey
-	testKey2    *rsa.PrivateKey
+	testKey1     *rsa.PrivateKey
+	testKey2     *rsa.PrivateKey
 	testCertDER1 []byte // self-signed cert using testKey1
 	testCertDER2 []byte // self-signed cert using testKey2
 )
@@ -225,18 +225,18 @@ func TestDecodeX509CertChain_SingleCert(t *testing.T) {
 	if pk.BitLen != 2048 {
 		t.Errorf("BitLen = %d, want 2048", pk.BitLen)
 	}
-	if pk.PubExp != uint32(testKey1.PublicKey.E) {
-		t.Errorf("PubExp = %d, want %d", pk.PubExp, testKey1.PublicKey.E)
+	if pk.PubExp != uint32(testKey1.E) {
+		t.Errorf("PubExp = %d, want %d", pk.PubExp, testKey1.E)
 	}
 
 	// Verify modulus: should be little-endian + 8 zero bytes
-	wantModBytes := testKey1.PublicKey.N.Bytes() // big-endian
+	wantModBytes := testKey1.N.Bytes() // big-endian
 	wantModLen := len(wantModBytes)
 	if len(pk.Modulus) != wantModLen+8 {
 		t.Fatalf("Modulus length = %d, want %d", len(pk.Modulus), wantModLen+8)
 	}
 	// Check LE reversal
-	for i := 0; i < wantModLen; i++ {
+	for i := range wantModLen {
 		if pk.Modulus[i] != wantModBytes[wantModLen-1-i] {
 			t.Errorf("Modulus[%d] = %02X, want %02X", i, pk.Modulus[i], wantModBytes[wantModLen-1-i])
 			break
@@ -262,11 +262,11 @@ func TestDecodeX509CertChain_MultipleCerts(t *testing.T) {
 
 	// Should extract key2 (last cert), not key1
 	pk := blob.Certificate.PublicKey
-	if pk.PubExp != uint32(testKey2.PublicKey.E) {
+	if pk.PubExp != uint32(testKey2.E) {
 		t.Errorf("got wrong key: PubExp = %d", pk.PubExp)
 	}
-	if pk.BitLen != uint32(testKey2.PublicKey.N.BitLen()) {
-		t.Errorf("BitLen = %d, want %d", pk.BitLen, testKey2.PublicKey.N.BitLen())
+	if pk.BitLen != uint32(testKey2.N.BitLen()) {
+		t.Errorf("BitLen = %d, want %d", pk.BitLen, testKey2.N.BitLen())
 	}
 }
 

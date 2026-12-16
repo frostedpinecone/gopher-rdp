@@ -30,14 +30,14 @@ func (dc *DesktopSaveCache) Save(offset uint32, left, top, right, bottom int, fb
 
 	fbStride := fbW * 4
 	idx := byteOff
-	for dy := 0; dy < h; dy++ {
+	for dy := range h {
 		// framebuffer is bottom-up: logical row (top+dy) → buffer row (fbH-1-(top+dy))
 		fbRow := fbH - 1 - (top + dy)
 		if fbRow < 0 || fbRow >= fbH {
 			idx += w * 4
 			continue
 		}
-		for dx := 0; dx < w; dx++ {
+		for dx := range w {
 			px := left + dx
 			if px < 0 || px >= fbW {
 				idx += 4

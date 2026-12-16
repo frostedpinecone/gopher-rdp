@@ -102,7 +102,7 @@ func TestHandleCreateAccept(t *testing.T) {
 	name := "TestChannel"
 	pdu := make([]byte, 1+1+len(name)+1)
 	pdu[0] = (CmdCreate << 4) | 0 // cbId=0
-	pdu[1] = 5                     // channelID (1 byte for cbId=0)
+	pdu[1] = 5                    // channelID (1 byte for cbId=0)
 	copy(pdu[2:], name)
 	pdu[2+len(name)] = 0 // null terminator
 

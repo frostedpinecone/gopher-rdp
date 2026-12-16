@@ -45,10 +45,7 @@ func decodeIMAMono(blk []byte, samplesPerBlock int) []int16 {
 		return nil
 	}
 	predictor := int32(int16(binary.LittleEndian.Uint16(blk[0:])))
-	stepIndex := int32(blk[2])
-	if stepIndex > 88 {
-		stepIndex = 88
-	}
+	stepIndex := min(int32(blk[2]), 88)
 
 	out := make([]int16, 0, samplesPerBlock)
 	out = append(out, int16(predictor))
@@ -78,10 +75,7 @@ func decodeIMAStereo(blk []byte, samplesPerBlock int) []int16 {
 	for ch := range 2 {
 		off := ch * 4
 		predictor[ch] = int32(int16(binary.LittleEndian.Uint16(blk[off:])))
-		stepIndex[ch] = int32(blk[off+2])
-		if stepIndex[ch] > 88 {
-			stepIndex[ch] = 88
-		}
+		stepIndex[ch] = min(int32(blk[off+2]), 88)
 	}
 
 	out := make([]int16, 0, samplesPerBlock*2)
@@ -105,10 +99,7 @@ func decodeIMAStereo(blk []byte, samplesPerBlock int) []int16 {
 				chCount[ch]++
 			}
 		}
-		n := chCount[0]
-		if chCount[1] < n {
-			n = chCount[1]
-		}
+		n := min(chCount[1], chCount[0])
 		for i := range n {
 			out = append(out, chSamples[0][i], chSamples[1][i])
 		}
@@ -136,10 +127,7 @@ func msDecodeNibble(nibble int32, delta, samp1, samp2 *int32, coeff [2]int32) in
 	if idx < 0 {
 		idx += 16
 	}
-	*delta = (*delta * msAdaptTable[idx]) >> 8
-	if *delta < 16 {
-		*delta = 16
-	}
+	*delta = max((*delta*msAdaptTable[idx])>>8, 16)
 	return predictor
 }
 
@@ -243,10 +231,7 @@ func decodeMSStereo(blk []byte, samplesPerBlock int) []int16 {
 
 // rmsError computes the root-mean-square error between two int16 slices.
 func rmsError(a, b []int16) float64 {
-	n := len(a)
-	if len(b) < n {
-		n = len(b)
-	}
+	n := min(len(b), len(a))
 	if n == 0 {
 		return 0
 	}
@@ -289,7 +274,7 @@ func TestEncodeIMAADPCM_Mono_RoundTrip(t *testing.T) {
 func TestEncodeIMAADPCM_Stereo_RoundTrip(t *testing.T) {
 	const spb = 505 // samplesPerBlock (per-channel)
 	samples := make([]int16, spb*2)
-	for i := 0; i < spb; i++ {
+	for i := range spb {
 		samples[i*2] = int16(6000 * math.Sin(2*math.Pi*float64(i)/200))   // left
 		samples[i*2+1] = int16(5000 * math.Sin(2*math.Pi*float64(i)/250)) // right
 	}
@@ -382,7 +367,7 @@ func TestEncodeMSADPCM_Stereo_RoundTrip(t *testing.T) {
 	const spb = 500
 	const blockAlign = 512
 	samples := make([]int16, spb*2)
-	for i := 0; i < spb; i++ {
+	for i := range spb {
 		samples[i*2] = int16(11000 * math.Sin(2*math.Pi*float64(i)/55))
 		samples[i*2+1] = int16(9000 * math.Sin(2*math.Pi*float64(i)/70))
 	}
@@ -469,7 +454,7 @@ func BenchmarkEncodeIMAADPCM(b *testing.B) {
 func BenchmarkEncodeIMAADPCM_Stereo(b *testing.B) {
 	const spb = 505
 	samples := make([]int16, spb*2)
-	for i := 0; i < spb; i++ {
+	for i := range spb {
 		samples[i*2] = int16(6000 * math.Sin(2*math.Pi*float64(i)/200))
 		samples[i*2+1] = int16(5000 * math.Sin(2*math.Pi*float64(i)/250))
 	}
@@ -499,7 +484,7 @@ func BenchmarkEncodeMSADPCM_Stereo(b *testing.B) {
 	const spb = 500
 	const blockAlign = 512
 	samples := make([]int16, spb*2)
-	for i := 0; i < spb; i++ {
+	for i := range spb {
 		samples[i*2] = int16(11000 * math.Sin(2*math.Pi*float64(i)/55))
 		samples[i*2+1] = int16(9000 * math.Sin(2*math.Pi*float64(i)/70))
 	}

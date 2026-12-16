@@ -10,67 +10,67 @@ import (
 
 // TS_URB function codes (MS-RDPEUSB 2.2.10).
 const (
-	tsURBSelectConfiguration             uint16 = 0x0000
-	tsURBSelectInterface                 uint16 = 0x0001
-	tsURBPipeRequest                     uint16 = 0x0002
-	tsURBGetCurrentFrameNumber           uint16 = 0x0007
-	tsURBControlTransfer                 uint16 = 0x0008
-	tsURBBulkOrInterruptTransfer         uint16 = 0x0009
-	tsURBIsochTransfer                   uint16 = 0x000A
-	tsURBGetDescriptorFromDevice         uint16 = 0x000B
-	tsURBSetDescriptorToDevice           uint16 = 0x000C
-	tsURBSetFeatureToDevice              uint16 = 0x000D
-	tsURBSetFeatureToInterface           uint16 = 0x000E
-	tsURBSetFeatureToEndpoint            uint16 = 0x000F
-	tsURBClearFeatureToDevice            uint16 = 0x0010
-	tsURBClearFeatureToInterface         uint16 = 0x0011
-	tsURBClearFeatureToEndpoint          uint16 = 0x0012
-	tsURBGetStatusFromDevice             uint16 = 0x0013
-	tsURBGetStatusFromInterface          uint16 = 0x0014
-	tsURBGetStatusFromEndpoint           uint16 = 0x0015
-	tsURBVendorDevice                    uint16 = 0x0017
-	tsURBVendorInterface                 uint16 = 0x0018
-	tsURBVendorEndpoint                  uint16 = 0x0019
-	tsURBClassDevice                     uint16 = 0x001A
-	tsURBClassInterface                  uint16 = 0x001B
-	tsURBClassEndpoint                   uint16 = 0x001C
-	tsURBSyncResetPipeAndClearStall      uint16 = 0x001E
-	tsURBClassOther                      uint16 = 0x001F
-	tsURBVendorOther                     uint16 = 0x0020
-	tsURBGetStatusFromOther              uint16 = 0x0021
-	tsURBClearFeatureToOther             uint16 = 0x0022
-	tsURBSetFeatureToOther               uint16 = 0x0023
-	tsURBGetDescriptorFromEndpoint       uint16 = 0x0024
-	tsURBSetDescriptorToEndpoint         uint16 = 0x0025
-	tsURBControlGetConfigurationRequest  uint16 = 0x0026
-	tsURBControlGetInterfaceRequest      uint16 = 0x0027
-	tsURBGetDescriptorFromInterface      uint16 = 0x0028
-	tsURBSetDescriptorToInterface        uint16 = 0x0029
-	tsURBGetOSFeatureDescriptorRequest   uint16 = 0x002A
-	tsURBSyncResetPipe                   uint16 = 0x0030
-	tsURBSyncClearStall                  uint16 = 0x0031
-	tsURBControlTransferEX               uint16 = 0x0032
+	tsURBSelectConfiguration            uint16 = 0x0000
+	tsURBSelectInterface                uint16 = 0x0001
+	tsURBPipeRequest                    uint16 = 0x0002
+	tsURBGetCurrentFrameNumber          uint16 = 0x0007
+	tsURBControlTransfer                uint16 = 0x0008
+	tsURBBulkOrInterruptTransfer        uint16 = 0x0009
+	tsURBIsochTransfer                  uint16 = 0x000A
+	tsURBGetDescriptorFromDevice        uint16 = 0x000B
+	tsURBSetDescriptorToDevice          uint16 = 0x000C
+	tsURBSetFeatureToDevice             uint16 = 0x000D
+	tsURBSetFeatureToInterface          uint16 = 0x000E
+	tsURBSetFeatureToEndpoint           uint16 = 0x000F
+	tsURBClearFeatureToDevice           uint16 = 0x0010
+	tsURBClearFeatureToInterface        uint16 = 0x0011
+	tsURBClearFeatureToEndpoint         uint16 = 0x0012
+	tsURBGetStatusFromDevice            uint16 = 0x0013
+	tsURBGetStatusFromInterface         uint16 = 0x0014
+	tsURBGetStatusFromEndpoint          uint16 = 0x0015
+	tsURBVendorDevice                   uint16 = 0x0017
+	tsURBVendorInterface                uint16 = 0x0018
+	tsURBVendorEndpoint                 uint16 = 0x0019
+	tsURBClassDevice                    uint16 = 0x001A
+	tsURBClassInterface                 uint16 = 0x001B
+	tsURBClassEndpoint                  uint16 = 0x001C
+	tsURBSyncResetPipeAndClearStall     uint16 = 0x001E
+	tsURBClassOther                     uint16 = 0x001F
+	tsURBVendorOther                    uint16 = 0x0020
+	tsURBGetStatusFromOther             uint16 = 0x0021
+	tsURBClearFeatureToOther            uint16 = 0x0022
+	tsURBSetFeatureToOther              uint16 = 0x0023
+	tsURBGetDescriptorFromEndpoint      uint16 = 0x0024
+	tsURBSetDescriptorToEndpoint        uint16 = 0x0025
+	tsURBControlGetConfigurationRequest uint16 = 0x0026
+	tsURBControlGetInterfaceRequest     uint16 = 0x0027
+	tsURBGetDescriptorFromInterface     uint16 = 0x0028
+	tsURBSetDescriptorToInterface       uint16 = 0x0029
+	tsURBGetOSFeatureDescriptorRequest  uint16 = 0x002A
+	tsURBSyncResetPipe                  uint16 = 0x0030
+	tsURBSyncClearStall                 uint16 = 0x0031
+	tsURBControlTransferEX              uint16 = 0x0032
 )
 
 // USBD status codes (MS-RDPEUSB 2.2.10.1.1).
 const (
-	usbdStatusSuccess           uint32 = 0x00000000
-	usbdStatusPending           uint32 = 0x40000000
-	usbdStatusCanceled          uint32 = 0xC0010000
-	usbdStatusStallPID          uint32 = 0xC0000004
-	usbdStatusDevNotResponding  uint32 = 0xC0000005
-	usbdStatusNotSupported      uint32 = 0xC0000E00
-	usbdStatusInvalidURBFunc    uint32 = 0x80000200
-	usbdStatusInvalidParameter  uint32 = 0x80000300
-	usbdStatusRequestFailed     uint32 = 0x80000500
+	usbdStatusSuccess          uint32 = 0x00000000
+	usbdStatusPending          uint32 = 0x40000000
+	usbdStatusCanceled         uint32 = 0xC0010000
+	usbdStatusStallPID         uint32 = 0xC0000004
+	usbdStatusDevNotResponding uint32 = 0xC0000005
+	usbdStatusNotSupported     uint32 = 0xC0000E00
+	usbdStatusInvalidURBFunc   uint32 = 0x80000200
+	usbdStatusInvalidParameter uint32 = 0x80000300
+	usbdStatusRequestFailed    uint32 = 0x80000500
 )
 
 // USB transfer flags.
 const (
-	usbdTransferDirection     uint32 = 0x00000001 // 1=IN (device→host)
-	usbdShortTransferOK       uint32 = 0x00000002
-	usbdStartIsoTransferASAP  uint32 = 0x00000004
-	usbdDefaultPipeTransfer   uint32 = 0x00000008
+	usbdTransferDirection    uint32 = 0x00000001 // 1=IN (device→host)
+	usbdShortTransferOK      uint32 = 0x00000002
+	usbdStartIsoTransferASAP uint32 = 0x00000004
+	usbdDefaultPipeTransfer  uint32 = 0x00000008
 )
 
 // USB standard request codes.
@@ -543,7 +543,7 @@ func (h *Handler) urbIsochTransfer(channelID uint32, ds *deviceState, messageID,
 		return
 	}
 	packets := make([]IsochPacket, numPackets)
-	for i := uint32(0); i < numPackets; i++ {
+	for i := range numPackets {
 		off := pktDescOff + int(i)*12
 		packets[i].Offset = binary.LittleEndian.Uint32(urbBody[off : off+4])
 		packets[i].Length = binary.LittleEndian.Uint32(urbBody[off+4 : off+8])

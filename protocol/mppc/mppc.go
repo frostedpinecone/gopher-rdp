@@ -10,9 +10,9 @@ import "errors"
 
 // Compression type flags (MS-RDPBCGR 2.2.9.1.1.3.1.2.1).
 const (
-	TypeRDP4 = 0x00 // 8 KB dictionary (RDP 4.0)
-	TypeRDP5 = 0x01 // 64 KB dictionary (RDP 5.0)
-	TypeRDP6 = 0x02 // not supported
+	TypeRDP4  = 0x00 // 8 KB dictionary (RDP 4.0)
+	TypeRDP5  = 0x01 // 64 KB dictionary (RDP 5.0)
+	TypeRDP6  = 0x02 // not supported
 	TypeRDP61 = 0x03 // not supported
 )
 
@@ -333,7 +333,7 @@ func (d *Decompressor) Decompress(data []byte, ctype byte) ([]byte, error) {
 		for matchLen > 0 {
 			d.hist[nextOffset] = d.hist[k]
 			nextOffset++
-				k = (k + 1) & mask
+			k = (k + 1) & mask
 			matchLen--
 		}
 	}

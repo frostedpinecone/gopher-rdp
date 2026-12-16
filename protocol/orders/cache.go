@@ -54,10 +54,7 @@ func (gc *GlyphCache) Get(cacheID, index uint8) *CachedGlyph {
 
 // SetFragment stores a glyph fragment in the fragment cache.
 func (gc *GlyphCache) SetFragment(index uint8, data []byte) {
-	n := len(data)
-	if n > 256 {
-		n = 256
-	}
+	n := min(len(data), 256)
 	copy(gc.fragData[index][:n], data[:n])
 	gc.fragLen[index] = uint8(n)
 	gc.fragSet[index] = true
@@ -86,7 +83,7 @@ func DecodeCacheGlyph(cache *GlyphCache, data []byte) {
 	off := 2
 
 	var g CachedGlyph
-	for i := uint8(0); i < cGlyphs; i++ {
+	for range cGlyphs {
 		if off+10 > len(data) {
 			return
 		}

@@ -167,10 +167,7 @@ func decodePlaneRLE(dst []byte, src []byte, dstSize int) error {
 				si += 4
 			}
 
-			end := di + count
-			if end > endPos {
-				end = endPos
-			}
+			end := min(di+count, endPos)
 			// Use copy-doubling for memset: write first byte, then
 			// repeatedly double via copy()'s assembly memcpy.
 			if n := end - di; n > 0 {
@@ -214,7 +211,7 @@ func convertDirect(dst, luma, co, cg, alpha []byte, pixelCount int, colorLossLev
 	_ = cg[pixelCount-1]
 	_ = alpha[pixelCount-1]
 	_ = dst[pixelCount*4-1]
-	for i := 0; i < pixelCount; i++ {
+	for i := range pixelCount {
 		y := int16(luma[i])
 		coVal := int16(int8(co[i] << shift))
 		cgVal := int16(int8(cg[i] << shift))
@@ -243,9 +240,9 @@ func convertSubsampled(dst, luma, co, cg, alpha []byte, width, height int, color
 	_ = dst[width*height*4-1]
 	di := 0
 	lumaOff := 0
-	for row := 0; row < height; row++ {
+	for row := range height {
 		chromaBase := (row / 2) * chromaW
-		for col := 0; col < width; col++ {
+		for col := range width {
 			chromaIdx := chromaBase + col/2
 			y := int16(luma[lumaOff])
 			coVal := int16(int8(co[chromaIdx] << shift))

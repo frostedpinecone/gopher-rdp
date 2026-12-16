@@ -32,9 +32,9 @@ const (
 
 // Audio format tags.
 const (
-	WaveFormatPCM       uint16 = 0x0001
-	WaveFormatADPCM     uint16 = 0x0002 // MS-ADPCM
-	WaveFormatIMAADPCM  uint16 = 0x0011 // IMA ADPCM (DVI)
+	WaveFormatPCM      uint16 = 0x0001
+	WaveFormatADPCM    uint16 = 0x0002 // MS-ADPCM
+	WaveFormatIMAADPCM uint16 = 0x0011 // IMA ADPCM (DVI)
 )
 
 // audioFormatFixedSize is the size of AUDIO_FORMAT without extra data:
@@ -82,16 +82,15 @@ type Handler struct {
 	sendBuf []byte
 
 	// ADPCM encoding state.
-	encodeBuf   []int16      // reusable buffer for byte→int16 PCM conversion
-	adpcmBuf    []byte       // reusable buffer for encoded ADPCM output
-	IMAEncState IMAEncState  // IMA ADPCM encoder state carried across blocks
-	pcmFormat   AudioFormat  // PCM-equivalent format exposed to callers when ADPCM is active
-	pendingSamples []int16   // leftover samples that didn't fill a complete ADPCM block
+	encodeBuf      []int16     // reusable buffer for byte→int16 PCM conversion
+	adpcmBuf       []byte      // reusable buffer for encoded ADPCM output
+	IMAEncState    IMAEncState // IMA ADPCM encoder state carried across blocks
+	pcmFormat      AudioFormat // PCM-equivalent format exposed to callers when ADPCM is active
+	pendingSamples []int16     // leftover samples that didn't fill a complete ADPCM block
 
 	// Callbacks
 	onOpen  func(AudioFormat)
 	onClose func()
-
 }
 
 // NewHandler creates an audin handler.
@@ -174,10 +173,7 @@ func (h *Handler) handleVersion(body []byte) {
 	h.log.LogAttrs(context.Background(), slog.LevelDebug, "server version", slog.Int("version", int(serverVersion)))
 
 	// Respond with min(serverVersion, 2)
-	clientVersion := serverVersion
-	if clientVersion > 2 {
-		clientVersion = 2
-	}
+	clientVersion := min(serverVersion, 2)
 	var buf [5]byte
 	buf[0] = MsgVersion
 	binary.LittleEndian.PutUint32(buf[1:5], clientVersion)

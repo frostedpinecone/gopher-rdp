@@ -35,8 +35,8 @@ func buildPrimaryGlyphIndex(cacheID uint8, varData []byte) []byte {
 	// Field flags: 22 fields → 3 bytes
 	// Set bits 0 (cacheId) and 21 (varBytes)
 	var flags [3]byte
-	flags[0] = 0x01  // bit 0: cacheId
-	flags[2] = 0x20  // bit 21: varBytes (bit 5 of byte 2)
+	flags[0] = 0x01 // bit 0: cacheId
+	flags[2] = 0x20 // bit 21: varBytes (bit 5 of byte 2)
 	buf = append(buf, flags[:]...)
 
 	// Field 0: cacheId
@@ -192,7 +192,7 @@ func TestRenderGlyphIndexBasic(t *testing.T) {
 
 	s := &GlyphIndexState{
 		CacheID:   0,
-		UlCharInc: 4, // fixed-pitch
+		UlCharInc: 4,        // fixed-pitch
 		BackColor: 0xFFFFFF, // wire field 4: actually the glyph/text colour
 		ForeColor: 0x000000, // wire field 5: actually the background colour
 		BkLeft:    0, BkTop: 0, BkRight: 8, BkBottom: 2,
@@ -221,7 +221,7 @@ func TestRenderGlyphIndexBasic(t *testing.T) {
 func BenchmarkDecodeOrders(b *testing.B) {
 	// Build 10 GlyphIndex orders
 	var data []byte
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		data = append(data, buildPrimaryGlyphIndex(0, []byte{byte(i)})...)
 	}
 

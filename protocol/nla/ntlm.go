@@ -1,16 +1,16 @@
 package nla
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/md5"
 	"crypto/rand"
 	"crypto/rc4"
 	"encoding/binary"
 	"errors"
+	"log/slog"
 	"strings"
 	"unicode/utf16"
-	"context"
-	"log/slog"
 
 	"github.com/bouncyball-git/gopher-rdp/util"
 )
@@ -24,20 +24,20 @@ const (
 
 // NTLM negotiate flags (MS-NLMP 2.2.2.5)
 const (
-	ntlmFlagUnicode        uint32 = 0x00000001
-	ntlmFlagNTLM           uint32 = 0x00000200
-	ntlmFlagSeal           uint32 = 0x00000020
-	ntlmFlagSign           uint32 = 0x00000010
-	ntlmFlagAlwaysSign     uint32 = 0x00008000
-	ntlmFlagESS            uint32 = 0x00080000 // Extended Session Security
-	ntlmFlagTargetInfo     uint32 = 0x00800000
-	ntlmFlagKeyExch        uint32 = 0x40000000
-	ntlmFlag128            uint32 = 0x20000000
-	ntlmFlag56             uint32 = 0x80000000
-	ntlmFlagRequestTarget  uint32 = 0x00000004
-	ntlmFlagVersion        uint32 = 0x02000000
-	ntlmFlagOEM            uint32 = 0x00000002
-	ntlmFlagLMKey          uint32 = 0x00000080
+	ntlmFlagUnicode       uint32 = 0x00000001
+	ntlmFlagNTLM          uint32 = 0x00000200
+	ntlmFlagSeal          uint32 = 0x00000020
+	ntlmFlagSign          uint32 = 0x00000010
+	ntlmFlagAlwaysSign    uint32 = 0x00008000
+	ntlmFlagESS           uint32 = 0x00080000 // Extended Session Security
+	ntlmFlagTargetInfo    uint32 = 0x00800000
+	ntlmFlagKeyExch       uint32 = 0x40000000
+	ntlmFlag128           uint32 = 0x20000000
+	ntlmFlag56            uint32 = 0x80000000
+	ntlmFlagRequestTarget uint32 = 0x00000004
+	ntlmFlagVersion       uint32 = 0x02000000
+	ntlmFlagOEM           uint32 = 0x00000002
+	ntlmFlagLMKey         uint32 = 0x00000080
 )
 
 // AV_PAIR IDs (MS-NLMP 2.2.2.1)
@@ -49,8 +49,8 @@ const (
 	avDNSDomainName   = 0x0004
 	avTimestamp       = 0x0007
 	avFlags           = 0x0006
-	avTargetName        = 0x0009
-	avChannelBindings   = 0x000A
+	avTargetName      = 0x0009
+	avChannelBindings = 0x000A
 )
 
 var ntlmSignature = [8]byte{'N', 'T', 'L', 'M', 'S', 'S', 'P', 0}
@@ -68,8 +68,8 @@ type ntlmClient struct {
 	exportedSessionKey  [16]byte
 	channelBindingsHash [16]byte // MD5(SEC_CHANNEL_BINDINGS) for EPA
 	targetSPN           string   // SPN for MsvAvTargetName (e.g. "TERMSRV/hostname")
-	log                *slog.Logger
-	serverChallenge    [8]byte
+	log                 *slog.Logger
+	serverChallenge     [8]byte
 }
 
 // negotiate builds an NTLM Negotiate message (Type 1).
@@ -89,10 +89,10 @@ func (n *ntlmClient) negotiate() []byte {
 	binary.LittleEndian.PutUint32(msg[12:16], flags)
 	// DomainNameFields and WorkstationFields: all zeros (not supplied)
 	// Version: 10.0.19041 (Windows 10), NTLMSSP revision 15
-	msg[32] = 10       // ProductMajorVersion
-	msg[33] = 0        // ProductMinorVersion
+	msg[32] = 10                                     // ProductMajorVersion
+	msg[33] = 0                                      // ProductMinorVersion
 	binary.LittleEndian.PutUint16(msg[34:36], 19041) // ProductBuild
-	msg[39] = 15       // NTLMRevisionCurrent
+	msg[39] = 15                                     // NTLMRevisionCurrent
 
 	n.negotiateMsg = make([]byte, len(msg))
 	copy(n.negotiateMsg, msg)
@@ -419,4 +419,3 @@ func encodeUTF16LE(s string) []byte {
 	}
 	return buf
 }
-

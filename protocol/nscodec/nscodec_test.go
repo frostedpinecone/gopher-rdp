@@ -14,7 +14,7 @@ func TestDecodePlaneRLE_Run(t *testing.T) {
 	if err := decodePlaneRLE(dst, src, dstSize); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if dst[i] != 0x42 {
 			t.Errorf("dst[%d] = 0x%02X, want 0x42", i, dst[i])
 		}
@@ -103,8 +103,8 @@ func TestDecompress_NoSubsampling(t *testing.T) {
 
 	// Planes: all uncompressed (srcLen == dstSize)
 	luma := []byte{128, 128, 128, 128}
-	co := []byte{0, 0, 0, 0}   // co=0 after int8 cast
-	cg := []byte{0, 0, 0, 0}   // cg=0 after int8 cast
+	co := []byte{0, 0, 0, 0} // co=0 after int8 cast
+	cg := []byte{0, 0, 0, 0} // cg=0 after int8 cast
 	alpha := []byte{255, 255, 255, 255}
 
 	var src []byte

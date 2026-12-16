@@ -166,7 +166,7 @@ func TestDecompressFgRunSecondLine(t *testing.T) {
 	}
 	want := make([]byte, 8)
 	copy(want[:4], row0)
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		want[4+i] = 0xFF ^ row0[i]
 	}
 	if !bytes.Equal(got, want) {
@@ -285,9 +285,9 @@ func TestDecompressFInsertFgPel(t *testing.T) {
 
 func TestDecompressMultiBpp(t *testing.T) {
 	tests := []struct {
-		name    string
-		bpp     int
-		bytesPP int
+		name     string
+		bpp      int
+		bytesPP  int
 		whitePel []byte
 	}{
 		{"8bpp", 8, 1, []byte{0xFF}},

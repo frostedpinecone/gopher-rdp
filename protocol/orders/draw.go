@@ -278,7 +278,7 @@ func decodePolygonDeltas(data []byte, numEntries int, dst []int) bool {
 	flagIdx := 0
 	var flags byte
 
-	for i := 0; i < numEntries; i++ {
+	for i := range numEntries {
 		if i%4 == 0 {
 			if flagIdx < len(flagData) {
 				flags = flagData[flagIdx]
@@ -360,7 +360,7 @@ func fillPolygon(fb []byte, fbW, fbH int, pts []polyPt, r, g, b, rop2 uint8) {
 	for y := minY; y <= maxY; y++ {
 		count := 0
 		j := nEdges - 1
-		for i := 0; i < nEdges; i++ {
+		for i := range nEdges {
 			yi := pts[i].y
 			yj := pts[j].y
 			if (yi <= y && yj > y) || (yj <= y && yi > y) {
@@ -419,7 +419,7 @@ func fillPolygonBrush(fb []byte, fbW, fbH int, pts []polyPt,
 	for y := minY; y <= maxY; y++ {
 		count := 0
 		j := nEdges - 1
-		for i := 0; i < nEdges; i++ {
+		for i := range nEdges {
 			yi := pts[i].y
 			yj := pts[j].y
 			if (yi <= y && yj > y) || (yj <= y && yi > y) {
@@ -932,7 +932,7 @@ func decodeDeltaPoints(data []byte, numEntries int, dst []int) bool {
 	flagIdx := 0
 	var flags byte
 
-	for i := 0; i < numEntries; i++ {
+	for i := range numEntries {
 		if i%4 == 0 {
 			if flagIdx < len(flagData) {
 				flags = flagData[flagIdx]

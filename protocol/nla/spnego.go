@@ -7,7 +7,7 @@ import (
 
 // SPNEGO OIDs
 var (
-	oidSPNEGO = asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 2}
+	oidSPNEGO  = asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 2}
 	oidNTLMSSP = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 2, 2, 10}
 )
 
@@ -26,9 +26,9 @@ type negTokenInit struct {
 
 // negTokenResp is the SPNEGO response containing state and response token.
 type negTokenResp struct {
-	NegState      asn1.Enumerated `asn1:"explicit,optional,tag:0"`
+	NegState      asn1.Enumerated       `asn1:"explicit,optional,tag:0"`
 	SupportedMech asn1.ObjectIdentifier `asn1:"explicit,optional,tag:1"`
-	ResponseToken []byte          `asn1:"explicit,optional,tag:2"`
+	ResponseToken []byte                `asn1:"explicit,optional,tag:2"`
 }
 
 // encodeNegTokenInit wraps an NTLM Negotiate message in SPNEGO NegTokenInit
@@ -112,8 +112,8 @@ func encodeNegTokenResp(ntlmAuthenticate []byte, mechListMIC []byte) []byte {
 		seqContent = append(seqContent, taggedMIC...)
 	}
 
-	seq := asn1WrapExplicit(0x30, seqContent)          // SEQUENCE
-	return asn1WrapExplicit(0xa1, seq)                  // context [1] (NegTokenResp CHOICE)
+	seq := asn1WrapExplicit(0x30, seqContent) // SEQUENCE
+	return asn1WrapExplicit(0xa1, seq)        // context [1] (NegTokenResp CHOICE)
 }
 
 // asn1WrapExplicit wraps data in an ASN.1 tag with definite-length encoding.

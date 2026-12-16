@@ -574,10 +574,10 @@ func TestInt16Wrap(t *testing.T) {
 		{100, 100},
 		{-100, -100},
 		{32767, 32767},
-		{32768, -32768},  // wraps, not clamps
+		{32768, -32768}, // wraps, not clamps
 		{-32768, -32768},
-		{-32769, 32767},  // wraps, not clamps
-		{40000, -25536},  // 40000 - 65536 = -25536
+		{-32769, 32767}, // wraps, not clamps
+		{40000, -25536}, // 40000 - 65536 = -25536
 	}
 	for _, tc := range tests {
 		got := int16(tc.v)

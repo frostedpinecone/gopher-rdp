@@ -206,7 +206,7 @@ func TestDecodeServerData(t *testing.T) {
 
 	// Server Core Data
 	binary.Write(&buf, binary.LittleEndian, ServerCoreDataType)
-	binary.Write(&buf, binary.LittleEndian, uint16(16)) // length: 4 header + 12 data
+	binary.Write(&buf, binary.LittleEndian, uint16(16))  // length: 4 header + 12 data
 	binary.Write(&buf, binary.LittleEndian, VersionRDP5) // version
 	binary.Write(&buf, binary.LittleEndian, uint32(1))   // clientRequestedProto
 	binary.Write(&buf, binary.LittleEndian, uint32(0))   // earlyCapFlags
@@ -219,7 +219,7 @@ func TestDecodeServerData(t *testing.T) {
 
 	// Server Network Data
 	binary.Write(&buf, binary.LittleEndian, ServerNetworkDataType)
-	binary.Write(&buf, binary.LittleEndian, uint16(10)) // length: 4 header + 6 data
+	binary.Write(&buf, binary.LittleEndian, uint16(10))   // length: 4 header + 6 data
 	binary.Write(&buf, binary.LittleEndian, uint16(1003)) // IO channel
 	binary.Write(&buf, binary.LittleEndian, uint16(1))    // channel count
 	binary.Write(&buf, binary.LittleEndian, uint16(1004)) // channel ID
@@ -266,9 +266,9 @@ func TestDecodeServerDataMissingNetwork(t *testing.T) {
 
 func TestMapColorDepth(t *testing.T) {
 	tests := []struct {
-		depth      uint16
-		wantHigh   uint16
-		wantPost   uint16
+		depth    uint16
+		wantHigh uint16
+		wantPost uint16
 	}{
 		{15, HighColor15BPP, ColorDepthRNS_UD_COLOR_16BPP},
 		{16, HighColor16BPP, ColorDepthRNS_UD_COLOR_16BPP},

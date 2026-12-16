@@ -426,7 +426,7 @@ func TestDecodeBitmapUpdateData(t *testing.T) {
 				hdr := make([]byte, 4)
 				binary.LittleEndian.PutUint16(hdr[0:2], UpdateBitmap)
 				binary.LittleEndian.PutUint16(hdr[2:4], 1)
-				rect := make([]byte, 18+2) // header + only 2 bytes of data
+				rect := make([]byte, 18+2)                     // header + only 2 bytes of data
 				binary.LittleEndian.PutUint16(rect[16:18], 10) // claim 10 bytes
 				rect[18] = 0xFF
 				rect[19] = 0xFE

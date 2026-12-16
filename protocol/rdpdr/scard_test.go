@@ -8,10 +8,10 @@ import (
 
 // mockScardBackend implements ScardBackend for testing.
 type mockScardBackend struct {
-	establishRC  uint32
-	establishCtx uint32
-	releaseRC    uint32
-	isValidRC    uint32
+	establishRC     uint32
+	establishCtx    uint32
+	releaseRC       uint32
+	isValidRC       uint32
 	listReadersData []byte
 	listReadersRC   uint32
 	connectHandle   uint32
@@ -121,9 +121,9 @@ func buildScardPayload(ioctl uint32, ndrBody []byte) []byte {
 	copy(ndrBuf[ndrHeaderLen:], ndrBody)
 
 	payload := make([]byte, 32+len(ndrBuf))
-	binary.LittleEndian.PutUint32(payload[0:4], 2048)                  // outputBufLen
-	binary.LittleEndian.PutUint32(payload[4:8], uint32(len(ndrBuf)))   // inputBufLen
-	binary.LittleEndian.PutUint32(payload[8:12], ioctl)                // IoControlCode
+	binary.LittleEndian.PutUint32(payload[0:4], 2048)                // outputBufLen
+	binary.LittleEndian.PutUint32(payload[4:8], uint32(len(ndrBuf))) // inputBufLen
+	binary.LittleEndian.PutUint32(payload[8:12], ioctl)              // IoControlCode
 	copy(payload[32:], ndrBuf)
 	return payload
 }
@@ -302,7 +302,7 @@ func TestSmartcardEstablishContext(t *testing.T) {
 func TestNDRReaderWriter(t *testing.T) {
 	// Test NDR writer produces data that the NDR reader can parse
 	w := ndrNewWriter()
-	w.u32(0x42)           // ReturnCode
+	w.u32(0x42)            // ReturnCode
 	w.writeContext(0xDEAD) // REDIR_SCARDCONTEXT
 
 	ndrData := w.finish()

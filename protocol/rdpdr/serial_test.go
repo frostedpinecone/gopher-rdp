@@ -120,7 +120,7 @@ func TestSerialTimeoutsRoundTrip(t *testing.T) {
 
 	// Set timeouts
 	var input [20]byte
-	binary.LittleEndian.PutUint32(input[0:4], 100)  // ReadIntervalTimeout
+	binary.LittleEndian.PutUint32(input[0:4], 100)   // ReadIntervalTimeout
 	binary.LittleEndian.PutUint32(input[4:8], 200)   // ReadTotalTimeoutMultiplier
 	binary.LittleEndian.PutUint32(input[8:12], 300)  // ReadTotalTimeoutConstant
 	binary.LittleEndian.PutUint32(input[12:16], 400) // WriteTotalTimeoutMultiplier
@@ -190,9 +190,9 @@ func TestSerialWaitMaskRoundTrip(t *testing.T) {
 	dev.fd = 0 // fake open fd for IOCTL dispatch
 
 	// Build IOCTL payload for SET_WAIT_MASK
-	payload := make([]byte, 36) // OutputBufLen(4)+InputBufLen(4)+IoCtl(4)+Padding(20)+Input(4)
-	binary.LittleEndian.PutUint32(payload[0:4], 0)  // output buf len
-	binary.LittleEndian.PutUint32(payload[4:8], 4)   // input buf len
+	payload := make([]byte, 36)                    // OutputBufLen(4)+InputBufLen(4)+IoCtl(4)+Padding(20)+Input(4)
+	binary.LittleEndian.PutUint32(payload[0:4], 0) // output buf len
+	binary.LittleEndian.PutUint32(payload[4:8], 4) // input buf len
 	binary.LittleEndian.PutUint32(payload[8:12], ioctlSerialSetWaitMask)
 	// padding [12:32]
 	binary.LittleEndian.PutUint32(payload[32:36], 0xFF) // wait mask

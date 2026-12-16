@@ -21,7 +21,7 @@ import (
 const (
 	ClassUniversal   = 0x00
 	ClassApplication = 0x40
-	ClassContext      = 0x80
+	ClassContext     = 0x80
 	ClassPrivate     = 0xC0
 )
 
@@ -327,7 +327,7 @@ func ReadLength(r io.Reader) (int, error) {
 	}
 
 	length := 0
-	for i := 0; i < numBytes; i++ {
+	for i := range numBytes {
 		length = (length << 8) | int(buf[i])
 	}
 	return length, nil

@@ -24,7 +24,7 @@ const wsMagicGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 // (e.g. bitmap send loop + audio send loop).
 type wsConn struct {
 	net.Conn
-	br *bufio.Reader
+	br  *bufio.Reader
 	wmu sync.Mutex
 }
 

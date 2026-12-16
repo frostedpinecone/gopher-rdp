@@ -95,12 +95,12 @@ type contextState struct {
 }
 
 type tileCoeffs struct {
-	y           []int16 // 4096 Y coefficients (post-dequantize, pre-DWT)
-	cb          []int16 // 4096 Cb coefficients
-	cr          []int16 // 4096 Cr coefficients
-	ySign       []int16 // 4096 sign values (+1, -1, or 0)
-	cbSign      []int16 // 4096 sign values
-	crSign      []int16 // 4096 sign values
+	y           []int16   // 4096 Y coefficients (post-dequantize, pre-DWT)
+	cb          []int16   // 4096 Cb coefficients
+	cr          []int16   // 4096 Cr coefficients
+	ySign       []int16   // 4096 sign values (+1, -1, or 0)
+	cbSign      []int16   // 4096 sign values
+	crSign      []int16   // 4096 sign values
 	yBitPos     [10]uint8 // per-subband bit position
 	cbBitPos    [10]uint8
 	crBitPos    [10]uint8
@@ -155,16 +155,13 @@ func initWorkBuf(w *tileWorkBuf) {
 
 // NewDecoder creates a new Progressive codec decoder.
 func NewDecoder(log *slog.Logger) *Decoder {
-	n := runtime.NumCPU()
-	if n > 16 {
-		n = 16
-	}
+	n := min(runtime.NumCPU(), 16)
 	d := &Decoder{
 		log:      log,
 		contexts: make(map[uint32]*contextState),
 	}
 	initWorkBuf(&d.work)
-	for i := 0; i < n; i++ {
+	for range n {
 		w := &tileWorker{}
 		initWorkBuf(&w.work)
 		d.pool = append(d.pool, w)
@@ -291,7 +288,7 @@ func (d *Decoder) decodeRegion(data []byte, contextID uint32) (Region, error) {
 	// Read destination rects: TS_RFX_RECT = {x(2), y(2), width(2), height(2)}.
 	// Convert to {left, top, right, bottom} for clipping.
 	region.Rects = make([][4]uint16, numRects)
-	for i := 0; i < numRects; i++ {
+	for i := range numRects {
 		if off+8 > len(data) {
 			return region, fmt.Errorf("truncated rects")
 		}
@@ -309,7 +306,7 @@ func (d *Decoder) decodeRegion(data []byte, contextID uint32) (Region, error) {
 	// Byte 2: HL2(low), LH2(high) | Byte 3: HH2(low), HL1(high)
 	// Byte 4: LH1(low), HH1(high)
 	quants := make([][10]uint8, numQuants)
-	for i := 0; i < numQuants; i++ {
+	for i := range numQuants {
 		if off+5 > len(data) {
 			break
 		}
@@ -320,7 +317,7 @@ func (d *Decoder) decodeRegion(data []byte, contextID uint32) (Region, error) {
 	// Read progressive quantization tables: 16 bytes each
 	// quality(1) + yQuant(5) + cbQuant(5) + crQuant(5)
 	progQuants := make([]progQuantEntry, numProgQuants)
-	for i := 0; i < numProgQuants; i++ {
+	for i := range numProgQuants {
 		if off+16 > len(data) {
 			break
 		}
@@ -349,7 +346,7 @@ func (d *Decoder) decodeRegion(data []byte, contextID uint32) (Region, error) {
 		body     []byte
 	}
 	parsed := make([]parsedTile, 0, numTiles)
-	for i := 0; i < numTiles; i++ {
+	for range numTiles {
 		if off+6 > len(data) {
 			break
 		}
@@ -424,7 +421,7 @@ func (d *Decoder) decodeRegion(data []byte, contextID uint32) (Region, error) {
 	} else {
 		var wg sync.WaitGroup
 		nWorkers := min(len(d.pool), len(jobs))
-		for w := 0; w < nWorkers; w++ {
+		for w := range nWorkers {
 			wg.Add(1)
 			go func(worker *tileWorker, start int) {
 				defer wg.Done()
@@ -498,16 +495,16 @@ func (d *Decoder) decodeTileJob(w *tileWorkBuf, job tileJob) (DecodedTile, bool)
 // Parses packed nibble quant values per MS-RDPRFX 2.2.2.1.5.
 func parseQuantValues(data []byte) [10]uint8 {
 	return [10]uint8{
-		data[0] & 0x0F,  // [0] LL3
-		data[0] >> 4,    // [1] HL3
-		data[1] & 0x0F,  // [2] LH3
-		data[1] >> 4,    // [3] HH3
-		data[2] & 0x0F,  // [4] HL2
-		data[2] >> 4,    // [5] LH2
-		data[3] & 0x0F,  // [6] HH2
-		data[3] >> 4,    // [7] HL1
-		data[4] & 0x0F,  // [8] LH1
-		data[4] >> 4,    // [9] HH1
+		data[0] & 0x0F, // [0] LL3
+		data[0] >> 4,   // [1] HL3
+		data[1] & 0x0F, // [2] LH3
+		data[1] >> 4,   // [3] HH3
+		data[2] & 0x0F, // [4] HL2
+		data[2] >> 4,   // [5] LH2
+		data[3] & 0x0F, // [6] HH2
+		data[3] >> 4,   // [7] HL1
+		data[4] & 0x0F, // [8] LH1
+		data[4] >> 4,   // [9] HH1
 	}
 }
 
@@ -516,10 +513,7 @@ func parseQuantValues(data []byte) [10]uint8 {
 func computeShift(quant, progQuant [10]uint8) [10]uint8 {
 	var shift [10]uint8
 	for i := range shift {
-		v := int(quant[i]) + int(progQuant[i]) - 1
-		if v < 0 {
-			v = 0
-		}
+		v := max(int(quant[i])+int(progQuant[i])-1, 0)
 		shift[i] = uint8(v)
 	}
 	return shift
@@ -657,7 +651,7 @@ func (d *Decoder) decodeTileData(w *tileWorkBuf, tc *tileCoeffs, yData, cbData, 
 				"Y_HH1[2046:2051]", fmt.Sprint(yCoeffs[2046:2051]),
 				"yHex", fmt.Sprintf("%X", yData[:min(20, len(yData))]))
 			var nzCount int
-			var firstNZ int = -1
+			var firstNZ = -1
 			for i, v := range yCoeffs {
 				if v != 0 {
 					nzCount++
@@ -717,7 +711,7 @@ func (d *Decoder) decodeTileData(w *tileWorkBuf, tc *tileCoeffs, yData, cbData, 
 				"Y_HH1[2046:2051]", fmt.Sprint(yCoeffs[2046:2051]),
 				"yHex", fmt.Sprintf("%X", yData[:min(20, len(yData))]))
 			var nzCount int
-			var firstNZ int = -1
+			var firstNZ = -1
 			for i, v := range yCoeffs {
 				if v != 0 {
 					nzCount++
@@ -890,7 +884,7 @@ func (d *Decoder) decodeTileUpgrade(w *tileWorkBuf, existing *tileCoeffs, data [
 
 	// newBitPos = quant + progQuant (element-wise)
 	var newYBitPos, newCbBitPos, newCrBitPos [10]uint8
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		newYBitPos[i] = qY[i] + pqY[i]
 		newCbBitPos[i] = qCb[i] + pqCb[i]
 		newCrBitPos[i] = qCr[i] + pqCr[i]
@@ -898,7 +892,7 @@ func (d *Decoder) decodeTileUpgrade(w *tileWorkBuf, existing *tileCoeffs, data [
 
 	// numBits = oldBitPos - newBitPos (how many new bits of precision)
 	var yNumBits, cbNumBits, crNumBits [10]uint8
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		if existing.yBitPos[i] > newYBitPos[i] {
 			yNumBits[i] = existing.yBitPos[i] - newYBitPos[i]
 		}
@@ -1001,7 +995,7 @@ func upgradeComponent(current, sign []int16, srlData, rawData []byte,
 	state := srlState{kp: 8}
 
 	// Process non-LL bands (0..8) with sign routing
-	for i := 0; i < 9; i++ {
+	for i := range 9 {
 		b := bands[i]
 		nb := numBits[b.quantIdx]
 		s := shift[b.quantIdx]
@@ -1258,7 +1252,7 @@ func dequantizeShift(coeffs []int16, shift [10]uint8, extrapolate bool) {
 
 	if extrapolate {
 		// Extrapolate: shift non-LL bands first, then differential decode LL3, then shift LL3
-		for i := 0; i < 9; i++ { // bands [0..8] are non-LL
+		for i := range 9 { // bands [0..8] are non-LL
 			b := bands[i]
 			s := shift[b.quantIdx]
 			if s == 0 {
@@ -1303,9 +1297,6 @@ func safeSlice(data []byte, off, length int) []byte {
 	if off >= len(data) || length <= 0 {
 		return nil
 	}
-	end := off + length
-	if end > len(data) {
-		end = len(data)
-	}
+	end := min(off+length, len(data))
 	return data[off:end]
 }

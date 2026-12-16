@@ -88,7 +88,7 @@ func decodePDU(data []byte) (msgType, msgFlags uint16, payload []byte, err error
 // Payload: cCapabilitiesSets(2) + pad(2) + capType(2) + length(2) + version(4) + generalFlags(4).
 func encodeCapsPDU(version, flags uint32) []byte {
 	var payload [16]byte
-	binary.LittleEndian.PutUint16(payload[0:2], 1)                    // cCapabilitiesSets
+	binary.LittleEndian.PutUint16(payload[0:2], 1) // cCapabilitiesSets
 	// payload[2:4] = pad (zero)
 	binary.LittleEndian.PutUint16(payload[4:6], uint16(CBCapsGeneral)) // capType
 	binary.LittleEndian.PutUint16(payload[6:8], 12)                    // length (capType+length+version+flags)

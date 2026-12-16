@@ -29,18 +29,18 @@ type DynChannel struct {
 	onOpen  func()       // called after create response is sent
 	onClose func()       // called when the server closes the channel
 	// Reassembly state for DataFirst/Data sequences
-	reassemBuf    []byte
-	reassemTotal  uint32
-	rejected      bool // set by Reject() to refuse channel creation
+	reassemBuf   []byte
+	reassemTotal uint32
+	rejected     bool // set by Reject() to refuse channel creation
 }
 
 // Handler manages DRDYNVC protocol state on the "drdynvc" static channel.
 type Handler struct {
-	sendFn        func([]byte) error       // sends on the drdynvc static channel
+	sendFn        func([]byte) error // sends on the drdynvc static channel
 	log           *slog.Logger
-	channels      map[uint32]*DynChannel   // open dynamic channels by ID
-	version       uint16                   // negotiated caps version
-	maxPDUPayload int                      // max bytes per SVC chunk (0 = 1600 default)
+	channels      map[uint32]*DynChannel            // open dynamic channels by ID
+	version       uint16                            // negotiated caps version
+	maxPDUPayload int                               // max bytes per SVC chunk (0 = 1600 default)
 	onChannel     func(name string, ch *DynChannel) // callback when server opens a channel
 }
 
@@ -149,10 +149,7 @@ func (h *Handler) SendData(channelID uint32, data []byte) error {
 	// Subsequent fragments use CmdData.
 	pos := firstDataLen
 	for pos < len(data) {
-		chunkLen := len(data) - pos
-		if chunkLen > h.maxPDUPayload-dataHdrSize {
-			chunkLen = h.maxPDUPayload - dataHdrSize
-		}
+		chunkLen := min(len(data)-pos, h.maxPDUPayload-dataHdrSize)
 		frag := make([]byte, dataHdrSize+chunkLen)
 		frag[0] = (CmdData << 4) | cbId
 		putChannelID(frag[1:], cbId, channelID)
@@ -175,10 +172,7 @@ func (h *Handler) handleCaps(data []byte) {
 	h.log.LogAttrs(context.Background(), slog.LevelDebug, "server caps", slog.Int("version", int(serverVersion)))
 
 	// Respond with client caps (version 1 is always compatible)
-	clientVersion := serverVersion
-	if clientVersion > 3 {
-		clientVersion = 3
-	}
+	clientVersion := min(serverVersion, 3)
 	resp := make([]byte, 4)
 	resp[0] = (CmdCaps << 4) // Sp=0, cbId=0
 	resp[1] = 0              // pad

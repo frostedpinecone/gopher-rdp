@@ -1,12 +1,12 @@
 package nla
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/md5"
 	"crypto/rc4"
 	"encoding/binary"
 	"errors"
-	"context"
 	"log/slog"
 )
 
@@ -19,7 +19,7 @@ type ntlmSeal struct {
 	serverSeal    *rc4.Cipher
 	seqNumClient  uint32
 	seqNumServer  uint32
-	log          *slog.Logger
+	log           *slog.Logger
 }
 
 // newNTLMSeal derives signing/sealing keys from the ExportedSessionKey

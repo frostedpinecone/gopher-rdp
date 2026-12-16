@@ -177,7 +177,7 @@ func bitmapDecompress1(output []byte, width, height int, input []byte, size int)
 
 		switch opcode {
 		case 0: // Fill
-			if lastopcode == opcode && !(x == width && prevline == nil) {
+			if lastopcode == opcode && (x != width || prevline != nil) {
 				insertmix = true
 			}
 		case 8: // Bicolour
@@ -323,7 +323,7 @@ func bitmapDecompress2(output []byte, width, height int, input []byte, size int)
 
 		switch opcode {
 		case 0:
-			if lastopcode == opcode && !(x == width && prevline == nil) {
+			if lastopcode == opcode && (x != width || prevline != nil) {
 				insertmix = true
 			}
 		case 8:
@@ -474,7 +474,7 @@ func bitmapDecompress3(output []byte, width, height int, input []byte, size int)
 
 		switch opcode {
 		case 0:
-			if lastopcode == opcode && !(x == width && prevline == nil) {
+			if lastopcode == opcode && (x != width || prevline != nil) {
 				insertmix = true
 			}
 		case 8:

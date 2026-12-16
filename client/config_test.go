@@ -1,11 +1,12 @@
 package main
 
 import (
-	rdp "github.com/bouncyball-git/gopher-rdp"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	rdp "github.com/bouncyball-git/gopher-rdp"
 )
 
 func TestParseConfigFile(t *testing.T) {

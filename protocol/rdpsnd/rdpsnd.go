@@ -14,6 +14,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log/slog"
+
 	"github.com/bouncyball-git/gopher-rdp/util"
 )
 
@@ -50,9 +51,9 @@ const (
 
 // Audio format tags.
 const (
-	WaveFormatPCM       uint16 = 0x0001
-	WaveFormatADPCM     uint16 = 0x0002 // MS-ADPCM
-	WaveFormatIMAADPCM  uint16 = 0x0011 // IMA ADPCM (DVI)
+	WaveFormatPCM      uint16 = 0x0001
+	WaveFormatADPCM    uint16 = 0x0002 // MS-ADPCM
+	WaveFormatIMAADPCM uint16 = 0x0011 // IMA ADPCM (DVI)
 )
 
 // SNDPROLOG header size: msgType(1) + bPad(1) + bodySize(2).
@@ -416,7 +417,7 @@ func (h *Handler) handleTraining(body []byte) {
 	var buf [8]byte
 	buf[0] = SNDCTraining
 	binary.LittleEndian.PutUint16(buf[2:4], 4) // bodySize
-	copy(buf[4:8], body[0:4])                   // wTimeStamp + wPackSize
+	copy(buf[4:8], body[0:4])                  // wTimeStamp + wPackSize
 	if err := h.sendFn(buf[:]); err != nil {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send training confirm", slog.Any("err", err))
 	}

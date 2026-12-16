@@ -18,7 +18,7 @@ const (
 	LBTargetNetAddress      uint32 = 0x00000001
 	LBLoadBalanceInfo       uint32 = 0x00000002
 	LBUsername              uint32 = 0x00000004
-	LBDomain               uint32 = 0x00000008
+	LBDomain                uint32 = 0x00000008
 	LBPassword              uint32 = 0x00000010
 	LBDontStoreUsername     uint32 = 0x00000020
 	LBSmartcardLogon        uint32 = 0x00000040

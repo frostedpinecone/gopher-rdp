@@ -14,6 +14,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 	"unicode/utf16"
@@ -142,7 +143,7 @@ type Handler struct {
 
 	mu             sync.Mutex
 	state          int
-	controlChID    uint32                  // DVC channel ID of the control channel
+	controlChID    uint32 // DVC channel ID of the control channel
 	devices        []*deviceState
 	devByUsbID     map[uint32]*deviceState // by UsbDevice ID
 	devByChannel   map[uint32]*deviceState // by DVC channel ID
@@ -159,8 +160,8 @@ type Handler struct {
 	dvcClose       func(channelID uint32)
 	ctx            context.Context
 	monitorCancel  context.CancelFunc
-	scanner       deviceScanner
-	openDevice    func(uint8, uint8) (USBDevice, error)
+	scanner        deviceScanner
+	openDevice     func(uint8, uint8) (USBDevice, error)
 }
 
 // deviceState tracks per-device protocol state.
@@ -435,12 +436,7 @@ func (h *Handler) isOnlyWildcardMatch(id usbDeviceIdentity) bool {
 
 // isClassExcluded returns true if the device class is in the exclusion list.
 func (h *Handler) isClassExcluded(class uint8) bool {
-	for _, c := range h.excludeClasses {
-		if c == class {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(h.excludeClasses, class)
 }
 
 // registerDeviceLocked adds an already-opened device to all tracking maps
@@ -516,10 +512,7 @@ func (h *Handler) handleCapabilityRequest(channelID, messageID, functionID uint3
 			h.log.LogAttrs(context.Background(), slog.LevelError, "capability request too short")
 			return
 		}
-		version := binary.LittleEndian.Uint32(body[0:4])
-		if version > rimCapabilityVersion01 {
-			version = rimCapabilityVersion01
-		}
+		version := min(binary.LittleEndian.Uint32(body[0:4]), rimCapabilityVersion01)
 		h.log.LogAttrs(context.Background(), slog.LevelDebug, "RIM_EXCHANGE_CAPABILITY_REQUEST",
 			slog.Int("version", int(version)))
 		h.sendCapabilityResponse(channelID, messageID, version)
@@ -989,8 +982,8 @@ func (h *Handler) handleInternalIOControl(channelID uint32, ds *deviceState, mes
 	binary.LittleEndian.PutUint32(buf[8:12], ioControlCompletionFn)
 	binary.LittleEndian.PutUint32(buf[12:16], requestID)
 	binary.LittleEndian.PutUint32(buf[16:20], 0)          // HResult = S_OK
-	binary.LittleEndian.PutUint32(buf[20:24], outputSize)  // Information
-	binary.LittleEndian.PutUint32(buf[24:28], outputSize)  // OutputBufferSize
+	binary.LittleEndian.PutUint32(buf[20:24], outputSize) // Information
+	binary.LittleEndian.PutUint32(buf[24:28], outputSize) // OutputBufferSize
 	binary.LittleEndian.PutUint32(buf[28:32], frames)
 
 	if err := h.dvcSend(channelID, buf); err != nil {

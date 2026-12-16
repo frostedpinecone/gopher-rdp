@@ -126,10 +126,11 @@ func decodePlaneRLEStrided(dst []byte, src []byte, width, height, stride int) (i
 
 			nRun := int(ctrl & 0x0F)
 			cRaw := int(ctrl >> 4)
-			if nRun == 1 {
+			switch nRun {
+			case 1:
 				nRun = cRaw + 16
 				cRaw = 0
-			} else if nRun == 2 {
+			case 2:
 				nRun = cRaw + 32
 				cRaw = 0
 			}
@@ -177,10 +178,11 @@ func decodePlaneRLEStrided(dst []byte, src []byte, width, height, stride int) (i
 
 			nRun := int(ctrl & 0x0F)
 			cRaw := int(ctrl >> 4)
-			if nRun == 1 {
+			switch nRun {
+			case 1:
 				nRun = cRaw + 16
 				cRaw = 0
-			} else if nRun == 2 {
+			case 2:
 				nRun = cRaw + 32
 				cRaw = 0
 			}
@@ -227,7 +229,7 @@ func decodePlaneRLEStrided(dst []byte, src []byte, width, height, stride int) (i
 // returning the number of source bytes consumed. Used to skip the alpha plane.
 func skipPlaneRLE(src []byte, width, height int) (int, error) {
 	srcOff := 0
-	for y := 0; y < height; y++ {
+	for range height {
 		for x := 0; x < width; {
 			if srcOff >= len(src) {
 				return 0, errPlanarShort
@@ -237,10 +239,11 @@ func skipPlaneRLE(src []byte, width, height int) (int, error) {
 
 			nRun := int(ctrl & 0x0F)
 			cRaw := int(ctrl >> 4)
-			if nRun == 1 {
+			switch nRun {
+			case 1:
 				nRun = cRaw + 16
 				cRaw = 0
-			} else if nRun == 2 {
+			case 2:
 				nRun = cRaw + 32
 				cRaw = 0
 			}

@@ -115,34 +115,34 @@ const (
 
 // NTSTATUS codes (subset used by MS-RDPEFS)
 const (
-	StatusSuccess           uint32 = 0x00000000
-	StatusNoMoreFiles       uint32 = 0x80000006
-	StatusAccessDenied      uint32 = 0xC0000022
-	StatusObjectNameInvalid uint32 = 0xC0000033
-	StatusObjectNameNotFound uint32 = 0xC0000034
-	StatusObjectNameCollision uint32 = 0xC0000035
-	StatusNoSuchFile        uint32 = 0xC000000F
-	StatusNotADirectory     uint32 = 0xC0000103
-	StatusFileIsADirectory  uint32 = 0xC00000BA
-	StatusNotSupported      uint32 = 0xC00000BB
-	StatusDirectoryNotEmpty uint32 = 0xC0000101
+	StatusSuccess              uint32 = 0x00000000
+	StatusNoMoreFiles          uint32 = 0x80000006
+	StatusAccessDenied         uint32 = 0xC0000022
+	StatusObjectNameInvalid    uint32 = 0xC0000033
+	StatusObjectNameNotFound   uint32 = 0xC0000034
+	StatusObjectNameCollision  uint32 = 0xC0000035
+	StatusNoSuchFile           uint32 = 0xC000000F
+	StatusNotADirectory        uint32 = 0xC0000103
+	StatusFileIsADirectory     uint32 = 0xC00000BA
+	StatusNotSupported         uint32 = 0xC00000BB
+	StatusDirectoryNotEmpty    uint32 = 0xC0000101
 	StatusInvalidParameter     uint32 = 0xC000000D
 	StatusInvalidDeviceRequest uint32 = 0xC0000010
 	StatusNotAReparsePoint     uint32 = 0xC0000275
-	StatusObjectPathNotFound uint32 = 0xC000003A
-	StatusDiskFull          uint32 = 0xC000007F
-	StatusEndOfFile         uint32 = 0xC0000011
+	StatusObjectPathNotFound   uint32 = 0xC000003A
+	StatusDiskFull             uint32 = 0xC000007F
+	StatusEndOfFile            uint32 = 0xC0000011
 	StatusUnsuccessful         uint32 = 0xC0000001
 	StatusTooManyOpenedFiles   uint32 = 0xC000011F
 )
 
 // Create disposition values (MS-SMB2 2.2.13)
 const (
-	FileSupersede  uint32 = 0x00000000
-	FileOpen       uint32 = 0x00000001
-	FileCreate     uint32 = 0x00000002
-	FileOpenIf     uint32 = 0x00000003
-	FileOverwrite  uint32 = 0x00000004
+	FileSupersede   uint32 = 0x00000000
+	FileOpen        uint32 = 0x00000001
+	FileCreate      uint32 = 0x00000002
+	FileOpenIf      uint32 = 0x00000003
+	FileOverwrite   uint32 = 0x00000004
 	FileOverwriteIf uint32 = 0x00000005
 )
 
@@ -155,25 +155,25 @@ const (
 
 // File information classes (MS-FSCC)
 const (
-	FileDirectoryInformation      uint32 = 1
-	FileFullDirectoryInformation  uint32 = 2
-	FileBothDirectoryInformation  uint32 = 3
-	FileBasicInformation          uint32 = 4
-	FileStandardInformation       uint32 = 5
-	FileRenameInformation         uint32 = 10
-	FileNamesInformation          uint32 = 12
-	FileDispositionInformation    uint32 = 13
-	FileEndOfFileInformation      uint32 = 20
-	FileAttributeTagInformation   uint32 = 35
+	FileDirectoryInformation     uint32 = 1
+	FileFullDirectoryInformation uint32 = 2
+	FileBothDirectoryInformation uint32 = 3
+	FileBasicInformation         uint32 = 4
+	FileStandardInformation      uint32 = 5
+	FileRenameInformation        uint32 = 10
+	FileNamesInformation         uint32 = 12
+	FileDispositionInformation   uint32 = 13
+	FileEndOfFileInformation     uint32 = 20
+	FileAttributeTagInformation  uint32 = 35
 )
 
 // Volume information classes (MS-FSCC)
 const (
-	FileFsVolumeInformation     uint32 = 1
-	FileFsSizeInformation       uint32 = 3
-	FileFsAttributeInformation  uint32 = 5
-	FileFsFullSizeInformation   uint32 = 7
-	FileFsDeviceInformation     uint32 = 4
+	FileFsVolumeInformation    uint32 = 1
+	FileFsSizeInformation      uint32 = 3
+	FileFsAttributeInformation uint32 = 5
+	FileFsFullSizeInformation  uint32 = 7
+	FileFsDeviceInformation    uint32 = 4
 )
 
 // File attributes (MS-FSCC 2.6)
@@ -187,9 +187,9 @@ const (
 
 // Create information values returned in IO completion
 const (
-	FileSuperseded uint8 = 0x00
-	FileOpened     uint8 = 0x01
-	FileCreated    uint8 = 0x02
+	FileSuperseded  uint8 = 0x00
+	FileOpened      uint8 = 0x01
+	FileCreated     uint8 = 0x02
 	FileOverwritten uint8 = 0x03
 )
 
@@ -205,19 +205,19 @@ type IORequest struct {
 
 // Handler manages the RDPDR static virtual channel.
 type Handler struct {
-	sendFn       func([]byte) error
-	log          *slog.Logger
-	clientID     uint32
-	versionMajor uint16
-	versionMinor uint16
-	computerName string
-	userLoggedOn     bool   // true after Server User Logged On received
-	gotServerCap     bool   // true after Server Core Capability Request received
-	gotIDConfirm     bool   // true after Server Client ID Confirm received
-	serverCapGenVer  uint32 // server's general capability version (1 or 2)
-	serverIOCode1    uint32 // server's ioCode1 from general capability
-	mu           sync.Mutex
-	devices      map[uint32]Device
+	sendFn          func([]byte) error
+	log             *slog.Logger
+	clientID        uint32
+	versionMajor    uint16
+	versionMinor    uint16
+	computerName    string
+	userLoggedOn    bool   // true after Server User Logged On received
+	gotServerCap    bool   // true after Server Core Capability Request received
+	gotIDConfirm    bool   // true after Server Client ID Confirm received
+	serverCapGenVer uint32 // server's general capability version (1 or 2)
+	serverIOCode1   uint32 // server's ioCode1 from general capability
+	mu              sync.Mutex
+	devices         map[uint32]Device
 }
 
 // NewHandler creates an RDPDR handler.
@@ -339,7 +339,7 @@ func (h *Handler) handleServerAnnounce(body []byte) {
 	reply := make([]byte, 12)
 	binary.LittleEndian.PutUint16(reply[0:2], ComponentRDPDR)
 	binary.LittleEndian.PutUint16(reply[2:4], PakIDClientIDConfirm)
-	binary.LittleEndian.PutUint16(reply[4:6], 1)  // versionMajor
+	binary.LittleEndian.PutUint16(reply[4:6], 1)      // versionMajor
 	binary.LittleEndian.PutUint16(reply[6:8], 0x000C) // versionMinor = RDP6X (max supported)
 	binary.LittleEndian.PutUint32(reply[8:12], h.clientID)
 
@@ -472,9 +472,9 @@ func (h *Handler) sendCoreCapResponse() {
 	binary.LittleEndian.PutUint16(pdu[off+2:off+4], generalCapLen)
 	binary.LittleEndian.PutUint32(pdu[off+4:off+8], GeneralCapVersion2)
 	// osType = 0, osVersion = 0 (off+8..off+16)
-	binary.LittleEndian.PutUint16(pdu[off+16:off+18], 1) // protocolMajor = 1
+	binary.LittleEndian.PutUint16(pdu[off+16:off+18], 1)      // protocolMajor = 1
 	binary.LittleEndian.PutUint16(pdu[off+18:off+20], 0x000C) // protocolMinor = RDP6X
-	ioCode1 := h.serverIOCode1 & 0x0000FFFF // negotiate: AND of client and server ioCode1
+	ioCode1 := h.serverIOCode1 & 0x0000FFFF                   // negotiate: AND of client and server ioCode1
 	if ioCode1 == 0 {
 		ioCode1 = 0x0000FFFF // fallback if server didn't advertise
 	}
@@ -793,7 +793,7 @@ func decodeUTF16LE(b []byte) string {
 	}
 	n := len(b) / 2
 	u16 := make([]uint16, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		u16[i] = binary.LittleEndian.Uint16(b[i*2:])
 	}
 	// Strip trailing null

@@ -184,16 +184,16 @@ func TestDecodeMSADPCM_Mono(t *testing.T) {
 func TestDecodeMSADPCM_Stereo(t *testing.T) {
 	// Stereo: predIdx(1) × 2 + delta(2) × 2 + samp1(2) × 2 + samp2(2) × 2 = 14 bytes header
 	blk := make([]byte, 14)
-	blk[0] = 0  // predIdx left: coeff {256, 0}
-	blk[1] = 0  // predIdx right: coeff {256, 0}
+	blk[0] = 0 // predIdx left: coeff {256, 0}
+	blk[1] = 0 // predIdx right: coeff {256, 0}
 	off := 2
 	binary.LittleEndian.PutUint16(blk[off:], uint16(16))   // delta left
 	binary.LittleEndian.PutUint16(blk[off+2:], uint16(16)) // delta right
 	off += 4
-	binary.LittleEndian.PutUint16(blk[off:], uint16(200))    // samp1 left
+	binary.LittleEndian.PutUint16(blk[off:], uint16(200))             // samp1 left
 	binary.LittleEndian.PutUint16(blk[off+2:], uint16((-200)&0xFFFF)) // samp1 right (-200)
 	off += 4
-	binary.LittleEndian.PutUint16(blk[off:], uint16(100))    // samp2 left
+	binary.LittleEndian.PutUint16(blk[off:], uint16(100))             // samp2 left
 	binary.LittleEndian.PutUint16(blk[off+2:], uint16((-100)&0xFFFF)) // samp2 right (-100)
 
 	got := decodeMSADPCM(blk, 2, 2, len(blk), nil)
@@ -256,10 +256,10 @@ func BenchmarkDecodeMSADPCM(b *testing.B) {
 	const spb = 500
 	const blockAlign = 256
 	blk := make([]byte, blockAlign)
-	blk[0] = 1 // predIdx
-	binary.LittleEndian.PutUint16(blk[1:], 64) // delta
+	blk[0] = 1                                   // predIdx
+	binary.LittleEndian.PutUint16(blk[1:], 64)   // delta
 	binary.LittleEndian.PutUint16(blk[3:], 1000) // samp1
-	binary.LittleEndian.PutUint16(blk[5:], 500) // samp2
+	binary.LittleEndian.PutUint16(blk[5:], 500)  // samp2
 	for i := 7; i < blockAlign; i++ {
 		blk[i] = 0x35
 	}

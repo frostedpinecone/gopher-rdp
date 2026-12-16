@@ -74,30 +74,30 @@ func ConvertToRGBA(dst, src []byte, width, height, bpp int, topDown ...bool) []b
 	switch bpp {
 	case 15:
 		srcStride := width * 2
-		for y := 0; y < height; y++ {
+		for y := range height {
 			srcRow := src[srcRowY(y, height, td)*srcStride:]
 			dstRow := dst[y*dstStride:]
-			for x := 0; x < width; x++ {
+			for x := range width {
 				pixel := uint16(srcRow[x*2]) | uint16(srcRow[x*2+1])<<8
 				binary.LittleEndian.PutUint32(dstRow[x*4:], lut15[pixel&0x7FFF])
 			}
 		}
 	case 16:
 		srcStride := width * 2
-		for y := 0; y < height; y++ {
+		for y := range height {
 			srcRow := src[srcRowY(y, height, td)*srcStride:]
 			dstRow := dst[y*dstStride:]
-			for x := 0; x < width; x++ {
+			for x := range width {
 				pixel := uint16(srcRow[x*2]) | uint16(srcRow[x*2+1])<<8
 				binary.LittleEndian.PutUint32(dstRow[x*4:], lut16[pixel])
 			}
 		}
 	case 24:
 		srcStride := width * 3
-		for y := 0; y < height; y++ {
+		for y := range height {
 			srcRow := src[srcRowY(y, height, td)*srcStride:]
 			dstRow := dst[y*dstStride:]
-			for x := 0; x < width; x++ {
+			for x := range width {
 				si := x * 3
 				di := x * 4
 				dstRow[di] = srcRow[si+2]   // R
@@ -115,7 +115,7 @@ func ConvertToRGBA(dst, src []byte, width, height, bpp int, topDown ...bool) []b
 		if td {
 			copy(dst[:total], src[:total])
 		} else {
-			for y := 0; y < height; y++ {
+			for y := range height {
 				srcOff := (height - 1 - y) * srcStride
 				dstOff := y * dstStride
 				copy(dst[dstOff:dstOff+srcStride], src[srcOff:srcOff+srcStride])

@@ -519,9 +519,9 @@ func (d *DiskDevice) handleQueryVolumeInfo(h *Handler, req *IORequest) {
 		var out [4 + 24]byte
 		binary.LittleEndian.PutUint32(out[0:4], 24)
 		binary.LittleEndian.PutUint64(out[4:12], 1024*1024) // total ~1TB
-		binary.LittleEndian.PutUint64(out[12:20], 512*1024)  // available ~512GB
-		binary.LittleEndian.PutUint32(out[20:24], 8)         // sectors per unit
-		binary.LittleEndian.PutUint32(out[24:28], 512)       // bytes per sector
+		binary.LittleEndian.PutUint64(out[12:20], 512*1024) // available ~512GB
+		binary.LittleEndian.PutUint32(out[20:24], 8)        // sectors per unit
+		binary.LittleEndian.PutUint32(out[24:28], 512)      // bytes per sector
 		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out[:])
 
 	case FileFsFullSizeInformation:
@@ -545,7 +545,7 @@ func (d *DiskDevice) handleQueryVolumeInfo(h *Handler, req *IORequest) {
 		binary.LittleEndian.PutUint32(out[0:4], uint32(hdr+len(fsName)))
 		// CASE_SENSITIVE_SEARCH | CASE_PRESERVED_NAMES | UNICODE_ON_DISK
 		binary.LittleEndian.PutUint32(out[4:8], 0x00000007)
-		binary.LittleEndian.PutUint32(out[8:12], 260)         // max component name length
+		binary.LittleEndian.PutUint32(out[8:12], 260) // max component name length
 		binary.LittleEndian.PutUint32(out[12:16], uint32(len(fsName)))
 		copy(out[4+hdr:], fsName)
 		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out)
@@ -600,9 +600,9 @@ func (d *DiskDevice) handleQueryInfo(h *Handler, req *IORequest) {
 		binary.LittleEndian.PutUint32(out[0:4], basicInfoLen)
 		ft := timeToFiletime(fi.ModTime())
 		binary.LittleEndian.PutUint64(out[4:12], ft)  // creation time
-		binary.LittleEndian.PutUint64(out[12:20], ft)  // last access
-		binary.LittleEndian.PutUint64(out[20:28], ft)  // last write
-		binary.LittleEndian.PutUint64(out[28:36], ft)  // change time
+		binary.LittleEndian.PutUint64(out[12:20], ft) // last access
+		binary.LittleEndian.PutUint64(out[20:28], ft) // last write
+		binary.LittleEndian.PutUint64(out[28:36], ft) // change time
 		binary.LittleEndian.PutUint32(out[36:40], fileInfoToAttributes(fi))
 		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out[:])
 
@@ -832,15 +832,15 @@ func (d *DiskDevice) handleQueryDirectory(h *Handler, req *IORequest) {
 		var info fs.FileInfo
 		var err error
 
-		switch {
-		case idx == 0: // "."
+		switch idx {
+		case 0: // "."
 			if !includeMetaDirs {
 				d.mu.Lock()
 				continue
 			}
 			name = "."
 			info, err = d.root.Stat(of.path)
-		case idx == 1: // ".."
+		case 1: // ".."
 			if !includeMetaDirs {
 				d.mu.Lock()
 				continue
@@ -916,13 +916,13 @@ func buildDirInfo(infoClass uint32, name string, info fs.FileInfo) []byte {
 	binary.LittleEndian.PutUint32(out[0:4], uint32(fixedLen+len(nameUTF16)))
 	// out[4:8] = NextEntryOffset = 0 (single entry)
 	// out[8:12] = FileIndex = 0
-	binary.LittleEndian.PutUint64(out[12:20], ft)            // CreationTime
-	binary.LittleEndian.PutUint64(out[20:28], ft)            // LastAccessTime
-	binary.LittleEndian.PutUint64(out[28:36], ft)            // LastWriteTime
-	binary.LittleEndian.PutUint64(out[36:44], ft)            // ChangeTime
-	binary.LittleEndian.PutUint64(out[44:52], fileSize)      // EndOfFile
-	binary.LittleEndian.PutUint64(out[52:60], allocSize)     // AllocationSize
-	binary.LittleEndian.PutUint32(out[60:64], attrs)         // FileAttributes
+	binary.LittleEndian.PutUint64(out[12:20], ft)                     // CreationTime
+	binary.LittleEndian.PutUint64(out[20:28], ft)                     // LastAccessTime
+	binary.LittleEndian.PutUint64(out[28:36], ft)                     // LastWriteTime
+	binary.LittleEndian.PutUint64(out[36:44], ft)                     // ChangeTime
+	binary.LittleEndian.PutUint64(out[44:52], fileSize)               // EndOfFile
+	binary.LittleEndian.PutUint64(out[52:60], allocSize)              // AllocationSize
+	binary.LittleEndian.PutUint32(out[60:64], attrs)                  // FileAttributes
 	binary.LittleEndian.PutUint32(out[64:68], uint32(len(nameUTF16))) // FileNameLength
 	// EaSize, ShortNameLength, ShortName left as zero
 	copy(out[4+fixedLen:], nameUTF16)
@@ -985,8 +985,7 @@ func osErrToNTStatus(err error) uint32 {
 	if errors.Is(err, os.ErrPermission) {
 		return StatusAccessDenied
 	}
-	var pathErr *os.PathError
-	if errors.As(err, &pathErr) {
+	if pathErr, ok := errors.AsType[*os.PathError](err); ok {
 		if errors.Is(pathErr.Err, errors.New("not a directory")) {
 			return StatusNotADirectory
 		}

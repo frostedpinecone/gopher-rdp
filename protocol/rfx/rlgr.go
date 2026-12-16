@@ -180,10 +180,7 @@ func rlgr1Decode(dst []int16, data []byte) []int16 {
 			run += r.readBits(k)
 
 			// Emit zeros
-			end := idx + int(run)
-			if end > n {
-				end = n
-			}
+			end := min(idx+int(run), n)
 			idx = end
 
 			if idx >= n {
@@ -348,10 +345,7 @@ func rlgr3Decode(dst []int16, data []byte) []int16 {
 			}
 			run += r.readBits(k)
 
-			end := idx + int(run)
-			if end > n {
-				end = n
-			}
+			end := min(idx+int(run), n)
 			idx = end
 
 			if idx >= n {

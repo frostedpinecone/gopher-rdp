@@ -13,9 +13,9 @@ var HatchPatterns = [6][8]byte{
 
 // CachedBrush stores a single cached brush entry.
 type CachedBrush struct {
-	Mono     bool       // true = 1bpp monochrome
-	MonoData [8]byte    // 8 rows, bottom-up, MSB-first (only if Mono)
-	Data     [256]byte  // 8x8 RGBA pixels (only if !Mono)
+	Mono     bool      // true = 1bpp monochrome
+	MonoData [8]byte   // 8 rows, bottom-up, MSB-first (only if Mono)
+	Data     [256]byte // 8x8 RGBA pixels (only if !Mono)
 }
 
 // BrushCache holds up to 64 cached brush entries.

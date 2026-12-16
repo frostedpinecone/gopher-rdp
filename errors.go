@@ -4,13 +4,13 @@ import "errors"
 
 // Client errors
 var (
-	ErrNoHost            = errors.New("host is required")
-	ErrConnectionFailed  = errors.New("connection failed")
-	ErrNegotiationFailed = errors.New("protocol negotiation failed")
-	ErrTLSFailed         = errors.New("TLS handshake failed")
-	ErrAuthFailed        = errors.New("authentication failed")
-	ErrMCSConnectFailed    = errors.New("MCS connect failed")
-	ErrMCSChannelJoinFailed    = errors.New("MCS channel join failed")
+	ErrNoHost                 = errors.New("host is required")
+	ErrConnectionFailed       = errors.New("connection failed")
+	ErrNegotiationFailed      = errors.New("protocol negotiation failed")
+	ErrTLSFailed              = errors.New("TLS handshake failed")
+	ErrAuthFailed             = errors.New("authentication failed")
+	ErrMCSConnectFailed       = errors.New("MCS connect failed")
+	ErrMCSChannelJoinFailed   = errors.New("MCS channel join failed")
 	ErrSecurityExchangeFailed = errors.New("security exchange failed")
 	ErrLicensingFailed        = errors.New("licensing failed")
 	ErrCapabilitiesFailed     = errors.New("capabilities exchange failed")

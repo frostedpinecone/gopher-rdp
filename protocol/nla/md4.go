@@ -29,7 +29,7 @@ func md4Sum(data []byte) [16]byte {
 	for off := 0; off < len(data); off += 64 {
 		block := data[off : off+64]
 		var x [16]uint32
-		for i := 0; i < 16; i++ {
+		for i := range 16 {
 			x[i] = binary.LittleEndian.Uint32(block[i*4:])
 		}
 

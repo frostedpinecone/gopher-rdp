@@ -105,12 +105,12 @@ func TestApplyROP3(t *testing.T) {
 		{"SRCCOPY", 0xCC, 0x00, 0xAB, 0x55, 0xAB},
 		{"BLACKNESS", 0x00, 0xFF, 0xFF, 0xFF, 0x00},
 		{"WHITENESS", 0xFF, 0x00, 0x00, 0x00, 0xFF},
-		{"SRCPAINT", 0xEE, 0x00, 0xA0, 0x55, 0xF5},    // src | dst
-		{"SRCAND", 0x88, 0x00, 0xA0, 0x55, 0x00},       // src & dst
-		{"SRCINVERT", 0x66, 0x00, 0xA0, 0x55, 0xF5},    // src ^ dst
-		{"PATCOPY", 0xF0, 0xAB, 0x00, 0x00, 0xAB},      // pat
-		{"NOTSRCCOPY", 0x33, 0x00, 0xA0, 0x55, 0x5F},   // ~src
-		{"MERGEPAINT", 0xBB, 0x00, 0xA0, 0x55, 0x5F},   // ~src | dst
+		{"SRCPAINT", 0xEE, 0x00, 0xA0, 0x55, 0xF5},   // src | dst
+		{"SRCAND", 0x88, 0x00, 0xA0, 0x55, 0x00},     // src & dst
+		{"SRCINVERT", 0x66, 0x00, 0xA0, 0x55, 0xF5},  // src ^ dst
+		{"PATCOPY", 0xF0, 0xAB, 0x00, 0x00, 0xAB},    // pat
+		{"NOTSRCCOPY", 0x33, 0x00, 0xA0, 0x55, 0x5F}, // ~src
+		{"MERGEPAINT", 0xBB, 0x00, 0xA0, 0x55, 0x5F}, // ~src | dst
 	}
 	for _, tt := range tests {
 		got := ApplyROP3(tt.rop, tt.pat, tt.src, tt.dst)
@@ -256,7 +256,7 @@ func TestDrawEllipseSCFilled(t *testing.T) {
 	s := &EllipseSCState{
 		Left: 5, Top: 5, Right: 25, Bottom: 25,
 		Rop2:     0x0D,
-		FillMode: 1, // filled
+		FillMode: 1,        // filled
 		Color:    0x00FF00, // green (wire: G in mid byte)
 	}
 	x, y, bw, bh := DrawEllipseSC(fb, w, h, s, 24, nil)
@@ -284,7 +284,7 @@ func TestDrawEllipseSCOutline(t *testing.T) {
 	s := &EllipseSCState{
 		Left: 5, Top: 5, Right: 25, Bottom: 25,
 		Rop2:     0x0D,
-		FillMode: 0, // outline
+		FillMode: 0,        // outline
 		Color:    0x0000FF, // red (wire: R in low byte)
 	}
 	DrawEllipseSC(fb, w, h, s, 24, nil)
@@ -318,7 +318,7 @@ func TestDecodeLineTo(t *testing.T) {
 	off += 2
 	binary.LittleEndian.PutUint16(data[off:], uint16(int16(50))) // endY
 	off += 2
-	data[off] = 0x00 // backColor B
+	data[off] = 0x00   // backColor B
 	data[off+1] = 0xFF // backColor G
 	data[off+2] = 0x00 // backColor R
 	off += 3
@@ -328,7 +328,7 @@ func TestDecodeLineTo(t *testing.T) {
 	off++
 	data[off] = 0x01 // penWidth
 	off++
-	data[off] = 0xFF // penColor B
+	data[off] = 0xFF   // penColor B
 	data[off+1] = 0x00 // penColor G
 	data[off+2] = 0x00 // penColor R
 	off += 3
@@ -371,7 +371,7 @@ func TestDecodeEllipseSC(t *testing.T) {
 	off++
 	data[off] = 0x01 // fillMode
 	off++
-	data[off] = 0x00 // color B
+	data[off] = 0x00   // color B
 	data[off+1] = 0xFF // color G
 	data[off+2] = 0x00 // color R
 	off += 3
@@ -395,21 +395,21 @@ func TestRenderFastGlyphInline(t *testing.T) {
 	var cache GlyphCache
 	s := &FastIndexState{
 		CacheID:   0,
-		FDrawing:  0x0100, // flAccel=1 (SO_CHAR_INC_EQUAL_BM_BASE), ulCharInc=0
+		FDrawing:  0x0100,   // flAccel=1 (SO_CHAR_INC_EQUAL_BM_BASE), ulCharInc=0
 		BackColor: 0xFFFFFF, // wire field 4: actually the glyph colour
 		ForeColor: 0x000000, // wire field 5: actually the background colour
 		BkLeft:    0, BkTop: 0, BkRight: 8, BkBottom: 8,
-		OpLeft:    0, OpTop: 0, OpRight: 0, OpBottom: 0,
+		OpLeft: 0, OpTop: 0, OpRight: 0, OpBottom: 0,
 		X: 0, Y: 8,
 	}
 
 	// Build varData: glyph index 42, then inline glyph 4x4 pixels
 	var varData [20]byte
-	varData[0] = 42 // glyph index
-	binary.LittleEndian.PutUint16(varData[1:], uint16(0))  // x offset
-	binary.LittleEndian.PutUint16(varData[3:], uint16(0))  // y offset
-	binary.LittleEndian.PutUint16(varData[5:], 4)          // cx
-	binary.LittleEndian.PutUint16(varData[7:], 4)          // cy
+	varData[0] = 42                                       // glyph index
+	binary.LittleEndian.PutUint16(varData[1:], uint16(0)) // x offset
+	binary.LittleEndian.PutUint16(varData[3:], uint16(0)) // y offset
+	binary.LittleEndian.PutUint16(varData[5:], 4)         // cx
+	binary.LittleEndian.PutUint16(varData[7:], 4)         // cy
 	// 4px wide = 1 byte/row, 4 rows = 4 bytes of bitmap
 	varData[9] = 0xF0  // row 0: 4 pixels set
 	varData[10] = 0xF0 // row 1

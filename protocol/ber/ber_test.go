@@ -40,10 +40,10 @@ func TestWriteTagLong(t *testing.T) {
 		tag  int
 		want []byte
 	}{
-		{"Tag 31", 31, []byte{0x7F, 0x1F}},          // Application Constructed, long form
-		{"Tag 101", 101, []byte{0x7F, 0x65}},         // Application 101 (MCS Connect Initial)
-		{"Tag 102", 102, []byte{0x7F, 0x66}},         // Application 102 (MCS Connect Response)
-		{"Tag 128", 128, []byte{0x7F, 0x81, 0x00}},   // Needs 2 base-128 bytes
+		{"Tag 31", 31, []byte{0x7F, 0x1F}},         // Application Constructed, long form
+		{"Tag 101", 101, []byte{0x7F, 0x65}},       // Application 101 (MCS Connect Initial)
+		{"Tag 102", 102, []byte{0x7F, 0x66}},       // Application 102 (MCS Connect Response)
+		{"Tag 128", 128, []byte{0x7F, 0x81, 0x00}}, // Needs 2 base-128 bytes
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -217,11 +217,11 @@ func TestWriteBoolean(t *testing.T) {
 
 func TestReadTag(t *testing.T) {
 	tests := []struct {
-		name        string
-		data        []byte
-		wantClass   byte
-		wantConstr  bool
-		wantTag     int
+		name       string
+		data       []byte
+		wantClass  byte
+		wantConstr bool
+		wantTag    int
 	}{
 		{"Integer", []byte{0x02}, ClassUniversal, false, TagInteger},
 		{"Sequence", []byte{0x30}, ClassUniversal, true, TagSequence},

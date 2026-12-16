@@ -45,8 +45,8 @@ func TestDecodeCacheBrush1BPP(t *testing.T) {
 		3,    // cacheEntry
 		0x01, // iBitmapFormat = BMF_1BPP
 		8, 8, // cx, cy
-		0x03, // style
-		8,    // iBytes
+		0x03,                                           // style
+		8,                                              // iBytes
 		0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, // brushData
 	}
 
@@ -124,11 +124,11 @@ func TestDecodeCacheBrushUncompressed24(t *testing.T) {
 	}
 
 	data := []byte{
-		2,          // cacheEntry
-		0x05,       // iBitmapFormat = BMF_24BPP
-		8, 8,       // cx, cy
-		0x03,       // style
-		byte(192),  // iBytes
+		2,    // cacheEntry
+		0x05, // iBitmapFormat = BMF_24BPP
+		8, 8, // cx, cy
+		0x03,      // style
+		byte(192), // iBytes
 	}
 	data = append(data, pixels...)
 
@@ -161,9 +161,9 @@ func TestDecodeCacheBrushUncompressed16(t *testing.T) {
 	}
 
 	data := []byte{
-		0,         // cacheEntry
-		0x04,      // iBitmapFormat = BMF_16BPP
-		8, 8,      // cx, cy
+		0,    // cacheEntry
+		0x04, // iBitmapFormat = BMF_16BPP
+		8, 8, // cx, cy
 		0x03,      // style
 		byte(128), // iBytes
 	}

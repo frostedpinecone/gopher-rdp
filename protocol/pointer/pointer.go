@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/binary"
 	"log/slog"
-
 )
 
 // Fast-path pointer update codes (bits 0-3 of updateHeader).
@@ -182,7 +181,7 @@ func convertMasksToRGBA(buf []byte, w, h, bpp int, xorMask, andMask []byte) (rgb
 		xorStride = (xorStride + 1) &^ 1
 	}
 
-	for y := 0; y < h; y++ {
+	for y := range h {
 		// AND mask is always top-down for the rows we read, but the
 		// convention depends on bpp. For bpp>=8 the masks are bottom-up
 		// (like DIB), for 1bpp they're top-down.
@@ -206,7 +205,7 @@ func convertMasksToRGBA(buf []byte, w, h, bpp int, xorMask, andMask []byte) (rgb
 		}
 
 		dstOff := y * w * 4
-		for x := 0; x < w; x++ {
+		for x := range w {
 			di := dstOff + x*4
 			// Read AND bit
 			andBit := byte(1) // default transparent if andMask too short
@@ -305,8 +304,8 @@ func convertMasksToRGBA(buf []byte, w, h, bpp int, xorMask, andMask []byte) (rgb
 		}
 	}
 	if hasInvert {
-		for y := 0; y < h; y++ {
-			for x := 0; x < w; x++ {
+		for y := range h {
+			for x := range w {
 				di := (y*w + x) * 4
 				if rgba[di+3] != 0 {
 					continue // already opaque — don't overwrite cursor content

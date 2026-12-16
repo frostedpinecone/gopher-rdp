@@ -52,49 +52,49 @@ type FastIndexState struct {
 // DstBltState holds stateful fields for DstBlt (MS-RDPEGDI 2.2.2.2.1.1.2.1).
 // 5 fields, 1 flag byte.
 type DstBltState struct {
-	Left, Top int16
+	Left, Top     int16
 	Width, Height int16
-	Rop uint8 // ROP3 operation (high byte)
+	Rop           uint8 // ROP3 operation (high byte)
 }
 
 // PatBltState holds stateful fields for PatBlt (MS-RDPEGDI 2.2.2.2.1.1.2.3).
 // 12 fields, 2 flag bytes.
 type PatBltState struct {
-	Left, Top int16
-	Width, Height int16
-	Rop uint8
-	BackColor, ForeColor uint32
-	BrushOrgX, BrushOrgY uint8
+	Left, Top              int16
+	Width, Height          int16
+	Rop                    uint8
+	BackColor, ForeColor   uint32
+	BrushOrgX, BrushOrgY   uint8
 	BrushStyle, BrushHatch uint8
-	BrushExtra [7]byte
+	BrushExtra             [7]byte
 }
 
 // ScrBltState holds stateful fields for ScrBlt (MS-RDPEGDI 2.2.2.2.1.1.2.4).
 // 7 fields, 1 flag byte.
 type ScrBltState struct {
-	Left, Top int16
-	Width, Height int16
-	Rop uint8
+	Left, Top       int16
+	Width, Height   int16
+	Rop             uint8
 	SrcLeft, SrcTop int16
 }
 
 // OpaqueRectState holds stateful fields for OpaqueRect (MS-RDPEGDI 2.2.2.2.1.1.2.5).
 // 7 fields, 1 flag byte.
 type OpaqueRectState struct {
-	Left, Top int16
-	Width, Height int16
+	Left, Top              int16
+	Width, Height          int16
 	ColorR, ColorG, ColorB uint8
 }
 
 // MemBltState holds stateful fields for MemBlt (MS-RDPEGDI 2.2.2.2.1.1.2.9).
 // 9 fields, 2 flag bytes.
 type MemBltState struct {
-	CacheID uint16
-	Left, Top int16
-	Width, Height int16
-	Rop uint8
+	CacheID         uint16
+	Left, Top       int16
+	Width, Height   int16
+	Rop             uint8
 	SrcLeft, SrcTop int16
-	CacheIndex uint16
+	CacheIndex      uint16
 }
 
 // LineToState holds stateful fields for LineTo (MS-RDPEGDI 2.2.2.2.1.1.2.1).
@@ -163,16 +163,16 @@ type PolygonSCState struct {
 // PolygonCBState holds stateful fields for PolygonCB (MS-RDPEGDI 2.2.2.2.1.1.2.17).
 // 13 fields, 2 flag bytes.
 type PolygonCBState struct {
-	X, Y                    int16
-	Rop2                    uint8
-	FillMode                uint8
-	BackColor, ForeColor    uint32
-	BrushOrgX, BrushOrgY    uint8
-	BrushStyle, BrushHatch  uint8
-	BrushExtra              [7]byte
-	NumDeltaEntries         uint8
-	VarBytes                [256]byte
-	VarLen                  uint8
+	X, Y                   int16
+	Rop2                   uint8
+	FillMode               uint8
+	BackColor, ForeColor   uint32
+	BrushOrgX, BrushOrgY   uint8
+	BrushStyle, BrushHatch uint8
+	BrushExtra             [7]byte
+	NumDeltaEntries        uint8
+	VarBytes               [256]byte
+	VarLen                 uint8
 }
 
 // EllipseCBState holds stateful fields for EllipseCB (MS-RDPEGDI 2.2.2.2.1.1.2.19).
@@ -190,33 +190,33 @@ type EllipseCBState struct {
 // SaveBitmapState holds stateful fields for SaveBitmap/DesktopSave
 // (MS-RDPEGDI 2.2.2.2.1.1.2.11). 6 fields, 1 flag byte.
 type SaveBitmapState struct {
-	Offset              uint32
-	Left, Top           int16
-	Right, Bottom       int16
-	Action              uint8 // 0=save, 1=restore
+	Offset        uint32
+	Left, Top     int16
+	Right, Bottom int16
+	Action        uint8 // 0=save, 1=restore
 }
 
 // DecoderState holds persistent state across order decoding calls.
 // Primary orders are stateful — the server only sends changed fields,
 // and the last values are reused for omitted fields.
 type DecoderState struct {
-	LastOrderType byte
-	Bounds        Bounds
-	GlyphIndex    GlyphIndexState
-	FastIndex     FastIndexState
-	FastGlyph     FastIndexState // same field layout as FastIndex
-	DstBlt        DstBltState
-	PatBlt        PatBltState
-	ScrBlt        ScrBltState
-	OpaqueRect OpaqueRectState
-	MemBlt     MemBltState
-	Mem3Blt       Mem3BltState
-	LineTo        LineToState
-	Polyline      PolylineState
-	PolygonSC     PolygonSCState
-	PolygonCB     PolygonCBState
-	EllipseSC     EllipseSCState
-	EllipseCB     EllipseCBState
-	SaveBitmap       SaveBitmapState
-	DebugBailReason  string // temporary: why DecodeOrders returned early
+	LastOrderType   byte
+	Bounds          Bounds
+	GlyphIndex      GlyphIndexState
+	FastIndex       FastIndexState
+	FastGlyph       FastIndexState // same field layout as FastIndex
+	DstBlt          DstBltState
+	PatBlt          PatBltState
+	ScrBlt          ScrBltState
+	OpaqueRect      OpaqueRectState
+	MemBlt          MemBltState
+	Mem3Blt         Mem3BltState
+	LineTo          LineToState
+	Polyline        PolylineState
+	PolygonSC       PolygonSCState
+	PolygonCB       PolygonCBState
+	EllipseSC       EllipseSCState
+	EllipseCB       EllipseCBState
+	SaveBitmap      SaveBitmapState
+	DebugBailReason string // temporary: why DecodeOrders returned early
 }

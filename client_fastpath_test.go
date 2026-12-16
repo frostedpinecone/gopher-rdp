@@ -54,14 +54,14 @@ func buildBitmapPayload(pixels []byte) []byte {
 
 	// TS_BITMAP_DATA: 7 u16 fields (14 bytes) + flags(u16) + bitmapLength(u16) + data
 	var rect [18]byte
-	binary.LittleEndian.PutUint16(rect[0:2], 0)      // destLeft
-	binary.LittleEndian.PutUint16(rect[2:4], 0)      // destTop
-	binary.LittleEndian.PutUint16(rect[4:6], w-1)    // destRight
-	binary.LittleEndian.PutUint16(rect[6:8], 0)      // destBottom
-	binary.LittleEndian.PutUint16(rect[8:10], w)     // width
-	binary.LittleEndian.PutUint16(rect[10:12], 1)    // height
-	binary.LittleEndian.PutUint16(rect[12:14], 16)   // bitsPerPixel
-	binary.LittleEndian.PutUint16(rect[14:16], 0)    // flags (uncompressed)
+	binary.LittleEndian.PutUint16(rect[0:2], 0)    // destLeft
+	binary.LittleEndian.PutUint16(rect[2:4], 0)    // destTop
+	binary.LittleEndian.PutUint16(rect[4:6], w-1)  // destRight
+	binary.LittleEndian.PutUint16(rect[6:8], 0)    // destBottom
+	binary.LittleEndian.PutUint16(rect[8:10], w)   // width
+	binary.LittleEndian.PutUint16(rect[10:12], 1)  // height
+	binary.LittleEndian.PutUint16(rect[12:14], 16) // bitsPerPixel
+	binary.LittleEndian.PutUint16(rect[14:16], 0)  // flags (uncompressed)
 	binary.LittleEndian.PutUint16(rect[16:18], uint16(len(pixels)))
 	payload = append(payload, rect[:]...)
 	payload = append(payload, pixels...)

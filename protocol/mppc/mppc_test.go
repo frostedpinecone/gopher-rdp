@@ -7,8 +7,8 @@ import (
 
 func TestDecompress_NotCompressed(t *testing.T) {
 	d := &Decompressor{}
-	input := []byte{0x41, 0x42, 0x43} // "ABC"
-	out, err := d.Decompress(input, 0)  // no flags
+	input := []byte{0x41, 0x42, 0x43}  // "ABC"
+	out, err := d.Decompress(input, 0) // no flags
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

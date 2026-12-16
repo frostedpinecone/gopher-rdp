@@ -1,7 +1,6 @@
 package urbdrc
 
 import (
-	"context"
 	"encoding/binary"
 	"fmt"
 	"log/slog"
@@ -39,13 +38,13 @@ type mockUSBDevice struct {
 	closed  bool
 }
 
-func (m *mockUSBDevice) Descriptor() DeviceDescriptor { return m.desc }
-func (m *mockUSBDevice) Path() string                 { return m.path }
-func (m *mockUSBDevice) BusAddr() (uint8, uint8)      { return m.busNum, m.devAddr }
-func (m *mockUSBDevice) IsComposite() bool             { return false }
-func (m *mockUSBDevice) DeviceText() string            { return "" }
-func (m *mockUSBDevice) DetachKernelDriver() error     { return nil }
-func (m *mockUSBDevice) SelectConfiguration(uint8) error { return nil }
+func (m *mockUSBDevice) Descriptor() DeviceDescriptor       { return m.desc }
+func (m *mockUSBDevice) Path() string                       { return m.path }
+func (m *mockUSBDevice) BusAddr() (uint8, uint8)            { return m.busNum, m.devAddr }
+func (m *mockUSBDevice) IsComposite() bool                  { return false }
+func (m *mockUSBDevice) DeviceText() string                 { return "" }
+func (m *mockUSBDevice) DetachKernelDriver() error          { return nil }
+func (m *mockUSBDevice) SelectConfiguration(uint8) error    { return nil }
 func (m *mockUSBDevice) SelectInterface(uint8, uint8) error { return nil }
 func (m *mockUSBDevice) ControlTransfer(uint8, uint8, uint16, uint16, []byte, uint32) (int, uint32) {
 	return 0, 0
@@ -56,11 +55,11 @@ func (m *mockUSBDevice) BulkOrInterruptTransfer(uint8, []byte, uint32) (int, uin
 func (m *mockUSBDevice) IsochTransfer(uint8, uint32, uint32, []IsochPacket, []byte, uint32) ([]IsochPacketResult, []byte, uint32) {
 	return nil, nil, 0
 }
-func (m *mockUSBDevice) ClearHalt(uint8) error           { return nil }
-func (m *mockUSBDevice) CancelTransfer(uint32)            {}
-func (m *mockUSBDevice) GetActiveConfig() *MSUSBConfig    { return nil }
+func (m *mockUSBDevice) ClearHalt(uint8) error                        { return nil }
+func (m *mockUSBDevice) CancelTransfer(uint32)                        {}
+func (m *mockUSBDevice) GetActiveConfig() *MSUSBConfig                { return nil }
 func (m *mockUSBDevice) CompleteConfig(cfg *MSUSBConfig) *MSUSBConfig { return cfg }
-func (m *mockUSBDevice) Close()                           { m.closed = true }
+func (m *mockUSBDevice) Close()                                       { m.closed = true }
 
 // newTestHandler creates a Handler wired up for testing with a mock dvcSend
 // that captures sent data. Returns the handler and a slice pointer for sent PDUs.
@@ -291,8 +290,7 @@ func TestMonitorLifecycle(t *testing.T) {
 	h.scanner = scanner
 	h.filters = []USBDeviceFilter{{VID: 0x1234}}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	h.ctx = ctx
 
 	// Start monitor via handleRIMCallRelease (stateInitChannelIn → stateInitChannelOut).
@@ -373,7 +371,7 @@ func TestPollDevices_ExplicitVIDPIDBypassesClassExclusion(t *testing.T) {
 	h.scanner = scanner
 	// Both wildcard and explicit filter for the HID device.
 	h.filters = []USBDeviceFilter{
-		{VID: 0, PID: 0},          // wildcard
+		{VID: 0, PID: 0},           // wildcard
 		{VID: 0xBBBB, PID: 0x0002}, // explicit match for the HID device
 	}
 	h.excludeClasses = []uint8{0x03}

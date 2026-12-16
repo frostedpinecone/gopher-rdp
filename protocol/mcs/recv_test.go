@@ -9,22 +9,22 @@ import (
 
 func TestDecodeSendDataIndication(t *testing.T) {
 	tests := []struct {
-		name      string
-		data      []byte
-		wantCh    uint16
-		wantData  []byte
-		wantErr   bool
+		name     string
+		data     []byte
+		wantCh   uint16
+		wantData []byte
+		wantErr  bool
 	}{
 		{
 			name: "valid with 1-byte length",
 			data: func() []byte {
 				payload := []byte{0xAA, 0xBB, 0xCC}
 				buf := make([]byte, 7+len(payload))
-				buf[0] = DomainMCSPDUSendDataIndication // type 0x68
-				binary.BigEndian.PutUint16(buf[1:3], 0) // initiator (offset)
+				buf[0] = DomainMCSPDUSendDataIndication    // type 0x68
+				binary.BigEndian.PutUint16(buf[1:3], 0)    // initiator (offset)
 				binary.BigEndian.PutUint16(buf[3:5], 1003) // channelID
-				buf[5] = 0x70                            // dataPriority + segmentation
-				buf[6] = byte(len(payload))              // PER length (1 byte)
+				buf[5] = 0x70                              // dataPriority + segmentation
+				buf[6] = byte(len(payload))                // PER length (1 byte)
 				copy(buf[7:], payload)
 				return buf
 			}(),

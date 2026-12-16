@@ -39,10 +39,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bouncyball-git/gopher-rdp/util"
-	"github.com/bouncyball-git/gopher-rdp/protocol/nla"
 	"github.com/bouncyball-git/gopher-rdp/protocol/audin"
-	"github.com/bouncyball-git/gopher-rdp/protocol/rdpecam"
 	"github.com/bouncyball-git/gopher-rdp/protocol/ber"
 	"github.com/bouncyball-git/gopher-rdp/protocol/caps"
 	"github.com/bouncyball-git/gopher-rdp/protocol/clearcodec"
@@ -50,21 +47,24 @@ import (
 	"github.com/bouncyball-git/gopher-rdp/protocol/disp"
 	"github.com/bouncyball-git/gopher-rdp/protocol/dvc"
 	"github.com/bouncyball-git/gopher-rdp/protocol/egfx"
-	"github.com/bouncyball-git/gopher-rdp/protocol/mppc"
-	"github.com/bouncyball-git/gopher-rdp/protocol/rdpdr"
-	"github.com/bouncyball-git/gopher-rdp/protocol/rdpsnd"
-	"github.com/bouncyball-git/gopher-rdp/protocol/urbdrc"
 	"github.com/bouncyball-git/gopher-rdp/protocol/fastpath"
 	"github.com/bouncyball-git/gopher-rdp/protocol/lic"
 	"github.com/bouncyball-git/gopher-rdp/protocol/mcs"
+	"github.com/bouncyball-git/gopher-rdp/protocol/mppc"
+	"github.com/bouncyball-git/gopher-rdp/protocol/nla"
 	"github.com/bouncyball-git/gopher-rdp/protocol/nscodec"
 	"github.com/bouncyball-git/gopher-rdp/protocol/orders"
 	"github.com/bouncyball-git/gopher-rdp/protocol/pdu"
 	"github.com/bouncyball-git/gopher-rdp/protocol/pointer"
+	"github.com/bouncyball-git/gopher-rdp/protocol/rdpdr"
+	"github.com/bouncyball-git/gopher-rdp/protocol/rdpecam"
+	"github.com/bouncyball-git/gopher-rdp/protocol/rdpsnd"
 	"github.com/bouncyball-git/gopher-rdp/protocol/rle"
 	"github.com/bouncyball-git/gopher-rdp/protocol/sec"
 	"github.com/bouncyball-git/gopher-rdp/protocol/tpkt"
+	"github.com/bouncyball-git/gopher-rdp/protocol/urbdrc"
 	"github.com/bouncyball-git/gopher-rdp/protocol/x224"
+	"github.com/bouncyball-git/gopher-rdp/util"
 )
 
 // ConnectionState represents the current state of the RDP connection
@@ -138,8 +138,8 @@ type PointerUpdate struct {
 
 // Client is an RDP client connection
 type Client struct {
-	opts   *Options
-	log    *slog.Logger
+	opts    *Options
+	log     *slog.Logger
 	logTpkt *slog.Logger
 	logNla  *slog.Logger
 	logX224 *slog.Logger
@@ -149,7 +149,7 @@ type Client struct {
 	logPdu  *slog.Logger
 	logFp   *slog.Logger
 	logPtr  *slog.Logger
-	state  ConnectionState
+	state   ConnectionState
 	stateMu sync.RWMutex
 
 	// Network
@@ -165,26 +165,26 @@ type Client struct {
 	credsspVersion   int    // CredSSP version to advertise; 0 = use MaxCredSSPVersion
 
 	// MCS/GCC parameters
-	userChannelID uint16
-	ioChannelID   uint16
-	channelIDs    []uint16
-	channelNames  []string            // ordered, matching channelIDs indices
-	channelMap      map[uint16]string    // channelID → name (built after MCS Connect)
-	channelOpts     map[uint16]uint32   // channelID → channel options
+	userChannelID   uint16
+	ioChannelID     uint16
+	channelIDs      []uint16
+	channelNames    []string                        // ordered, matching channelIDs indices
+	channelMap      map[uint16]string               // channelID → name (built after MCS Connect)
+	channelOpts     map[uint16]uint32               // channelID → channel options
 	channelHandlers map[string]func(uint16, []byte) // name → handler
-	serverCore    *mcs.ServerCoreData
-	serverSec     *mcs.ServerSecurityData
+	serverCore      *mcs.ServerCoreData
+	serverSec       *mcs.ServerSecurityData
 
 	// Standard RDP Security (nil when using TLS)
 	crypto *sec.RDPCrypto
 
 	// Auto-reconnect cookie (MS-RDPBCGR 5.5)
 	arcCookie    *sec.AutoReconnectCookie // set when server sends ARC_SC_PRIVATE_PACKET
-	clientRandom [32]byte                // preserved for HMAC verifier on reconnect
+	clientRandom [32]byte                 // preserved for HMAC verifier on reconnect
 
 	// Dynamic virtual channels (DRDYNVC)
-	dvc           *dvc.Handler
-	onDynChannel  func(name string, ch *dvc.DynChannel)
+	dvc          *dvc.Handler
+	onDynChannel func(name string, ch *dvc.DynChannel)
 
 	// Clipboard (MS-RDPECLIP)
 	clipHandler *cliprdr.Handler
@@ -208,12 +208,12 @@ type Client struct {
 	urbdrcHandler *urbdrc.Handler
 
 	// Display control (MS-RDPEDISP)
-	dispHandler      *disp.Handler
-	pendingResizeW   uint16 // queued resize width (0 = none)
-	pendingResizeH   uint16 // queued resize height
-	pendingMonitors  []disp.MonitorLayout // queued multi-monitor resize (nil = none)
-	resizeMu         sync.Mutex           // guards pendingResizeW and pendingResizeH
-	connectedAt      time.Time            // when the current connection was established
+	dispHandler     *disp.Handler
+	pendingResizeW  uint16               // queued resize width (0 = none)
+	pendingResizeH  uint16               // queued resize height
+	pendingMonitors []disp.MonitorLayout // queued multi-monitor resize (nil = none)
+	resizeMu        sync.Mutex           // guards pendingResizeW and pendingResizeH
+	connectedAt     time.Time            // when the current connection was established
 
 	// Share session
 	shareID    atomic.Uint32
@@ -247,17 +247,17 @@ type Client struct {
 	clipBottom     int
 
 	// Framebuffer and bitmap cache
-	framebufMu  sync.RWMutex       // protects framebuf during resize vs external reads
-	framebuf    *Framebuffer        // client-side screen buffer (bottom-up BGRX)
-	scrBltBuf   []byte              // reusable scratch for ScrBlt overlap
-	clipBuf     []byte              // reusable buffer for sub-rect extraction during clipping
-	bitmapCache     orders.BitmapCache      // bitmap cache (3 caches, value type)
-	brushCache      orders.BrushCache       // brush cache (64 entries, value type)
-	desktopSaveBuf  *orders.DesktopSaveCache // desktop save cache for SaveBitmap orders
+	framebufMu     sync.RWMutex             // protects framebuf during resize vs external reads
+	framebuf       *Framebuffer             // client-side screen buffer (bottom-up BGRX)
+	scrBltBuf      []byte                   // reusable scratch for ScrBlt overlap
+	clipBuf        []byte                   // reusable buffer for sub-rect extraction during clipping
+	bitmapCache    orders.BitmapCache       // bitmap cache (3 caches, value type)
+	brushCache     orders.BrushCache        // brush cache (64 entries, value type)
+	desktopSaveBuf *orders.DesktopSaveCache // desktop save cache for SaveBitmap orders
 
 	// Pointer (cursor) cache and conversion buffer
 	pointerCache [128]*PointerUpdate // matches advertised cache size
-	pointerBuf   []byte             // reusable RGBA conversion buffer
+	pointerBuf   []byte              // reusable RGBA conversion buffer
 
 	// Virtual channel reassembly (chunked VC data from server)
 	vcReassembly      map[uint16][]byte // channelID → accumulated payload
@@ -268,15 +268,15 @@ type Client struct {
 	fragCode byte   // update Code of the in-progress fragment sequence
 
 	// Callbacks (protected by cbMu — use load*/On* methods, not direct access)
-	cbMu            sync.RWMutex
-	onBitmap        func(*BitmapUpdate)
-	onStridedBitmap func(x, y, w, h int, data []byte, stride int)
-	onH264Frame     func(*egfx.H264Frame) // H.264 pass-through callback
-	onBeginPaint func() // called before batch of display updates
-	onEndPaint   func() // called after batch of display updates
-	painting     bool   // true while inside beginPaint/endPaint (reentrant guard)
-	onPointer    func(*PointerUpdate)
-	onResize     func(width, height int)
+	cbMu              sync.RWMutex
+	onBitmap          func(*BitmapUpdate)
+	onStridedBitmap   func(x, y, w, h int, data []byte, stride int)
+	onH264Frame       func(*egfx.H264Frame) // H.264 pass-through callback
+	onBeginPaint      func()                // called before batch of display updates
+	onEndPaint        func()                // called after batch of display updates
+	painting          bool                  // true while inside beginPaint/endPaint (reentrant guard)
+	onPointer         func(*PointerUpdate)
+	onResize          func(width, height int)
 	onDisconnect      func(error)
 	onReconnecting    func()
 	onReconnected     func()
@@ -547,7 +547,7 @@ func (c *Client) negotiateX224WithFallback() error {
 			addr := net.JoinHostPort(c.opts.Host, strconv.Itoa(c.opts.Port))
 			conn, err := net.DialTimeout("tcp", addr, 10*time.Second)
 			if err != nil {
-				return fmt.Errorf("%w: reconnect for %s: %v", ErrConnectionFailed, a.label, err)
+				return fmt.Errorf("%w: reconnect for %s: %w", ErrConnectionFailed, a.label, err)
 			}
 			c.conn = conn
 			c.tpktConn = tpkt.NewConn(conn, c.logTpkt)
@@ -621,7 +621,7 @@ func (c *Client) upgradeTLS() error {
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "upgrading to TLS")
 
 	tlsConfig := &tls.Config{
-		InsecureSkipVerify: true,            // RDP servers often use self-signed certs
+		InsecureSkipVerify: true, // RDP servers often use self-signed certs
 		ServerName:         c.opts.Host,
 		MinVersion:         tls.VersionTLS10, // Some RDP servers only support TLS 1.0
 	}
@@ -672,7 +672,7 @@ func (c *Client) reconnectWithTLS(x224Protos uint32, minVer, maxVer uint16) erro
 	addr := net.JoinHostPort(c.opts.Host, strconv.Itoa(c.opts.Port))
 	conn, err := net.DialTimeout("tcp", addr, 10*time.Second)
 	if err != nil {
-		return fmt.Errorf("%w: reconnect: %v", ErrConnectionFailed, err)
+		return fmt.Errorf("%w: reconnect: %w", ErrConnectionFailed, err)
 	}
 	c.conn = conn
 	c.tlsConn = nil
@@ -882,19 +882,19 @@ func (c *Client) mcsConnect() error {
 	mcsData := ci.Encode()
 	fullPkt := x224.EncodeDataTPDU(mcsData)
 	if err := c.tpktConn.Write(fullPkt); err != nil {
-		return fmt.Errorf("%w: failed to send MCS Connect Initial: %v", ErrMCSConnectFailed, err)
+		return fmt.Errorf("%w: failed to send MCS Connect Initial: %w", ErrMCSConnectFailed, err)
 	}
 
 	// Read MCS Connect Response
 	resp, err := c.tpktConn.Read()
 	if err != nil {
-		return fmt.Errorf("%w: failed to read MCS Connect Response: %v", ErrMCSConnectFailed, err)
+		return fmt.Errorf("%w: failed to read MCS Connect Response: %w", ErrMCSConnectFailed, err)
 	}
 
 	// Strip X.224 Data TPDU header
 	mcsPayload, err := x224.DecodeDataTPDU(resp)
 	if err != nil {
-		return fmt.Errorf("%w: failed to parse X.224 DT: %v", ErrMCSConnectFailed, err)
+		return fmt.Errorf("%w: failed to parse X.224 DT: %w", ErrMCSConnectFailed, err)
 	}
 
 	// Parse MCS Connect Response (BER)
@@ -1023,8 +1023,8 @@ func (c *Client) mcsConnect() error {
 						BitsPerPixel: 32, TopDown: true, Data: data,
 					}
 					if fn := c.loadOnBitmap(); fn != nil {
-					fn(&c.egfxBitmapUpdate)
-				}
+						fn(&c.egfxBitmapUpdate)
+					}
 				})
 			}
 			c.egfxHandler.OnBeginPaint(func() {
@@ -1446,12 +1446,12 @@ func (c *Client) mcsAttachUser() error {
 
 	data := mcs.EncodeAttachUserRequest()
 	if err := c.tpktConn.Write(x224.EncodeDataTPDU(data)); err != nil {
-		return fmt.Errorf("%w: failed to send Attach User Request: %v", ErrMCSConnectFailed, err)
+		return fmt.Errorf("%w: failed to send Attach User Request: %w", ErrMCSConnectFailed, err)
 	}
 
 	resp, err := c.tpktConn.Read()
 	if err != nil {
-		return fmt.Errorf("%w: failed to read Attach User Confirm: %v", ErrMCSConnectFailed, err)
+		return fmt.Errorf("%w: failed to read Attach User Confirm: %w", ErrMCSConnectFailed, err)
 	}
 
 	mcsPayload, err := x224.DecodeDataTPDU(resp)
@@ -1490,13 +1490,13 @@ func (c *Client) mcsJoinChannel(channelID uint16) error {
 
 	data := mcs.EncodeChannelJoinRequest(c.userChannelID, channelID)
 	if err := c.tpktConn.Write(x224.EncodeDataTPDU(data)); err != nil {
-		return fmt.Errorf("%w: failed to send Channel Join Request for %d: %v",
+		return fmt.Errorf("%w: failed to send Channel Join Request for %d: %w",
 			ErrMCSChannelJoinFailed, channelID, err)
 	}
 
 	resp, err := c.tpktConn.Read()
 	if err != nil {
-		return fmt.Errorf("%w: failed to read Channel Join Confirm for %d: %v",
+		return fmt.Errorf("%w: failed to read Channel Join Confirm for %d: %w",
 			ErrMCSChannelJoinFailed, channelID, err)
 	}
 
@@ -1548,7 +1548,7 @@ func (c *Client) securityExchange() error {
 
 	// Generate 32-byte client random for Security Exchange + auto-reconnect.
 	if _, err := rand.Read(c.clientRandom[:]); err != nil {
-		return fmt.Errorf("%w: generating client random: %v", ErrSecurityExchangeFailed, err)
+		return fmt.Errorf("%w: generating client random: %w", ErrSecurityExchangeFailed, err)
 	}
 
 	if c.serverSec == nil || len(c.serverSec.RawData) == 0 {
@@ -1568,13 +1568,13 @@ func (c *Client) securityExchange() error {
 	exchangeData := sec.EncodeSecurityExchange(encryptedRandom)
 	mcsData := mcs.EncodeSendDataRequest(c.userChannelID, c.ioChannelID, exchangeData)
 	if err := c.tpktConn.Write(x224.EncodeDataTPDU(mcsData)); err != nil {
-		return fmt.Errorf("%w: sending security exchange: %v", ErrSecurityExchangeFailed, err)
+		return fmt.Errorf("%w: sending security exchange: %w", ErrSecurityExchangeFailed, err)
 	}
 
 	// Derive session keys
 	crypto, err := sec.NewRDPCrypto(c.clientRandom[:], blob.ServerRandom, c.serverSec.EncryptionMethod, c.logSec)
 	if err != nil {
-		return fmt.Errorf("%w: deriving keys: %v", ErrSecurityExchangeFailed, err)
+		return fmt.Errorf("%w: deriving keys: %w", ErrSecurityExchangeFailed, err)
 	}
 	c.crypto = crypto
 
@@ -1721,7 +1721,7 @@ func (c *Client) readLicensingPDU() (lic.Preamble, []byte, error) {
 	if hdr.Flags&sec.Encrypt != 0 && c.crypto != nil {
 		licData, err = c.crypto.Decrypt(licData)
 		if err != nil {
-			return lic.Preamble{}, nil, fmt.Errorf("%w: decrypting licensing PDU: %v", ErrLicensingFailed, err)
+			return lic.Preamble{}, nil, fmt.Errorf("%w: decrypting licensing PDU: %w", ErrLicensingFailed, err)
 		}
 	}
 
@@ -1784,7 +1784,7 @@ func (c *Client) handleLicensing() error {
 	lr, err := lic.DecodeLicenseRequest(body)
 	if err != nil {
 		c.logLic.LogAttrs(context.Background(), slog.LevelError, "failed to parse license request", slog.String("error", err.Error()), slog.Int("bodyLen", len(body)))
-		return fmt.Errorf("%w: parsing license request: %v", ErrLicensingFailed, err)
+		return fmt.Errorf("%w: parsing license request: %w", ErrLicensingFailed, err)
 	}
 	c.logLic.LogAttrs(context.Background(), slog.LevelDebug, "parsed LICENSE_REQUEST",
 		slog.Int("serverCertLen", len(lr.ServerCert)),
@@ -1794,17 +1794,17 @@ func (c *Client) handleLicensing() error {
 	serverCert, err := sec.DecodeServerCertificate(lr.ServerCert)
 	if err != nil {
 		c.logLic.LogAttrs(context.Background(), slog.LevelError, "failed to decode license server cert", slog.String("error", err.Error()), slog.Int("certLen", len(lr.ServerCert)))
-		return fmt.Errorf("%w: decoding license server cert: %v", ErrLicensingFailed, err)
+		return fmt.Errorf("%w: decoding license server cert: %w", ErrLicensingFailed, err)
 	}
 
 	// Step 3: Generate client random and pre-master secret
 	clientRandom := make([]byte, 32)
 	if _, err := rand.Read(clientRandom); err != nil {
-		return fmt.Errorf("%w: generating client random: %v", ErrLicensingFailed, err)
+		return fmt.Errorf("%w: generating client random: %w", ErrLicensingFailed, err)
 	}
 	preMasterSecret := make([]byte, 48)
 	if _, err := rand.Read(preMasterSecret); err != nil {
-		return fmt.Errorf("%w: generating pre-master secret: %v", ErrLicensingFailed, err)
+		return fmt.Errorf("%w: generating pre-master secret: %w", ErrLicensingFailed, err)
 	}
 
 	// Step 4: Derive licensing keys
@@ -1820,7 +1820,7 @@ func (c *Client) handleLicensing() error {
 	}
 	newLicReq := lic.EncodeNewLicenseRequest(clientRandom, encryptedPreMaster, c.opts.Username, hostname)
 	if err := c.sendLicensingPDU(newLicReq); err != nil {
-		return fmt.Errorf("%w: sending new license request: %v", ErrLicensingFailed, err)
+		return fmt.Errorf("%w: sending new license request: %w", ErrLicensingFailed, err)
 	}
 	c.logLic.LogAttrs(context.Background(), slog.LevelDebug, "sent NEW_LICENSE_REQUEST")
 
@@ -1851,7 +1851,7 @@ func (c *Client) handleLicensing() error {
 
 	pc, err := lic.DecodePlatformChallenge(body)
 	if err != nil {
-		return fmt.Errorf("%w: parsing platform challenge: %v", ErrLicensingFailed, err)
+		return fmt.Errorf("%w: parsing platform challenge: %w", ErrLicensingFailed, err)
 	}
 
 	// Decrypt the challenge
@@ -1889,7 +1889,7 @@ func (c *Client) handleLicensing() error {
 	// Step 9: Send PLATFORM_CHALLENGE_RESPONSE
 	challengeResp := lic.EncodePlatformChallengeResponse(encryptedResponse, encryptedHWID, responseMAC)
 	if err := c.sendLicensingPDU(challengeResp); err != nil {
-		return fmt.Errorf("%w: sending platform challenge response: %v", ErrLicensingFailed, err)
+		return fmt.Errorf("%w: sending platform challenge response: %w", ErrLicensingFailed, err)
 	}
 	c.logLic.LogAttrs(context.Background(), slog.LevelDebug, "sent PLATFORM_CHALLENGE_RESPONSE")
 
@@ -2026,7 +2026,7 @@ func (c *Client) sendConfirmActive() error {
 	// Wrap: MCS Send Data Request → X.224 DT → TPKT
 	mcsData := mcs.EncodeSendDataRequest(c.userChannelID, c.ioChannelID, pduData)
 	if err := c.tpktConn.Write(x224.EncodeDataTPDU(mcsData)); err != nil {
-		return fmt.Errorf("%w: failed to send Confirm Active: %v", ErrCapabilitiesFailed, err)
+		return fmt.Errorf("%w: failed to send Confirm Active: %w", ErrCapabilitiesFailed, err)
 	}
 
 	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "sent Confirm Active", slog.Int("capabilitySets", int(capsCount)))
@@ -2114,11 +2114,11 @@ func (c *Client) sendDataPDU(pduType2 uint8, payload []byte) error {
 
 		// Share Data Header (12 bytes)
 		binary.LittleEndian.PutUint32(buf[off+6:off+10], c.shareID.Load())
-		buf[off+10] = 0              // pad1
-		buf[off+11] = pdu.StreamLow  // streamID
+		buf[off+10] = 0             // pad1
+		buf[off+11] = pdu.StreamLow // streamID
 		binary.LittleEndian.PutUint16(buf[off+12:off+14], uint16(payloadLen))
-		buf[off+14] = pduType2       // pduType2
-		buf[off+15] = 0              // compressedType
+		buf[off+14] = pduType2                               // pduType2
+		buf[off+15] = 0                                      // compressedType
 		binary.LittleEndian.PutUint16(buf[off+16:off+18], 0) // compressedLength
 		off += 18
 
@@ -2135,11 +2135,11 @@ func (c *Client) sendDataPDU(pduType2 uint8, payload []byte) error {
 
 		// Share Data Header (12 bytes)
 		binary.LittleEndian.PutUint32(buf[off+6:off+10], c.shareID.Load())
-		buf[off+10] = 0              // pad1
-		buf[off+11] = pdu.StreamLow  // streamID
+		buf[off+10] = 0             // pad1
+		buf[off+11] = pdu.StreamLow // streamID
 		binary.LittleEndian.PutUint16(buf[off+12:off+14], uint16(payloadLen))
-		buf[off+14] = pduType2       // pduType2
-		buf[off+15] = 0              // compressedType
+		buf[off+14] = pduType2                               // pduType2
+		buf[off+15] = 0                                      // compressedType
 		binary.LittleEndian.PutUint16(buf[off+16:off+18], 0) // compressedLength
 		off += 18
 
@@ -2162,13 +2162,13 @@ func (c *Client) handleFinalization() error {
 
 	// Phase 1: Send 3 PDUs
 	if err := c.sendDataPDU(pdu.PDUType2Synchronize, pdu.EncodeSynchronize(c.userChannelID)); err != nil {
-		return fmt.Errorf("%w: sending synchronize: %v", ErrFinalizationFailed, err)
+		return fmt.Errorf("%w: sending synchronize: %w", ErrFinalizationFailed, err)
 	}
 	if err := c.sendDataPDU(pdu.PDUType2Control, pdu.EncodeControl(pdu.ControlCooperate)); err != nil {
-		return fmt.Errorf("%w: sending control cooperate: %v", ErrFinalizationFailed, err)
+		return fmt.Errorf("%w: sending control cooperate: %w", ErrFinalizationFailed, err)
 	}
 	if err := c.sendDataPDU(pdu.PDUType2Control, pdu.EncodeControl(pdu.ControlRequestControl)); err != nil {
-		return fmt.Errorf("%w: sending control request: %v", ErrFinalizationFailed, err)
+		return fmt.Errorf("%w: sending control request: %w", ErrFinalizationFailed, err)
 	}
 
 	c.log.LogAttrs(context.Background(), slog.LevelDebug, "sent 3 finalization PDUs, reading server responses")
@@ -2181,10 +2181,10 @@ func (c *Client) handleFinalization() error {
 	)
 	var received uint8
 
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		channelID, userData, err := c.readDecryptedPDU()
 		if err != nil {
-			return fmt.Errorf("%w: reading server finalization PDU: %v", ErrFinalizationFailed, err)
+			return fmt.Errorf("%w: reading server finalization PDU: %w", ErrFinalizationFailed, err)
 		}
 
 		if channelID != c.ioChannelID {
@@ -2243,16 +2243,16 @@ func (c *Client) handleFinalization() error {
 
 	// Phase 4: Send Font List
 	if err := c.sendDataPDU(pdu.PDUType2FontList, pdu.EncodeFontList()); err != nil {
-		return fmt.Errorf("%w: sending font list: %v", ErrFinalizationFailed, err)
+		return fmt.Errorf("%w: sending font list: %w", ErrFinalizationFailed, err)
 	}
 
 	c.log.LogAttrs(context.Background(), slog.LevelDebug, "sent input sync + font list, reading font map")
 
 	// Phase 5: Read Font Map response
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		channelID, userData, err := c.readDecryptedPDU()
 		if err != nil {
-			return fmt.Errorf("%w: reading font map: %v", ErrFinalizationFailed, err)
+			return fmt.Errorf("%w: reading font map: %w", ErrFinalizationFailed, err)
 		}
 
 		if channelID != c.ioChannelID {
@@ -3300,7 +3300,7 @@ func (c *Client) executeOrder(state *orders.DecoderState, ord *orders.Order) {
 			} else {
 				c.clipBuf = make([]byte, need)
 			}
-			for r := 0; r < ch; r++ {
+			for r := range ch {
 				srcOff := (startRow+r)*srcStride + dx*4
 				dstOff := r * dstStride
 				copy(c.clipBuf[dstOff:dstOff+dstStride], pixels[srcOff:srcOff+dstStride])
@@ -4359,7 +4359,7 @@ func (c *Client) executeMem3Blt(s *orders.Mem3BltState) {
 	bgR, bgG, bgB := orders.ColourToRGBA(s.BackColor, c.serverBpp, c.palette())
 
 	// Resolve brush: monochrome pattern, color cache, or solid.
-	var brushMono [8]byte      // monochrome 8x8 pattern (bit=1 → bg, 0 → fg)
+	var brushMono [8]byte        // monochrome 8x8 pattern (bit=1 → bg, 0 → fg)
 	var brushColorData [256]byte // color 8x8 RGBA (stack-local, avoids pointer chase)
 	colorBrush := false
 	solidBrush := false // true = use fg directly as pattern (BS_SOLID)
@@ -4731,7 +4731,7 @@ func (c *Client) handleVirtualChannelData(channelID uint16, data []byte) {
 		// Start of multi-chunk sequence. Cap pre-allocation to avoid
 		// OOM from a malformed totalLength value (untrusted server data).
 		totalLen := binary.LittleEndian.Uint32(data[0:4])
-		const maxVCReassembly = 64 * 1024 * 1024      // 64 MB per channel
+		const maxVCReassembly = 64 * 1024 * 1024        // 64 MB per channel
 		const maxVCReassemblyGlobal = 256 * 1024 * 1024 // 256 MB total
 		if totalLen > maxVCReassembly {
 			c.log.LogAttrs(context.Background(), slog.LevelWarn, "VC reassembly totalLen exceeds limit, dropping",
@@ -4933,10 +4933,10 @@ func (c *Client) processBitmapRects(rects []pdu.BitmapData) {
 				c.decompBuf = c.decompBuf[:need]
 			}
 			rowBytes := w * 4
-			for sy := 0; sy < h; sy++ {
+			for sy := range h {
 				srcOff := sy * rowBytes
 				dstOff := (h - 1 - sy) * rowBytes
-				for px := 0; px < w; px++ {
+				for px := range w {
 					si := srcOff + px*4
 					di := dstOff + px*4
 					if si+3 < len(data) {
@@ -4961,7 +4961,7 @@ func (c *Client) processBitmapRects(rects []pdu.BitmapData) {
 				} else {
 					c.decompBuf = c.decompBuf[:need]
 				}
-				for sy := 0; sy < h; sy++ {
+				for sy := range h {
 					srcOff := sy * rowBytes
 					dstOff := (h - 1 - sy) * rowBytes
 					if srcOff+rowBytes <= len(data) {
@@ -5072,7 +5072,6 @@ func (c *Client) setState(state ConnectionState) {
 	c.state = state
 	c.stateMu.Unlock()
 }
-
 
 // callback loaders — read under cbMu.RLock for concurrent access from any goroutine.
 
@@ -5817,7 +5816,7 @@ func (c *Client) FramebufferWriteTopDown(dst []byte) (int, int) {
 	}
 	stride := c.framebuf.Stride
 	dstStride := w * 4
-	for y := 0; y < h; y++ {
+	for y := range h {
 		srcOff := (h - 1 - y) * stride
 		dstOff := y * dstStride
 		copy(dst[dstOff:dstOff+dstStride], c.framebuf.Pixels[srcOff:srcOff+dstStride])
@@ -5837,7 +5836,7 @@ func (c *Client) DumpFramebuffer() (string, error) {
 	pix := make([]byte, w*h*4)
 	stride := c.framebuf.Stride
 	dstStride := w * 4
-	for y := 0; y < h; y++ {
+	for y := range h {
 		srcOff := (h - 1 - y) * stride
 		dstOff := y * dstStride
 		copy(pix[dstOff:dstOff+dstStride], c.framebuf.Pixels[srcOff:srcOff+dstStride])

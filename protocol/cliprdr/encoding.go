@@ -66,9 +66,9 @@ func textFromWire(data []byte) string {
 
 // BITMAPINFOHEADER constants (MS-RDPECLIP, referencing MS-WMF 2.2.2.3).
 const (
-	bihSize   = 40 // sizeof(BITMAPINFOHEADER)
-	biRGB     = 0  // BI_RGB (uncompressed)
-	biBitfields = 3 // BI_BITFIELDS
+	bihSize     = 40 // sizeof(BITMAPINFOHEADER)
+	biRGB       = 0  // BI_RGB (uncompressed)
+	biBitfields = 3  // BI_BITFIELDS
 )
 
 // dibToPNG converts a CF_DIB payload (BITMAPINFOHEADER + pixel data) to PNG.
@@ -136,7 +136,7 @@ func dibToPNG(dib []byte) ([]byte, error) {
 		}
 		srcRow := dib[pixelOffset+srcY*rowBytes:]
 		dstOff := y * img.Stride
-		for x := 0; x < biWidth; x++ {
+		for x := range biWidth {
 			off := x * bpp
 			b := srcRow[off]
 			g := srcRow[off+1]
@@ -181,18 +181,18 @@ func pngToDIB(pngData []byte) ([]byte, error) {
 	dib := make([]byte, bihSize+pixelSize)
 
 	// BITMAPINFOHEADER
-	binary.LittleEndian.PutUint32(dib[0:4], bihSize)         // biSize
-	binary.LittleEndian.PutUint32(dib[4:8], uint32(w))       // biWidth
-	binary.LittleEndian.PutUint32(dib[8:12], uint32(h))      // biHeight (positive = bottom-up)
-	binary.LittleEndian.PutUint16(dib[12:14], 1)             // biPlanes
-	binary.LittleEndian.PutUint16(dib[14:16], 32)            // biBitCount
-	binary.LittleEndian.PutUint32(dib[16:20], biRGB)         // biCompression
+	binary.LittleEndian.PutUint32(dib[0:4], bihSize)             // biSize
+	binary.LittleEndian.PutUint32(dib[4:8], uint32(w))           // biWidth
+	binary.LittleEndian.PutUint32(dib[8:12], uint32(h))          // biHeight (positive = bottom-up)
+	binary.LittleEndian.PutUint16(dib[12:14], 1)                 // biPlanes
+	binary.LittleEndian.PutUint16(dib[14:16], 32)                // biBitCount
+	binary.LittleEndian.PutUint32(dib[16:20], biRGB)             // biCompression
 	binary.LittleEndian.PutUint32(dib[20:24], uint32(pixelSize)) // biSizeImage
 
 	// Write pixels bottom-up as BGRA.
-	for y := 0; y < h; y++ {
+	for y := range h {
 		dstRow := dib[bihSize+(h-1-y)*rowBytes:]
-		for x := 0; x < w; x++ {
+		for x := range w {
 			r, g, b, a := img.At(bounds.Min.X+x, bounds.Min.Y+y).RGBA()
 			off := x * bpp
 			dstRow[off] = uint8(b >> 8)
@@ -204,4 +204,3 @@ func pngToDIB(pngData []byte) ([]byte, error) {
 
 	return dib, nil
 }
-

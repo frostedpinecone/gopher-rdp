@@ -9,25 +9,25 @@ import (
 
 // Client Info flags (MS-RDPBCGR 2.2.1.11.1.1).
 const (
-	InfoMouse             uint32 = 0x00000001
-	InfoDisableCtrlAltDel uint32 = 0x00000002
-	InfoAutologon         uint32 = 0x00000008
-	InfoUnicode           uint32 = 0x00000010
-	InfoMaximizeShell     uint32 = 0x00000020
-	InfoLogonNotify       uint32 = 0x00000040
-	InfoCompression       uint32 = 0x00000080
-	InfoEnableWinKey      uint32 = 0x00000100
+	InfoMouse               uint32 = 0x00000001
+	InfoDisableCtrlAltDel   uint32 = 0x00000002
+	InfoAutologon           uint32 = 0x00000008
+	InfoUnicode             uint32 = 0x00000010
+	InfoMaximizeShell       uint32 = 0x00000020
+	InfoLogonNotify         uint32 = 0x00000040
+	InfoCompression         uint32 = 0x00000080
+	InfoEnableWinKey        uint32 = 0x00000100
 	InfoCompressionTypeMask uint32 = 0x00001E00
-	InfoRemoteConsoleAudio uint32 = 0x00002000 // audio plays on server (audio-mode:1)
-	InfoNoAudioPlayback    uint32 = 0x00080000 // no audio playback at all (audio-mode:2)
-	InfoAudioCapture      uint32 = 0x00200000 // client supports audio input redirection
+	InfoRemoteConsoleAudio  uint32 = 0x00002000 // audio plays on server (audio-mode:1)
+	InfoNoAudioPlayback     uint32 = 0x00080000 // no audio playback at all (audio-mode:2)
+	InfoAudioCapture        uint32 = 0x00200000 // client supports audio input redirection
 )
 
 // ClientInfo holds the fields for the Client Info PDU.
 type ClientInfo struct {
-	Domain     string
-	Username   string
-	Password   string
+	Domain          string
+	Username        string
+	Password        string
 	PerfFlags       uint32 // TS_EXTENDED_INFO_PACKET performanceFlags
 	AudioInput      bool   // set INFO_AUDIOCAPTURE flag
 	RemoteAudio     bool   // set INFO_REMOTECONSOLEAUDIO flag (audio plays on server)
@@ -48,15 +48,15 @@ type AutoReconnectCookie struct {
 
 // Performance flags for TS_EXTENDED_INFO_PACKET (MS-RDPBCGR 2.2.1.11.1.1.1).
 const (
-	PerfDisableWallpaper       uint32 = 0x00000001
-	PerfDisableFullWindowDrag  uint32 = 0x00000002
-	PerfDisableMenuAnimations  uint32 = 0x00000004
-	PerfDisableTheming         uint32 = 0x00000008
-	PerfDisablePlaybackSounds  uint32 = 0x00000010
-	PerfDisableCursorShadow    uint32 = 0x00000020
-	PerfDisableCursorSettings  uint32 = 0x00000040
-	PerfEnableFontSmoothing    uint32 = 0x00000080
-	PerfEnableDesktopComposit  uint32 = 0x00000100
+	PerfDisableWallpaper      uint32 = 0x00000001
+	PerfDisableFullWindowDrag uint32 = 0x00000002
+	PerfDisableMenuAnimations uint32 = 0x00000004
+	PerfDisableTheming        uint32 = 0x00000008
+	PerfDisablePlaybackSounds uint32 = 0x00000010
+	PerfDisableCursorShadow   uint32 = 0x00000020
+	PerfDisableCursorSettings uint32 = 0x00000040
+	PerfEnableFontSmoothing   uint32 = 0x00000080
+	PerfEnableDesktopComposit uint32 = 0x00000100
 )
 
 // EncodeClientInfo serializes a Client Info PDU (TS_INFO_PACKET + TS_EXTENDED_INFO_PACKET).
@@ -184,8 +184,8 @@ func EncodeClientInfo(info *ClientInfo) []byte {
 		binary.LittleEndian.PutUint16(buf[off:], 28) // cbAutoReconnectLen
 		off += 2
 		// ARC_CS_PRIVATE_PACKET (MS-RDPBCGR 2.2.4.3)
-		binary.LittleEndian.PutUint32(buf[off:], 28)           // cbLen
-		binary.LittleEndian.PutUint32(buf[off+4:], 1)          // version
+		binary.LittleEndian.PutUint32(buf[off:], 28)            // cbLen
+		binary.LittleEndian.PutUint32(buf[off+4:], 1)           // version
 		binary.LittleEndian.PutUint32(buf[off+8:], arc.LogonID) // logonId
 		// securityVerifier = HMAC-MD5(arcRandomBits, clientRandom)
 		mac := hmac.New(md5.New, arc.ServerRandom[:])

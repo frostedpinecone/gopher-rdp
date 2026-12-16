@@ -71,49 +71,49 @@ type ScardReaderState struct {
 
 // SCARD return codes (Windows values, MS-RDPESC 2.2.5)
 const (
-	ScardSuccess              uint32 = 0x00000000
-	ScardFInternalError       uint32 = 0x80100001
-	ScardECancelled           uint32 = 0x80100002
-	ScardEInvalidHandle       uint32 = 0x80100003
-	ScardEInvalidParameter    uint32 = 0x80100004
-	ScardEInvalidTarget       uint32 = 0x80100005
-	ScardENoMemory            uint32 = 0x80100006
-	ScardFWaitedTooLong       uint32 = 0x80100007
-	ScardEInsufficientBuffer  uint32 = 0x80100008
-	ScardEUnknownReader       uint32 = 0x80100009
-	ScardETimeout             uint32 = 0x8010000A
-	ScardESharingViolation    uint32 = 0x8010000B
-	ScardENoSmartcard         uint32 = 0x8010000C
-	ScardEUnknownCard         uint32 = 0x8010000D
-	ScardECantDispose         uint32 = 0x8010000E
-	ScardEProtoMismatch       uint32 = 0x8010000F
-	ScardENotReady            uint32 = 0x80100010
-	ScardEInvalidValue        uint32 = 0x80100011
-	ScardESystemCancelled     uint32 = 0x80100012
-	ScardFCommError           uint32 = 0x80100013
-	ScardFUnknownError        uint32 = 0x80100014
-	ScardEInvalidAtr          uint32 = 0x80100015
-	ScardENotTransacted       uint32 = 0x80100016
-	ScardEReaderUnavailable   uint32 = 0x80100017
-	ScardENoService           uint32 = 0x8010001D
-	ScardEServiceStopped      uint32 = 0x8010001E
-	ScardENoReadersAvailable  uint32 = 0x8010002E
+	ScardSuccess             uint32 = 0x00000000
+	ScardFInternalError      uint32 = 0x80100001
+	ScardECancelled          uint32 = 0x80100002
+	ScardEInvalidHandle      uint32 = 0x80100003
+	ScardEInvalidParameter   uint32 = 0x80100004
+	ScardEInvalidTarget      uint32 = 0x80100005
+	ScardENoMemory           uint32 = 0x80100006
+	ScardFWaitedTooLong      uint32 = 0x80100007
+	ScardEInsufficientBuffer uint32 = 0x80100008
+	ScardEUnknownReader      uint32 = 0x80100009
+	ScardETimeout            uint32 = 0x8010000A
+	ScardESharingViolation   uint32 = 0x8010000B
+	ScardENoSmartcard        uint32 = 0x8010000C
+	ScardEUnknownCard        uint32 = 0x8010000D
+	ScardECantDispose        uint32 = 0x8010000E
+	ScardEProtoMismatch      uint32 = 0x8010000F
+	ScardENotReady           uint32 = 0x80100010
+	ScardEInvalidValue       uint32 = 0x80100011
+	ScardESystemCancelled    uint32 = 0x80100012
+	ScardFCommError          uint32 = 0x80100013
+	ScardFUnknownError       uint32 = 0x80100014
+	ScardEInvalidAtr         uint32 = 0x80100015
+	ScardENotTransacted      uint32 = 0x80100016
+	ScardEReaderUnavailable  uint32 = 0x80100017
+	ScardENoService          uint32 = 0x8010001D
+	ScardEServiceStopped     uint32 = 0x8010001E
+	ScardENoReadersAvailable uint32 = 0x8010002E
 )
 
 // SCARD reader state flags
 const (
-	ScardStateUnaware    uint32 = 0x00000000
-	ScardStateIgnore     uint32 = 0x00000001
-	ScardStateChanged    uint32 = 0x00000002
-	ScardStateUnknown    uint32 = 0x00000004
-	ScardStateUnavail    uint32 = 0x00000008
-	ScardStateEmpty      uint32 = 0x00000010
-	ScardStatePresent    uint32 = 0x00000020
-	ScardStateAtrMatch   uint32 = 0x00000040
-	ScardStateExclusive  uint32 = 0x00000080
-	ScardStateInuse      uint32 = 0x00000100
-	ScardStateMute       uint32 = 0x00000200
-	ScardStateUnpowered  uint32 = 0x00000400
+	ScardStateUnaware   uint32 = 0x00000000
+	ScardStateIgnore    uint32 = 0x00000001
+	ScardStateChanged   uint32 = 0x00000002
+	ScardStateUnknown   uint32 = 0x00000004
+	ScardStateUnavail   uint32 = 0x00000008
+	ScardStateEmpty     uint32 = 0x00000010
+	ScardStatePresent   uint32 = 0x00000020
+	ScardStateAtrMatch  uint32 = 0x00000040
+	ScardStateExclusive uint32 = 0x00000080
+	ScardStateInuse     uint32 = 0x00000100
+	ScardStateMute      uint32 = 0x00000200
+	ScardStateUnpowered uint32 = 0x00000400
 )
 
 // SCARD context scope values

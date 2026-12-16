@@ -55,27 +55,27 @@ type Options struct {
 	Interpolate        bool   // Use bilinear interpolation instead of nearest-neighbor scaling
 
 	// Experience (visual effects)
-	Wallpaper           bool // Show desktop wallpaper
-	FullWindowDrag      bool // Show window contents while dragging
-	MenuAnimations      bool // Enable menu animations
-	Theming             bool // Enable visual themes (Aero/Luna)
-	CursorShadow        bool // Show cursor shadow
-	CursorSettings      bool // Apply cursor blink settings
-	FontSmoothing       bool // Enable ClearType font smoothing
-	DesktopComposition  bool // Enable Desktop Window Manager (Aero Glass)
+	Wallpaper          bool // Show desktop wallpaper
+	FullWindowDrag     bool // Show window contents while dragging
+	MenuAnimations     bool // Enable menu animations
+	Theming            bool // Enable visual themes (Aero/Luna)
+	CursorShadow       bool // Show cursor shadow
+	CursorSettings     bool // Apply cursor blink settings
+	FontSmoothing      bool // Enable ClearType font smoothing
+	DesktopComposition bool // Enable Desktop Window Manager (Aero Glass)
 
 	// Redirect
-	Clipboard bool               // Redirect clipboard (default: true)
-	AudioOut     *AudioConfig       // Audio output config (nil = disabled)
-	AudioIn      *AudioConfig       // Audio input config (nil = disabled)
-	RemoteAudio  bool               // Audio plays on server instead of client (audio-mode:1)
-	Drives    []DriveRedirect    // Redirect local directories as network drives
-	Serials   []SerialRedirect   // Redirect local serial ports
-	Parallels []ParallelRedirect // Redirect local parallel ports
-	Printers  []PrinterRedirect  // Redirect printers (save print jobs to files)
-	Smartcard  *SmartcardRedirect // Smartcard redirection (nil = disabled)
-	Camera     bool               // Webcam redirection via RDPECAM (web viewer only)
-	USBDevices []USBRedirect     // Redirect USB devices by VID/PID
+	Clipboard   bool               // Redirect clipboard (default: true)
+	AudioOut    *AudioConfig       // Audio output config (nil = disabled)
+	AudioIn     *AudioConfig       // Audio input config (nil = disabled)
+	RemoteAudio bool               // Audio plays on server instead of client (audio-mode:1)
+	Drives      []DriveRedirect    // Redirect local directories as network drives
+	Serials     []SerialRedirect   // Redirect local serial ports
+	Parallels   []ParallelRedirect // Redirect local parallel ports
+	Printers    []PrinterRedirect  // Redirect printers (save print jobs to files)
+	Smartcard   *SmartcardRedirect // Smartcard redirection (nil = disabled)
+	Camera      bool               // Webcam redirection via RDPECAM (web viewer only)
+	USBDevices  []USBRedirect      // Redirect USB devices by VID/PID
 
 	// Session
 	ConsoleSession bool // Connect to the console (admin) session
@@ -170,16 +170,16 @@ type MonitorConfig struct {
 // full desktop fidelity.
 func DefaultOptions() *Options {
 	return &Options{
-		Logger:             slog.New(slog.DiscardHandler),
-		Port:               3389,
-		Width:              1600,
-		Height:             900,
-		Depth:              32,
-		Clipboard:      true,
-		Theming:        true,
-		CursorShadow:       true,
-		CursorSettings:     true,
-		FontSmoothing:      true,
+		Logger:           slog.New(slog.DiscardHandler),
+		Port:             3389,
+		Width:            1600,
+		Height:           900,
+		Depth:            32,
+		Clipboard:        true,
+		Theming:          true,
+		CursorShadow:     true,
+		CursorSettings:   true,
+		FontSmoothing:    true,
 		HeartbeatTimeout: 10 * time.Second,
 	}
 }

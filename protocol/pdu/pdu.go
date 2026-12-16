@@ -19,19 +19,19 @@ const (
 
 // Share Data PDU pduType2 values (inner PDU type within TypeData)
 const (
-	PDUType2Update       uint8 = 2
-	PDUType2Control      uint8 = 20
-	PDUType2Pointer      uint8 = 27
-	PDUType2Input        uint8 = 28
-	PDUType2Synchronize  uint8 = 31
-	PDUType2FontList     uint8 = 39
-	PDUType2FontMap      uint8 = 40
-	PDUType2RefreshRect      uint8 = 33
-	PDUType2SuppressOutput   uint8 = 35
-	PDUType2SetErrorInfo       uint8 = 47
-	PDUType2SaveSessionInfo    uint8 = 38 // 0x26
+	PDUType2Update              uint8 = 2
+	PDUType2Control             uint8 = 20
+	PDUType2Pointer             uint8 = 27
+	PDUType2Input               uint8 = 28
+	PDUType2Synchronize         uint8 = 31
+	PDUType2FontList            uint8 = 39
+	PDUType2FontMap             uint8 = 40
+	PDUType2RefreshRect         uint8 = 33
+	PDUType2SuppressOutput      uint8 = 35
+	PDUType2SetErrorInfo        uint8 = 47
+	PDUType2SaveSessionInfo     uint8 = 38 // 0x26
 	PDUType2AutoReconnectStatus uint8 = 50 // 0x32
-	PDUType2FrameAcknowledge   uint8 = 56 // 0x38
+	PDUType2FrameAcknowledge    uint8 = 56 // 0x38
 )
 
 // ErrorInfoName returns a human-readable name for an error info code.
@@ -161,25 +161,25 @@ type ShareControlHeader struct {
 // DemandActive represents the server's Demand Active PDU payload
 // (after the Share Control Header).
 type DemandActive struct {
-	ShareID              uint32
-	SourceDescriptorLen  uint16
-	CombinedCapsLen      uint16
-	SourceDescriptor     []byte
-	NumberCapabilities   uint16
-	Pad2Octets           uint16
-	CapabilitySets       []byte // raw concatenated capability sets
-	SessionID            uint32
+	ShareID             uint32
+	SourceDescriptorLen uint16
+	CombinedCapsLen     uint16
+	SourceDescriptor    []byte
+	NumberCapabilities  uint16
+	Pad2Octets          uint16
+	CapabilitySets      []byte // raw concatenated capability sets
+	SessionID           uint32
 }
 
 // ConfirmActive represents the client's Confirm Active PDU.
 type ConfirmActive struct {
-	ShareID              uint32
-	SourceDescriptorLen  uint16
-	CombinedCapsLen      uint16
-	SourceDescriptor     []byte
-	NumberCapabilities   uint16
-	Pad2Octets           uint16
-	CapabilitySets       []byte // raw concatenated capability sets
+	ShareID             uint32
+	SourceDescriptorLen uint16
+	CombinedCapsLen     uint16
+	SourceDescriptor    []byte
+	NumberCapabilities  uint16
+	Pad2Octets          uint16
+	CapabilitySets      []byte // raw concatenated capability sets
 }
 
 // DecodeShareControlHeader parses a 6-byte Share Control Header from data.
@@ -317,11 +317,11 @@ func EncodeShareDataPDU(shareID uint32, pduType2 uint8, pduSource uint16, payloa
 
 	// Share Data Header (12 bytes)
 	binary.LittleEndian.PutUint32(buf[6:10], shareID)
-	buf[10] = 0          // pad1
-	buf[11] = StreamLow  // streamID
+	buf[10] = 0         // pad1
+	buf[11] = StreamLow // streamID
 	binary.LittleEndian.PutUint16(buf[12:14], uint16(payloadLen))
-	buf[14] = pduType2   // pduType2
-	buf[15] = 0          // compressedType
+	buf[14] = pduType2                           // pduType2
+	buf[15] = 0                                  // compressedType
 	binary.LittleEndian.PutUint16(buf[16:18], 0) // compressedLength
 
 	copy(buf[18:], payload)
@@ -456,11 +456,11 @@ func decodeBitmapRects(data []byte, startOff int) ([]BitmapData, error) {
 
 // Input PDU sizes.
 const (
-	InputPDUHeaderSize  = 4  // numEvents(u16) + pad(u16)
-	ScancodeEventSize   = 12 // eventTime(u32) + messageType(u16) + flags(u16) + keyCode(u16) + pad(u16)
-	UnicodeEventSize    = 12 // eventTime(u32) + messageType(u16) + flags(u16) + unicodeCode(u16) + pad(u16)
-	MouseEventSize      = 12 // eventTime(u32) + messageType(u16) + flags(u16) + xPos(u16) + yPos(u16)
-	MouseXEventSize     = 12 // eventTime(u32) + messageType(u16) + flags(u16) + xPos(u16) + yPos(u16)
+	InputPDUHeaderSize = 4  // numEvents(u16) + pad(u16)
+	ScancodeEventSize  = 12 // eventTime(u32) + messageType(u16) + flags(u16) + keyCode(u16) + pad(u16)
+	UnicodeEventSize   = 12 // eventTime(u32) + messageType(u16) + flags(u16) + unicodeCode(u16) + pad(u16)
+	MouseEventSize     = 12 // eventTime(u32) + messageType(u16) + flags(u16) + xPos(u16) + yPos(u16)
+	MouseXEventSize    = 12 // eventTime(u32) + messageType(u16) + flags(u16) + xPos(u16) + yPos(u16)
 )
 
 // AppendInputPDUHeader appends a 4-byte Input PDU header to dst.

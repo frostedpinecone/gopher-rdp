@@ -1,9 +1,9 @@
 package nla
 
 import (
-	"log/slog"
 	"crypto/md5"
 	"encoding/hex"
+	"log/slog"
 	"testing"
 )
 

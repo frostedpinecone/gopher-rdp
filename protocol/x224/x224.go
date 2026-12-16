@@ -39,21 +39,21 @@ const (
 	TypeRDPNegFail = 0x03 // RDP_NEG_FAILURE
 
 	// Requested protocols (flags can be combined)
-	ProtocolRDP       uint32 = 0x00000000 // Standard RDP Security
-	ProtocolSSL       uint32 = 0x00000001 // TLS 1.0, 1.1, or 1.2
-	ProtocolHybrid    uint32 = 0x00000002 // CredSSP (TLS + NLA)
-	ProtocolRDSTLS    uint32 = 0x00000004 // RDSTLS
-	ProtocolHybridEx  uint32 = 0x00000008 // CredSSP with Early User Auth
+	ProtocolRDP      uint32 = 0x00000000 // Standard RDP Security
+	ProtocolSSL      uint32 = 0x00000001 // TLS 1.0, 1.1, or 1.2
+	ProtocolHybrid   uint32 = 0x00000002 // CredSSP (TLS + NLA)
+	ProtocolRDSTLS   uint32 = 0x00000004 // RDSTLS
+	ProtocolHybridEx uint32 = 0x00000008 // CredSSP with Early User Auth
 )
 
 // Negotiation failure codes (MS-RDPBCGR 2.2.1.2.2)
 const (
-	FailSSLRequiredByServer       uint32 = 0x00000001
-	FailSSLNotAllowedByServer     uint32 = 0x00000002
-	FailSSLCertNotOnServer        uint32 = 0x00000003
-	FailInconsistentFlags         uint32 = 0x00000004
-	FailHybridRequiredByServer    uint32 = 0x00000005
-	FailSSLWithUserAuthRequired   uint32 = 0x00000006
+	FailSSLRequiredByServer     uint32 = 0x00000001
+	FailSSLNotAllowedByServer   uint32 = 0x00000002
+	FailSSLCertNotOnServer      uint32 = 0x00000003
+	FailInconsistentFlags       uint32 = 0x00000004
+	FailHybridRequiredByServer  uint32 = 0x00000005
+	FailSSLWithUserAuthRequired uint32 = 0x00000006
 )
 
 // ConnectionRequest represents an X.224 Connection Request TPDU
@@ -78,10 +78,10 @@ type ConnectionConfirm struct {
 	Class   byte   // Class and options
 
 	// RDP Negotiation Response (optional)
-	Type           byte   // RDP_NEG_RSP or RDP_NEG_FAILURE
-	Flags          byte   // Response flags
-	SelectedProto  uint32 // Selected protocol (if success)
-	FailureCode    uint32 // Failure reason (if failure)
+	Type          byte   // RDP_NEG_RSP or RDP_NEG_FAILURE
+	Flags         byte   // Response flags
+	SelectedProto uint32 // Selected protocol (if success)
+	FailureCode   uint32 // Failure reason (if failure)
 }
 
 // DataTPDU represents an X.224 Data TPDU
@@ -141,8 +141,8 @@ func DecodeConnectionConfirm(log *slog.Logger, data []byte) (*ConnectionConfirm,
 	cc := &ConnectionConfirm{}
 
 	// Parse X.224 CC TPDU header
-	li := data[0]           // Length indicator
-	typeCode := data[1]     // Should be 0xD0 (CC)
+	li := data[0]       // Length indicator
+	typeCode := data[1] // Should be 0xD0 (CC)
 
 	if typeCode&0xF0 != TypeConnectionConfirm {
 		return nil, fmt.Errorf("expected Connection Confirm (0xD0), got 0x%02X", typeCode)
@@ -162,9 +162,10 @@ func DecodeConnectionConfirm(log *slog.Logger, data []byte) (*ConnectionConfirm,
 		cc.Flags = data[negStart+1]
 		// Skip length field (2 bytes)
 
-		if cc.Type == TypeRDPNegRsp {
+		switch cc.Type {
+		case TypeRDPNegRsp:
 			cc.SelectedProto = binary.LittleEndian.Uint32(data[negStart+4 : negStart+8])
-		} else if cc.Type == TypeRDPNegFail {
+		case TypeRDPNegFail:
 			cc.FailureCode = binary.LittleEndian.Uint32(data[negStart+4 : negStart+8])
 		}
 	}

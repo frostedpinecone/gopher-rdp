@@ -7,8 +7,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"math"
 	"log/slog"
+	"math"
 	"net/http"
 	_ "net/http/pprof"
 	"os"
@@ -65,7 +65,7 @@ func (a *audioFlag) Set(s string) error {
 		a.remote = true
 		return nil
 	}
-	for _, tok := range strings.Split(s, ",") {
+	for tok := range strings.SplitSeq(s, ",") {
 		tok = strings.TrimSpace(tok)
 		if tok == "" {
 			continue
@@ -405,7 +405,7 @@ func NewFilterHandler(w io.Writer, comps string, level slog.Level) *FilterHandle
 	comps = strings.ToUpper(strings.TrimSpace(comps))
 	if comps != "" && comps != "ALL" {
 		m = make(map[string]struct{})
-		for _, c := range strings.Split(comps, ",") {
+		for c := range strings.SplitSeq(comps, ",") {
 			c = strings.TrimSpace(c)
 			if c != "" {
 				m[c] = struct{}{}
@@ -524,7 +524,7 @@ func parseLogLevel(s string) slog.Level {
 var isBoolStyleFlag = map[string]bool{
 	"gui": true, "web": true, "log": true, "log-file": true, "audio-out": true, "audio-in": true, "smartcard": true,
 	"auto-reconnect": true,
-	"wallpaper": true, "window-drag": true, "menu-animations": true,
+	"wallpaper":      true, "window-drag": true, "menu-animations": true,
 	"theming": true, "cursor-shadow": true, "cursor-settings": true,
 	"font-smoothing": true, "desktop-composition": true, "disable-visuals": true,
 }
@@ -543,7 +543,7 @@ func parseConfigFile(path string) ([]string, error) {
 		return nil, err
 	}
 	var args []string
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		// Strip inline comment: find " #" or "\t#"
 		if idx := strings.Index(line, " #"); idx >= 0 {
 			line = line[:idx]

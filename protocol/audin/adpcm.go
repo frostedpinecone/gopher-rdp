@@ -93,7 +93,7 @@ func EncodeIMAADPCM(samples []int16, channels int, samplesPerBlock int, dst []by
 	if state != nil {
 		stepIndex = state.stepIndex
 	}
-	for ch := 0; ch < channels; ch++ {
+	for ch := range channels {
 		if nSamples > 0 {
 			if channels == 1 {
 				predictor[ch] = int32(samples[0])
@@ -485,10 +485,7 @@ func msEncodeNibble(sample int32, delta, samp1, samp2 *int32, coeff0, coeff1 int
 	if unsignedNib < 0 {
 		unsignedNib += 16
 	}
-	*delta = (*delta * msAdaptTable[unsignedNib]) >> 8
-	if *delta < 16 {
-		*delta = 16
-	}
+	*delta = max((*delta*msAdaptTable[unsignedNib])>>8, 16)
 
 	if nibble < 0 {
 		return byte(nibble + 16)
@@ -506,7 +503,7 @@ func chooseMSCoefficient(samples []int16, offset int, stride int, count int) int
 	bestIdx := 0
 	bestErr := int64(1<<62 - 1)
 
-	for ci := 0; ci < 7; ci++ {
+	for ci := range 7 {
 		c0, c1 := msAdpcmCoeffs[ci][0], msAdpcmCoeffs[ci][1]
 		var totalErr int64
 		for i := 2; i < count && i < 10; i++ {
@@ -542,10 +539,7 @@ func computeInitialDelta(samples []int16, offset int, stride int, count int) int
 		}
 	}
 	// delta ≈ maxDiff / 4, but at least 16.
-	delta := maxDiff / 4
-	if delta < 16 {
-		delta = 16
-	}
+	delta := max(maxDiff/4, 16)
 	return delta
 }
 
@@ -583,7 +577,7 @@ func encodeMSADPCM(samples []int16, channels int, samplesPerBlock int, blockAlig
 
 	off := 0
 	// Write predictor indices — work directly on strided int16 data.
-	for ch := 0; ch < channels; ch++ {
+	for ch := range channels {
 		ci := chooseMSCoefficient(samples, ch, channels, nSamples)
 		coeff[ch] = msAdpcmCoeffs[ci]
 		dst[off] = byte(ci)
@@ -591,14 +585,14 @@ func encodeMSADPCM(samples []int16, channels int, samplesPerBlock int, blockAlig
 	}
 
 	// Write deltas.
-	for ch := 0; ch < channels; ch++ {
+	for ch := range channels {
 		delta[ch] = computeInitialDelta(samples, ch, channels, nSamples)
 		binary.LittleEndian.PutUint16(dst[off:], uint16(int16(delta[ch])))
 		off += 2
 	}
 
 	// Write samp1 (most recent = samples[1] if available).
-	for ch := 0; ch < channels; ch++ {
+	for ch := range channels {
 		if nSamples > 1 {
 			samp1[ch] = int32(samples[1*channels+ch])
 		} else if nSamples > 0 {
@@ -609,7 +603,7 @@ func encodeMSADPCM(samples []int16, channels int, samplesPerBlock int, blockAlig
 	}
 
 	// Write samp2 (second most recent = samples[0]).
-	for ch := 0; ch < channels; ch++ {
+	for ch := range channels {
 		if nSamples > 0 {
 			samp2[ch] = int32(samples[ch])
 		}

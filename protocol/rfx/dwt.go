@@ -60,7 +60,7 @@ func dwtLevel(buf, tmp []int16, offset, n int) {
 	// Step 1: Inverse horizontal DWT
 	// Low rows: combine LL (low) + HL (high) → tmp rows 0..n-1 (width 2n)
 	// High rows: combine LH (low) + HH (high) → tmp rows n..2n-1 (width 2n)
-	for y := 0; y < n; y++ {
+	for y := range n {
 		inverseDWT1D(tmp[y*n2:(y+1)*n2], ll[y*n:(y+1)*n], hl[y*n:(y+1)*n], n)
 		inverseDWT1D(tmp[(n+y)*n2:(n+y+1)*n2], lh[y*n:(y+1)*n], hh[y*n:(y+1)*n], n)
 	}
@@ -69,21 +69,22 @@ func dwtLevel(buf, tmp []int16, offset, n int) {
 	// Stack arrays avoid heap-allocated colL/colH/colOut slices (max n=32).
 	var colL, colH [32]int16
 	var colOut [64]int16
-	for x := 0; x < n2; x++ {
-		for y := 0; y < n; y++ {
+	for x := range n2 {
+		for y := range n {
 			colL[y] = tmp[y*n2+x]
 			colH[y] = tmp[(n+y)*n2+x]
 		}
 		inverseDWT1D(colOut[:], colL[:], colH[:], n)
-		for y := 0; y < n2; y++ {
+		for y := range n2 {
 			buf[offset+y*n2+x] = colOut[y]
 		}
 	}
 }
 
 // inverseDWT1D performs 1D inverse DWT (MS-RDPRFX 3.1.8.1.5):
-//   even[n] = low[n] - ((high[n-1] + high[n] + 1) >> 1)
-//   odd[n]  = (high[n] << 1) + ((even[n] + even[n+1]) >> 1)
+//
+//	even[n] = low[n] - ((high[n-1] + high[n] + 1) >> 1)
+//	odd[n]  = (high[n] << 1) + ((even[n] + even[n+1]) >> 1)
 func inverseDWT1D(out []int16, low, high []int16, n int) {
 	if n == 0 {
 		return

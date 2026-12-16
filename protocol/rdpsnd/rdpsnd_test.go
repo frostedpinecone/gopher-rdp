@@ -331,9 +331,9 @@ func TestWave_TwoPart(t *testing.T) {
 	// Part 1: WaveInfo
 	// Body: wTimeStamp(2) + wFormatNo(2) + cBlockNo(1) + bPad(3) + waveData(4) = 12
 	waveInfoBody := make([]byte, 12)
-	binary.LittleEndian.PutUint16(waveInfoBody[0:2], 500)  // wTimeStamp
-	binary.LittleEndian.PutUint16(waveInfoBody[2:4], 0)    // wFormatNo
-	waveInfoBody[4] = 7                                     // cBlockNo
+	binary.LittleEndian.PutUint16(waveInfoBody[0:2], 500)    // wTimeStamp
+	binary.LittleEndian.PutUint16(waveInfoBody[2:4], 0)      // wFormatNo
+	waveInfoBody[4] = 7                                      // cBlockNo
 	copy(waveInfoBody[8:12], []byte{0xAA, 0xBB, 0xCC, 0xDD}) // first 4 audio bytes
 	waveInfoPDU := encodePDU(SNDCWave, waveInfoBody)
 	h.ProcessPDU(waveInfoPDU)
@@ -348,7 +348,7 @@ func TestWave_TwoPart(t *testing.T) {
 	// Part 2: continuation — first 4 bytes are junk, replaced by saved waveData
 	// Audio = [0xAA, 0xBB, 0xCC, 0xDD, 0x01, 0x02, 0x03, 0x04]
 	contBody := []byte{0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04} // 4 junk + 4 real audio
-	contPDU := encodePDU(0x00, contBody) // msgType doesn't matter for continuation
+	contPDU := encodePDU(0x00, contBody)                               // msgType doesn't matter for continuation
 	h.ProcessPDU(contPDU)
 
 	if h.pendingWave {
@@ -416,7 +416,7 @@ func TestWave2_SinglePDU(t *testing.T) {
 	wave2Body := make([]byte, 12+len(audioPayload))
 	binary.LittleEndian.PutUint16(wave2Body[0:2], 1000)    // wTimeStamp
 	binary.LittleEndian.PutUint16(wave2Body[2:4], 0)       // wFormatNo
-	wave2Body[4] = 3                                        // cBlockNo
+	wave2Body[4] = 3                                       // cBlockNo
 	binary.LittleEndian.PutUint32(wave2Body[8:12], 999999) // dwAudioTimeStamp
 	copy(wave2Body[12:], audioPayload)
 
@@ -475,7 +475,7 @@ func TestWave_OutOfRangeFormatNo(t *testing.T) {
 	wave2Body := make([]byte, 16)
 	binary.LittleEndian.PutUint16(wave2Body[0:2], 100) // wTimeStamp
 	binary.LittleEndian.PutUint16(wave2Body[2:4], 5)   // wFormatNo (out of range!)
-	wave2Body[4] = 1                                    // cBlockNo
+	wave2Body[4] = 1                                   // cBlockNo
 	copy(wave2Body[12:], []byte{0x01, 0x02, 0x03, 0x04})
 
 	pdu := encodePDU(SNDCWave2, wave2Body)

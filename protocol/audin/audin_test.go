@@ -167,7 +167,7 @@ func TestFormatNegotiation_AcceptsADPCM(t *testing.T) {
 	// Server offers PCM + IMA ADPCM + MS-ADPCM — IMA should be dropped
 	// because MS-ADPCM is available (better quality at comparable bitrate).
 	pcm := buildPCMFormat(1, 8000, 16)
-	ima := AudioFormat{Tag: WaveFormatIMAADPCM, Channels: 1, SamplesPerSec: 8000, AvgBytesPerSec: 4064, BlockAlign: 256, BitsPerSample: 4, ExtraData: []byte{0xF9, 0x01}} // samplesPerBlock=505
+	ima := AudioFormat{Tag: WaveFormatIMAADPCM, Channels: 1, SamplesPerSec: 8000, AvgBytesPerSec: 4064, BlockAlign: 256, BitsPerSample: 4, ExtraData: []byte{0xF9, 0x01}}              // samplesPerBlock=505
 	msadpcm := AudioFormat{Tag: WaveFormatADPCM, Channels: 1, SamplesPerSec: 8000, AvgBytesPerSec: 4096, BlockAlign: 256, BitsPerSample: 4, ExtraData: []byte{0xF4, 0x01, 0x07, 0x00}} // samplesPerBlock=500, 7 coeffs
 	h.ProcessPDU(buildFormatsPDU([]AudioFormat{pcm, ima, msadpcm}))
 

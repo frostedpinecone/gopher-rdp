@@ -176,8 +176,8 @@ func TestDERLengthEncoding(t *testing.T) {
 
 func TestReadDERLength(t *testing.T) {
 	tests := []struct {
-		input  []byte
-		want   int
+		input []byte
+		want  int
 	}{
 		{[]byte{0}, 0},
 		{[]byte{127}, 127},
@@ -249,7 +249,7 @@ func TestComputeChannelBindingsHash(t *testing.T) {
 
 	h := md5.New()
 	var buf [4]byte
-	for i := 0; i < 4; i++ { // 4 zero LE32 fields
+	for range 4 { // 4 zero LE32 fields
 		h.Write(buf[:])
 	}
 	binary.LittleEndian.PutUint32(buf[:], appDataLen)

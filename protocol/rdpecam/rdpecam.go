@@ -25,27 +25,27 @@ const protoVersion = 0x02
 
 // Message IDs (MS-RDPECAM 2.2).
 const (
-	msgSuccessResponse        = 0x01
-	msgErrorResponse          = 0x02
-	msgSelectVersionRequest   = 0x03
-	msgSelectVersionResponse  = 0x04
-	msgDeviceAddedNotify      = 0x05
-	msgDeviceRemovedNotify    = 0x06
-	msgActivateDeviceRequest  = 0x07
-	msgDeactivateDeviceReq    = 0x08
-	msgStreamListRequest      = 0x09
-	msgStreamListResponse     = 0x0A
-	msgMediaTypeListRequest   = 0x0B
-	msgMediaTypeListResponse  = 0x0C
-	msgCurrentMediaTypeReq    = 0x0D
-	msgCurrentMediaTypeResp   = 0x0E
-	msgStartStreamsRequest    = 0x0F
-	msgStopStreamsRequest     = 0x10
-	msgSampleRequest          = 0x11
-	msgSampleResponse         = 0x12
-	msgSampleErrorResponse    = 0x13
-	msgPropertyListRequest    = 0x14
-	msgPropertyListResponse   = 0x15
+	msgSuccessResponse       = 0x01
+	msgErrorResponse         = 0x02
+	msgSelectVersionRequest  = 0x03
+	msgSelectVersionResponse = 0x04
+	msgDeviceAddedNotify     = 0x05
+	msgDeviceRemovedNotify   = 0x06
+	msgActivateDeviceRequest = 0x07
+	msgDeactivateDeviceReq   = 0x08
+	msgStreamListRequest     = 0x09
+	msgStreamListResponse    = 0x0A
+	msgMediaTypeListRequest  = 0x0B
+	msgMediaTypeListResponse = 0x0C
+	msgCurrentMediaTypeReq   = 0x0D
+	msgCurrentMediaTypeResp  = 0x0E
+	msgStartStreamsRequest   = 0x0F
+	msgStopStreamsRequest    = 0x10
+	msgSampleRequest         = 0x11
+	msgSampleResponse        = 0x12
+	msgSampleErrorResponse   = 0x13
+	msgPropertyListRequest   = 0x14
+	msgPropertyListResponse  = 0x15
 )
 
 // Media formats.
@@ -61,20 +61,20 @@ const (
 
 // Error codes.
 const (
-	errNone             = 0x00000000
-	errUnexpectedError  = 0x00000001
+	errNone            = 0x00000000
+	errUnexpectedError = 0x00000001
 )
 
 // MediaType describes an offered camera media type (26 bytes on wire).
 type MediaType struct {
-	Format       byte
-	Width        uint32
-	Height       uint32
-	FPSNum       uint32
-	FPSDenom     uint32
-	PARNum       uint32
-	PARDenom     uint32
-	Flags        byte // bit0=DecodingRequired
+	Format   byte
+	Width    uint32
+	Height   uint32
+	FPSNum   uint32
+	FPSDenom uint32
+	PARNum   uint32
+	PARDenom uint32
+	Flags    byte // bit0=DecodingRequired
 }
 
 func (m *MediaType) marshal(buf []byte) {
@@ -104,8 +104,8 @@ func unmarshalMediaType(data []byte) MediaType {
 // Handler manages the RDPECAM protocol for a single virtual webcam.
 // It handles both the enumeration channel and per-device channel.
 type Handler struct {
-	log    *slog.Logger
-	mu     sync.Mutex
+	log *slog.Logger
+	mu  sync.Mutex
 
 	// Enumeration channel
 	enumSendFn func([]byte) error
@@ -113,9 +113,9 @@ type Handler struct {
 
 	// Per-device channel
 	devSendFns   map[uint32]func([]byte) error // per DVC channel ID
-	streamChID   uint32 // DVC channel ID used for streaming (SampleRequest/Response)
-	deviceID     string // ASCII device identifier (also used as DVC channel name)
-	deviceName   string // human-readable UTF-16 name
+	streamChID   uint32                        // DVC channel ID used for streaming (SampleRequest/Response)
+	deviceID     string                        // ASCII device identifier (also used as DVC channel name)
+	deviceName   string                        // human-readable UTF-16 name
 	streaming    bool
 	currentMedia MediaType
 
@@ -125,7 +125,7 @@ type Handler struct {
 
 	// Camera data from browser
 	sampleCh  chan []byte // buffered H.264 NAL data from browser
-	sampleBuf []byte     // reusable buffer for SampleResponse payload
+	sampleBuf []byte      // reusable buffer for SampleResponse payload
 	done      chan struct{}
 	doneOnce  sync.Once
 }

@@ -48,9 +48,9 @@ func TestPathTraversal(t *testing.T) {
 	t.Cleanup(dev.Close)
 
 	tests := []struct {
-		name    string
-		path    string
-		wantOK  bool
+		name   string
+		path   string
+		wantOK bool
 	}{
 		{"simple file", "file.txt", true},
 		{"subdir", "subdir\\file.txt", true},
@@ -191,8 +191,8 @@ func TestInitSequence(t *testing.T) {
 	announce := make([]byte, 12)
 	binary.LittleEndian.PutUint16(announce[0:2], ComponentRDPDR)
 	binary.LittleEndian.PutUint16(announce[2:4], PakIDServerAnnounce)
-	binary.LittleEndian.PutUint16(announce[4:6], 1)      // versionMajor
-	binary.LittleEndian.PutUint16(announce[6:8], 13)     // versionMinor
+	binary.LittleEndian.PutUint16(announce[4:6], 1)       // versionMajor
+	binary.LittleEndian.PutUint16(announce[6:8], 13)      // versionMinor
 	binary.LittleEndian.PutUint32(announce[8:12], 0x1234) // clientID
 	h.ProcessPDU(announce)
 

@@ -12,10 +12,10 @@ import (
 	"log/slog"
 	"time"
 
-	sloghex "github.com/bouncyball-git/gopher-rdp/util"
 	"github.com/bouncyball-git/gopher-rdp/protocol/rfx"
 	"github.com/bouncyball-git/gopher-rdp/protocol/rle"
 	"github.com/bouncyball-git/gopher-rdp/protocol/zgfx"
+	sloghex "github.com/bouncyball-git/gopher-rdp/util"
 )
 
 // levelTrace is a custom log level below Debug for very verbose diagnostics.
@@ -30,39 +30,39 @@ const ChannelName = "Microsoft::Windows::RDS::Graphics"
 
 // PDU command IDs (MS-RDPEGFX 2.2.2).
 const (
-	CmdWireToSurface1     = 0x0001
-	CmdWireToSurface2     = 0x0002
-	CmdDeleteEncodingCtx  = 0x0003
-	CmdSolidFill          = 0x0004
-	CmdSurfaceToSurface   = 0x0005
-	CmdSurfaceToCache     = 0x0006
-	CmdCacheToSurface     = 0x0007
-	CmdEvictCacheEntry    = 0x0008
-	CmdCreateSurface      = 0x0009
-	CmdDeleteSurface      = 0x000A
-	CmdStartFrame         = 0x000B
-	CmdEndFrame           = 0x000C
-	CmdFrameAcknowledge   = 0x000D
-	CmdResetGraphics      = 0x000E
-	CmdMapSurfaceToOutput = 0x000F
-	CmdCapsAdvertise      = 0x0012
-	CmdCapsConfirm        = 0x0013
-	CmdMapSurfaceToWindow = 0x0015
-	CmdQoEFrameAcknowledge = 0x0016 // MS-RDPEGFX 2.2.3.2 (v10+)
+	CmdWireToSurface1           = 0x0001
+	CmdWireToSurface2           = 0x0002
+	CmdDeleteEncodingCtx        = 0x0003
+	CmdSolidFill                = 0x0004
+	CmdSurfaceToSurface         = 0x0005
+	CmdSurfaceToCache           = 0x0006
+	CmdCacheToSurface           = 0x0007
+	CmdEvictCacheEntry          = 0x0008
+	CmdCreateSurface            = 0x0009
+	CmdDeleteSurface            = 0x000A
+	CmdStartFrame               = 0x000B
+	CmdEndFrame                 = 0x000C
+	CmdFrameAcknowledge         = 0x000D
+	CmdResetGraphics            = 0x000E
+	CmdMapSurfaceToOutput       = 0x000F
+	CmdCapsAdvertise            = 0x0012
+	CmdCapsConfirm              = 0x0013
+	CmdMapSurfaceToWindow       = 0x0015
+	CmdQoEFrameAcknowledge      = 0x0016 // MS-RDPEGFX 2.2.3.2 (v10+)
 	CmdMapSurfaceToScaledOutput = 0x0017
 )
 
 // Codec IDs (MS-RDPEGFX 2.2.2.1).
 const (
-	CodecUncompressed  = 0x0000
-	CodecRemoteFX      = 0x0003 // CAVIDEO
-	CodecClearCodec    = 0x0008
-	CodecProgressive   = 0x0009 // CAPROGRESSIVE (RemoteFX Progressive, v8.1+)
-	CodecPlanar        = 0x000A
-	CodecAVC420        = 0x000B
-	CodecAlpha         = 0x000C
-	CodecAVC444        = 0x000E
-	CodecAVC444v2      = 0x000F
+	CodecUncompressed = 0x0000
+	CodecRemoteFX     = 0x0003 // CAVIDEO
+	CodecClearCodec   = 0x0008
+	CodecProgressive  = 0x0009 // CAPROGRESSIVE (RemoteFX Progressive, v8.1+)
+	CodecPlanar       = 0x000A
+	CodecAVC420       = 0x000B
+	CodecAlpha        = 0x000C
+	CodecAVC444       = 0x000E
+	CodecAVC444v2     = 0x000F
 )
 
 // Pixel formats.
@@ -73,25 +73,25 @@ const (
 
 // Capability versions.
 const (
-	CapVersion8    = 0x00080004
-	CapVersion81   = 0x00080105
-	CapVersion10   = 0x000A0002
-	CapVersion101  = 0x000A0100
-	CapVersion102  = 0x000A0200
-	CapVersion103  = 0x000A0301
-	CapVersion104  = 0x000A0400
-	CapVersion105  = 0x000A0502
-	CapVersion106  = 0x000A0600
-	CapVersion107  = 0x000A0701
+	CapVersion8   = 0x00080004
+	CapVersion81  = 0x00080105
+	CapVersion10  = 0x000A0002
+	CapVersion101 = 0x000A0100
+	CapVersion102 = 0x000A0200
+	CapVersion103 = 0x000A0301
+	CapVersion104 = 0x000A0400
+	CapVersion105 = 0x000A0502
+	CapVersion106 = 0x000A0600
+	CapVersion107 = 0x000A0701
 )
 
 // Capability flags.
 const (
-	FlagThinsClient    = 0x00000001
-	FlagSmallCache     = 0x00000002
-	FlagAVC420Enabled  = 0x00000010 // v8.1: enable AVC420
-	FlagAVCDisabled    = 0x00000020
-	FlagAVCThinclient  = 0x00000040 // v10.3+: thin client AVC
+	FlagThinsClient   = 0x00000001
+	FlagSmallCache    = 0x00000002
+	FlagAVC420Enabled = 0x00000010 // v8.1: enable AVC420
+	FlagAVCDisabled   = 0x00000020
+	FlagAVCThinclient = 0x00000040 // v10.3+: thin client AVC
 )
 
 // ClearCodecDecoder is the interface for a ClearCodec decoder.
@@ -145,19 +145,19 @@ type Handler struct {
 	zgfx            zgfx.Decompressor
 	clearcodec      ClearCodecDecoder
 	surfaces        map[uint16]*Surface
-	outputMap       map[uint16][2]int // surfaceID → (screenX, screenY)
+	outputMap       map[uint16][2]int      // surfaceID → (screenX, screenY)
 	cache           map[uint16]*cacheEntry // slot → cached bitmap
-	pixelBytes      int // bytes held by surfaces and cached bitmaps
+	pixelBytes      int                    // bytes held by surfaces and cached bitmaps
 	framesDecoded   uint32
 	curFrameID      uint32
 	onBitmap        func(surfID uint16, x, y, w, h int, data []byte)
 	onStridedBitmap func(surfID uint16, x, y, w, h int, data []byte, stride int) // strided surface data
 	onResetGraphics func(w, h int)
-	onBeginPaint    func() // called before EndFrame flush loop
-	onEndPaint      func() // called after EndFrame flush loop
+	onBeginPaint    func()           // called before EndFrame flush loop
+	onEndPaint      func()           // called after EndFrame flush loop
 	onH264Frame     func(*H264Frame) // H.264 pass-through callback
-	progressive    *rfx.Decoder // RemoteFX Progressive codec decoder
-	avcEnabled      bool // advertise AVC support in CAPS_ADVERTISE
+	progressive     *rfx.Decoder     // RemoteFX Progressive codec decoder
+	avcEnabled      bool             // advertise AVC support in CAPS_ADVERTISE
 
 	// Negotiated cap version from CAPS_CONFIRM. Used to gate v10+ features
 	// like RDPGFX_QOE_FRAME_ACKNOWLEDGE_PDU. Zero until caps are confirmed.
@@ -180,9 +180,9 @@ type Handler struct {
 	done  chan struct{} // closed by Close() to stop the ack goroutine
 
 	// Reusable buffers
-	decompBuf    []byte // ZGFX decompression output
-	codecBuf     []byte // codec decompression output
-	blitTmpBuf   []byte // temporary buffer for overlap-safe surface-to-surface blit
+	decompBuf   []byte // ZGFX decompression output
+	codecBuf    []byte // codec decompression output
+	blitTmpBuf  []byte // temporary buffer for overlap-safe surface-to-surface blit
 	callbackBuf []byte // reusable buffer for onBitmap callback data
 
 }
@@ -984,7 +984,7 @@ func (h *Handler) handleWireToSurface1(data []byte) {
 		return
 	}
 
-	for row := 0; row < hh; row++ {
+	for row := range hh {
 		dstOff := (top+row)*dstStride + left*4
 		srcOff := row * srcStride
 		if dstOff+srcStride <= len(surf.Data) {
@@ -1072,22 +1072,10 @@ func (h *Handler) handleWireToSurface2(data []byte) {
 			tileBottom := tile.Y + 64
 			for _, r := range region.Rects {
 				rl, rt, rr, rb := int(r[0]), int(r[1]), int(r[2]), int(r[3])
-				cl := tile.X
-				if rl > cl {
-					cl = rl
-				}
-				ct := tile.Y
-				if rt > ct {
-					ct = rt
-				}
-				cr := tileRight
-				if rr < cr {
-					cr = rr
-				}
-				cb := tileBottom
-				if rb < cb {
-					cb = rb
-				}
+				cl := max(rl, tile.X)
+				ct := max(rt, tile.Y)
+				cr := min(rr, tileRight)
+				cb := min(rb, tileBottom)
 				if cl < cr && ct < cb {
 					h.blitTileClipped(surf, dstStride, surfId, tile.X, tile.Y, tile.Data,
 						cl, ct, cr, cb)
@@ -1128,22 +1116,10 @@ func (h *Handler) handleWireToSurface2(data []byte) {
 			ctBottom := ct.Y + 64
 			for _, r := range region.Rects {
 				rl, rt, rr, rb := int(r[0]), int(r[1]), int(r[2]), int(r[3])
-				cl := ct.X
-				if rl > cl {
-					cl = rl
-				}
-				ctp := ct.Y
-				if rt > ctp {
-					ctp = rt
-				}
-				cr := ctRight
-				if rr < cr {
-					cr = rr
-				}
-				cb := ctBottom
-				if rb < cb {
-					cb = rb
-				}
+				cl := max(rl, ct.X)
+				ctp := max(rt, ct.Y)
+				cr := min(rr, ctRight)
+				cb := min(rb, ctBottom)
 				if cl < cr && ctp < cb {
 					h.blitTileClipped(surf, dstStride, surfId, ct.X, ct.Y, ct.Data,
 						cl, ctp, cr, cb)
@@ -1270,9 +1246,9 @@ func (h *Handler) handleSolidFill(data []byte) {
 		w := right - left
 		hh := bottom - top
 		h.log.LogAttrs(context.Background(), slog.LevelDebug, "SolidFill rect", slog.Int("index", i), slog.Int("left", left), slog.Int("top", top), slog.Int("right", right), slog.Int("bottom", bottom), slog.Int("width", w), slog.Int("height", hh))
-		for row := 0; row < hh; row++ {
+		for row := range hh {
 			rowOff := (top+row)*dstStride + left*4
-			for col := 0; col < w; col++ {
+			for col := range w {
 				px := rowOff + col*4
 				if px+4 <= len(surf.Data) {
 					surf.Data[px] = r
@@ -1338,7 +1314,7 @@ func (h *Handler) handleSurfaceToSurface(data []byte) {
 		}
 		h.blitTmpBuf = h.blitTmpBuf[:need]
 		clear(h.blitTmpBuf)
-		for row := 0; row < hh; row++ {
+		for row := range hh {
 			srcOff := (srcTop+row)*srcStride + srcLeft*4
 			if srcOff+rowBytes <= len(srcSurf.Data) {
 				copy(h.blitTmpBuf[row*rowBytes:], srcSurf.Data[srcOff:srcOff+rowBytes])
@@ -1364,7 +1340,7 @@ func (h *Handler) handleSurfaceToSurface(data []byte) {
 			slog.Int("dstX", dstX), slog.Int("dstY", dstY),
 			slog.Int("dstRight", dstX+w), slog.Int("dstBottom", dstY+hh))
 
-		for row := 0; row < hh; row++ {
+		for row := range hh {
 			var srcOff int
 			if sameSurface {
 				srcOff = row * tmpStride
@@ -1426,7 +1402,7 @@ func (h *Handler) handleSurfaceToCache(data []byte) {
 		return
 	}
 	pixBuf := make([]byte, need)
-	for row := 0; row < hh; row++ {
+	for row := range hh {
 		srcOff := (top+row)*srcStride + left*4
 		if srcOff+rowBytes <= len(surf.Data) {
 			copy(pixBuf[row*rowBytes:], surf.Data[srcOff:srcOff+rowBytes])
@@ -1482,7 +1458,7 @@ func (h *Handler) handleCacheToSurface(data []byte) {
 	rowBytes := w * 4
 
 	off := 6
-	for i := 0; i < destPtsCount; i++ {
+	for range destPtsCount {
 		if off+4 > len(data) {
 			break
 		}
@@ -1495,7 +1471,7 @@ func (h *Handler) handleCacheToSurface(data []byte) {
 			slog.Int("width", w), slog.Int("height", hh),
 			slog.Int("dstX", dstX), slog.Int("dstY", dstY))
 
-		for row := 0; row < hh; row++ {
+		for row := range hh {
 			srcOff := row * rowBytes
 			dOff := (dstY+row)*dstStride + dstX*4
 			if dOff+rowBytes <= len(surf.Data) && srcOff+rowBytes <= len(entry.data) {
@@ -1554,22 +1530,10 @@ func (h *Handler) blitTileClipped(surf *Surface, dstStride int, surfId uint16,
 	tileBottom := tileY + 64
 
 	// Intersect tile rect with clip rect
-	x1 := tileX
-	if clipLeft > x1 {
-		x1 = clipLeft
-	}
-	y1 := tileY
-	if clipTop > y1 {
-		y1 = clipTop
-	}
-	x2 := tileRight
-	if clipRight < x2 {
-		x2 = clipRight
-	}
-	y2 := tileBottom
-	if clipBottom < y2 {
-		y2 = clipBottom
-	}
+	x1 := max(clipLeft, tileX)
+	y1 := max(clipTop, tileY)
+	x2 := min(clipRight, tileRight)
+	y2 := min(clipBottom, tileBottom)
 
 	// Clamp to surface bounds
 	if x2 > int(surf.Width) {
@@ -1586,7 +1550,7 @@ func (h *Handler) blitTileClipped(surf *Surface, dstStride int, surfId uint16,
 	}
 
 	srcStride := 64 * 4
-	for row := 0; row < hh; row++ {
+	for row := range hh {
 		srcOff := (y1-tileY+row)*srcStride + (x1-tileX)*4
 		dstOff := (y1+row)*dstStride + x1*4
 		copyLen := w * 4

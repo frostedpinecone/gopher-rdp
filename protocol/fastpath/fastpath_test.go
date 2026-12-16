@@ -2,8 +2,8 @@ package fastpath
 
 import (
 	"bytes"
-	"log/slog"
 	"encoding/binary"
+	"log/slog"
 	"testing"
 )
 

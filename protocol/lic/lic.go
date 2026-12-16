@@ -12,14 +12,14 @@ import (
 
 // Licensing message types
 const (
-	LicenseRequest             byte = 0x01
-	PlatformChallenge          byte = 0x02
-	NewLicense                 byte = 0x03
-	UpgradeLicense             byte = 0x04
-	LicenseInfo                byte = 0x12
-	NewLicenseRequest          byte = 0x13
-	PlatformChallengeResponse  byte = 0x15
-	ErrorAlert                 byte = 0xFF
+	LicenseRequest            byte = 0x01
+	PlatformChallenge         byte = 0x02
+	NewLicense                byte = 0x03
+	UpgradeLicense            byte = 0x04
+	LicenseInfo               byte = 0x12
+	NewLicenseRequest         byte = 0x13
+	PlatformChallengeResponse byte = 0x15
+	ErrorAlert                byte = 0xFF
 )
 
 // Licensing error codes
@@ -33,8 +33,8 @@ const (
 
 // Licensing state transition codes
 const (
-	STTotalAbort    uint32 = 0x00000001
-	STNoTransition  uint32 = 0x00000002
+	STTotalAbort        uint32 = 0x00000001
+	STNoTransition      uint32 = 0x00000002
 	STResetPhaseToStart uint32 = 0x00000003
 	STResendLastMessage uint32 = 0x00000004
 )
@@ -243,7 +243,7 @@ func DecodeLicenseRequest(data []byte) (*LicenseRequestData, error) {
 	rest = rest[4:]
 
 	lr.ScopeList = make([]Blob, 0, scopeCount)
-	for i := uint32(0); i < scopeCount; i++ {
+	for i := range scopeCount {
 		var scope Blob
 		scope, rest, err = DecodeBlob(rest)
 		if err != nil {

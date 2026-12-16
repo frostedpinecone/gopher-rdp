@@ -16,22 +16,22 @@ const (
 
 // Primary order types (MS-RDPEGDI 2.2.2.1.1.2)
 const (
-	OrderDstBlt       byte = 0x00
-	OrderPatBlt       byte = 0x01
-	OrderScrBlt       byte = 0x02
-	OrderLineTo       byte = 0x09
-	OrderOpaqueRect   byte = 0x0A
-	OrderMemBlt       byte = 0x0D
-	OrderMem3Blt      byte = 0x0E
+	OrderDstBlt     byte = 0x00
+	OrderPatBlt     byte = 0x01
+	OrderScrBlt     byte = 0x02
+	OrderLineTo     byte = 0x09
+	OrderOpaqueRect byte = 0x0A
+	OrderMemBlt     byte = 0x0D
+	OrderMem3Blt    byte = 0x0E
 	OrderSaveBitmap byte = 0x0B
 	OrderGlyphIndex byte = 0x1B
 	OrderFastIndex  byte = 0x13
-	OrderPolygonSC       byte = 0x14
-	OrderPolygonCB       byte = 0x15
-	OrderFastGlyph       byte = 0x18
-	OrderPolyline        byte = 0x16
-	OrderEllipseSC       byte = 0x19
-	OrderEllipseCB       byte = 0x1A
+	OrderPolygonSC  byte = 0x14
+	OrderPolygonCB  byte = 0x15
+	OrderFastGlyph  byte = 0x18
+	OrderPolyline   byte = 0x16
+	OrderEllipseSC  byte = 0x19
+	OrderEllipseCB  byte = 0x1A
 )
 
 // Secondary order types (MS-RDPEGDI 2.2.2.2.1)
@@ -48,14 +48,14 @@ const (
 
 // orderSupport array indices (MS-RDPBCGR 2.2.7.1.3)
 const (
-	OrderSupportDstBlt      = 0x00
-	OrderSupportPatBlt      = 0x01
-	OrderSupportScrBlt      = 0x02
-	OrderSupportMemBlt      = 0x03
-	OrderSupportMem3Blt     = 0x04
-	OrderSupportLineTo      = 0x08
-	OrderSupportOpaqueRect  = 0x0A
-	OrderSupportSaveBitmap  = 0x0B
+	OrderSupportDstBlt     = 0x00
+	OrderSupportPatBlt     = 0x01
+	OrderSupportScrBlt     = 0x02
+	OrderSupportMemBlt     = 0x03
+	OrderSupportMem3Blt    = 0x04
+	OrderSupportLineTo     = 0x08
+	OrderSupportOpaqueRect = 0x0A
+	OrderSupportSaveBitmap = 0x0B
 	OrderSupportFastIndex  = 0x13
 	OrderSupportPolygonSC  = 0x14
 	OrderSupportPolygonCB  = 0x15
@@ -68,22 +68,22 @@ const (
 
 // Number of field-flag bits per primary order type.
 var orderFieldCount = [0x1C]byte{
-	OrderDstBlt:          5,
-	OrderPatBlt:          12,
-	OrderScrBlt:          7,
-	OrderLineTo:          10,
-	OrderOpaqueRect:      7,
-	OrderSaveBitmap:      6,
-	OrderMemBlt:          9,
-	OrderMem3Blt:         17, // bits 0-16; 3 flag bytes (bit 16 = Unknown field)
-	OrderFastIndex: 15,
-	OrderPolygonSC:       7,
-	OrderPolygonCB:       13,
-	OrderPolyline:        7,
-	OrderFastGlyph:       15,
-	OrderEllipseSC:       7,
-	OrderEllipseCB:       13,
-	OrderGlyphIndex:      22,
+	OrderDstBlt:     5,
+	OrderPatBlt:     12,
+	OrderScrBlt:     7,
+	OrderLineTo:     10,
+	OrderOpaqueRect: 7,
+	OrderSaveBitmap: 6,
+	OrderMemBlt:     9,
+	OrderMem3Blt:    17, // bits 0-16; 3 flag bytes (bit 16 = Unknown field)
+	OrderFastIndex:  15,
+	OrderPolygonSC:  7,
+	OrderPolygonCB:  13,
+	OrderPolyline:   7,
+	OrderFastGlyph:  15,
+	OrderEllipseSC:  7,
+	OrderEllipseCB:  13,
+	OrderGlyphIndex: 22,
 }
 
 // Bounds holds a clipping rectangle for bounded orders.

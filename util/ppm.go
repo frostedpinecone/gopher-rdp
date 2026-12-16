@@ -15,8 +15,8 @@ func WritePPM(path string, pix []byte, w, h int) error {
 	header := "P6\n" + strconv.Itoa(w) + " " + strconv.Itoa(h) + "\n255\n"
 	f.WriteString(header)
 	row := make([]byte, w*3)
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
+	for y := range h {
+		for x := range w {
 			si := (y*w + x) * 4
 			row[x*3] = pix[si]
 			row[x*3+1] = pix[si+1]

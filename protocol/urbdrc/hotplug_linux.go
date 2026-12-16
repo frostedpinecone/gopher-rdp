@@ -5,6 +5,7 @@ package urbdrc
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -149,10 +150,5 @@ func OpenUSBDevicesAuto(excludeClasses []uint8) ([]USBDevice, error) {
 }
 
 func isClassInList(class uint8, list []uint8) bool {
-	for _, c := range list {
-		if c == class {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, class)
 }

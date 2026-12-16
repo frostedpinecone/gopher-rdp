@@ -272,7 +272,7 @@ func (d *Decoder) decodeBands(dst []byte, dstWidth, dstHeight int, src []byte) e
 			return errBadVBarHeight
 		}
 
-		for col := 0; col < vBarCount; col++ {
+		for col := range vBarCount {
 			if si+2 > len(src) {
 				return errTruncated
 			}
@@ -445,10 +445,7 @@ func (d *Decoder) constructFullVBar(height, yOn, shortCount int,
 	// Copy short vbar pixels
 	count := shortCount
 	if yOn+count > height {
-		count = height - yOn
-		if count < 0 {
-			count = 0
-		}
+		count = max(height-yOn, 0)
 	}
 	for row := 0; row < count; row++ {
 		dstOff := (yOn + row) * 4
@@ -515,8 +512,8 @@ func (d *Decoder) decodeSubcodec(dst []byte, dstWidth int, src []byte) error {
 // decodeRawBGR writes raw BGR24 data to the output buffer.
 func (d *Decoder) decodeRawBGR(dst []byte, dstStride, x, y, w, h int, src []byte) {
 	si := 0
-	for row := 0; row < h; row++ {
-		for col := 0; col < w; col++ {
+	for row := range h {
+		for col := range w {
 			if si+3 > len(src) {
 				return
 			}
@@ -542,7 +539,7 @@ func (d *Decoder) decodeNSCodec(dst []byte, dstStride, x, y, w, h int, src []byt
 		return fmt.Errorf("clearcodec: NSCodec subcodec: %w", err)
 	}
 	srcStride := w * 4
-	for row := 0; row < h; row++ {
+	for row := range h {
 		srcOff := row * srcStride
 		dstOff := (y+row)*dstStride + x*4
 		if srcOff+srcStride <= len(d.nscBuf) && dstOff+srcStride <= len(dst) {
@@ -589,7 +586,7 @@ func (d *Decoder) decodeRLEX(dst []byte, dstStride, rectX, rectY, rectW, rectH i
 	}
 	type color struct{ r, g, b byte }
 	palette := make([]color, paletteCount)
-	for i := 0; i < paletteCount; i++ {
+	for i := range paletteCount {
 		palette[i] = color{src[si+2], src[si+1], src[si]}
 		si += 3
 	}
@@ -641,7 +638,7 @@ func (d *Decoder) decodeRLEX(dst []byte, dstStride, rectX, rectY, rectW, rectH i
 		if pixelIndex+rlf > totalPixels {
 			return errOverflow
 		}
-		for i := 0; i < rlf; i++ {
+		for range rlf {
 			dstOff := (rectY+y)*dstStride + (rectX+x)*4
 			if dstOff+4 <= len(dst) {
 				dst[dstOff] = c.r
@@ -663,7 +660,7 @@ func (d *Decoder) decodeRLEX(dst []byte, dstStride, rectX, rectY, rectW, rectH i
 			return errOverflow
 		}
 		suiteIdx := startIndex
-		for i := 0; i < suiteLen; i++ {
+		for range suiteLen {
 			if suiteIdx >= paletteCount {
 				return fmt.Errorf("clearcodec: RLEX suite index %d out of range (count=%d)", suiteIdx, paletteCount)
 			}

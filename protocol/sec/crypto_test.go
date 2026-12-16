@@ -246,7 +246,7 @@ func TestKeyUpdateAt4096(t *testing.T) {
 
 	// Run up to the threshold (4096 calls sets encryptCount to 4096)
 	data := []byte{0x42}
-	for i := 0; i < keyUpdateThreshold; i++ {
+	for range keyUpdateThreshold {
 		rc.Encrypt(data, Encrypt)
 	}
 
@@ -281,7 +281,7 @@ func TestKeyUpdateAt4096_Decrypt(t *testing.T) {
 
 	data := make([]byte, 9) // 8 MAC + 1 ciphertext byte
 
-	for i := 0; i < keyUpdateThreshold; i++ {
+	for range keyUpdateThreshold {
 		rc.Decrypt(data)
 	}
 

@@ -251,7 +251,7 @@ func blitGlyph1bpp(dst []byte, dstW, dstH, dstOriginX, dstOriginY, dstX, dstY in
 
 	srcRowBytes := (srcW + 7) / 8
 
-	for sy := 0; sy < srcH; sy++ {
+	for sy := range srcH {
 		// Destination pixel Y (top-down logical) → bottom-up buffer row
 		py := dstY + sy - dstOriginY
 		if py < 0 || py >= dstH {
@@ -262,7 +262,7 @@ func blitGlyph1bpp(dst []byte, dstW, dstH, dstOriginX, dstOriginY, dstX, dstY in
 
 		srcRowOff := sy * srcRowBytes
 
-		for sx := 0; sx < srcW; sx++ {
+		for sx := range srcW {
 			px := dstX + sx - dstOriginX
 			if px < 0 || px >= dstW {
 				continue
@@ -310,7 +310,7 @@ func fillRect(dst []byte, dstW, dstH, originX, originY int,
 // dirtyRect tracks the bounding box of modified pixels.
 type dirtyRect struct {
 	x0, y0, x1, y1 int
-	valid           bool
+	valid          bool
 }
 
 func (d *dirtyRect) add(x, y, w, h int) {
@@ -614,7 +614,7 @@ func blitGlyph1bppFB(fb []byte, fbW, fbH, dstX, dstY int,
 		dirty.add(gx0, gy0, gx1-gx0, gy1-gy0)
 	}
 
-	for sy := 0; sy < srcH; sy++ {
+	for sy := range srcH {
 		py := dstY + sy
 		if py < 0 || py >= fbH {
 			continue
@@ -622,7 +622,7 @@ func blitGlyph1bppFB(fb []byte, fbW, fbH, dstX, dstY int,
 		rowOff := (fbH - 1 - py) * stride
 		srcRowOff := sy * srcRowBytes
 
-		for sx := 0; sx < srcW; sx++ {
+		for sx := range srcW {
 			px := dstX + sx
 			if px < 0 || px >= fbW {
 				continue

@@ -4,8 +4,8 @@ package rdp
 type Framebuffer struct {
 	Width   int
 	Height  int
-	Stride  int    // bytes per row (Width * 4)
-	Pixels  []byte // bottom-up RGBA
+	Stride  int          // bytes per row (Width * 4)
+	Pixels  []byte       // bottom-up RGBA
 	Palette [256][3]byte // 8bpp color palette (R, G, B)
 }
 

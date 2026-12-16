@@ -19,7 +19,7 @@ func TestDecodeResidualSolidColor(t *testing.T) {
 	var comp [12]byte
 	binary.LittleEndian.PutUint32(comp[0:4], uint32(len(residual)))
 	binary.LittleEndian.PutUint32(comp[4:8], 0)  // bandsLen
-	binary.LittleEndian.PutUint32(comp[8:12], 0)  // subcodecLen
+	binary.LittleEndian.PutUint32(comp[8:12], 0) // subcodecLen
 	src = append(src, comp[:]...)
 	src = append(src, residual...)
 
@@ -33,7 +33,7 @@ func TestDecodeResidualSolidColor(t *testing.T) {
 	}
 
 	// Check all 4 pixels are red (R=0xFF, G=0, B=0, A=0xFF)
-	for px := 0; px < 4; px++ {
+	for px := range 4 {
 		off := px * 4
 		if got[off] != 0xFF || got[off+1] != 0x00 || got[off+2] != 0x00 || got[off+3] != 0xFF {
 			t.Fatalf("pixel[%d] = (%d,%d,%d,%d), want (255,0,0,255)",
@@ -90,7 +90,7 @@ func TestDecodeSubcodecRawBGR(t *testing.T) {
 	binary.LittleEndian.PutUint16(rectHdr[4:6], 2)  // w
 	binary.LittleEndian.PutUint16(rectHdr[6:8], 1)  // h
 	binary.LittleEndian.PutUint32(rectHdr[8:12], 6) // dataLen
-	rectHdr[12] = 0                                   // raw BGR
+	rectHdr[12] = 0                                 // raw BGR
 	subData = append(subData, rectHdr[:]...)
 	subData = append(subData, 0xFF, 0x00, 0x00) // blue pixel (BGR)
 	subData = append(subData, 0x00, 0xFF, 0x00) // green pixel (BGR)

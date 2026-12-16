@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -42,7 +43,7 @@ func dialWebSocket(t *testing.T, serverURL, path string) net.Conn {
 		conn.Close()
 		t.Fatalf("read response: %v", err)
 	}
-	if resp.StatusCode != 101 {
+	if resp.StatusCode != http.StatusSwitchingProtocols {
 		conn.Close()
 		t.Fatalf("expected 101, got %d", resp.StatusCode)
 	}
@@ -65,7 +66,7 @@ func dialWebSocket(t *testing.T, serverURL, path string) net.Conn {
 func sendClientFrame(conn net.Conn, payload []byte) error {
 	n := len(payload)
 	var hdr [14]byte // max: 10 header + 4 mask
-	hdr[0] = 0x82 // FIN + binary
+	hdr[0] = 0x82    // FIN + binary
 
 	var hdrLen int
 	if n < 126 {
@@ -327,7 +328,7 @@ func TestWebSocketHTTPKeepAlive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read WS resp: %v", err)
 	}
-	if resp2.StatusCode != 101 {
+	if resp2.StatusCode != http.StatusSwitchingProtocols {
 		t.Fatalf("expected 101, got %d", resp2.StatusCode)
 	}
 
@@ -366,7 +367,7 @@ func TestWebSocketCloseFrame(t *testing.T) {
 
 		buf := make([]byte, 1024)
 		_, err = readWSFrame(conn, buf, slog.New(slog.DiscardHandler))
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			close(closeSeen)
 			return
 		}
@@ -381,8 +382,8 @@ func TestWebSocketCloseFrame(t *testing.T) {
 
 	// Send a masked close frame: opcode=0x08, status code 1000
 	var frame [8]byte
-	frame[0] = 0x88                                  // FIN + close
-	frame[1] = 0x82                                  // masked, 2 bytes payload
+	frame[0] = 0x88 // FIN + close
+	frame[1] = 0x82 // masked, 2 bytes payload
 	mask := [4]byte{0xAA, 0xBB, 0xCC, 0xDD}
 	copy(frame[2:6], mask[:])
 	// Close code 1000 (normal closure) = 0x03E8, masked
