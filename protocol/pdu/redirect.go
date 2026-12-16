@@ -97,7 +97,7 @@ func DecodeRedirectPDU(data []byte, enhanced bool) (*RedirectInfo, error) {
 	if ri.Flags&LBUsername != 0 {
 		s, n, err := readRedirectUTF16(data, off)
 		if err != nil {
-			return nil, fmt.Errorf("Username: %w", err)
+			return nil, fmt.Errorf("username: %w", err)
 		}
 		ri.Username = s
 		off += n
@@ -106,7 +106,7 @@ func DecodeRedirectPDU(data []byte, enhanced bool) (*RedirectInfo, error) {
 	if ri.Flags&LBDomain != 0 {
 		s, n, err := readRedirectUTF16(data, off)
 		if err != nil {
-			return nil, fmt.Errorf("Domain: %w", err)
+			return nil, fmt.Errorf("domain: %w", err)
 		}
 		ri.Domain = s
 		off += n
@@ -115,20 +115,19 @@ func DecodeRedirectPDU(data []byte, enhanced bool) (*RedirectInfo, error) {
 	if ri.Flags&LBPassword != 0 {
 		b, n, err := readRedirectBlob(data, off)
 		if err != nil {
-			return nil, fmt.Errorf("Password: %w", err)
+			return nil, fmt.Errorf("password: %w", err)
 		}
 		ri.Password = b
 		off += n
 	}
 
 	if ri.Flags&LBTargetFQDN != 0 {
-		s, n, err := readRedirectUTF16(data, off)
+		s, _, err := readRedirectUTF16(data, off)
 		if err != nil {
 			return nil, fmt.Errorf("TargetFQDN: %w", err)
 		}
 		// FQDN overrides NetAddress
 		ri.Server = s
-		off += n
 	}
 
 	if ri.Flags&LBNoRedirect != 0 {

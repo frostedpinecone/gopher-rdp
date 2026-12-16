@@ -647,7 +647,6 @@ func encodeMSADPCM(samples []int16, channels int, samplesPerBlock int, blockAlig
 	// Flush last nibble if odd.
 	if nibbleCount%2 != 0 && off < blockAlign {
 		dst[off] = currentByte
-		off++
 	}
 
 	return dst

@@ -82,6 +82,7 @@ func TestHandleCaps(t *testing.T) {
 	}
 }
 
+// TestHandleCreateAccept checks the reply and registration for a new channel.
 func TestHandleCreateAccept(t *testing.T) {
 	var sent []byte
 	h := NewHandler(func(data []byte) error {
@@ -101,8 +102,8 @@ func TestHandleCreateAccept(t *testing.T) {
 	// Create PDU: cmd=Create, cbId=0, channelID=5, name="TestChannel\0"
 	name := "TestChannel"
 	pdu := make([]byte, 1+1+len(name)+1)
-	pdu[0] = (CmdCreate << 4) | 0 // cbId=0
-	pdu[1] = 5                    // channelID (1 byte for cbId=0)
+	pdu[0] = CmdCreate << 4 // cbId=0
+	pdu[1] = 5              // channelID (1 byte for cbId=0)
 	copy(pdu[2:], name)
 	pdu[2+len(name)] = 0 // null terminator
 
@@ -137,6 +138,7 @@ func TestHandleCreateAccept(t *testing.T) {
 	}
 }
 
+// TestHandleCreateReject checks that a rejected channel is not stored.
 func TestHandleCreateReject(t *testing.T) {
 	var sent []byte
 	h := NewHandler(func(data []byte) error {
@@ -152,7 +154,7 @@ func TestHandleCreateReject(t *testing.T) {
 
 	name := "UnsupportedChannel"
 	pdu := make([]byte, 1+1+len(name)+1)
-	pdu[0] = (CmdCreate << 4) | 0
+	pdu[0] = CmdCreate << 4
 	pdu[1] = 8
 	copy(pdu[2:], name)
 	pdu[2+len(name)] = 0
@@ -173,6 +175,7 @@ func TestHandleCreateReject(t *testing.T) {
 	}
 }
 
+// TestHandleCreateDefaultAccept checks acceptance with a no-op callback.
 func TestHandleCreateDefaultAccept(t *testing.T) {
 	var sent []byte
 	h := NewHandler(func(data []byte) error {
@@ -186,7 +189,7 @@ func TestHandleCreateDefaultAccept(t *testing.T) {
 
 	name := "SomeChannel"
 	pdu := make([]byte, 1+1+len(name)+1)
-	pdu[0] = (CmdCreate << 4) | 0
+	pdu[0] = CmdCreate << 4
 	pdu[1] = 3
 	copy(pdu[2:], name)
 	pdu[2+len(name)] = 0
@@ -205,6 +208,7 @@ func TestHandleCreateDefaultAccept(t *testing.T) {
 	}
 }
 
+// TestHandleData checks delivery to a channel with a one-byte ID.
 func TestHandleData(t *testing.T) {
 	h := NewHandler(func(data []byte) error { return nil }, slog.New(slog.DiscardHandler), 1600)
 
@@ -217,16 +221,14 @@ func TestHandleData(t *testing.T) {
 	h.channels[10] = ch
 
 	// Data PDU: cmd=Data, cbId=0, channelID=10, payload="hello"
-	pdu := []byte{(CmdData << 4) | 0, 10}
-	pdu = append(pdu, []byte("hello")...)
-
-	h.ProcessPDU(pdu)
+	h.ProcessPDU([]byte{CmdData << 4, 10, 'h', 'e', 'l', 'l', 'o'})
 
 	if string(received) != "hello" {
 		t.Errorf("received = %q, want %q", received, "hello")
 	}
 }
 
+// TestHandleDataFirst checks delivery after both fragments arrive.
 func TestHandleDataFirst(t *testing.T) {
 	h := NewHandler(func(data []byte) error { return nil }, slog.New(slog.DiscardHandler), 1600)
 
@@ -239,29 +241,26 @@ func TestHandleDataFirst(t *testing.T) {
 	h.channels[3] = ch
 
 	// DataFirst PDU: cmd=DataFirst, cbId=0, Sp=0, channelID=3, totalLen=10, first 5 bytes
-	pdu := []byte{(CmdDataFirst << 4) | 0, 3, 10} // Sp=0 means 1-byte length
-	pdu = append(pdu, []byte("hello")...)
-	h.ProcessPDU(pdu)
+	h.ProcessPDU([]byte{CmdDataFirst << 4, 3, 10, 'h', 'e', 'l', 'l', 'o'})
 
 	if received != nil {
 		t.Error("should not have delivered yet (only 5 of 10 bytes)")
 	}
 
 	// Data PDU with remaining 5 bytes
-	pdu2 := []byte{(CmdData << 4) | 0, 3}
-	pdu2 = append(pdu2, []byte("world")...)
-	h.ProcessPDU(pdu2)
+	h.ProcessPDU([]byte{CmdData << 4, 3, 'w', 'o', 'r', 'l', 'd'})
 
 	if string(received) != "helloworld" {
 		t.Errorf("reassembled = %q, want %q", received, "helloworld")
 	}
 }
 
+// TestHandleClose checks that closing the channel removes its ID.
 func TestHandleClose(t *testing.T) {
 	h := NewHandler(func(data []byte) error { return nil }, slog.New(slog.DiscardHandler), 1600)
 	h.channels[7] = &DynChannel{ID: 7, Name: "test"}
 
-	pdu := []byte{(CmdClose << 4) | 0, 7}
+	pdu := []byte{CmdClose << 4, 7}
 	h.ProcessPDU(pdu)
 
 	if _, ok := h.channels[7]; ok {

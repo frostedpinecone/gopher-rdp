@@ -123,11 +123,8 @@ func renderGlyphs(buf []byte, cache *GlyphCache,
 	// Walk variable bytes to render glyphs
 	fgR, fgG, fgB := ColourToRGBA(foreColor, serverBpp, pal)
 
-	curX := int(glyphX)
-	curY := int(glyphY)
-
-	curX = walkGlyphs(buf, w, h, left, top, cache, cacheID, flAccel, ulCharInc,
-		fgR, fgG, fgB, varData, curX, curY, 0)
+	walkGlyphs(buf, w, h, left, top, cache, cacheID, flAccel, ulCharInc,
+		fgR, fgG, fgB, varData, int(glyphX), int(glyphY), 0)
 
 	return buf, left, top, w, h, buf
 }
@@ -457,11 +454,8 @@ func renderGlyphsFB(fb []byte, fbW, fbH int, cache *GlyphCache,
 
 	// Walk glyphs directly on framebuffer
 	fgR, fgG, fgB := ColourToRGBA(foreColor, serverBpp, pal)
-	curX := int(glyphX)
-	curY := int(glyphY)
-
-	curX = walkGlyphsFB(fb, fbW, fbH, cache, cacheID, flAccel, ulCharInc,
-		fgR, fgG, fgB, varData, curX, curY, 0, &dirty)
+	walkGlyphsFB(fb, fbW, fbH, cache, cacheID, flAccel, ulCharInc,
+		fgR, fgG, fgB, varData, int(glyphX), int(glyphY), 0, &dirty)
 
 	if !dirty.valid {
 		return 0, 0, 0, 0

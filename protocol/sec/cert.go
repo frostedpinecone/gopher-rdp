@@ -259,21 +259,20 @@ func parseX509RSAPublicKey(der []byte) (*rsa.PublicKey, error) {
 // error, included in returned errors for context.
 func extractRSAPublicKeyASN1(der []byte, origErr error) (*rsa.PublicKey, error) {
 	var outer asn1.RawValue
-	rest, err := asn1.Unmarshal(der, &outer)
+	_, err := asn1.Unmarshal(der, &outer)
 	if err != nil {
 		return nil, fmt.Errorf("X.509 fallback: outer SEQUENCE: %w (original: %w)", err, origErr)
 	}
-	_ = rest
 
 	// TBSCertificate is the first element of the Certificate SEQUENCE.
 	var tbsRaw asn1.RawValue
-	rest, err = asn1.Unmarshal(outer.Bytes, &tbsRaw)
+	_, err = asn1.Unmarshal(outer.Bytes, &tbsRaw)
 	if err != nil {
 		return nil, fmt.Errorf("X.509 fallback: TBSCertificate: %w (original: %w)", err, origErr)
 	}
 
 	// Walk 6 fields to reach subjectPublicKeyInfo (index 6).
-	rest = tbsRaw.Bytes
+	rest := tbsRaw.Bytes
 	for i := range 6 {
 		var field asn1.RawValue
 		rest, err = asn1.Unmarshal(rest, &field)
