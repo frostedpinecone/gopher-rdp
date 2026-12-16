@@ -4,16 +4,24 @@
     "file": "display/web/controls.go",
     "package": "./display/web",
     "run": "^TestBrowserControls$",
-    "old": "\"operation\", operation, \"error\", err)\n\t\treturn",
-    "new": "\"operation\", operation, \"error\", err)"
+    "old": "b.conn.shutdown(b.log, false)\n\t\treturn",
+    "new": "b.conn.shutdown(b.log, false)"
+  },
+  {
+    "name": "Leave the failed viewer connected",
+    "file": "display/web/controls.go",
+    "package": "./display/web",
+    "run": "^TestBrowserControls$/^camera_start$",
+    "old": "b.conn.shutdown(b.log, false)",
+    "new": ""
   },
   {
     "name": "Ignore notification write failures",
     "file": "display/web/controls.go",
     "package": "./display/web",
     "run": "^TestBrowserControls$",
-    "old": "lockedWriteWSFrame(b.conn, data); err != nil",
-    "new": "lockedWriteWSFrame(b.conn, data); false && err != nil"
+    "old": "writeWSFrame(b.conn, data); err != nil",
+    "new": "writeWSFrame(b.conn, data); false && err != nil"
   },
   {
     "name": "Send microphone format without the requested buffer duration",
@@ -86,5 +94,69 @@
     "run": "^TestClipboardRequestErrors$",
     "old": "log.Warn(\"clipboard text request failed\", \"error\", err)",
     "new": "log.Warn(\"clipboard text request failed\", \"error\", err)\n\t\t\t\treturn"
+  },
+  {
+    "name": "Send a disconnect even though setting the deadline failed",
+    "file": "display/web/websocket.go",
+    "package": "./display/web",
+    "run": "^TestWebSocketShutdown$/^deadline$",
+    "old": "log.Warn(\"disconnect deadline failed\", \"error\", err)",
+    "new": "log.Warn(\"disconnect deadline failed\", \"error\", err)\n\t\t\t\t_ = writeWSFrame(c.Conn, []byte{wsMsgDisconnect})"
+  },
+  {
+    "name": "Omit the disconnect message",
+    "file": "display/web/websocket.go",
+    "package": "./display/web",
+    "run": "^TestWebSocketShutdown$/^success$",
+    "old": "err := writeWSFrame(c.Conn, []byte{wsMsgDisconnect})",
+    "new": "var err error"
+  },
+  {
+    "name": "Lose the disconnect write error",
+    "file": "display/web/websocket.go",
+    "package": "./display/web",
+    "run": "^TestWebSocketShutdown$/^write$",
+    "old": "log.Warn(\"disconnect write failed\", \"error\", err)",
+    "new": "log.Warn(\"disconnect write failed\")"
+  },
+  {
+    "name": "Ignore the socket close error",
+    "file": "display/web/websocket.go",
+    "package": "./display/web",
+    "run": "^TestWebSocketShutdown$/^close$",
+    "old": "if err := c.Close(); err != nil {",
+    "new": "if err := c.Close(); false && err != nil {"
+  },
+  {
+    "name": "Write another message after shutdown",
+    "file": "display/web/websocket.go",
+    "package": "./display/web",
+    "run": "^TestWebSocketShutdown$/^success$",
+    "old": "return 0, net.ErrClosed",
+    "new": "return c.Conn.Write(data)"
+  },
+  {
+    "name": "Encode 126 payload bytes with a short header",
+    "file": "display/web/websocket.go",
+    "package": "./display/web",
+    "run": "^TestBinaryFrameLengths$",
+    "old": "case n < 126:",
+    "new": "case n <= 126:"
+  },
+  {
+    "name": "Encode 65536 payload bytes with a two-byte length",
+    "file": "display/web/websocket.go",
+    "package": "./display/web",
+    "run": "^TestBinaryFrameLengths$",
+    "old": "case n < 65536:",
+    "new": "case n <= 65536:"
+  },
+  {
+    "name": "Corrupt the shared audio format",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^TestMonitorAudioFrame$",
+    "old": "PutUint16(buf[11:13], f.Channels)",
+    "new": "PutUint16(buf[11:13], f.Channels+1)"
   }
 ]

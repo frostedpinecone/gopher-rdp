@@ -4,9 +4,9 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log/slog"
+	"net"
 	"slices"
 	"sync"
-	"time"
 
 	rdp "github.com/bouncyball-git/gopher-rdp"
 	"github.com/bouncyball-git/gopher-rdp/display"
@@ -39,6 +39,8 @@ type Dispatcher struct {
 	log      *slog.Logger
 	kbMode   rdp.KeyboardMode
 	done     chan struct{} // closed when RDP session ends
+	closed   bool
+	once     sync.Once
 
 	// Frame batching state (only accessed from callback goroutine — no lock needed).
 	inPaint    bool
@@ -55,12 +57,6 @@ type monitorSession struct {
 	clipImageCh chan []byte
 	audioCh     chan []byte
 	h264Ch      chan []byte // pre-built WS frames for H.264 pass-through
-	done        chan struct{}
-	once        sync.Once
-}
-
-func (s *monitorSession) close() {
-	s.once.Do(func() { close(s.done) })
 }
 
 // audioInBufMs returns the requested microphone buffer duration.
@@ -110,29 +106,32 @@ func (d *Dispatcher) Done() <-chan struct{} {
 	return d.done
 }
 
-// Close closes the RDP client and all monitor sessions, then signals Done.
+// Close detaches the viewers under the lock, then closes their sockets
+// and the RDP client before signaling Done.
 func (d *Dispatcher) Close() {
-	d.mu.Lock()
-	client := d.client
-	for i, s := range d.sessions {
-		if s != nil {
-			lockedWriteWSFrame(s.conn, []byte{wsMsgDisconnect})
-			s.conn.Close()
-			s.close()
-			d.sessions[i] = nil
+	d.once.Do(func() {
+		d.mu.Lock()
+		d.closed = true
+		client := d.client
+		sessions := slices.Clone(d.sessions)
+		clear(d.sessions)
+		d.mu.Unlock()
+
+		for _, s := range sessions {
+			if s != nil {
+				s.conn.shutdown(s.log, true)
+			}
 		}
-	}
-	d.mu.Unlock()
-	if client != nil {
-		client.Close()
-	}
-	select {
-	case <-d.done:
-	default:
+		if client != nil {
+			if err := client.Close(); err != nil {
+				d.log.Warn("RDP close failed", "error", err)
+			}
+		}
 		close(d.done)
-	}
+	})
 }
 
+// registerCallbacks routes RDP events to the active monitor sessions.
 func (d *Dispatcher) registerCallbacks() {
 	var dropped int
 
@@ -246,18 +245,10 @@ func (d *Dispatcher) registerCallbacks() {
 	})
 
 	d.client.OnAudioData(func(s *rdpsnd.AudioSample) {
-		pcmLen := len(s.Data)
-		d.log.Debug("audio output to browser", "bytes", pcmLen, "rate", s.Format.SamplesPerSec, "channels", s.Format.Channels, "bps", s.Format.BitsPerSample)
-		payloadLen := 9 + pcmLen
-		buf := make([]byte, 10+payloadLen)
-		buf[10] = wsMsgAudio
-		binary.LittleEndian.PutUint16(buf[11:13], s.Format.Channels)
-		binary.LittleEndian.PutUint32(buf[13:17], s.Format.SamplesPerSec)
-		binary.LittleEndian.PutUint16(buf[17:19], s.Format.BitsPerSample)
-		copy(buf[19:], s.Data)
+		frame := audioFrame(s, d.log)
 		d.broadcast(func(sess *monitorSession) {
 			select {
-			case sess.audioCh <- buf:
+			case sess.audioCh <- frame:
 			default:
 			}
 		})
@@ -273,32 +264,6 @@ func (d *Dispatcher) registerCallbacks() {
 
 	d.client.OnResize(func(newW, newH int) {
 		d.notifyViewers(func(b browserControls) { b.resize(newW, newH) })
-	})
-
-	// H.264 frames are broadcast to all monitors — the encoded stream
-	// can't be clipped, and the destRect coordinates handle positioning.
-	// Note: OnH264Frame must be set before Connect() for EGFX caps.
-	// The Dispatcher.Connect() method handles this.
-
-	prevDisconnect := d.client.GetOnDisconnect()
-	d.client.OnDisconnect(func(err error) {
-		d.mu.Lock()
-		for _, s := range d.sessions {
-			if s != nil {
-				lockedWriteWSFrame(s.conn, []byte{wsMsgDisconnect})
-				s.conn.Close()
-				s.close()
-			}
-		}
-		d.mu.Unlock()
-		select {
-		case <-d.done:
-		default:
-			close(d.done)
-		}
-		if prevDisconnect != nil {
-			prevDisconnect(err)
-		}
 	})
 }
 
@@ -355,6 +320,10 @@ func (d *Dispatcher) Attach(monitorIndex int, conn *wsConn, w, h int) error {
 	}
 
 	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		return net.ErrClosed
+	}
 
 	// Fill in auto-detect resolution.
 	mon := &d.monitors[monitorIndex]
@@ -391,13 +360,10 @@ func (d *Dispatcher) Attach(monitorIndex int, conn *wsConn, w, h int) error {
 			return fmt.Errorf("RDP connect: %w", err)
 		}
 		d.log.Info("RDP connected", "width", d.opts.Width, "height", d.opts.Height)
+		done := client.Done()
 		go func() {
-			<-client.Done()
-			select {
-			case <-d.done:
-			default:
-				close(d.done)
-			}
+			<-done
+			d.Close()
 		}()
 	} else if topologyChanged {
 		// RDP already connected — update topology via ResizeMulti.
@@ -418,16 +384,14 @@ func (d *Dispatcher) Attach(monitorIndex int, conn *wsConn, w, h int) error {
 		clipImageCh: make(chan []byte, 4),
 		audioCh:     make(chan []byte, 32),
 		h264Ch:      make(chan []byte, 64),
-		done:        make(chan struct{}),
 	}
 	old := d.sessions[monitorIndex]
-	if old != nil {
-		old.conn.Close()
-		old.close()
-	}
 	d.sessions[monitorIndex] = s
 	client := d.client
 	d.mu.Unlock()
+	if old != nil {
+		old.conn.shutdown(old.log, false)
+	}
 
 	// Request full redraw for this monitor's area.
 	if err := client.RefreshRect(monRect.X, monRect.Y, monRect.Width, monRect.Height); err != nil {
@@ -586,30 +550,17 @@ func (d *Dispatcher) runSession(s *monitorSession, monIdx int) {
 	}
 	wsBuf := make([]byte, 10+1+8+monPixels*4)
 
-	// Disconnect watcher.
-	go func() {
-		select {
-		case <-d.done:
-			d.log.Info("RDP disconnected, notifying browser", "monitor", monIdx)
-			s.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			lockedWriteWSFrame(s.conn, []byte{wsMsgDisconnect})
-			s.conn.Close()
-			s.close()
-		case <-s.done:
-		}
-	}()
-
 	// Audio send loop.
 	go func() {
-		defer s.close()
+		defer s.conn.shutdown(s.log, false)
 		for {
 			select {
 			case abuf := <-s.audioCh:
-				if err := lockedWriteWSFrameDirect(s.conn, abuf, len(abuf)-10); err != nil {
+				if _, err := s.conn.Write(abuf); err != nil {
 					d.log.Error("WebSocket audio write error", "monitor", monIdx, "error", err)
 					return
 				}
-			case <-s.done:
+			case <-s.conn.done:
 				return
 			}
 		}
@@ -617,15 +568,15 @@ func (d *Dispatcher) runSession(s *monitorSession, monIdx int) {
 
 	// H.264 send loop.
 	go func() {
-		defer s.close()
+		defer s.conn.shutdown(s.log, false)
 		for {
 			select {
 			case buf := <-s.h264Ch:
-				if err := lockedWriteWSFrameDirect(s.conn, buf, len(buf)-10); err != nil {
+				if _, err := s.conn.Write(binaryFrame(buf)); err != nil {
 					d.log.Error("WebSocket H.264 write error", "monitor", monIdx, "error", err)
 					return
 				}
-			case <-s.done:
+			case <-s.conn.done:
 				return
 			}
 		}
@@ -633,7 +584,7 @@ func (d *Dispatcher) runSession(s *monitorSession, monIdx int) {
 
 	// Bitmap/cursor/clipboard send loop.
 	go func() {
-		defer s.close()
+		defer s.conn.shutdown(s.log, false)
 		for {
 			select {
 			case batch, ok := <-s.bitmapCh:
@@ -671,12 +622,12 @@ func (d *Dispatcher) runSession(s *monitorSession, monIdx int) {
 					}
 					off += 9 + needed
 				}
-				if err := lockedWriteWSFrameDirect(s.conn, fb, payloadLen); err != nil {
+				if _, err := s.conn.Write(binaryFrame(fb)); err != nil {
 					d.log.Error("WebSocket write error", "monitor", monIdx, "error", err)
 					return
 				}
 			case cm := <-s.cursorCh:
-				if err := lockedSendCursorMsg(s.conn, &cm); err != nil {
+				if err := sendCursorMsg(s.conn, &cm); err != nil {
 					d.log.Error("WebSocket cursor write error", "monitor", monIdx, "error", err)
 					return
 				}
@@ -684,7 +635,7 @@ func (d *Dispatcher) runSession(s *monitorSession, monIdx int) {
 				msg := make([]byte, 1+len(text))
 				msg[0] = wsMsgClipboard
 				copy(msg[1:], text)
-				if err := lockedWriteWSFrame(s.conn, msg); err != nil {
+				if err := writeWSFrame(s.conn, msg); err != nil {
 					d.log.Error("WebSocket clipboard write error", "monitor", monIdx, "error", err)
 					return
 				}
@@ -692,11 +643,11 @@ func (d *Dispatcher) runSession(s *monitorSession, monIdx int) {
 				msg := make([]byte, 1+len(pngData))
 				msg[0] = wsMsgClipboardImage
 				copy(msg[1:], pngData)
-				if err := lockedWriteWSFrame(s.conn, msg); err != nil {
+				if err := writeWSFrame(s.conn, msg); err != nil {
 					d.log.Error("WebSocket clipboard image write error", "monitor", monIdx, "error", err)
 					return
 				}
-			case <-s.done:
+			case <-s.conn.done:
 				return
 			}
 		}
@@ -707,7 +658,7 @@ func (d *Dispatcher) runSession(s *monitorSession, monIdx int) {
 	for {
 		payload, err := readWSFrame(s.conn, readBuf, d.log)
 		if err != nil {
-			s.close()
+			s.conn.shutdown(s.log, false)
 			d.log.Info("WebSocket disconnected", "monitor", monIdx)
 			return
 		}

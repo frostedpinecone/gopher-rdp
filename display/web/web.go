@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"strconv"
 	"sync"
-	"time"
 
 	rdp "github.com/bouncyball-git/gopher-rdp"
 	"github.com/bouncyball-git/gopher-rdp/display"
@@ -246,7 +245,7 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 		log.Error("WebSocket upgrade failed", "error", err)
 		return
 	}
-	defer conn.Close()
+	defer conn.shutdown(log, false)
 	log.Info("WebSocket connected", "remote", r.RemoteAddr)
 
 	// Request full screen redraw so the new viewer gets the current desktop.
@@ -263,10 +262,8 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 	cursorCh := make(chan cursorMsg, 64)
 	clipCh := make(chan string, 4)
 	clipImageCh := make(chan []byte, 4)
-	audioCh := make(chan []byte, 32) // pre-built WS frames with 10-byte header room
+	audioCh := make(chan []byte, 32) // complete audio frames
 	h264Ch := make(chan []byte, 64)  // pre-built WS frames with 10-byte header room
-	var closeOnce sync.Once
-	done := make(chan struct{})
 
 	// Frame-level batching: accumulate bitmap rects during an EGFX frame
 	// flush and send them as a single channel entry at EndPaint.
@@ -386,20 +383,9 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 		}
 	})
 
-	// Register audio callback — build WS frame directly to avoid double-copy.
-	// Layout: [10 WS hdr room][0x06][channels:u16][rate:u32][bps:u16][pcm...]
 	client.OnAudioData(func(s *rdpsnd.AudioSample) {
-		pcmLen := len(s.Data)
-		log.Debug("audio output to browser", "bytes", pcmLen, "rate", s.Format.SamplesPerSec, "channels", s.Format.Channels, "bps", s.Format.BitsPerSample)
-		payloadLen := 9 + pcmLen
-		buf := make([]byte, 10+payloadLen)
-		buf[10] = wsMsgAudio
-		binary.LittleEndian.PutUint16(buf[11:13], s.Format.Channels)
-		binary.LittleEndian.PutUint32(buf[13:17], s.Format.SamplesPerSec)
-		binary.LittleEndian.PutUint16(buf[17:19], s.Format.BitsPerSample)
-		copy(buf[19:], s.Data)
 		select {
-		case audioCh <- buf:
+		case audioCh <- audioFrame(s, log):
 		default:
 			log.Debug("audio output dropped, channel full")
 		}
@@ -482,27 +468,23 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 	go func() {
 		select {
 		case <-client.Done():
-			log.Info("RDP disconnected, notifying browser")
-			conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			lockedWriteWSFrame(conn, []byte{wsMsgDisconnect})
-			conn.Close()
-			closeOnce.Do(func() { close(done) })
-		case <-done:
+			conn.shutdown(log, true)
+		case <-conn.done:
 		}
 	}()
 
 	// Audio send loop: dedicated goroutine so audio is never blocked behind
 	// bitmaps. Uses locked writes to serialize with the bitmap send loop.
 	go func() {
-		defer closeOnce.Do(func() { close(done) })
+		defer conn.shutdown(log, false)
 		for {
 			select {
 			case abuf := <-audioCh:
-				if err := lockedWriteWSFrameDirect(conn, abuf, len(abuf)-10); err != nil {
+				if _, err := conn.Write(abuf); err != nil {
 					log.Error("WebSocket audio write error", "error", err)
 					return
 				}
-			case <-done:
+			case <-conn.done:
 				return
 			}
 		}
@@ -510,15 +492,15 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 
 	// H.264 send loop: dedicated goroutine for low-latency H.264 delivery.
 	go func() {
-		defer closeOnce.Do(func() { close(done) })
+		defer conn.shutdown(log, false)
 		for {
 			select {
 			case buf := <-h264Ch:
-				if err := lockedWriteWSFrameDirect(conn, buf, len(buf)-10); err != nil {
+				if _, err := conn.Write(binaryFrame(buf)); err != nil {
 					log.Error("WebSocket H.264 write error", "error", err)
 					return
 				}
-			case <-done:
+			case <-conn.done:
 				return
 			}
 		}
@@ -526,7 +508,7 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 
 	// Send loop: bitmap/cursor/clipboard → WebSocket
 	go func() {
-		defer closeOnce.Do(func() { close(done) })
+		defer conn.shutdown(log, false)
 		for {
 			select {
 			case batch, ok := <-bitmapCh:
@@ -567,13 +549,13 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 					}
 					off += 9 + needed
 				}
-				if err := lockedWriteWSFrameDirect(conn, fb, payloadLen); err != nil {
+				if _, err := conn.Write(binaryFrame(fb)); err != nil {
 					log.Error("WebSocket write error", "error", err)
 					return
 				}
 
 			case cm := <-cursorCh:
-				if err := lockedSendCursorMsg(conn, &cm); err != nil {
+				if err := sendCursorMsg(conn, &cm); err != nil {
 					log.Error("WebSocket cursor write error", "error", err)
 					return
 				}
@@ -582,7 +564,7 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 				msg := make([]byte, 1+len(text))
 				msg[0] = wsMsgClipboard
 				copy(msg[1:], text)
-				if err := lockedWriteWSFrame(conn, msg); err != nil {
+				if err := writeWSFrame(conn, msg); err != nil {
 					log.Error("WebSocket clipboard write error", "error", err)
 					return
 				}
@@ -591,12 +573,12 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 				msg := make([]byte, 1+len(pngData))
 				msg[0] = wsMsgClipboardImage
 				copy(msg[1:], pngData)
-				if err := lockedWriteWSFrame(conn, msg); err != nil {
+				if err := writeWSFrame(conn, msg); err != nil {
 					log.Error("WebSocket clipboard image write error", "error", err)
 					return
 				}
 
-			case <-done:
+			case <-conn.done:
 				return
 			}
 		}
@@ -607,9 +589,11 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 	for {
 		payload, err := readWSFrame(conn, readBuf, log)
 		if err != nil {
-			closeOnce.Do(func() { close(done) })
+			conn.shutdown(log, false)
 			log.Info("WebSocket disconnected, closing RDP session")
-			client.Close()
+			if err := client.Close(); err != nil {
+				log.Warn("RDP close failed", "error", err)
+			}
 			return
 		}
 
@@ -743,19 +727,34 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 	}
 }
 
-// lockedSendCursorMsg writes a cursor update WS message under the write mutex.
-func lockedSendCursorMsg(conn *wsConn, cm *cursorMsg) error {
+// audioFrame encodes a PCM block once for all viewers, including the
+// WebSocket header. Senders can read the resulting slice concurrently.
+func audioFrame(s *rdpsnd.AudioSample, log *slog.Logger) []byte {
+	f := s.Format
+	log.Debug("audio output to browser", "bytes", len(s.Data), "rate", f.SamplesPerSec,
+		"channels", f.Channels, "bps", f.BitsPerSample)
+	buf := make([]byte, 10+9+len(s.Data))
+	buf[10] = wsMsgAudio
+	binary.LittleEndian.PutUint16(buf[11:13], f.Channels)
+	binary.LittleEndian.PutUint32(buf[13:17], f.SamplesPerSec)
+	binary.LittleEndian.PutUint16(buf[17:19], f.BitsPerSample)
+	copy(buf[19:], s.Data)
+	return binaryFrame(buf)
+}
+
+// sendCursorMsg writes a cursor update WS message under the write mutex.
+func sendCursorMsg(conn *wsConn, cm *cursorMsg) error {
 	switch cm.Type {
 	case rdp.PointerNull:
-		return lockedWriteWSFrame(conn, []byte{wsMsgCursor, cursorNull})
+		return writeWSFrame(conn, []byte{wsMsgCursor, cursorNull})
 	case rdp.PointerDefault:
-		return lockedWriteWSFrame(conn, []byte{wsMsgCursor, cursorDefault})
+		return writeWSFrame(conn, []byte{wsMsgCursor, cursorDefault})
 	case rdp.PointerCached:
 		var buf [4]byte
 		buf[0] = wsMsgCursor
 		buf[1] = cursorCached
 		binary.LittleEndian.PutUint16(buf[2:4], cm.CacheIndex)
-		return lockedWriteWSFrame(conn, buf[:])
+		return writeWSFrame(conn, buf[:])
 	case rdp.PointerShape:
 		hdrLen := 2 + 2 + 2 + 2 + 2 + 2
 		msg := make([]byte, hdrLen+len(cm.Data))
@@ -767,7 +766,7 @@ func lockedSendCursorMsg(conn *wsConn, cm *cursorMsg) error {
 		binary.LittleEndian.PutUint16(msg[8:10], cm.Width)
 		binary.LittleEndian.PutUint16(msg[10:12], cm.Height)
 		copy(msg[12:], cm.Data)
-		return lockedWriteWSFrame(conn, msg)
+		return writeWSFrame(conn, msg)
 	}
 	return nil
 }
@@ -880,7 +879,7 @@ func NewMultiMonitorHandler(d *Dispatcher) http.Handler {
 				break
 			}
 		}
-		conn.Close()
+		conn.shutdown(d.Log(), false)
 		d.Close()
 	})
 
@@ -899,7 +898,7 @@ func NewMultiMonitorHandler(d *Dispatcher) http.Handler {
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer conn.shutdown(d.Log(), false)
 		if err := d.Attach(idx, conn, bw, bh); err != nil {
 			// Log is internal; just return — connection already upgraded.
 			return

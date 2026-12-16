@@ -25,13 +25,51 @@ const wsMagicGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 // (e.g. bitmap send loop + audio send loop).
 type wsConn struct {
 	net.Conn
-	br  *bufio.Reader
-	wmu sync.Mutex
+	br        *bufio.Reader
+	wmu       sync.Mutex
+	done      chan struct{}
+	closeOnce sync.Once
 }
 
 // Read consumes bytes buffered by the HTTP server before reading the socket.
 func (c *wsConn) Read(p []byte) (int, error) {
 	return c.br.Read(p)
+}
+
+// Write serializes complete frames and keeps the disconnect frame last.
+func (c *wsConn) Write(data []byte) (int, error) {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	select {
+	case <-c.done:
+		return 0, net.ErrClosed
+	default:
+		return c.Conn.Write(data)
+	}
+}
+
+// shutdown stops the sender loops and closes the socket to wake readers.
+// On an RDP disconnect, bound any in-flight write before waiting for the
+// write lock to send the final frame.
+func (c *wsConn) shutdown(log *slog.Logger, notify bool) {
+	c.closeOnce.Do(func() {
+		close(c.done)
+		if notify {
+			if err := c.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				log.Warn("disconnect deadline failed", "error", err)
+			} else {
+				c.wmu.Lock()
+				err := writeWSFrame(c.Conn, []byte{wsMsgDisconnect})
+				c.wmu.Unlock()
+				if err != nil {
+					log.Warn("disconnect write failed", "error", err)
+				}
+			}
+		}
+		if err := c.Close(); err != nil {
+			log.Warn("WebSocket close failed", "error", err)
+		}
+	})
 }
 
 // upgradeWebSocket performs the HTTP WebSocket upgrade handshake.
@@ -68,7 +106,7 @@ func upgradeWebSocket(w http.ResponseWriter, r *http.Request) (*wsConn, error) {
 	if err := writeUpgradeResponse(conn, bufrw.Writer, acceptKey); err != nil {
 		return nil, errors.Join(err, conn.Close())
 	}
-	return &wsConn{Conn: conn, br: bufrw.Reader}, nil
+	return &wsConn{Conn: conn, br: bufrw.Reader, done: make(chan struct{})}, nil
 }
 
 // writeUpgradeResponse clears the HTTP deadline and flushes pending bytes
@@ -90,64 +128,34 @@ func writeUpgradeResponse(conn net.Conn, buffered *bufio.Writer, acceptKey strin
 	return nil
 }
 
-// writeWSFrameDirect writes a WebSocket binary frame using a caller-provided
-// buffer that has 10 bytes of header room before the payload. The buffer
-// layout is: [10 bytes reserved][payload...]. The function writes the WS
-// header into the reserved space and writes exactly hdr+payload in one call.
-// This avoids allocating a frame buffer on every write.
-func writeWSFrameDirect(w io.Writer, buf []byte, payloadLen int) error {
-	// buf[0:10] is header room, buf[10:10+payloadLen] is payload.
-	n := payloadLen
-	var hdrLen int
+// binaryFrame fills the ten bytes reserved before a payload and returns
+// only the header and payload bytes that should go on the wire. Prepare
+// the frame once before sharing it with multiple writers.
+func binaryFrame(buf []byte) []byte {
+	n := len(buf[10:])
 	switch {
 	case n < 126:
-		hdrLen = 2
+		buf[8] = 0x82 // FIN + binary
+		buf[9] = byte(n)
+		return buf[8:]
 	case n < 65536:
-		hdrLen = 4
+		buf[6] = 0x82
+		buf[7] = 126
+		binary.BigEndian.PutUint16(buf[8:10], uint16(n))
+		return buf[6:]
 	default:
-		hdrLen = 10
+		buf[0] = 0x82
+		buf[1] = 127
+		binary.BigEndian.PutUint64(buf[2:10], uint64(n))
+		return buf
 	}
-
-	// Write header into the reserved space just before the payload.
-	hdrStart := 10 - hdrLen
-	buf[hdrStart] = 0x82 // FIN + binary opcode
-	switch hdrLen {
-	case 2:
-		buf[hdrStart+1] = byte(n)
-	case 4:
-		buf[hdrStart+1] = 126
-		binary.BigEndian.PutUint16(buf[hdrStart+2:hdrStart+4], uint16(n))
-	case 10:
-		buf[hdrStart+1] = 127
-		binary.BigEndian.PutUint64(buf[hdrStart+2:hdrStart+10], uint64(n))
-	}
-
-	_, err := w.Write(buf[hdrStart : 10+n])
-	return err
 }
 
-// writeWSFrame writes a WebSocket binary frame. It allocates a temporary
-// buffer — use writeWSFrameDirect for the zero-alloc hot path.
+// writeWSFrame adds a header to a copy of the payload.
 func writeWSFrame(w io.Writer, payload []byte) error {
 	buf := make([]byte, 10+len(payload))
 	copy(buf[10:], payload)
-	return writeWSFrameDirect(w, buf, len(payload))
-}
-
-// lockedWriteWSFrameDirect is like writeWSFrameDirect but holds the wsConn
-// write mutex, making it safe for concurrent use from multiple goroutines.
-func lockedWriteWSFrameDirect(c *wsConn, buf []byte, payloadLen int) error {
-	c.wmu.Lock()
-	err := writeWSFrameDirect(c, buf, payloadLen)
-	c.wmu.Unlock()
-	return err
-}
-
-// lockedWriteWSFrame is like writeWSFrame but holds the wsConn write mutex.
-func lockedWriteWSFrame(c *wsConn, payload []byte) error {
-	c.wmu.Lock()
-	err := writeWSFrame(c, payload)
-	c.wmu.Unlock()
+	_, err := w.Write(binaryFrame(buf))
 	return err
 }
 

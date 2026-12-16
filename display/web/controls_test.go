@@ -40,7 +40,7 @@ func TestBrowserControls(t *testing.T) {
 			healthy := &recordingConn{}
 			for i, c := range map[int]*recordingConn{1: failed, 3: healthy} {
 				d.sessions[i] = &monitorSession{browserControls: browserControls{
-					conn: &wsConn{Conn: c}, log: log.With("monitor", i), bufMs: 300,
+					conn: &wsConn{Conn: c, done: make(chan struct{})}, log: log.With("monitor", i), bufMs: 300,
 				}}
 			}
 			d.notifyViewers(func(b browserControls) {
@@ -57,6 +57,9 @@ func TestBrowserControls(t *testing.T) {
 				}
 			}
 			checkControlLogs(t, &logs, tt.op)
+			if failed.closes != 1 || healthy.closes != 0 {
+				t.Fatalf("close calls = %d failed, %d healthy, want 1 and 0", failed.closes, healthy.closes)
+			}
 		})
 	}
 }

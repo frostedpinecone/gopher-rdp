@@ -20,8 +20,9 @@ type browserControls struct {
 
 // send reports the outcome of the write for this viewer only.
 func (b browserControls) send(operation string, data []byte, attrs ...any) {
-	if err := lockedWriteWSFrame(b.conn, data); err != nil {
+	if err := writeWSFrame(b.conn, data); err != nil {
 		b.log.Warn("browser notification failed", "operation", operation, "error", err)
+		b.conn.shutdown(b.log, false)
 		return
 	}
 	b.log.Info(operation+" sent to browser", attrs...)

@@ -108,12 +108,19 @@ type recordingConn struct {
 	errDeadline error
 	errWrite    error
 	errClose    error
+	deadlines   int
 	writes      [][]byte
 	closes      int
 }
 
 // SetDeadline injects a failure before any bytes are written.
 func (c *recordingConn) SetDeadline(time.Time) error { return c.errDeadline }
+
+// SetWriteDeadline counts attempts to bound a disconnect notification.
+func (c *recordingConn) SetWriteDeadline(time.Time) error {
+	c.deadlines++
+	return c.errDeadline
+}
 
 // Write records exactly which message reached the connection.
 func (c *recordingConn) Write(data []byte) (int, error) {
@@ -198,6 +205,29 @@ func TestPongWriteFailure(t *testing.T) {
 	}
 	if !errors.Is(err, io.ErrShortWrite) || data != nil || input.Len() != 3 {
 		t.Fatalf("got data %x, error %v and %d unread bytes, want pong failure before next frame", data, err, input.Len())
+	}
+}
+
+// TestBinaryFrameLengths checks the boundaries of all three header sizes.
+func TestBinaryFrameLengths(t *testing.T) {
+	tests := []struct {
+		size   int
+		header []byte
+	}{
+		{125, []byte{0x82, 125}},
+		{126, []byte{0x82, 126, 0, 126}},
+		{65535, []byte{0x82, 126, 0xff, 0xff}},
+		{65536, []byte{0x82, 127, 0, 0, 0, 0, 0, 1, 0, 0}},
+	}
+	for _, tt := range tests {
+		payload := bytes.Repeat([]byte{0xa5}, tt.size)
+		var got bytes.Buffer
+		if err := writeWSFrame(&got, payload); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.HasPrefix(got.Bytes(), tt.header) || !bytes.Equal(got.Bytes()[len(tt.header):], payload) {
+			t.Errorf("size %d: unexpected header or payload, first ten bytes %x", tt.size, got.Bytes()[:min(10, got.Len())])
+		}
 	}
 }
 
