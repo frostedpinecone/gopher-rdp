@@ -1,0 +1,42 @@
+[
+  {
+    "name": "Write alpha in place of blue",
+    "file": "util/ppm.go",
+    "package": "./util",
+    "run": "^TestWritePPM$",
+    "old": "row[x*3+2] = pix[si+2]",
+    "new": "row[x*3+2] = pix[si+3]"
+  },
+  {
+    "name": "Continue after a failed header write",
+    "file": "util/ppm.go",
+    "package": "./util",
+    "run": "^TestPPMOutputErrors$/^header$",
+    "old": "io.WriteString(out, header); err != nil",
+    "new": "io.WriteString(out, header); false && err != nil"
+  },
+  {
+    "name": "Continue after a failed row write",
+    "file": "util/ppm.go",
+    "package": "./util",
+    "run": "^TestPPMOutputErrors$/^row$",
+    "old": "out.Write(row); err != nil",
+    "new": "out.Write(row); false && err != nil"
+  },
+  {
+    "name": "Ignore failure at close",
+    "file": "util/ppm.go",
+    "package": "./util",
+    "run": "^TestPPMOutputErrors$/^close$",
+    "old": "out.Close(); errClose != nil",
+    "new": "out.Close(); false && errClose != nil"
+  },
+  {
+    "name": "Lose the row error during cleanup",
+    "file": "util/ppm.go",
+    "package": "./util",
+    "run": "^TestPPMOutputErrors$/^row_and_close$",
+    "old": "errors.Join(err, fmt.Errorf(\"close PPM: %w\", errClose))",
+    "new": "errors.Join(nil, fmt.Errorf(\"close PPM: %w\", errClose))"
+  }
+]
