@@ -2,6 +2,7 @@ package web
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/binary"
@@ -14,6 +15,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // dialWebSocket performs a manual WebSocket handshake to the given URL path
@@ -98,6 +100,100 @@ func sendClientFrame(conn net.Conn, payload []byte) error {
 	}
 	_, err := conn.Write(masked)
 	return err
+}
+
+// failingConn records attempted writes and fails cleanup independently.
+type failingConn struct {
+	net.Conn
+	errDeadline error
+	writes      [][]byte
+	closes      int
+}
+
+// SetDeadline injects a failure before any bytes are written.
+func (c *failingConn) SetDeadline(time.Time) error { return c.errDeadline }
+
+// Write records exactly which message reached the connection.
+func (c *failingConn) Write(data []byte) (int, error) {
+	c.writes = append(c.writes, bytes.Clone(data))
+	return 0, io.ErrShortWrite
+}
+
+// Close counts cleanup attempts and returns a distinct error.
+func (c *failingConn) Close() error {
+	c.closes++
+	return io.ErrClosedPipe
+}
+
+// upgradeWriter supplies the test connection and the HTTP buffers.
+type upgradeWriter struct {
+	*httptest.ResponseRecorder
+	conn *failingConn
+	rw   *bufio.ReadWriter
+}
+
+// Hijack hands the connection to the upgrade code.
+func (w *upgradeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return w.conn, w.rw, nil
+}
+
+// TestUpgradeFailures checks the failed operation and connection cleanup.
+func TestUpgradeFailures(t *testing.T) {
+	tests := []struct {
+		name        string
+		errDeadline error
+		buffered    string
+		wantWrite   string
+		errWant     error
+	}{
+		{"deadline", net.ErrClosed, "", "", net.ErrClosed},
+		{"flush", nil, "pending", "pending", io.ErrShortWrite},
+		{"response", nil, "", "HTTP/1.1 101 ", io.ErrShortWrite},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conn := &failingConn{errDeadline: tt.errDeadline}
+			rw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
+			if _, err := rw.WriteString(tt.buffered); err != nil {
+				t.Fatal(err)
+			}
+			w := &upgradeWriter{httptest.NewRecorder(), conn, rw}
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+			req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+			got, err := upgradeWebSocket(w, req)
+			if got != nil || !errors.Is(err, tt.errWant) {
+				t.Fatalf("upgrade = %v, %v, want failure at %s", got, err, tt.name)
+			}
+			if conn.closes != 1 || !errors.Is(err, io.ErrClosedPipe) {
+				t.Fatalf("close calls = %d, want one close with error preserved, got %v", conn.closes, err)
+			}
+			if tt.wantWrite == "" {
+				if len(conn.writes) != 0 {
+					t.Fatalf("unexpected writes after deadline failure: %q", conn.writes)
+				}
+			} else if len(conn.writes) != 1 || !bytes.HasPrefix(conn.writes[0], []byte(tt.wantWrite)) {
+				t.Fatalf("writes = %q, want one starting with %q", conn.writes, tt.wantWrite)
+			}
+		})
+	}
+}
+
+// TestPongWriteFailure checks that a failed reply stops the read loop.
+func TestPongWriteFailure(t *testing.T) {
+	// A masked empty ping followed by a separate binary frame.
+	input := bytes.NewReader([]byte{0x89, 0x80, 1, 2, 3, 4, 0x82, 1, 42})
+	conn := &failingConn{}
+	rw := struct {
+		io.Reader
+		io.Writer
+	}{input, conn}
+	data, err := readWSFrame(rw, nil, slog.New(slog.DiscardHandler))
+	if len(conn.writes) != 1 || !bytes.Equal(conn.writes[0], []byte{0x8a, 0}) {
+		t.Fatalf("writes = %x, want one pong", conn.writes)
+	}
+	if !errors.Is(err, io.ErrShortWrite) || data != nil || input.Len() != 3 {
+		t.Fatalf("got data %x, error %v and %d unread bytes, want pong failure before next frame", data, err, input.Len())
+	}
 }
 
 func TestWebSocketUpgrade(t *testing.T) {

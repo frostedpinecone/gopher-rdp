@@ -15,9 +15,10 @@ import (
 	"time"
 )
 
+// wsMagicGUID is the fixed suffix for the WebSocket accept key.
 const wsMagicGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
-// wsConn wraps a hijacked net.Conn with the bufio.Reader from the HTTP
+// wsConn wraps a hijacked [net.Conn] with the [bufio.Reader] from the HTTP
 // server. Reads go through the buffered reader (so any bytes the HTTP
 // server read ahead aren't lost), writes go directly to the connection.
 // The write mutex serializes WS frame writes from concurrent goroutines
@@ -28,6 +29,7 @@ type wsConn struct {
 	wmu sync.Mutex
 }
 
+// Read consumes bytes buffered by the HTTP server before reading the socket.
 func (c *wsConn) Read(p []byte) (int, error) {
 	return c.br.Read(p)
 }
@@ -63,26 +65,29 @@ func upgradeWebSocket(w http.ResponseWriter, r *http.Request) (*wsConn, error) {
 		return nil, fmt.Errorf("hijack: %w", err)
 	}
 
-	// Clear any deadline the HTTP server may have set for header reading.
-	conn.SetDeadline(time.Time{})
+	if err := writeUpgradeResponse(conn, bufrw.Writer, acceptKey); err != nil {
+		return nil, errors.Join(err, conn.Close())
+	}
+	return &wsConn{Conn: conn, br: bufrw.Reader}, nil
+}
 
-	// Flush any stale data the HTTP server may have buffered
-	if bufrw.Writer.Buffered() > 0 {
-		if err := bufrw.Flush(); err != nil {
-			conn.Close()
-			return nil, fmt.Errorf("flush stale: %w", err)
-		}
+// writeUpgradeResponse clears the HTTP deadline and flushes pending bytes
+// before writing the upgrade response directly to the connection.
+func writeUpgradeResponse(conn net.Conn, buffered *bufio.Writer, acceptKey string) error {
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		return fmt.Errorf("clear HTTP deadline: %w", err)
+	}
+	if err := buffered.Flush(); err != nil {
+		return fmt.Errorf("flush stale: %w", err)
 	}
 
 	// Write upgrade response directly to the raw TCP connection,
 	// bypassing bufio.Writer entirely.
 	response := "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + acceptKey + "\r\n\r\n"
 	if _, err := conn.Write([]byte(response)); err != nil {
-		conn.Close()
-		return nil, fmt.Errorf("write upgrade: %w", err)
+		return fmt.Errorf("write upgrade: %w", err)
 	}
-
-	return &wsConn{Conn: conn, br: bufrw.Reader}, nil
+	return nil
 }
 
 // writeWSFrameDirect writes a WebSocket binary frame using a caller-provided
@@ -94,11 +99,12 @@ func writeWSFrameDirect(w io.Writer, buf []byte, payloadLen int) error {
 	// buf[0:10] is header room, buf[10:10+payloadLen] is payload.
 	n := payloadLen
 	var hdrLen int
-	if n < 126 {
+	switch {
+	case n < 126:
 		hdrLen = 2
-	} else if n < 65536 {
+	case n < 65536:
 		hdrLen = 4
-	} else {
+	default:
 		hdrLen = 10
 	}
 
@@ -145,70 +151,65 @@ func lockedWriteWSFrame(c *wsConn, payload []byte) error {
 	return err
 }
 
-// readWSFrame reads a single WebSocket frame, unmasks the payload, and returns
-// the payload bytes. Uses buf as scratch space if large enough, otherwise
-// allocates. Returns io.EOF on close frame or connection close.
-// Handles ping frames by sending pong responses automatically.
-func readWSFrame(rw io.ReadWriter, buf []byte, log *slog.Logger) ([]byte, error) {
-	for {
-		// Read 2-byte header
-		var hdr [2]byte
-		_, err := io.ReadFull(rw, hdr[:])
-		if err != nil {
+// readWSPayload reads and unmasks the payload using the second header byte.
+// It reuses buf when the payload fits.
+func readWSPayload(r io.Reader, length byte, buf []byte) ([]byte, error) {
+	payloadLen := uint64(length & 0x7F)
+	switch payloadLen {
+	case 126:
+		var ext [2]byte
+		if _, err := io.ReadFull(r, ext[:]); err != nil {
 			return nil, err
 		}
+		payloadLen = uint64(binary.BigEndian.Uint16(ext[:]))
+	case 127:
+		var ext [8]byte
+		if _, err := io.ReadFull(r, ext[:]); err != nil {
+			return nil, err
+		}
+		payloadLen = binary.BigEndian.Uint64(ext[:])
+	}
 
+	var mask [4]byte
+	masked := length&0x80 != 0
+	if masked {
+		if _, err := io.ReadFull(r, mask[:]); err != nil {
+			return nil, err
+		}
+	}
+
+	const maxWSPayload = 64 * 1024 * 1024 // 64 MB
+	if payloadLen > maxWSPayload {
+		return nil, fmt.Errorf("WebSocket payload too large: %d bytes", payloadLen)
+	}
+	n := int(payloadLen)
+	if len(buf) < n {
+		buf = make([]byte, n)
+	}
+	payload := buf[:n]
+	if _, err := io.ReadFull(r, payload); err != nil {
+		return nil, err
+	}
+	if masked {
+		for i := range payload {
+			payload[i] ^= mask[i%4]
+		}
+	}
+	return payload, nil
+}
+
+// readWSFrame handles pings and returns the next data frame. It returns
+// [io.EOF] on a close frame or connection close.
+func readWSFrame(rw io.ReadWriter, buf []byte, log *slog.Logger) ([]byte, error) {
+	for {
+		var hdr [2]byte
+		if _, err := io.ReadFull(rw, hdr[:]); err != nil {
+			return nil, err
+		}
 		opcode := hdr[0] & 0x0F
-		masked := hdr[1]&0x80 != 0
-		payloadLen := uint64(hdr[1] & 0x7F)
-
-		// Extended payload length
-		switch payloadLen {
-		case 126:
-			var ext [2]byte
-			if _, err := io.ReadFull(rw, ext[:]); err != nil {
-				return nil, err
-			}
-			payloadLen = uint64(binary.BigEndian.Uint16(ext[:]))
-		case 127:
-			var ext [8]byte
-			if _, err := io.ReadFull(rw, ext[:]); err != nil {
-				return nil, err
-			}
-			payloadLen = binary.BigEndian.Uint64(ext[:])
-		}
-
-		// Read masking key
-		var mask [4]byte
-		if masked {
-			if _, err := io.ReadFull(rw, mask[:]); err != nil {
-				return nil, err
-			}
-		}
-
-		// Read payload
-		const maxWSPayload = 64 * 1024 * 1024 // 64 MB
-		if payloadLen > maxWSPayload {
-			return nil, fmt.Errorf("WebSocket payload too large: %d bytes", payloadLen)
-		}
-		pLen := int(payloadLen)
-		payload := buf
-		if len(payload) < pLen {
-			payload = make([]byte, pLen)
-		} else {
-			payload = payload[:pLen]
-		}
-		if pLen > 0 {
-			if _, err := io.ReadFull(rw, payload); err != nil {
-				return nil, err
-			}
-		}
-
-		// Unmask
-		if masked {
-			for i := range payload {
-				payload[i] ^= mask[i%4]
-			}
+		payload, err := readWSPayload(rw, hdr[1], buf)
+		if err != nil {
+			return nil, err
 		}
 
 		switch opcode {
@@ -216,10 +217,9 @@ func readWSFrame(rw io.ReadWriter, buf []byte, log *slog.Logger) ([]byte, error)
 			log.Debug("received close frame", "payloadBytes", len(payload))
 			return nil, io.EOF
 		case 0x09: // Ping → respond with pong
-			var pong [2]byte
-			pong[0] = 0x8A // FIN + pong
-			pong[1] = 0    // no payload
-			rw.Write(pong[:])
+			if _, err := rw.Write([]byte{0x8A, 0}); err != nil {
+				return nil, fmt.Errorf("write pong: %w", err)
+			}
 			continue
 		case 0x0A: // Pong — ignore
 			continue
