@@ -16,6 +16,22 @@
     "new": "case isBoolStyleFlag[key]:\n\t\t\tif value == \"false\" { continue }"
   },
   {
+    "name": "Drop the drive read-only mode",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestDriveFlag$",
+    "old": "LocalPath: path, ReadOnly: readOnly",
+    "new": "LocalPath: path, ReadOnly: false && readOnly"
+  },
+  {
+    "name": "Accept an empty drive path after removing the mode",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestDriveFlag$",
+    "old": "if name == \"\" || path == \"\" {",
+    "new": "if name == \"\" || (path == \"\" && !readOnly) {"
+  },
+  {
     "name": "Change the acknowledged frame ID",
     "file": "protocol/egfx/egfx.go",
     "package": "./protocol/egfx",

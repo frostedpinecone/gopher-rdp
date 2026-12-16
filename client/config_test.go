@@ -113,6 +113,28 @@ func TestParseConfigFileMissing(t *testing.T) {
 	}
 }
 
+// TestDriveFlag checks drive letters, the optional mode and empty fields.
+func TestDriveFlag(t *testing.T) {
+	var drives driveFlag
+	for _, spec := range []string{"docs:/home/docs", "win:C:\\work:ro"} {
+		if err := drives.Set(spec); err != nil {
+			t.Fatalf("Set(%q): %v", spec, err)
+		}
+	}
+	for _, spec := range []string{"share", ":/tmp", "docs:", "docs::ro"} {
+		if err := drives.Set(spec); err == nil {
+			t.Fatalf("accepted invalid drive %q", spec)
+		}
+	}
+	want := driveFlag{
+		{Name: "docs", LocalPath: "/home/docs"},
+		{Name: "win", LocalPath: "C:\\work", ReadOnly: true},
+	}
+	if !reflect.DeepEqual(drives, want) {
+		t.Fatalf("drives = %+v, want %+v", drives, want)
+	}
+}
+
 func TestPrinterFlag(t *testing.T) {
 	tests := []struct {
 		name    string

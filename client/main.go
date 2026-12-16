@@ -178,32 +178,16 @@ func monitorBounds(monitors []rdp.MonitorConfig) (int, int) {
 type driveFlag []rdp.DriveRedirect
 
 func (d *driveFlag) String() string { return "" }
+
+// Set splits at the first colon to preserve Windows drive letters.
 func (d *driveFlag) Set(s string) error {
-	// Split on first ":" to get the drive letter name.
-	idx := strings.IndexByte(s, ':')
-	if idx <= 0 || idx >= len(s)-1 {
-		return fmt.Errorf("drive format: name:/path or name:/path:ro")
-	}
-	name := s[:idx]
-	rest := s[idx+1:]
-
-	// Handle Windows paths like "X:\foo" — rejoin the drive letter colon.
-	if len(rest) >= 2 && rest[1] == ':' && ((rest[0] >= 'A' && rest[0] <= 'Z') || (rest[0] >= 'a' && rest[0] <= 'z')) {
-		// rest = "X:\foo" or "X:\foo:ro"
-	}
-
-	// Check for trailing ":ro"
-	var readOnly bool
-	if strings.HasSuffix(rest, ":ro") {
-		readOnly = true
-		rest = rest[:len(rest)-3]
-	}
-
-	if rest == "" {
+	name, path, _ := strings.Cut(s, ":")
+	path, readOnly := strings.CutSuffix(path, ":ro")
+	if name == "" || path == "" {
 		return fmt.Errorf("drive format: name:/path or name:/path:ro")
 	}
 
-	dr := rdp.DriveRedirect{Name: name, LocalPath: rest, ReadOnly: readOnly}
+	dr := rdp.DriveRedirect{Name: name, LocalPath: path, ReadOnly: readOnly}
 	*d = append(*d, dr)
 	return nil
 }
