@@ -20,7 +20,8 @@ const (
 	KeyboardUnicode                      // Send unicode codepoints for printable chars (local layout)
 )
 
-// Options configures the RDP client connection
+// Options configures one RDP client. Start with [DefaultOptions] for the
+// library defaults. The command-line client selects its own defaults.
 type Options struct {
 	// Connection
 	Host string // Target hostname or IP
@@ -51,7 +52,7 @@ type Options struct {
 	DeviceScaleFactor  uint32 // Device scale (100, 140, or 180, 0 = don't send)
 	GFX                bool   // Enable RDPGFX graphics pipeline (EGFX)
 	NoAVC              bool   // Disable H.264/AVC codec (force RemoteFX/ClearCodec)
-	NoDPR              bool   // SDL: don't scale RDP resolution to physical pixels
+	NoDPR              bool   // Use logical dimensions in a single-display viewer
 	Interpolate        bool   // Use bilinear interpolation instead of nearest-neighbor scaling
 
 	// Experience (visual effects)
@@ -114,7 +115,7 @@ type AudioConfig struct {
 
 // DriveRedirect configures a local directory to be shared as a network drive.
 type DriveRedirect struct {
-	Name      string // Drive name visible to the server (truncated to 8 chars)
+	Name      string // Friendly drive name. The wire DOS name may be shorter.
 	LocalPath string // Local directory path to share
 	ReadOnly  bool   // If true, the server cannot modify files
 }
@@ -142,7 +143,7 @@ type PrinterRedirect struct {
 	IsDefault  bool   // Announce as default printer
 }
 
-// SmartcardRedirect configures smartcard redirection via pcsclite.
+// SmartcardRedirect uses pcsc-lite on Linux and macOS or WinSCard on Windows.
 type SmartcardRedirect struct {
 	SocketPath string // pcscd socket path (default: /var/run/pcscd/pcscd.comm)
 }

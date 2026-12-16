@@ -1,0 +1,56 @@
+# Web viewer
+
+The Go process runs on your computer. It connects to the RDP server and
+serves an embedded page on loopback. The browser handles drawing, keyboard,
+mouse and optional media input. There is no separate web build step.
+
+## Open a session
+
+1. Follow the [quick start](../README.md#quick-start). Leave the terminal open.
+2. Open the full URL printed by the current process on that computer.
+   The URL includes a private token and changes on each launch.
+3. The page measures its viewport. When the browser connects over WebSocket,
+   the client starts RDP negotiation. Look for the remote desktop or
+   sign-in screen. If the page stays blank, check the [diagnostic table](troubleshooting.md).
+4. Sign out within the remote OS if you want to end the remote login.
+   Use Ctrl+C to stop the local process.
+
+## Multiple displays
+
+Launch a [multi-display profile](../RUN_EXAMPLES.md#browser). The initial
+page lists monitors. Open a tab for each display and move the tabs to the
+desired screens. They share one RDP session. Resize the windows to adjust
+the display layout.
+
+**Keep the landing page open.** Closing its control connection ends the
+shared session. Use its disconnect control when finished.
+
+Multi-display web sessions do not wire webcam capture (`-camera`) or forward
+`-no-dpr` and `-interpolate` to monitor tabs. Use a single display when you
+need those options.
+
+## Display and input
+
+- In a single display, the browser uses the viewport and device pixel
+  ratio. `-no-dpr` requests logical pixels. `-interpolate` selects
+  bilinear filtering. The renderer tries WebGL and falls back to Canvas 2D.
+- `-no-avc` turns off H.264 pass-through. This can help distinguish
+  browser decoding problems from broader connection failures.
+- `-keyboard scancode` sends physical keys. If the local and remote
+  layouts differ, try `-keyboard unicode` for typed text.
+- Clipboard access depends on browser permissions and user interaction.
+  The example session profile disables clipboard sharing. Remove that
+  setting only when you want to share clipboard contents.
+
+## Media
+
+Use [audio and camera options](device-redirection.md#browser-media) to
+choose what the remote session can receive. The browser may require a
+click before playing sound. A browser that can display the desktop
+may still lack an H.264 encoder for camera capture.
+
+## Resources
+
+- [Browser client source](../display/web/index.html)
+- [MDN Clipboard API](https://developer.mozilla.org/en-US/docs/Web/API/Clipboard_API)
+- [MDN media capture permissions](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia)

@@ -6,3 +6,4 @@ gopher-rdp-race
 dist
 /bin/
 /docs-internal/
+golangci-lint.log

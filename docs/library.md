@@ -1,0 +1,167 @@
+# Embed the Go client
+
+The module is `github.com/frostedpinecone/gopher-rdp`. Its root package
+is `rdp`. Use the fork path throughout a consumer project so its callback
+types come from the same module. The library handles RDP while your
+application supplies display, input and any local integrations.
+
+## Start offline
+
+The [README example](../README.md#use-the-go-library) prints
+`1600x900 at 32 bpp`. Run the package examples from the repository root.
+Go runs examples with expected output and compiles the connection example
+without dialing a server.
+
+```bash
+go test -count=1 -run '^Example' -v . && \
+echo OK;
+```
+
+Read all exported types, methods and field comments for the revision you
+have checked out.
+
+```bash
+go doc -all . && \
+echo OK;
+```
+
+## Defaults
+
+Start from `rdp.DefaultOptions()` and set `Host`. A zero-value `Options`
+struct follows a different path through validation. In particular, zero
+dimensions become 1024 × 768. `NewClient` validates and retains the
+supplied options. Finish configuring them before use.
+
+| Setting | Library defaults | CLI defaults |
+| --- | --- | --- |
+| Port and initial display | 3389, 1600 × 900, 32 bpp | Same starting values, viewer size may override |
+| Clipboard | Enabled | Enabled unless disabled by profile or flag |
+| Audio input and output | Off | Off |
+| Graphics pipeline (`GFX`) | Off | On |
+| Wallpaper, full window dragging, menu animation, composition | Off | On |
+| Theming, cursor effects and font smoothing | On | On |
+| Heartbeat | 10 seconds | 10 seconds |
+| Automatic reconnect | Off | On, unlimited retries unless bounded |
+
+See [Options and validation](../options.go) for all settings, including
+monitor topology, logging, scaling and device descriptors. A monitor layout
+needs exactly one primary display at the origin.
+
+## Connect and receive events
+
+Follow [ExampleClient_Connect](../example_test.go) for the call sequence.
+It illustrates the lifecycle with a placeholder host and no credentials.
+
+1. Choose how to verify the server and whether to require NLA. Read
+   [connection policy](security.md#server-identity) before adding credentials.
+2. Call `rdp.NewClient(opts)` and handle validation errors. Arrange to call
+   `Close` when finished.
+3. Register handlers before `Connect`. In particular, `OnH264Frame` affects
+   capability negotiation. Keep callbacks brief and copy borrowed data
+   before handing it to another goroutine.
+4. Call `Connect`. It returns an error on failure. On success the client
+   processes incoming data in the background. Use `State` for diagnostics.
+5. Without automatic reconnection you can wait on `Done()`. A disconnect
+   closes the current channel even if the client is about to retry. With
+   reconnect enabled, track `OnReconnecting`, `OnReconnected` and
+   `OnDisconnect`. A server-initiated disconnect ends the session.
+
+## Work with a connected client
+
+| Task | API and ownership |
+| --- | --- |
+| Render updates | `OnBeginPaint` and `OnEndPaint` delimit batches. Inspect `BitmapUpdate.TopDown`, `IsCompressed` and `BitsPerPixel` before interpreting `Data`. |
+| Render strided graphics | `OnStridedBitmap` borrows surface memory until the callback returns. Respect the byte stride. Keep `OnBitmap` for other paths. |
+| Show the pointer | `OnPointer` reports hidden, default, shape or cached cursor updates. A new shape carries top-down RGBA pixels and a hotspot. |
+| Send input | Use `SendKeyboard`, `SendKeyboardExtended`, `SendUnicode`, `SendMouse` or `SendMouseWheel` and handle their errors. |
+| Change display layout | `Resize` or `ResizeMulti` requests the change. Observe `OnResize`. Use `RefreshRect` to request a redraw. |
+| Play or capture sound | Handle `OnAudioData` and `OnAudioClose`. For input, use `OnAudioInputOpen`, `AudioInputFormat`, `SendAudioInput` and `OnAudioInputClose`. |
+| Handle a dynamic channel | Register `OnDynChannel` before connecting. |
+
+### Capture a frame
+
+`FramebufferTopDown` returns a fresh RGBA copy and its dimensions. It
+returns no pixels before a framebuffer exists. To reuse storage, size a
+buffer from `FramebufferDims` and call `FramebufferWriteTopDown`. A
+zero-size result can mean a resize made the buffer too small.
+
+For a diagnostic image, `DumpFramebuffer` writes a PPM file in the
+current directory. A later dump at the same size overwrites the previous
+file. Use a private working directory and check the returned error.
+
+For PNG output, call this function from the application after the first
+paint. The caller chooses a private destination and owns the writer.
+
+```go
+package capture
+
+import (
+	"errors"
+	"image"
+	"image/png"
+	"io"
+
+	rdp "github.com/frostedpinecone/gopher-rdp"
+)
+
+// WritePNG copies one frame and encodes it without changing the client.
+func WritePNG(dst io.Writer, client *rdp.Client) error {
+	pixels, width, height := client.FramebufferTopDown()
+	if len(pixels) == 0 {
+		return errors.New("no frame available")
+	}
+	frame := &image.RGBA{
+		Pix:    pixels,
+		Stride: 4 * width,
+		Rect:   image.Rect(0, 0, width, height),
+	}
+	return png.Encode(dst, frame)
+}
+```
+
+### Exchange clipboard data
+
+Enable clipboard sharing only with consent. `OnClipboardUpdate` reports
+the available formats. After a user requests a paste, use
+`RequestClipboard` or `RequestClipboardImage`. The response arrives later
+via `OnClipboardText` or `OnClipboardImage` (PNG). To offer data to the
+remote session, use `SetClipboard` or `SetClipboardImage`.
+
+Register the following callbacks before connecting. This example reports
+availability and size only. It leaves the request for content to the
+user's paste action.
+
+```go
+package clipboard
+
+import (
+	"fmt"
+
+	rdp "github.com/frostedpinecone/gopher-rdp"
+)
+
+// Observe reports clipboard changes without logging the content.
+func Observe(client *rdp.Client) {
+	client.OnClipboardUpdate(func(text, image bool) {
+		fmt.Printf("Available formats (text=%t, image=%t)\n", text, image)
+	})
+	client.OnClipboardText(func(text string) {
+		fmt.Printf("Received %d bytes of text\n", len(text))
+	})
+}
+```
+
+## Handle failures
+
+Use `errors.Is` with the [sentinel errors](../errors.go) to keep error
+handling independent of the surrounding message. For example, distinguish
+`ErrNoHost` during validation, `ErrConnectionFailed` during dialing,
+`ErrAuthFailed` during sign-in and `ErrHeartbeatTimeout` after connection.
+Retain the wrapped error for private diagnostics.
+
+## Resources
+
+- [Client implementation and callbacks](../client.go)
+- [Go documentation comments](https://go.dev/doc/comment)
+- [Testable examples in Go](https://go.dev/blog/examples)
+- [Managing Go dependencies](https://go.dev/doc/modules/managing-dependencies)

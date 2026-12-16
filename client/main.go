@@ -25,7 +25,8 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/display/web"
 )
 
-const version = "1.0.0"
+// version reports the CLI release version for -version and -help output.
+const version = "1.0.3-dev"
 
 // optionalString implements flag.Value as a boolean-style flag that also
 // accepts an optional string value. Passing -log-file sets it to the default
@@ -88,7 +89,7 @@ func (a *audioFlag) Set(s string) error {
 			}
 			a.cfg.BufMs = n
 		default:
-			// All-digits: exact sample rate in Hz
+			// All-digits: minimum sample rate in Hz
 			n, err := strconv.Atoi(tok)
 			if err != nil {
 				return fmt.Errorf("unknown audio option: %q", tok)
@@ -580,7 +581,7 @@ func main() {
 	// Command line flags
 	host := flag.String("host", "", "RDP server hostname or IP (required)")
 	port := flag.Int("port", 3389, "RDP server port")
-	user := flag.String("user", "", "Username (omit for Windows login screen)")
+	user := flag.String("user", "", "Username (defaults to local OS user)")
 	pass := flag.String("pass", "", "Password")
 	domain := flag.String("domain", "", "Windows domain")
 	var displays displayFlag
@@ -624,7 +625,7 @@ func main() {
 	deviceScale := flag.Int("device-scale", 0, "Device scale factor (100, 140, or 180)")
 	noGfx := flag.Bool("no-gfx", false, "Disable RDPGFX graphics pipeline (EGFX)")
 	noAvc := flag.Bool("no-avc", false, "Disable H.264/AVC codec in EGFX (force RemoteFX/ClearCodec)")
-	noDPR := flag.Bool("no-dpr", false, "SDL: don't scale RDP resolution to physical pixels (match web behavior)")
+	noDPR := flag.Bool("no-dpr", false, "Use logical dimensions in single-display viewers (skip DPR scaling)")
 	interpolate := flag.Bool("interpolate", false, "Use bilinear interpolation instead of nearest-neighbor (all viewers)")
 	keyboard := flag.String("keyboard", "scancode", "Keyboard input mode: scancode or unicode")
 	var guiFlag optionalString
@@ -646,11 +647,11 @@ func main() {
 		fmt.Fprintf(os.Stderr, "  -version                 Show version and exit\n")
 		fmt.Fprintf(os.Stderr, "  -help, -usage            Show this help message\n")
 		fmt.Fprintf(os.Stderr, "  -config file             Load options from config file\n")
-		fmt.Fprintf(os.Stderr, "                           Default: gopher-rdp.conf in current directory\n")
+		fmt.Fprintf(os.Stderr, "                           Default: gopher-rdp.conf beside executable or in current directory\n")
 		fmt.Fprintf(os.Stderr, "\nConnection:\n")
 		fmt.Fprintf(os.Stderr, "  -host string             RDP server hostname or IP (required)\n")
 		fmt.Fprintf(os.Stderr, "  -port int                RDP server port (default 3389)\n")
-		fmt.Fprintf(os.Stderr, "  -user string             Username (omit for Windows login screen)\n")
+		fmt.Fprintf(os.Stderr, "  -user string             Username (defaults to local OS user)\n")
 		fmt.Fprintf(os.Stderr, "  -pass string             Password (omit for Windows login screen)\n")
 		fmt.Fprintf(os.Stderr, "  -domain string           Windows domain\n")
 		fmt.Fprintf(os.Stderr, "  -cookie string           Routing cookie\n")
@@ -662,7 +663,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "  -desktop-scale int       DPI zoom percent, 100-500 (default 0 = off)\n")
 		fmt.Fprintf(os.Stderr, "  -device-scale int        Physical DPI tier: 100=standard, 140=high, 180=very high\n")
 		fmt.Fprintf(os.Stderr, "                           (used with -desktop-scale for server-side UI scaling)\n")
-		fmt.Fprintf(os.Stderr, "  -no-dpr                  SDL: don't scale RDP to physical pixels (match web behavior)\n")
+		fmt.Fprintf(os.Stderr, "  -no-dpr                  Use logical dimensions in single-display viewers (skip DPR scaling)\n")
 		fmt.Fprintf(os.Stderr, "  -interpolate             Use bilinear interpolation instead of nearest-neighbor (all viewers)\n")
 		fmt.Fprintf(os.Stderr, "  -no-gfx                  Disable RDPGFX graphics pipeline (EGFX)\n")
 		fmt.Fprintf(os.Stderr, "  -no-avc                  Disable H.264/AVC codec (force RemoteFX/ClearCodec)\n")
@@ -686,7 +687,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "  -font-smoothing          ClearType font smoothing\n")
 		fmt.Fprintf(os.Stderr, "  -desktop-composition     Desktop composition / Aero Glass\n")
 		fmt.Fprintf(os.Stderr, "  -disable-visuals         Disable all visual effects\n")
-		fmt.Fprintf(os.Stderr, "\nRedirect (all on by default):\n")
+		fmt.Fprintf(os.Stderr, "\nRedirect (clipboard on by default):\n")
 		fmt.Fprintf(os.Stderr, "  -no-clipboard            Disable clipboard redirection\n")
 		fmt.Fprintf(os.Stderr, "  -audio-out [opts]        Audio output (omit = no audio at all)\n")
 		fmt.Fprintf(os.Stderr, "                           opts: remote, or stereo,mono,hirate,lorate,Nms,pcm,Hz\n")
@@ -697,7 +698,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "    -audio-out                       redirect to client: stereo, 44100+ Hz, 15ms\n")
 		fmt.Fprintf(os.Stderr, "    -audio-out remote                play audio on server (no redirection)\n")
 		fmt.Fprintf(os.Stderr, "    -audio-out mono,lorate,30ms      redirect: mono, any sample rate, 30ms buffer\n")
-		fmt.Fprintf(os.Stderr, "    -audio-out pcm,48000             redirect: PCM only (no ADPCM), exact 48000 Hz\n")
+		fmt.Fprintf(os.Stderr, "    -audio-out pcm,48000             redirect: PCM only (no ADPCM), at least 48000 Hz\n")
 		fmt.Fprintf(os.Stderr, "    -audio-in                        defaults: mono, any rate, 5ms buffer\n")
 		fmt.Fprintf(os.Stderr, "    -audio-in stereo,hirate,10ms     stereo, 44100+ Hz, 10ms buffer\n")
 		fmt.Fprintf(os.Stderr, "    -audio-out -audio-in             output + microphone together\n\n")

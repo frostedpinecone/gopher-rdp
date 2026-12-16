@@ -1,0 +1,55 @@
+# Compatibility
+
+Use the tables to select a build and decide what to check on your own
+system. A build target means the code can be compiled for that platform.
+A working session also depends on the remote server, its policies, local
+permissions and hardware.
+
+## Client platforms
+
+| Client OS | Web and headless | Desktop | Raw USB | Smartcard backend |
+| --- | --- | --- | --- | --- |
+| Linux | Default build | `gui` tag | Linux usbdevfs | pcsc-lite |
+| Windows | Default build | `gui` tag | Unavailable | WinSCard |
+| macOS | Default build | `gui` tag, verify on target | Unavailable | pcsc-lite |
+
+The [build script](../build.sh) targets amd64 and arm64 for the web
+client on all three systems. The [non-Linux USB backend](../protocol/urbdrc/usbdevfs_stub.go)
+reports unsupported device access. Smartcard support still requires a reader,
+local middleware and a server that accepts smartcard redirection.
+
+## Viewer capabilities
+
+| Feature | Web | Native window | Headless CLI |
+| --- | --- | --- | --- |
+| Display and keyboard input | Browser | Ebitengine | No display |
+| Multiple monitors | One tab per monitor | One window per monitor | Unavailable |
+| H.264 pass-through | Requires compatible decoding | Use decoded graphics | No viewer |
+| Sound playback | Browser audio | Desktop audio | No playback UI |
+| Microphone | Browser permission required | CLI rejects this combination | No capture UI |
+| Webcam | Browser capture and H.264 encoding (single-display web only) | No capture UI | No capture UI |
+| Raw USB | Linux backend | Linux backend | Linux backend |
+
+For browser capture, check permission to use the device and support for
+the requested encoder configuration. Browser name alone is insufficient.
+The [capture implementation](../display/web/index.html) requests AVC in
+Annex B format. Support for decoding remote graphics does not imply
+support for encoding camera input.
+
+## What has been tested
+
+Build checks cover Linux and Windows amd64 web and GUI clients, plus the
+macOS amd64 and arm64 web clients. Linux loopback checks cover loading the viewer
+and monitor selection pages. These checks do not establish live Windows
+server compatibility, media quality or successful physical device forwarding.
+
+For a reproducible live report, record the client revision, OS and CPU,
+viewer, relevant browser version, server edition, requested feature and
+what appeared at each end. Redact identifying information. See
+[troubleshooting](troubleshooting.md) for the first checks to make.
+
+## Resources
+
+- [Build requirements](../REQUIREMENTS.md)
+- [MDN VideoEncoder availability](https://developer.mozilla.org/en-US/docs/Web/API/VideoEncoder)
+- [MDN microphone and camera permissions](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia)

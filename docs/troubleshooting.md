@@ -1,0 +1,52 @@
+# Troubleshooting
+
+Start with the last point that worked. For the web viewer, starting a
+local HTTP server, loading the page and establishing the RDP connection
+are separate steps.
+
+## Startup and configuration
+
+| Symptom | Likely cause | What to check |
+| --- | --- | --- |
+| `Error: -host is required` | No host was selected | Pass an explicit `-config` path. The tracked sample is commented out. |
+| `config file error` | Unreadable file or invalid entry | Check the path, file permissions and [syntax](configuration.md#syntax). |
+| `-gui requires a build with GUI support` | The selected binary lacks the GUI build tag | Use the [desktop build](../REQUIREMENTS.md) and launch `gopher-rdp`. |
+| `-display requires -web or -gui mode` | Multiple displays were requested in headless mode | Pick a viewer and check the zero-based primary index. |
+| `-audio-in is not supported with -gui` | The microphone needs browser capture | Remove `audio-in` from the profile or use the web viewer. |
+| `Web server error` with an occupied port | Another process owns the port | Try [a different viewer port](../RUN_EXAMPLES.md#browser). |
+
+## Connecting and displaying a session
+
+| Symptom | What to check |
+| --- | --- |
+| Browser shows `forbidden` | Use the complete URL printed by the current process on the same computer. A bookmark from a previous launch is stale. |
+| Browser opens but never shows a desktop | Check the terminal for a connection failure. The first browser connection starts RDP. After correcting the profile, restart the client. |
+| `connection failed` | Confirm the configured host and RDP port with the server administrator. The local browser port is separate. |
+| `authentication failed` | Check account, domain, server sign-in policy and the private profile before retrying. Repeated failures can lock an account. |
+| Wrong symbols when typing | Compare remote and local keyboard layouts. Try `-keyboard unicode` for typed text. |
+| Oversized desktop | Compare browser or OS scale with the requested size. Try `-no-dpr` in single-display mode. |
+| Rendering fails after connection | Try `-no-avc`, then test `-no-gfx` separately to isolate the graphics path. |
+| Multiple tabs disconnect together | Keep the monitor selection page open. Its control connection owns the session. |
+| A redirected device is missing | Check the [platform table](compatibility.md), local permissions, browser permissions and server redirection policy. |
+
+## Collect diagnostics
+
+Run from the repository root with the [web binary](../REQUIREMENTS.md)
+and your [private session file](configuration.md). This starts a live
+viewer and sends selected diagnostics to standard error.
+
+```bash
+"bin/$(go env GOOS)-$(go env GOARCH)/gopher-rdp-web$(go env GOEXE)" \
+  -config "$HOME/.config/gopher-rdp/session.conf" -web 8080 \
+  -log RDP,WEB -log-level debug
+```
+
+Change one option at a time. Include the first relevant error and the
+viewer mode in a report. Remove the URL, host, user, credentials and
+screen data. Follow the [security policy](../SECURITY.md) for sensitive reports.
+
+## Resources
+
+- [Logging options](cli.md#logging)
+- [Connection errors](../errors.go)
+- [Compatibility by feature](compatibility.md)

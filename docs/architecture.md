@@ -1,0 +1,68 @@
+# How a session works
+
+The same [Go client](../client.go) drives the native viewer, the web
+viewer and headless applications. A viewer chooses a display size, supplies
+callbacks and translates local input into client calls.
+
+```text
+     desktop windows          browser tabs       headless application
+            |                      |                       |
+       display/gui            display/web                  |
+            |                      |                       |
+            +----------------------+-----------------------+
+                                   |
+                      rdp.Client and rdp.Options
+                                   |
+               graphics, input, licensing, virtual channels
+                                   |
+                     MCS / GCC and session security
+                                   |
+                         X.224 / TPKT over TCP
+                                   |
+                               RDP server
+```
+
+## From startup to a desktop
+
+1. [The command](../client/main.go) loads one profile, applies command-line
+   options and selects a viewer. A library caller can start at `NewClient`.
+2. GUI and headless clients establish the RDP connection directly. The
+   [web handler](../display/web/web.go) first serves the embedded page.
+   The browser supplies the viewport size when it opens a WebSocket.
+3. `Connect` establishes TCP, negotiates the transport and security path,
+   joins channels, completes licensing and exchanges capabilities. See
+   [protocol coverage](protocols.md) for the relevant packages.
+4. The receive loop dispatches screen updates, input-related events and
+   virtual channel traffic. The application's callbacks determine how to
+   present or forward them. Input and display requests travel back through
+   the same client.
+
+## Graphics ownership
+
+The [framebuffer](../framebuffer.go) stores bottom-up RGBA pixels. Callers
+that need a stable copy can request a top-down snapshot. Legacy bitmap
+updates can be compressed. Graphics pipeline updates can refer to borrowed
+surface memory. A viewer must finish using that memory or copy it before
+returning from the callback. A web client may also negotiate encoded H.264
+frames for browser decoding.
+
+## Multiple displays
+
+The [GUI broker](../display/gui/broker.go) coordinates child windows.
+The [web dispatcher](../display/web/dispatcher.go) attaches browser tabs
+to monitors in a shared session. All tabs share one Windows login.
+The landing page maintains the control connection.
+
+## Disconnection
+
+The client closes its current completion channel on disconnect. An
+unexpected loss may start a reconnect loop. A successful reconnect
+establishes a new connection lifetime. A server logoff is terminal.
+The [library guide](library.md#connect-and-receive-events) describes which
+callbacks applications should observe.
+
+## Resources
+
+- [Protocol packages](../protocol/)
+- [Display adapters](../display/)
+- [Microsoft RDP specification](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/)

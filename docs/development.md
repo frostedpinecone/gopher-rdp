@@ -1,0 +1,123 @@
+# Build and test
+
+Start in the repository root with the [required toolchain](../REQUIREMENTS.md).
+The web viewer embeds [index.html](../display/web/index.html) in the binary.
+Rebuild the client after editing that file. No JavaScript package manager
+is needed.
+
+## Choose a build
+
+The [requirements guide](../REQUIREMENTS.md) builds a single native or
+web client under `bin/<os>-<arch>/`. The existing [Bash helper](../build.sh)
+uses its own output names. With no arguments it selects `prod`. Building
+does not run vet or tests.
+
+| Helper mode | Behavior |
+| --- | --- |
+| `prod` | GUI and web, trimmed paths, stripped debug information |
+| `debug` | GUI and web, optimizations and inlining disabled |
+| `web` | Web and headless only, cgo disabled |
+| `race` or `race-gui` | Race-instrumented web or GUI build |
+| `test` or `test-race` | Vet followed by uncached default or race tests |
+| `all` | Web builds for Linux, Windows and macOS, each on amd64 and arm64, under `dist/` |
+
+The helper writes a single native build at the repository root. It accepts
+a second argument such as `windows/amd64` for the `web`, `debug` and `prod`
+targets. For isolated artifacts, the following direct commands use explicit
+paths and keep different targets separate.
+
+Cross-compile a Windows amd64 web client from a POSIX shell.
+
+```bash
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath \
+  -o bin/windows-amd64/gopher-rdp-web.exe ./client && \
+echo OK;
+```
+
+Cross-compile a macOS arm64 web client.
+
+```bash
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath \
+  -o bin/darwin-arm64/gopher-rdp-web ./client && \
+echo OK;
+```
+
+The same pattern covers Windows arm64, macOS amd64 and Linux arm64.
+Match the output directory to the target and use `.exe` only for Windows.
+Run the resulting application on the intended system before making a
+runtime compatibility claim.
+
+## Test a change
+
+Start with the affected packages. For example, check the CLI configuration
+parser and browser viewer without a remote desktop.
+
+```bash
+go test -count=1 ./client ./display/web && \
+echo OK;
+```
+
+Vet and test all packages in the default build, including the
+[executable documentation](../example_test.go).
+
+```bash
+go vet ./... && \
+go test -count=1 ./... && \
+echo OK;
+```
+
+Check concurrent behavior on a platform with Go race detector support.
+
+```bash
+go test -race -count=1 ./... && \
+echo OK;
+```
+
+Run the tagged client and viewer tests in a graphical session. On a
+headless machine, use a dedicated virtual display.
+
+```bash
+go test -count=1 -tags gui ./client ./display/gui && \
+echo OK;
+```
+
+Inspect coverage without creating a report file.
+
+```bash
+go test -cover ./... && \
+echo OK;
+```
+
+## Check documentation
+
+When a flag changes, compare the [CLI reference](cli.md) and
+[commented profile](../gopher-rdp.conf) with the parser and the help
+printed by the [web build](../REQUIREMENTS.md). Run each changed command
+in a fresh shell. Check relative links and heading anchors in the rendered
+Markdown. Keep any credentials or viewer URLs out of logs and captures.
+
+For an API change, inspect the generated documentation and run the
+[Go examples](library.md#start-offline). Keep examples that need a live
+server free of output assertions so the test runner only compiles them.
+
+## Check a regression test
+
+The repository includes targeted mutation cases.
+
+- [Client and protocol cases](../scripts/mutants/client-protocol-tests.json)
+  cover profile flags, frame acknowledgements, camera samples and Unix baud rates.
+- [PPM cases](../scripts/mutants/ppm-tests.json) cover pixel output and write
+  and close failures.
+- [Web cases](../scripts/mutants/web-tests.json) cover control messages and
+  reporting of failed page writes.
+
+In a disposable copy, run the named package with the case's `run` filter.
+Confirm the test passes first. Replace `old` with `new` once in `file`,
+then repeat the test. Confirm it fails on the intended assertion. A build
+error leaves the case unverified. Start each case from an unchanged copy.
+
+## Resources
+
+- [Contribution guide](../CONTRIBUTING.md)
+- [Go command reference](https://pkg.go.dev/cmd/go)
+- [Go race detector](https://go.dev/doc/articles/race_detector)

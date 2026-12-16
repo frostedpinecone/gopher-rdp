@@ -1,27 +1,14 @@
-// Package rdp provides a pure Go implementation of the Microsoft Remote Desktop Protocol client.
+// Package rdp implements a Remote Desktop Protocol client in Go.
 //
-// This package implements MS-RDPBCGR (Remote Desktop Protocol: Basic Connectivity and Graphics Remoting)
-// and related specifications to enable connecting to Windows Remote Desktop servers.
+// Start with [DefaultOptions], set [Options.Host] and choose a connection
+// policy. The default TLS configuration skips certificate verification.
+// Use [Options.RequireNLA] and [Options.VerifyPeerCertificate] together
+// when the application requires NLA and a verified server identity.
 //
-// Basic usage:
-//
-//	client, err := rdp.NewClient(&rdp.Options{
-//	    Host:     "192.168.1.100",
-//	    Username: "admin",
-//	    Password: "secret",
-//	})
-//	if err != nil {
-//	    log.Fatal(err)
-//	}
-//	defer client.Close()
-//
-//	client.OnBitmap(func(update *rdp.BitmapUpdate) {
-//	    // Handle bitmap
-//	})
-//
-//	if err := client.Connect(); err != nil {
-//	    log.Fatal(err)
-//	}
+// [NewClient] validates the options without connecting. Register callbacks
+// such as [Client.OnBitmap] before calling [Client.Connect]. Handle input
+// and display updates in the application, and release the connection with
+// [Client.Close]. See [Client.Done] for reconnection semantics.
 package rdp
 
 import (
@@ -304,7 +291,9 @@ type Client struct {
 	reconnecting    bool // true while reconnectLoop is running
 }
 
-// NewClient creates a new RDP client with the given options
+// NewClient validates opts and retains the pointer for the session.
+// Validation may fill in defaults. Set the host before calling NewClient
+// and avoid changing opts while the client is using it.
 func NewClient(opts *Options) (*Client, error) {
 	if opts == nil {
 		opts = DefaultOptions()
@@ -331,7 +320,8 @@ func NewClient(opts *Options) (*Client, error) {
 	}, nil
 }
 
-// Connect establishes the RDP connection
+// Connect dials the server and blocks through session negotiation.
+// On success the client receives updates in the background.
 func (c *Client) Connect() error {
 	c.setState(StateConnecting)
 
@@ -5471,8 +5461,10 @@ func (c *Client) RequestClipboardImage() error {
 	return c.clipHandler.RequestRemoteImage()
 }
 
-// Done returns a channel that is closed when the connection ends,
-// whether by explicit Close() or unexpected disconnect.
+// Done returns the current connection's completion channel. It closes
+// on disconnect, including when an automatic reconnect is about to start.
+// Use [Client.OnReconnected] and [Client.OnDisconnect] to distinguish
+// recovery from a terminal disconnect when reconnection is enabled.
 func (c *Client) Done() <-chan struct{} {
 	c.closeMu.Lock()
 	done := c.done
@@ -5758,10 +5750,8 @@ func (c *Client) Close() error {
 	return nil
 }
 
-// DumpFramebuffer saves the current framebuffer as a PPM image file.
-// Returns the filename written, or an error.
-// FramebufferTopDown returns the framebuffer contents as top-down RGBA and its dimensions.
-// Returns nil if no framebuffer exists.
+// FramebufferTopDown copies the framebuffer into a top-down RGBA slice.
+// It returns nil and zero dimensions if no framebuffer exists.
 func (c *Client) FramebufferTopDown() (pix []byte, w, h int) {
 	c.framebufMu.RLock()
 	defer c.framebufMu.RUnlock()
@@ -5780,9 +5770,6 @@ func (c *Client) FramebufferTopDown() (pix []byte, w, h int) {
 	return pix, w, h
 }
 
-// FramebufferWriteTopDown writes the framebuffer as top-down RGBA into dst.
-// Returns (width, height). dst must be at least width*height*4 bytes.
-// Returns (0, 0) if no framebuffer exists or dst is too small.
 // palette returns a pointer to the framebuffer palette for 8bpp color lookup.
 func (c *Client) palette() *[256][3]byte {
 	if c.framebuf != nil {
@@ -5802,6 +5789,9 @@ func (c *Client) FramebufferDims() (int, int) {
 	return c.framebuf.Width, c.framebuf.Height
 }
 
+// FramebufferWriteTopDown copies top-down RGBA pixels into dst and returns
+// the dimensions. It returns (0, 0) if the framebuffer is missing or dst
+// has fewer than width * height * 4 bytes.
 func (c *Client) FramebufferWriteTopDown(dst []byte) (int, int) {
 	c.framebufMu.RLock()
 	defer c.framebufMu.RUnlock()
@@ -5823,6 +5813,8 @@ func (c *Client) FramebufferWriteTopDown(dst []byte) (int, int) {
 	return w, h
 }
 
+// DumpFramebuffer writes a PPM snapshot in the working directory and
+// returns its filename. Another dump at the same size replaces that file.
 func (c *Client) DumpFramebuffer() (string, error) {
 	c.framebufMu.RLock()
 	if c.framebuf == nil {

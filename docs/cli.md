@@ -1,0 +1,123 @@
+# CLI reference
+
+Use these flags with the [client binary](../REQUIREMENTS.md). Brackets mark
+optional arguments. The defaults below apply to the CLI before loading a
+[configuration file](configuration.md). See [Run examples](../RUN_EXAMPLES.md)
+for full commands.
+
+## General
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `-version`, `--version` | off | Print version and exit before connecting |
+| `-help`, `-usage` | off | Print usage and exit before connecting |
+| `-config file` | automatic | Use one profile. See [file selection](configuration.md#file-selection-and-overrides) |
+
+## Connection
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `-host` | required | RDP server hostname or IP |
+| `-port` | 3389 | RDP server port |
+| `-user` | OS user | Username, defaults to the local user when available |
+| `-pass` | none | Password. Prefer a [private profile](configuration.md#private-session-file) |
+| `-domain` | none | Windows domain |
+| `-cookie` | none | Routing cookie |
+
+## Display
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `-display N[,P]` | one | Request N monitors. P is the primary index (default 0). Requires `-web` or `-gui` |
+| `-depth` | 32 | Color depth in bits per pixel (8, 15, 16, 24 or 32) |
+| `-desktop-scale` | 0 | DPI zoom percent (100/125/150/175/200/225/250/300/350/400/450/500, 0 = off) |
+| `-device-scale` | 0 | Physical DPI tier (100, 140, or 180) |
+| `-no-gfx` | false | Disable RDPGFX graphics pipeline (EGFX) |
+| `-no-avc` | false | Disable H.264/AVC pass-through |
+| `-no-dpr` | false | Use logical dimensions for a single display |
+| `-interpolate` | false | Request bilinear interpolation when scaling |
+| `-keyboard` | scancode | Select `scancode` (remote layout) or `unicode` (local layout) |
+| `-gui [WxH]` | none | Graphical desktop viewer (default 1600x900) |
+| `-web [port]` | off | Web viewer (bare flag selects 8080) |
+
+## Session
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `-admin` | false | Connect to console (admin) session |
+| `-heartbeat` | 10 | Heartbeat timeout in seconds (0 = disable) |
+| `-auto-reconnect` | on | Toggle automatic reconnection |
+| `-reconnect-attempts` | 0 | Max reconnect attempts (0 = unlimited) |
+
+## Visual effects
+
+The CLI enables all visual effects by default. To turn one off, use
+`-wallpaper=false` on the command line or `wallpaper false` in the
+[config file](../gopher-rdp.conf). A bare flag enables that effect.
+`-disable-visuals` overrides all individual settings.
+The Go library has [separate defaults](library.md#defaults).
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `-wallpaper` | on | Desktop wallpaper |
+| `-window-drag` | on | Window contents while dragging |
+| `-menu-animations` | on | Menu animations |
+| `-theming` | on | Visual themes (Aero/Luna) |
+| `-cursor-shadow` | on | Cursor shadow |
+| `-cursor-settings` | on | Cursor blink settings |
+| `-font-smoothing` | on | ClearType font smoothing |
+| `-desktop-composition` | on | Desktop composition (Aero Glass) |
+| `-disable-visuals` | off | Disable all visual effects |
+
+## Redirect
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `-no-clipboard` | false | Disable clipboard redirection |
+| `-audio-out [opts]` | disabled | Use `remote` for server playback or request local playback (defaults to `stereo,hirate,15ms`) |
+| `-audio-in [opts]` | disabled | Request microphone input (defaults to `mono,lorate,5ms`, web only) |
+| `-drive name:/path` | none | Share local directory as network drive (repeatable). Append `:ro` for read-only |
+| `-printer name:/path` | none | Redirect printer (repeatable). Save jobs to dir and/or submit via IPP |
+| `-serial name:/dev/path` | none | Redirect a serial port (repeatable) |
+| `-parallel name:/dev/path` | none | Redirect a parallel port (repeatable) |
+| `-smartcard [socket]` | none | Select WinSCard on Windows or pcsc-lite on Linux and macOS |
+| `-usb auto` | none | Redirect eligible newly attached devices on Linux |
+| `-usb vid:pid` | none | Select by hexadecimal vendor and product IDs on Linux (repeatable) |
+| `-usb bus,addr` | none | Select by decimal bus and device address on Linux (repeatable) |
+| `-camera` | false | Enable webcam redirection via RDPECAM (web viewer only) |
+
+See [device redirection](device-redirection.md) for audio, drive, printer,
+port, smartcard, USB and camera combinations. Use `-flag=false` to disable
+a boolean flag such as `-auto-reconnect`. Use `-gui=1920x1080` or
+`-web=8080` to give an optional argument explicitly.
+
+## Logging
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `-log [COMP,...]` | disabled | Enable logging to stderr, optionally filtered by component |
+| `-log-level` | info | Set the threshold to `all`/`trace`, `debug`, `info`, `warn` or `error` |
+| `-log-file [name]` | stderr | With `-log`, create or truncate the named file (default `gopher-rdp.log`) |
+
+Use a comma-separated filter such as `-log RDP,WEB`. Component names
+include `RDP`, `TPKT`, `NLA`, `X224`, `MCS`, `SEC`, `LIC`, `PDU`,
+`FASTPATH`, `POINTER`, `EGFX`, `CLEARCODEC`, `DVC`, `DISP`, `CLIPRDR`,
+`RDPSND`, `AUDIN`, `RDPDR`, `URBDRC`, `RDPECAM`, `BITMAP`, `GUI` and `WEB`.
+
+## Profiling
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `-cpu-profile file` | none | Write CPU profile to file |
+| `-mem-profile file` | none | Write heap profile to file on exit |
+
+At startup the CLI also attempts to serve Go profiling endpoints on
+`localhost:6060`. This is separate from the [web viewer](web-viewer.md).
+If the port is occupied the viewer can still run. Treat profiles and logs
+as sensitive diagnostics. A profile finalized on normal return may be
+incomplete after a forced stop.
+
+## Resources
+
+- [Flag definitions and command dispatch](../client/main.go)
+- [Go diagnostics](https://go.dev/doc/diagnostics)

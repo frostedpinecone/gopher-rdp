@@ -1,0 +1,53 @@
+# Changelog
+
+## Unreleased changes in this fork
+
+- Changed the module path to `github.com/frostedpinecone/gopher-rdp`.
+  Consumers using this fork should update imports, including subpackages.
+- Added library security options `RequireNLA`, `VerifyPeerCertificate`, and
+  `SingleAuthAttempt`.
+- Restricted the web viewer to loopback (`127.0.0.1`) with a per-session
+  token and same-origin checks.
+- Confined redirected drive operations to the shared root directory and
+  blocked read-only and recursive drive deletions.
+- Hardened allocation and bounds checks across ZGFX, planar, MPPC, RDPDR,
+  CLIPRDR, NLA, and EGFX decoders and virtual channels.
+- Preserved wrapped error causes in connection errors, queued early display
+  resizes until the display channel opens, and forwarded the extended-key
+  flag from the web viewer.
+- Updated Go to 1.26, refreshed dependencies, and fixed configuration tests
+  and Windows compilation.
+- Improved browser shutdown, monitor audio delivery, and error reporting for
+  viewer pages, control messages, WebSocket upgrades and pongs, USB detaches,
+  and PPM screenshot dumps.
+- Isolated queued camera samples and concurrent responses.
+
+## Inherited upstream history
+
+These entries describe the upstream project before the fork.
+
+### v1.0.3
+
+- **Device redirection fixed on Windows 10 / Server 2016–2022.** The `rdpsnd`
+  static channel is now advertised in the GCC Client Network Data whenever any
+  device redirection (drive, printer, serial, parallel, or smartcard) is
+  configured. Windows 10 and Server 2016–2022 only initialize the `rdpdr` device
+  redirector when `rdpsnd` is also present — without it the server joins the
+  `rdpdr` channel but never sends the RDPDR Server Announce, so redirection
+  silently failed. (Windows 11 dropped this coupling, which is why it worked
+  there.) The channel is advertised solely to satisfy this gate; audio still
+  flows over the `AUDIO_PLAYBACK_DVC` dynamic channel.
+- **Drive redirection:** device announce `DeviceData` is now encoded as ASCII
+  rather than UTF-16, matching the MS reference client.
+
+### v1.0.2
+
+- GUI viewer: mouse cursor is now rendered visibly (white background) in editor
+  contexts.
+
+### v1.0.1
+
+- GUI viewer DPI behavior aligned with the web client: `-gui WxH` now specifies
+  the *logical* window size, with the RDP session rendered at `W*DPR x H*DPR`.
+  Both viewers default to nearest-neighbor filtering; `-interpolate` switches to
+  bilinear, and `-no-dpr` forces `DPR=1.0`.
