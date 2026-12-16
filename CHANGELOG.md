@@ -25,6 +25,10 @@
   gaps in interface numbering. The client now tries to detach the driver
   and claim each interface in one operation. On older kernels, it checks
   for existing `usbfs` claims before detaching the driver separately.
+- Limited desktop clipboard commands to five seconds and corrected error
+  reporting when image transfers fail.
+- Fixed 15-bit bitmap sizing and bottom-up cropping across web monitors.
+  The web viewer now skips incomplete rectangles in a frame.
 
 ## Inherited upstream history
 

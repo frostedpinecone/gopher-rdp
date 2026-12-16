@@ -8,7 +8,7 @@ import (
 )
 
 // WithSessionToken protects every viewer endpoint with a secret token.
-// Generate a fresh token with crypto/rand.Text and open /?token=<token>.
+// Generate a fresh token with [crypto/rand.Text] and open /?token=<token>.
 func WithSessionToken(next http.Handler, token string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -21,6 +21,7 @@ func WithSessionToken(next http.Handler, token string) http.Handler {
 	})
 }
 
+// sameOrigin accepts a matching origin or an omitted Origin header.
 func sameOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {

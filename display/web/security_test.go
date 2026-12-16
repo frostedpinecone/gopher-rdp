@@ -11,6 +11,7 @@ import (
 	rdp "github.com/frostedpinecone/gopher-rdp"
 )
 
+// TestSessionToken checks viewer access across routes and origins.
 func TestSessionToken(t *testing.T) {
 	for _, path := range []string{"/", "/ws", "/ws/control", "/disconnect", "/monitor/0"} {
 		for _, tc := range []struct {
@@ -27,8 +28,8 @@ func TestSessionToken(t *testing.T) {
 		} {
 			t.Run(path+"/"+tc.token+"/"+tc.origin, func(t *testing.T) {
 				called := false
-				h := WithSessionToken(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true }), "secret")
-				r := httptest.NewRequest(http.MethodGet, "http://localhost:8080"+path+"?token="+tc.token, nil)
+				h := WithSessionToken(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }), "secret")
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost:8080"+path+"?token="+tc.token, nil)
 				r.Header.Set("Origin", tc.origin)
 				w := httptest.NewRecorder()
 				h.ServeHTTP(w, r)
@@ -46,6 +47,7 @@ func TestSessionToken(t *testing.T) {
 	}
 }
 
+// TestViewerTokenRedirects checks tokens in redirects and monitor links.
 func TestViewerTokenRedirects(t *testing.T) {
 	opts := rdp.DefaultOptions()
 	auto, _ := NewAutoWebHandler(opts)
@@ -61,7 +63,8 @@ func TestViewerTokenRedirects(t *testing.T) {
 		{multi, "/monitor/0"},
 	} {
 		w := httptest.NewRecorder()
-		WithSessionToken(tc.handler, "secret").ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path+"?token=secret", nil))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tc.path+"?token=secret", nil)
+		WithSessionToken(tc.handler, "secret").ServeHTTP(w, req)
 		if w.Code != http.StatusFound {
 			t.Fatalf("status=%d", w.Code)
 		}
@@ -71,7 +74,8 @@ func TestViewerTokenRedirects(t *testing.T) {
 		}
 	}
 	w := httptest.NewRecorder()
-	WithSessionToken(multi, "secret").ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/?token=secret", nil))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/?token=secret", nil)
+	WithSessionToken(multi, "secret").ServeHTTP(w, req)
 	for _, link := range []string{"/monitor/0?token=secret", "/disconnect?token=secret", "/ws/control?token="} {
 		if !strings.Contains(w.Body.String(), link) {
 			t.Fatalf("missing token in %s", link)
@@ -79,8 +83,9 @@ func TestViewerTokenRedirects(t *testing.T) {
 	}
 }
 
+// TestWebSocketRejectsForeignOrigin checks the upgrade response.
 func TestWebSocketRejectsForeignOrigin(t *testing.T) {
-	r := httptest.NewRequest(http.MethodGet, "http://localhost:8080/ws", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost:8080/ws", nil)
 	r.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
 	r.Header.Set("Origin", "https://attacker.invalid")
 	w := httptest.NewRecorder()
@@ -89,6 +94,7 @@ func TestWebSocketRejectsForeignOrigin(t *testing.T) {
 	}
 }
 
+// TestTokenWebSocketUpgrade checks a valid token on a real connection.
 func TestTokenWebSocketUpgrade(t *testing.T) {
 	srv := httptest.NewServer(WithSessionToken(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgradeWebSocket(w, r)
@@ -103,6 +109,7 @@ func TestTokenWebSocketUpgrade(t *testing.T) {
 	conn.Close()
 }
 
+// TestListenAddrLoopback checks the default viewer bind address.
 func TestListenAddrLoopback(t *testing.T) {
 	if got := ListenAddr("8080"); got != "127.0.0.1:8080" {
 		t.Fatalf("listen address=%q", got)

@@ -24,7 +24,8 @@ func dialWebSocket(t *testing.T, serverURL, path string) net.Conn {
 	t.Helper()
 
 	addr := strings.TrimPrefix(serverURL, "http://")
-	conn, err := net.Dial("tcp", addr)
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(t.Context(), "tcp", addr)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -71,14 +72,15 @@ func sendClientFrame(conn net.Conn, payload []byte) error {
 	hdr[0] = 0x82    // FIN + binary
 
 	var hdrLen int
-	if n < 126 {
+	switch {
+	case n < 126:
 		hdr[1] = 0x80 | byte(n) // masked + length
 		hdrLen = 2
-	} else if n < 65536 {
+	case n < 65536:
 		hdr[1] = 0x80 | 126
 		binary.BigEndian.PutUint16(hdr[2:4], uint16(n))
 		hdrLen = 4
-	} else {
+	default:
 		hdr[1] = 0x80 | 127
 		binary.BigEndian.PutUint64(hdr[2:10], uint64(n))
 		hdrLen = 10
@@ -231,6 +233,7 @@ func TestBinaryFrameLengths(t *testing.T) {
 	}
 }
 
+// TestWebSocketUpgrade checks a masked binary frame and its echo.
 func TestWebSocketUpgrade(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgradeWebSocket(w, r)
@@ -282,6 +285,7 @@ func TestWebSocketUpgrade(t *testing.T) {
 	}
 }
 
+// TestWebSocketLargeFrame checks the extended 16-bit payload length.
 func TestWebSocketLargeFrame(t *testing.T) {
 	// Test with a payload > 125 bytes (triggers 16-bit length encoding)
 	testData := make([]byte, 300)
@@ -339,10 +343,11 @@ func TestWebSocketLargeFrame(t *testing.T) {
 	}
 }
 
+// TestWebSocketWithServeMux checks upgrades on the dedicated viewer route.
 func TestWebSocketWithServeMux(t *testing.T) {
 	// Mimics the real setup: ServeMux with "/" and "/ws" handlers
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte("hello"))
 	})
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
@@ -395,7 +400,7 @@ func TestWebSocketWithServeMux(t *testing.T) {
 // previously served a regular HTTP request (HTTP keep-alive reuse).
 func TestWebSocketHTTPKeepAlive(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte("page"))
 	})
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
@@ -422,7 +427,8 @@ func TestWebSocketHTTPKeepAlive(t *testing.T) {
 	// 1. GET / (regular HTTP)
 	// 2. GET /ws (WebSocket upgrade) on the SAME connection
 	addr := strings.TrimPrefix(server.URL, "http://")
-	conn, err := net.Dial("tcp", addr)
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(t.Context(), "tcp", addr)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -486,6 +492,7 @@ func TestWebSocketHTTPKeepAlive(t *testing.T) {
 	}
 }
 
+// TestWebSocketCloseFrame checks that a close frame ends the read loop.
 func TestWebSocketCloseFrame(t *testing.T) {
 	closeSeen := make(chan struct{})
 

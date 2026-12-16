@@ -14,6 +14,7 @@ var (
 	lut16 [1 << 16]uint32 // 64K entries
 )
 
+// init builds the RGB555 and RGB565 lookup tables once.
 func init() {
 	// 15bpp (5-5-5): 0RRRRRGGGGGBBBBB
 	for pixel := range uint16(1 << 15) {
@@ -48,84 +49,83 @@ func srcRowY(y, height int, topDown bool) int {
 	return height - 1 - y
 }
 
-// ConvertToRGBA converts RDP pixel data to top-down RGBA suitable for
-// screen display. Source is bottom-up by default (legacy RDP); set topDown
-// for EGFX surfaces. Writes into dst which must be at least width*height*4
-// bytes. Returns dst for convenience.
+// ConvertToRGBA writes top-down RGBA pixels into dst and returns dst.
+// Set topDown for EGFX surfaces. Legacy RDP rows arrive bottom-up.
+// Unsupported formats and incomplete buffers leave dst unchanged.
 //
 // Supported formats:
-//   - 15 bpp (5-5-5): LE u16 0RRRRRGGGGGBBBBB
-//   - 16 bpp (5-6-5): LE u16 RRRRRGGGGGGBBBBB
-//   - 24 bpp (8-8-8): byte order B,G,R
-//   - 32 bpp (8-8-8-8): byte order B,G,R,A (alpha ignored, set to 0xFF)
+//   - 15 bpp: little-endian RGB555 in two bytes
+//   - 16 bpp: little-endian RGB565
+//   - 24 bpp: BGR
+//   - 32 bpp: RGBA with zero alpha treated as opaque
 func ConvertToRGBA(dst, src []byte, width, height, bpp int, topDown ...bool) []byte {
-	if width <= 0 || height <= 0 || bpp <= 0 {
+	switch bpp {
+	case 15, 16, 24, 32:
+	default:
 		return dst
 	}
-	srcBytesPerPixel := bpp / 8
-	if srcBytesPerPixel == 0 {
-		srcBytesPerPixel = 1
-	}
-	if len(src) < width*height*srcBytesPerPixel || len(dst) < width*height*4 {
+	pixelBytes := (bpp + 7) / 8
+	if width <= 0 || height <= 0 || width > len(dst)/4/height || width > len(src)/pixelBytes/height {
 		return dst
 	}
 	td := len(topDown) > 0 && topDown[0]
-	dstStride := width * 4
-	switch bpp {
-	case 15:
-		srcStride := width * 2
-		for y := range height {
-			srcRow := src[srcRowY(y, height, td)*srcStride:]
-			dstRow := dst[y*dstStride:]
-			for x := range width {
-				pixel := uint16(srcRow[x*2]) | uint16(srcRow[x*2+1])<<8
-				binary.LittleEndian.PutUint32(dstRow[x*4:], lut15[pixel&0x7FFF])
-			}
-		}
-	case 16:
-		srcStride := width * 2
-		for y := range height {
-			srcRow := src[srcRowY(y, height, td)*srcStride:]
-			dstRow := dst[y*dstStride:]
-			for x := range width {
-				pixel := uint16(srcRow[x*2]) | uint16(srcRow[x*2+1])<<8
-				binary.LittleEndian.PutUint32(dstRow[x*4:], lut16[pixel])
-			}
-		}
-	case 24:
-		srcStride := width * 3
-		for y := range height {
-			srcRow := src[srcRowY(y, height, td)*srcStride:]
-			dstRow := dst[y*dstStride:]
-			for x := range width {
-				si := x * 3
-				di := x * 4
-				dstRow[di] = srcRow[si+2]   // R
-				dstRow[di+1] = srcRow[si+1] // G
-				dstRow[di+2] = srcRow[si]   // B
-				dstRow[di+3] = 0xFF
-			}
-		}
-	case 32:
-		// Input is already RGBA — flip bottom-up to top-down and force alpha=0xFF.
-		// RDP desktops are always fully opaque; servers and order renderers sometimes
-		// leave alpha=0 which causes desktop bleed-through in composited window managers.
-		srcStride := width * 4
-		total := width * height * 4
-		if td {
-			copy(dst[:total], src[:total])
-		} else {
-			for y := range height {
-				srcOff := (height - 1 - y) * srcStride
-				dstOff := y * dstStride
-				copy(dst[dstOff:dstOff+srcStride], src[srcOff:srcOff+srcStride])
-			}
-		}
-		for i := 3; i < total; i += 4 {
-			if dst[i] == 0 {
-				dst[i] = 0xFF
-			}
+	stride := width * 4
+	if bpp == 32 {
+		copyRGBA(dst[:stride*height], src, stride, td)
+		return dst
+	}
+
+	srcStride := width * pixelBytes
+	for y := range height {
+		start := srcRowY(y, height, td) * srcStride
+		row := src[start : start+srcStride]
+		out := dst[y*stride : (y+1)*stride]
+		switch bpp {
+		case 15:
+			expandPackedRow(out, row, lut15[:])
+		case 16:
+			expandPackedRow(out, row, lut16[:])
+		case 24:
+			expandBGRRow(out, row)
 		}
 	}
 	return dst
+}
+
+// expandPackedRow converts little-endian RGB555 or RGB565 pixels.
+// The table size determines whether to ignore the high bit.
+func expandPackedRow(dst, src []byte, table []uint32) {
+	mask := len(table) - 1
+	for x := range len(src) / 2 {
+		pixel := binary.LittleEndian.Uint16(src[x*2:])
+		binary.LittleEndian.PutUint32(dst[x*4:], table[int(pixel)&mask])
+	}
+}
+
+// expandBGRRow swaps red and blue and adds an opaque alpha channel.
+func expandBGRRow(dst, src []byte) {
+	for x := range len(src) / 3 {
+		si, di := x*3, x*4
+		dst[di] = src[si+2]
+		dst[di+1] = src[si+1]
+		dst[di+2] = src[si]
+		dst[di+3] = 0xFF
+	}
+}
+
+// copyRGBA flips bottom-up rows and fills alpha left unset by the server.
+func copyRGBA(dst, src []byte, stride int, topDown bool) {
+	if topDown {
+		copy(dst, src)
+	} else {
+		for off := 0; off < len(dst); off += stride {
+			start := len(dst) - off - stride
+			copy(dst[off:off+stride], src[start:start+stride])
+		}
+	}
+	for i := 3; i < len(dst); i += 4 {
+		if dst[i] == 0 {
+			dst[i] = 0xFF
+		}
+	}
 }

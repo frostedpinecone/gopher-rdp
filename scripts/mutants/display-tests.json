@@ -1,0 +1,194 @@
+[
+  {
+    "name": "Use one byte for RGB555 size checks",
+    "file": "display/pixconv.go",
+    "package": "./display",
+    "run": "^TestConvertToRGBABuffers$",
+    "old": "width > len(src)/pixelBytes/height",
+    "new": "width > len(src)/(bpp/8)/height"
+  },
+  {
+    "name": "Ignore a short destination",
+    "file": "display/pixconv.go",
+    "package": "./display",
+    "run": "^TestConvertToRGBABuffers$",
+    "old": "width > len(dst)/4/height",
+    "new": "false && width > len(dst)/4/height"
+  },
+  {
+    "name": "Multiply frame sizes before checking lengths",
+    "file": "display/pixconv.go",
+    "package": "./display",
+    "run": "^TestConvertToRGBABuffers$",
+    "old": "width > len(dst)/4/height || width > len(src)/pixelBytes/height",
+    "new": "width*height*4 > len(dst) || width*height*pixelBytes > len(src)"
+  },
+  {
+    "name": "Interpret RGB555 padding as part of the color",
+    "file": "display/pixconv.go",
+    "package": "./display",
+    "run": "^TestConvertToRGBABuffers$",
+    "old": "expandPackedRow(out, row, lut15[:])",
+    "new": "expandPackedRow(out, row, lut16[:])"
+  },
+  {
+    "name": "Flip a top-down RGBA frame",
+    "file": "display/pixconv.go",
+    "package": "./display",
+    "run": "^TestConvertToRGBATopDown$",
+    "old": "if topDown {\n\t\tcopy(dst, src)",
+    "new": "if false && topDown {\n\t\tcopy(dst, src)"
+  },
+  {
+    "name": "Replace nonzero alpha",
+    "file": "display/pixconv.go",
+    "package": "./display",
+    "run": "^TestConvertToRGBATopDown$",
+    "old": "if dst[i] == 0 {",
+    "new": "if true || dst[i] == 0 {"
+  },
+  {
+    "name": "Treat a failed image helper as an empty clipboard",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^TestReadClipboardImage$",
+    "old": "\t\treturn nil, err\n\t}\n\tif out.Len() == 0 {",
+    "new": "\t\treturn nil, nil\n\t}\n\tif out.Len() == 0 {"
+  },
+  {
+    "name": "Reject missing clipboard formats",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^TestReadClipboardImage$",
+    "old": "out.Len() == 0 && m.noImage",
+    "new": "false && out.Len() == 0 && m.noImage"
+  },
+  {
+    "name": "Ignore partial output on a failed read",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^TestReadClipboardImage$",
+    "old": "out.Len() == 0 && m.noImage",
+    "new": "m.noImage"
+  },
+  {
+    "name": "Discard a successful clipboard image",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^TestReadClipboardImage$",
+    "old": "return out.Bytes(), nil",
+    "new": "return nil, nil"
+  },
+  {
+    "name": "Return the process signal on timeout",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^TestClipboardDeadline$",
+    "old": "return ctx.Err()",
+    "new": "return err"
+  },
+  {
+    "name": "Do not cancel a blocked Wayland image read",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^TestClipboardDeadline$",
+    "old": "exec.CommandContext(ctx, \"wl-paste\", \"--type\"",
+    "new": "exec.CommandContext(context.WithoutCancel(ctx), \"wl-paste\", \"--type\""
+  },
+  {
+    "name": "Pass an empty PNG to the image helper",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^TestClipboardImageFile$",
+    "old": "f.Write(pngData)",
+    "new": "f.Write(pngData[:0])"
+  },
+  {
+    "name": "Lose the native clipboard error",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^TestClipboardImageFile$",
+    "old": "cmd.Env = append(cmd.Environ(), \"GOPHER_RDP_CLIPBOARD_FILE=\"+f.Name())\n\treturn runClipboard(ctx, cmd)",
+    "new": "cmd.Env = append(cmd.Environ(), \"GOPHER_RDP_CLIPBOARD_FILE=\"+f.Name())\n\t_ = runClipboard(ctx, cmd)\n\treturn nil"
+  },
+  {
+    "name": "Leave the temporary PNG behind",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^TestClipboardImageFile$",
+    "old": "if errRemove := os.Remove(f.Name());",
+    "new": "if errRemove := error(nil);"
+  },
+  {
+    "name": "Use one byte for RGB555 clipping",
+    "file": "display/web/bitmap.go",
+    "package": "./display/web",
+    "run": "^TestClipPackedBitmap$",
+    "old": "n := (m.BitsPerPixel + 7) / 8",
+    "new": "n := m.BitsPerPixel / 8"
+  },
+  {
+    "name": "Clip bottom-up rows from the wrong edge",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestClipPackedBitmap$",
+    "old": "if !msg.TopDown {",
+    "new": "if false && !msg.TopDown {"
+  },
+  {
+    "name": "Treat a top-down bitmap as bottom-up",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestClipPackedBitmap$",
+    "old": "if !msg.TopDown {",
+    "new": "if true || !msg.TopDown {"
+  },
+  {
+    "name": "Accept a short source before clipping",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestClipPackedBitmap$",
+    "old": "if bytesPerPixel == 0 {",
+    "new": "if false && bytesPerPixel == 0 {"
+  },
+  {
+    "name": "Write the wrong rectangle position",
+    "file": "display/web/bitmap.go",
+    "package": "./display/web",
+    "run": "^TestBitmapBatch$",
+    "old": "uint16(m.X)",
+    "new": "uint16(m.X + 1)"
+  },
+  {
+    "name": "Send an incomplete rectangle from the previous buffer",
+    "file": "display/web/bitmap.go",
+    "package": "./display/web",
+    "run": "^TestBitmapBatch$",
+    "old": "if m.pixelBytes() == 0 ||",
+    "new": "if false && m.pixelBytes() == 0 ||"
+  },
+  {
+    "name": "Wrap an out-of-range x coordinate",
+    "file": "display/web/bitmap.go",
+    "package": "./display/web",
+    "run": "^TestBitmapBatch$",
+    "old": "m.X > math.MaxUint16",
+    "new": "false && m.X > math.MaxUint16"
+  },
+  {
+    "name": "Stop the entire batch on a bad rectangle",
+    "file": "display/web/bitmap.go",
+    "package": "./display/web",
+    "run": "^TestBitmapBatch$",
+    "old": "buf = msg.appendBitmap(buf)",
+    "new": "if msg.pixelBytes() == 0 { break }\n\t\tbuf = msg.appendBitmap(buf)"
+  },
+  {
+    "name": "Drop the bitmap write error",
+    "file": "display/web/bitmap.go",
+    "package": "./display/web",
+    "run": "^TestBitmapBatch$",
+    "old": "_, err := w.Write(binaryFrame(buf))\n\treturn err",
+    "new": "_, _ = w.Write(binaryFrame(buf))\n\treturn nil"
+  }
+]

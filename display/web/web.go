@@ -11,7 +11,6 @@ import (
 	"sync"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
-	"github.com/frostedpinecone/gopher-rdp/display"
 	"github.com/frostedpinecone/gopher-rdp/protocol/egfx"
 	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
 )
@@ -44,7 +43,7 @@ const (
 	cursorCached  byte = 0x03
 )
 
-// NewWebHandler returns an http.Handler that serves an HTML viewer page
+// NewWebHandler returns an [http.Handler] that serves an HTML viewer page
 // at "/" and a WebSocket endpoint at "/ws" for streaming bitmap updates
 // and receiving keyboard/mouse input. Uses a pre-connected RDP client.
 // Wrap the returned handler with WithSessionToken before serving it.
@@ -80,7 +79,7 @@ func NewWebHandler(client *rdp.Client, logger *slog.Logger, width, height int, k
 	return mux
 }
 
-// NewAutoWebHandler returns an http.Handler that defers the RDP connection
+// NewAutoWebHandler returns an [http.Handler] that defers the RDP connection
 // until the browser reports its physical resolution via the WebSocket URL.
 // The browser detects screen.availWidth * devicePixelRatio and passes it
 // as ?w=X&h=Y on the WebSocket connection. The first WebSocket connection
@@ -217,17 +216,6 @@ func NewAutoWebHandler(opts *rdp.Options) (http.Handler, <-chan struct{}) {
 	return mux, sessionDone
 }
 
-// bitmapMsg is a bitmap update with its own copy of the pixel data,
-// safe to send across goroutines (the original Data may reference
-// the client's reusable decompression buffer).
-type bitmapMsg struct {
-	X, Y          int
-	Width, Height int
-	BitsPerPixel  int
-	TopDown       bool
-	Data          []byte
-}
-
 // cursorMsg is a cursor update safe to send across goroutines.
 type cursorMsg struct {
 	Type       byte
@@ -239,6 +227,7 @@ type cursorMsg struct {
 	Data       []byte // owned RGBA copy (PointerShape only)
 }
 
+// handleWS runs a single viewer session over an upgraded connection.
 func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *slog.Logger, width, height int, kbMode rdp.KeyboardMode, audioInputBufMs int) {
 	conn, err := upgradeWebSocket(w, r)
 	if err != nil {
@@ -456,14 +445,6 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 		}
 	})
 
-	// Reusable frame buffer for batched bitmap messages.
-	// Grows as needed; initial size covers one full-screen rect.
-	initPixels := width * height
-	if width > 0 && initPixels/width != height {
-		initPixels = 0 // overflow
-	}
-	wsBuf := make([]byte, 10+1+8+initPixels*4)
-
 	// Disconnect watcher: when RDP connection ends, notify browser and tear down.
 	go func() {
 		select {
@@ -509,47 +490,14 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 	// Send loop: bitmap/cursor/clipboard → WebSocket
 	go func() {
 		defer conn.shutdown(log, false)
+		var frames bitmapBuffer
 		for {
 			select {
 			case batch, ok := <-bitmapCh:
 				if !ok {
 					return
 				}
-				// Pack all rects from this frame batch into a single WS message
-				// so the browser paints them atomically in one onmessage handler.
-				// Format: [0x01][x:u16][y:u16][w:u16][h:u16][rgba...]... (repeated)
-				payloadLen := 0
-				for _, u := range batch {
-					if u.Width <= 0 || u.Height <= 0 || u.Width > 32768 || u.Height > 32768 {
-						continue
-					}
-					payloadLen += 1 + 8 + u.Width*u.Height*4
-				}
-				totalNeeded := 10 + payloadLen
-				if cap(wsBuf) < totalNeeded {
-					wsBuf = make([]byte, totalNeeded)
-				}
-				fb := wsBuf[:totalNeeded]
-				off := 10 // skip WS header room
-				for _, u := range batch {
-					if u.Width <= 0 || u.Height <= 0 || u.Width > 32768 || u.Height > 32768 {
-						continue
-					}
-					needed := u.Width * u.Height * 4
-					fb[off] = wsMsgBitmap
-					binary.LittleEndian.PutUint16(fb[off+1:off+3], uint16(u.X))
-					binary.LittleEndian.PutUint16(fb[off+3:off+5], uint16(u.Y))
-					binary.LittleEndian.PutUint16(fb[off+5:off+7], uint16(u.Width))
-					binary.LittleEndian.PutUint16(fb[off+7:off+9], uint16(u.Height))
-					pixDst := fb[off+9 : off+9+needed]
-					if u.BitsPerPixel == 32 && u.TopDown && len(u.Data) >= needed {
-						copy(pixDst, u.Data[:needed])
-					} else if len(u.Data) >= u.Width*u.Height*(u.BitsPerPixel/8) {
-						display.ConvertToRGBA(pixDst, u.Data, u.Width, u.Height, u.BitsPerPixel, u.TopDown)
-					}
-					off += 9 + needed
-				}
-				if _, err := conn.Write(binaryFrame(fb)); err != nil {
+				if err := frames.writeBatch(conn, batch); err != nil {
 					log.Error("WebSocket write error", "error", err)
 					return
 				}
@@ -860,7 +808,7 @@ func NewMultiMonitorHandler(d *Dispatcher) http.Handler {
 		}
 	})
 
-	mux.HandleFunc("/disconnect", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/disconnect", func(w http.ResponseWriter, _ *http.Request) {
 		d.Close()
 		writePage(w, d.Log(), "disconnect", []byte(`<!DOCTYPE html><html><head><title>gopher-rdp</title>
 <style>body{background:#1a1a2e;color:#cc7000;font:48px sans-serif;display:flex;justify-content:center;align-items:center;height:100vh;}</style>

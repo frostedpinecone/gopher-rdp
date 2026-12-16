@@ -9,7 +9,6 @@ import (
 	"sync"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
-	"github.com/frostedpinecone/gopher-rdp/display"
 	"github.com/frostedpinecone/gopher-rdp/protocol/audin"
 	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
 	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
@@ -50,7 +49,6 @@ type Dispatcher struct {
 // monitorSession holds per-monitor channels and connection state.
 type monitorSession struct {
 	browserControls
-	monitor     MonitorRect
 	bitmapCh    chan []bitmapMsg
 	cursorCh    chan cursorMsg
 	clipCh      chan string
@@ -377,7 +375,6 @@ func (d *Dispatcher) Attach(monitorIndex int, conn *wsConn, w, h int) error {
 			log:   d.log.With("monitor", monitorIndex),
 			bufMs: d.audioInBufMs(),
 		},
-		monitor:     monRect,
 		bitmapCh:    make(chan []bitmapMsg, 512),
 		cursorCh:    make(chan cursorMsg, 64),
 		clipCh:      make(chan string, 4),
@@ -541,15 +538,6 @@ func (d *Dispatcher) resizeTopology() {
 
 // runSession runs the send and recv loops for a monitor session.
 func (d *Dispatcher) runSession(s *monitorSession, monIdx int) {
-	mon := s.monitor
-
-	// Reusable frame buffer for batched bitmap messages.
-	monPixels := mon.Width * mon.Height
-	if mon.Width > 0 && monPixels/mon.Width != mon.Height {
-		monPixels = 0 // overflow
-	}
-	wsBuf := make([]byte, 10+1+8+monPixels*4)
-
 	// Audio send loop.
 	go func() {
 		defer s.conn.shutdown(s.log, false)
@@ -585,44 +573,14 @@ func (d *Dispatcher) runSession(s *monitorSession, monIdx int) {
 	// Bitmap/cursor/clipboard send loop.
 	go func() {
 		defer s.conn.shutdown(s.log, false)
+		var frames bitmapBuffer
 		for {
 			select {
 			case batch, ok := <-s.bitmapCh:
 				if !ok {
 					return
 				}
-				payloadLen := 0
-				for _, u := range batch {
-					if u.Width <= 0 || u.Height <= 0 || u.Width > 32768 || u.Height > 32768 {
-						continue
-					}
-					payloadLen += 1 + 8 + u.Width*u.Height*4
-				}
-				totalNeeded := 10 + payloadLen
-				if cap(wsBuf) < totalNeeded {
-					wsBuf = make([]byte, totalNeeded)
-				}
-				fb := wsBuf[:totalNeeded]
-				off := 10
-				for _, u := range batch {
-					if u.Width <= 0 || u.Height <= 0 || u.Width > 32768 || u.Height > 32768 {
-						continue
-					}
-					needed := u.Width * u.Height * 4
-					fb[off] = wsMsgBitmap
-					binary.LittleEndian.PutUint16(fb[off+1:off+3], uint16(u.X))
-					binary.LittleEndian.PutUint16(fb[off+3:off+5], uint16(u.Y))
-					binary.LittleEndian.PutUint16(fb[off+5:off+7], uint16(u.Width))
-					binary.LittleEndian.PutUint16(fb[off+7:off+9], uint16(u.Height))
-					pixDst := fb[off+9 : off+9+needed]
-					if u.BitsPerPixel == 32 && u.TopDown && len(u.Data) >= needed {
-						copy(pixDst, u.Data[:needed])
-					} else if len(u.Data) >= u.Width*u.Height*(u.BitsPerPixel/8) {
-						display.ConvertToRGBA(pixDst, u.Data, u.Width, u.Height, u.BitsPerPixel, u.TopDown)
-					}
-					off += 9 + needed
-				}
-				if _, err := s.conn.Write(binaryFrame(fb)); err != nil {
+				if err := frames.writeBatch(s.conn, batch); err != nil {
 					d.log.Error("WebSocket write error", "monitor", monIdx, "error", err)
 					return
 				}
@@ -791,6 +749,11 @@ func (d *Dispatcher) runSession(s *monitorSession, monIdx int) {
 // translates coordinates to monitor-local space. Returns the clipped message
 // and true if there is an intersection, or false if there is none.
 func clipBitmapToMonitor(msg bitmapMsg, mon MonitorRect) (bitmapMsg, bool) {
+	bytesPerPixel := msg.pixelBytes()
+	if bytesPerPixel == 0 {
+		return bitmapMsg{}, false
+	}
+
 	// Compute intersection of bitmap rect with monitor rect.
 	ix0 := max(msg.X, mon.X)
 	iy0 := max(msg.Y, mon.Y)
@@ -812,26 +775,22 @@ func clipBitmapToMonitor(msg bitmapMsg, mon MonitorRect) (bitmapMsg, bool) {
 	}
 
 	// Extract sub-rectangle pixel data.
-	srcBpp := msg.BitsPerPixel
-	if srcBpp == 0 {
-		srcBpp = 32
-	}
-	bytesPerPixel := srcBpp / 8
 	srcStride := msg.Width * bytesPerPixel
 	dstStride := iw * bytesPerPixel
 
 	// Offset into the source bitmap where the intersection starts.
 	srcXOff := (ix0 - msg.X) * bytesPerPixel
 	srcYOff := iy0 - msg.Y
+	if !msg.TopDown {
+		srcYOff = msg.Height - srcYOff - ih
+	}
 
 	dataCopy := make([]byte, dstStride*ih)
 	for row := range ih {
 		srcRow := srcYOff + row
 		srcOff := srcRow*srcStride + srcXOff
 		dstOff := row * dstStride
-		if srcOff+dstStride <= len(msg.Data) {
-			copy(dataCopy[dstOff:dstOff+dstStride], msg.Data[srcOff:srcOff+dstStride])
-		}
+		copy(dataCopy[dstOff:dstOff+dstStride], msg.Data[srcOff:srcOff+dstStride])
 	}
 
 	return bitmapMsg{

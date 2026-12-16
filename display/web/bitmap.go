@@ -1,0 +1,79 @@
+package web
+
+import (
+	"encoding/binary"
+	"io"
+	"math"
+	"slices"
+
+	"github.com/frostedpinecone/gopher-rdp/display"
+)
+
+// bitmapMsg owns a copy of the pixels so the decoder can reuse its input.
+type bitmapMsg struct {
+	X, Y          int
+	Width, Height int
+	BitsPerPixel  int
+	TopDown       bool
+	Data          []byte
+}
+
+// bitmapBuffer holds one monitor's reusable WebSocket frame.
+type bitmapBuffer []byte
+
+// writeBatch sends all complete rectangles in one frame so the viewer
+// paints them together. The first ten bytes reserve the WebSocket header.
+func (b *bitmapBuffer) writeBatch(w io.Writer, batch []bitmapMsg) error {
+	buf := slices.Grow((*b)[:0], 10)[:10]
+	for _, msg := range batch {
+		buf = msg.appendBitmap(buf)
+	}
+	*b = buf
+	if len(buf) == 10 {
+		return nil
+	}
+	_, err := w.Write(binaryFrame(buf))
+	return err
+}
+
+// pixelBytes returns the storage per pixel, or zero for unsupported
+// formats and incomplete source rows. RGB555 occupies two bytes.
+func (m bitmapMsg) pixelBytes() int {
+	switch m.BitsPerPixel {
+	case 15, 16, 24, 32:
+	default:
+		return 0
+	}
+	n := (m.BitsPerPixel + 7) / 8
+	if m.Width <= 0 || m.Height <= 0 || m.Width > len(m.Data)/n/m.Height {
+		return 0
+	}
+	return n
+}
+
+// appendBitmap appends a viewer rectangle header and its RGBA pixels.
+func (m bitmapMsg) appendBitmap(buf []byte) []byte {
+	if m.X < 0 || m.X > math.MaxUint16 || m.Y < 0 || m.Y > math.MaxUint16 {
+		return buf
+	}
+	if m.Width <= 0 || m.Width > 32768 || m.Height <= 0 || m.Height > 32768 {
+		return buf
+	}
+	if m.pixelBytes() == 0 || m.Width > (math.MaxInt-len(buf)-9)/4/m.Height {
+		return buf
+	}
+
+	size := m.Width * m.Height * 4
+	buf = slices.Grow(buf, 9+size)
+	buf = append(buf, wsMsgBitmap)
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(m.X))
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(m.Y))
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(m.Width))
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(m.Height))
+	if m.BitsPerPixel == 32 && m.TopDown {
+		return append(buf, m.Data[:size]...)
+	}
+	end := len(buf) + size
+	display.ConvertToRGBA(buf[len(buf):end], m.Data, m.Width, m.Height, m.BitsPerPixel, m.TopDown)
+	return buf[:end]
+}

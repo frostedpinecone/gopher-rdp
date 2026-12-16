@@ -2,6 +2,7 @@ package web
 
 import "testing"
 
+// TestClipBitmapToMonitor checks intersections in monitor coordinates.
 func TestClipBitmapToMonitor(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -71,6 +72,7 @@ func TestClipBitmapToMonitor(t *testing.T) {
 	}
 }
 
+// TestClipBitmapPixelData checks the pixels retained after cropping.
 func TestClipBitmapPixelData(t *testing.T) {
 	// Create a 4x2 bitmap where each pixel has a unique byte pattern.
 	// Pixel (x,y) = [x*4+y*16, x*4+y*16+1, x*4+y*16+2, x*4+y*16+3]

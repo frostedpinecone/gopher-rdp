@@ -106,6 +106,9 @@ The repository includes targeted mutation cases.
 
 - [Client and protocol cases](../scripts/mutants/client-protocol-tests.json)
   cover profile flags, frame acknowledgements, camera samples and Unix baud rates.
+- [Display cases](../scripts/mutants/display-tests.json) cover pixel conversion,
+  monitor clipping and WebSocket frames. Clipboard tests on Linux and macOS
+  use temporary helper programs and leave the system clipboard untouched.
 - [PPM cases](../scripts/mutants/ppm-tests.json) cover pixel output and write
   and close failures.
 - [Linux USB cases](../scripts/mutants/usb-tests.json) check the ioctl
