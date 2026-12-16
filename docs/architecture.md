@@ -53,6 +53,11 @@ The [web dispatcher](../display/web/dispatcher.go) attaches browser tabs
 to monitors in a shared session. All tabs share one Windows login.
 The landing page maintains the control connection.
 
+Each [viewer tab](../display/web/session.go) has its own output queues.
+The dispatcher clips [paint updates](../display/web/paint.go) to each
+monitor. The [input handler](../display/web/input.go) translates pointer
+coordinates back to the virtual desktop using the current monitor position.
+
 ## Disconnection
 
 The client closes its current completion channel on disconnect. An

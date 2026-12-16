@@ -1,0 +1,162 @@
+package web
+
+import (
+	"log/slog"
+
+	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
+)
+
+// monitorSession owns the queues for one browser tab. A standalone
+// viewer uses the whole desktop and has no dispatcher.
+type monitorSession struct {
+	browserControls
+	dispatcher  *Dispatcher
+	index       int
+	bitmapCh    chan []bitmapMsg
+	cursorCh    chan rdp.PointerUpdate
+	clipCh      chan string
+	clipImageCh chan []byte
+	audioCh     chan []byte
+	h264Ch      chan []byte
+	dropped     int
+}
+
+// newMonitorSession keeps slow viewers from blocking the RDP callbacks.
+func newMonitorSession(conn *wsConn, log *slog.Logger, bufMs int) *monitorSession {
+	return &monitorSession{
+		browserControls: browserControls{conn: conn, log: log, bufMs: bufMs},
+		bitmapCh:        make(chan []bitmapMsg, 512),
+		cursorCh:        make(chan rdp.PointerUpdate, 64),
+		clipCh:          make(chan string, 4),
+		clipImageCh:     make(chan []byte, 4),
+		audioCh:         make(chan []byte, 32),
+	}
+}
+
+// registerMedia forwards cursor, clipboard and sound to all active tabs.
+func registerMedia(client *rdp.Client, log *slog.Logger, broadcast func(func(*monitorSession))) {
+	client.OnPointer(func(u *rdp.PointerUpdate) {
+		broadcast(func(s *monitorSession) {
+			select {
+			case s.cursorCh <- *u:
+			default:
+			}
+		})
+	})
+
+	client.OnClipboardUpdate(requestClipboardFormats(client, log))
+	client.OnClipboardText(func(text string) {
+		broadcast(func(s *monitorSession) {
+			select {
+			case s.clipCh <- text:
+			default:
+			}
+		})
+	})
+	client.OnClipboardImage(func(pngData []byte) {
+		broadcast(func(s *monitorSession) {
+			select {
+			case s.clipImageCh <- pngData:
+			default:
+			}
+		})
+	})
+
+	client.OnAudioData(func(s *rdpsnd.AudioSample) {
+		frame := audioFrame(s, log)
+		broadcast(func(sess *monitorSession) {
+			select {
+			case sess.audioCh <- frame:
+			default:
+				sess.log.Debug("audio output dropped, channel full")
+			}
+		})
+	})
+}
+
+// queueBitmaps drops a whole paint batch when this viewer falls behind.
+func (s *monitorSession) queueBitmaps(batch []bitmapMsg) {
+	select {
+	case s.bitmapCh <- batch:
+	default:
+		s.dropped += len(batch)
+		if s.dropped%100 < len(batch) {
+			s.log.Warn("dropped bitmap updates", "count", s.dropped)
+		}
+	}
+}
+
+// run reads input while dedicated senders keep audio and H.264 frames
+// independent of bitmap and clipboard processing.
+func (s *monitorSession) run(client *rdp.Client) {
+	defer s.conn.shutdown(s.log, false)
+	go s.sendFrames(s.audioCh, "audio")
+	if s.h264Ch != nil {
+		go s.sendFrames(s.h264Ch, "H.264")
+	}
+	go s.sendUpdates()
+
+	buf := make([]byte, 65536)
+	for {
+		payload, err := readWSFrame(s.conn, buf, s.log)
+		if err != nil {
+			s.log.Info("WebSocket disconnected", "error", err)
+			return
+		}
+		select {
+		case <-client.Done():
+			continue
+		default:
+		}
+		if err := s.handleInput(client, payload); err != nil {
+			s.log.Warn("browser input failed", "type", payload[0], "error", err)
+		}
+	}
+}
+
+// sendFrames writes complete WebSocket frames from one media stream.
+func (s *monitorSession) sendFrames(ch <-chan []byte, stream string) {
+	defer s.conn.shutdown(s.log, false)
+	for {
+		select {
+		case frame := <-ch:
+			if _, err := s.conn.Write(frame); err != nil {
+				s.log.Error("WebSocket media write failed", "stream", stream, "error", err)
+				return
+			}
+		case <-s.conn.done:
+			return
+		}
+	}
+}
+
+// sendUpdates serializes the viewer's bitmap, pointer and clipboard updates.
+func (s *monitorSession) sendUpdates() {
+	defer s.conn.shutdown(s.log, false)
+	var frames bitmapBuffer
+	for {
+		var err error
+		var operation string
+		select {
+		case batch := <-s.bitmapCh:
+			operation = "bitmap"
+			err = frames.writeBatch(s.conn, batch)
+		case cursor := <-s.cursorCh:
+			operation = "cursor"
+			err = sendCursorMsg(s.conn, &cursor)
+		case text := <-s.clipCh:
+			operation = "clipboard"
+			err = writeWSFrame(s.conn, append([]byte{wsMsgClipboard}, text...))
+		case png := <-s.clipImageCh:
+			operation = "clipboard image"
+			err = writeWSFrame(s.conn, append([]byte{wsMsgClipboardImage}, png...))
+		case <-s.conn.done:
+			return
+		}
+		if err != nil {
+			s.log.Error("WebSocket "+operation+" write error", "error", err)
+			return
+		}
+	}
+}

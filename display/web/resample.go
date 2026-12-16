@@ -15,142 +15,94 @@ type PCMFormat struct {
 // bytesPerFrame returns the byte size of one interleaved frame.
 func (f PCMFormat) bytesPerFrame() int { return int(f.Channels) * int(f.Bits) / 8 }
 
-// ResamplePCM converts interleaved PCM audio between arbitrary formats
-// using Catmull-Rom (cubic) interpolation. Supports 8, 16 and 24-bit
-// signed little-endian samples at any rate from 8000 to 192000 Hz.
-//
-// Channel mapping: mono→stereo duplicates, stereo→mono averages,
-// extra channels are dropped, missing channels duplicate channel 0.
-//
-// Output is always in the destination format's bit depth and channel layout.
-// Returns nil if input is too short or formats are invalid.
+// valid reports whether the rate, channel count and depth are supported.
+func (f PCMFormat) valid() bool {
+	return f.Rate >= 8000 && f.Rate <= 192000 && f.Channels >= 1 && f.Channels <= 8 &&
+		(f.Bits == 8 || f.Bits == 16 || f.Bits == 24)
+}
+
+// ResamplePCM converts interleaved unsigned 8-bit or signed little-endian
+// 16/24-bit PCM using Catmull-Rom interpolation. It averages stereo for
+// mono output, drops extra channels and fills missing channels from the
+// first input channel. It ignores a trailing partial frame and returns
+// nil for unsupported formats or insufficient data.
 func ResamplePCM(src []byte, srcFmt, dstFmt PCMFormat) []byte {
-	srcBPS := int(srcFmt.Bits) / 8
-	dstBPS := int(dstFmt.Bits) / 8
-	if srcBPS == 0 || dstBPS == 0 || srcFmt.Channels == 0 || dstFmt.Channels == 0 {
+	if !srcFmt.valid() || !dstFmt.valid() {
 		return nil
 	}
-	srcFrameSize := srcFmt.bytesPerFrame()
-	if srcFrameSize == 0 || len(src) < srcFrameSize {
+	return convertPCM(src, srcFmt, dstFmt, math.MaxInt)
+}
+
+// convertPCM converts validated formats within the caller's byte budget.
+func convertPCM(src []byte, from, to PCMFormat, limit int) []byte {
+	n := len(src) / from.bytesPerFrame()
+	if int64(n) > math.MaxInt64/int64(to.Rate) {
 		return nil
 	}
-	srcFrames := len(src) / srcFrameSize
-
-	// Output frame count
-	dstFrames := int(uint64(srcFrames) * uint64(dstFmt.Rate) / uint64(srcFmt.Rate))
-	if dstFrames < 1 {
+	frames := int64(n) * int64(to.Rate) / int64(from.Rate)
+	if frames < 1 || frames > int64(limit/to.bytesPerFrame()) {
 		return nil
 	}
 
-	dstFrameSize := dstFmt.bytesPerFrame()
-	out := make([]byte, dstFrames*dstFrameSize)
-
-	// Same rate: skip interpolation, just convert channels/bit depth.
-	if srcFmt.Rate == dstFmt.Rate {
-		for i := 0; i < dstFrames && i < srcFrames; i++ {
-			for ch := uint16(0); ch < dstFmt.Channels; ch++ {
-				v := readSample(src, i, ch, srcFmt)
-				writeSample(out, i, ch, dstFmt, v)
+	out := make([]byte, int(frames)*to.bytesPerFrame())
+	ratio := float64(from.Rate) / float64(to.Rate)
+	stereoToMono := from.Channels == 2 && to.Channels == 1
+	for i := range int(frames) {
+		pos := float64(i) * ratio
+		idx := min(int(pos), n-1)
+		for ch := range to.Channels {
+			v := from.sample(src, idx, ch, stereoToMono)
+			if from.Rate != to.Rate {
+				prev := from.sample(src, max(idx-1, 0), ch, stereoToMono)
+				next := from.sample(src, min(idx+1, n-1), ch, stereoToMono)
+				last := from.sample(src, min(idx+2, n-1), ch, stereoToMono)
+				v = cubicInterp(prev, v, next, last, pos-float64(idx))
 			}
-		}
-		return out
-	}
-
-	ratio := float64(srcFmt.Rate) / float64(dstFmt.Rate)
-
-	for i := range dstFrames {
-		srcPos := float64(i) * ratio
-		idx := int(srcPos)
-		frac := srcPos - float64(idx)
-
-		// Four frame indices for Catmull-Rom
-		i0 := idx - 1
-		i1 := idx
-		i2 := idx + 1
-		i3 := idx + 2
-		if i0 < 0 {
-			i0 = 0
-		}
-		if i2 >= srcFrames {
-			i2 = srcFrames - 1
-		}
-		if i3 >= srcFrames {
-			i3 = srcFrames - 1
-		}
-
-		for ch := uint16(0); ch < dstFmt.Channels; ch++ {
-			s0 := readSample(src, i0, ch, srcFmt)
-			s1 := readSample(src, i1, ch, srcFmt)
-			s2 := readSample(src, i2, ch, srcFmt)
-			s3 := readSample(src, i3, ch, srcFmt)
-
-			v := cubicInterp(s0, s1, s2, s3, frac)
-			writeSample(out, i, ch, dstFmt, v)
+			to.writeSample(out, i, ch, v)
 		}
 	}
-
 	return out
 }
 
-// readSample reads one sample as a float64 in the range of the source bit depth.
-// Handles channel mapping: downmix (average) or upmix (duplicate ch 0).
-func readSample(data []byte, frame int, dstCh uint16, fmt PCMFormat) float64 {
-	if dstCh < fmt.Channels {
-		return readRawSample(data, frame, dstCh, fmt)
+// sample maps one destination channel to normalized source samples.
+func (f PCMFormat) sample(data []byte, frame int, ch uint16, stereoToMono bool) float64 {
+	if ch >= f.Channels {
+		ch = 0
 	}
-	// Destination channel beyond source count: duplicate channel 0
-	return readRawSample(data, frame, 0, fmt)
+	off := frame*f.bytesPerFrame() + int(ch)*int(f.Bits/8)
+	v := f.readSample(data[off:])
+	if stereoToMono {
+		return (v + f.readSample(data[off+int(f.Bits/8):])) / 2
+	}
+	return v
 }
 
-// readRawSample reads a single sample value from interleaved PCM data.
-func readRawSample(data []byte, frame int, ch uint16, fmt PCMFormat) float64 {
-	bps := int(fmt.Bits) / 8
-	off := frame*fmt.bytesPerFrame() + int(ch)*bps
-	if off+bps > len(data) {
-		return 0
+// readSample normalizes the signed amplitude to [-1, 1). Flipping the
+// sign bit and subtracting the bias decodes two's complement in an int.
+func (f PCMFormat) readSample(data []byte) float64 {
+	if f.Bits == 8 {
+		return float64(int(data[0])-128) / 128
 	}
-	switch fmt.Bits {
-	case 8:
-		// 8-bit PCM is unsigned, center at 128
-		return float64(int(data[off]) - 128)
-	case 16:
-		return float64(int16(binary.LittleEndian.Uint16(data[off:])))
-	case 24:
-		// 24-bit signed little-endian: 3 bytes, sign-extend from bit 23
-		lo := uint32(data[off])
-		mid := uint32(data[off+1])
-		hi := uint32(data[off+2])
-		v := lo | mid<<8 | hi<<16
-		if v&0x800000 != 0 {
-			v |= 0xFF000000 // sign extend
-		}
-		return float64(int32(v))
+	v := int(binary.LittleEndian.Uint16(data))
+	if f.Bits == 24 {
+		v |= int(data[2]) << 16
 	}
-	return 0
+	bias := 1 << (f.Bits - 1)
+	return float64((v^bias)-bias) / float64(bias)
 }
 
-// writeSample writes a float64 sample value to interleaved PCM output,
-// clamping to the destination bit depth range.
-func writeSample(data []byte, frame int, ch uint16, fmt PCMFormat, v float64) {
-	bps := int(fmt.Bits) / 8
-	off := frame*fmt.bytesPerFrame() + int(ch)*bps
-	if off+bps > len(data) {
-		return
+// writeSample scales the amplitude and clips any interpolation overshoot.
+func (f PCMFormat) writeSample(data []byte, frame int, ch uint16, value float64) {
+	bias := 1 << (f.Bits - 1)
+	v := min(max(int(math.Round(value*float64(bias))), -bias), bias-1)
+	if f.Bits == 8 {
+		v += 128
 	}
-	switch fmt.Bits {
-	case 8:
-		// 8-bit unsigned, center at 128
-		s := min(max(int(math.Round(v))+128, 0), 255)
-		data[off] = byte(s)
-	case 16:
-		s := max(min(int(math.Round(v)), 32767), -32768)
-		binary.LittleEndian.PutUint16(data[off:], uint16(int16(s)))
-	case 24:
-		s := max(min(int32(math.Round(v)), 8388607), -8388608)
-		u := uint32(s)
-		data[off] = byte(u)
-		data[off+1] = byte(u >> 8)
-		data[off+2] = byte(u >> 16)
+	width := int(f.Bits / 8)
+	off := frame*f.bytesPerFrame() + int(ch)*width
+	for i := range width {
+		data[off+i] = byte(v & 0xff)
+		v >>= 8
 	}
 }
 

@@ -1,0 +1,154 @@
+package web
+
+import (
+	"encoding/binary"
+	"slices"
+
+	"github.com/frostedpinecone/gopher-rdp/protocol/audin"
+	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
+	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
+)
+
+// inputClient receives decoded browser input for the RDP session.
+type inputClient interface {
+	SendKeyboardExtended(scancode uint16, pressed, extended bool) error
+	SendUnicode(codepoint uint16, pressed bool) error
+	SendMouse(x, y int, buttons uint16) error
+	SendMouseWheel(x, y, delta int, horizontal bool) error
+	Resize(width, height int) error
+	ResizeMulti(monitors []disp.MonitorLayout) error
+	RefreshRect(x, y, width, height int) error
+	SetClipboard(text string) error
+	SetClipboardImage(pngData []byte) error
+	AudioInputFormat() (audin.AudioFormat, bool)
+	SendAudioInput(pcm []byte) error
+	SendCameraSample(nalData []byte)
+}
+
+// handleInput forwards one browser message. The first byte identifies the
+// input device and the remaining numeric fields are little-endian.
+func (s *monitorSession) handleInput(client inputClient, payload []byte) error {
+	if len(payload) < 2 {
+		return nil
+	}
+	switch payload[0] {
+	case 0x01, 0x06:
+		return handleKey(client, payload)
+	case 0x02, 0x03:
+		return s.handlePointer(client, payload)
+	case 0x04:
+		if len(payload) < 5 {
+			return nil
+		}
+		w := int(binary.LittleEndian.Uint16(payload[1:3]))
+		h := int(binary.LittleEndian.Uint16(payload[3:5]))
+		return s.resizeDesktop(client, w, h)
+	case 0x05:
+		return client.SetClipboard(string(payload[1:]))
+	case 0x09:
+		if s.dispatcher == nil {
+			// The clipboard holds the image until the server requests it.
+			return client.SetClipboardImage(slices.Clone(payload[1:]))
+		}
+	case 0x07:
+		if f, ok := client.AudioInputFormat(); ok {
+			if pcm := microphonePCM(payload, f); len(pcm) > 0 {
+				return client.SendAudioInput(pcm)
+			}
+		}
+	case 0x0C:
+		if s.dispatcher == nil {
+			client.SendCameraSample(payload[1:])
+		}
+	case 0x0D:
+		s.log.Info("JS: " + string(payload[1:]))
+	default:
+		s.log.Warn("unknown input type", "type", payload[0])
+	}
+	return nil
+}
+
+// handleKey distinguishes Unicode text from physical scancodes and keeps
+// the extended bit for navigation keys and right-hand modifiers.
+func handleKey(client inputClient, payload []byte) error {
+	if len(payload) < 5 {
+		return nil
+	}
+	key := binary.LittleEndian.Uint16(payload[1:3])
+	flags := binary.LittleEndian.Uint16(payload[3:5])
+	pressed := flags&pdu.KbdFlagsRelease == 0
+	if payload[0] == 0x06 {
+		return client.SendUnicode(key, pressed)
+	}
+	return client.SendKeyboardExtended(key, pressed, flags&pdu.KbdFlagsExtended != 0)
+}
+
+// handlePointer translates monitor-local coordinates at the time of input.
+func (s *monitorSession) handlePointer(client inputClient, payload []byte) error {
+	wheel := payload[0] == 0x03
+	if len(payload) < 7 || wheel && len(payload) < 8 {
+		return nil
+	}
+	x := int(binary.LittleEndian.Uint16(payload[1:3]))
+	y := int(binary.LittleEndian.Uint16(payload[3:5]))
+	if d := s.dispatcher; d != nil {
+		d.mu.Lock()
+		mon := d.monitors[s.index]
+		d.mu.Unlock()
+		x += mon.X
+		y += mon.Y
+	}
+	buttons := binary.LittleEndian.Uint16(payload[5:7])
+	if !wheel {
+		return client.SendMouse(x, y, buttons)
+	}
+	// The wheel uses the buttons field for a signed 16-bit delta.
+	delta := int(buttons^0x8000) - 0x8000
+	return client.SendMouseWheel(x, y, delta, payload[7] != 0)
+}
+
+// resizeDesktop applies a local resize or updates the virtual desktop
+// and requests fresh pixels for the affected monitor.
+func (s *monitorSession) resizeDesktop(client inputClient, width, height int) error {
+	if width == 0 || height == 0 {
+		return nil
+	}
+	d := s.dispatcher
+	if d == nil {
+		return client.Resize(width, height)
+	}
+	d.mu.Lock()
+	layout, err := d.monitorLayout(s.index, width, height)
+	if err == nil {
+		err = d.resizeTopology(client, layout)
+	}
+	mon := d.monitors[s.index]
+	d.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return client.RefreshRect(mon.X, mon.Y, mon.Width, mon.Height)
+}
+
+// microphonePCM validates the browser's interleaved S16LE packet before
+// passing through matching audio or converting to the negotiated format.
+func microphonePCM(payload []byte, f audin.AudioFormat) []byte {
+	const header = 7 // type, sample rate, channel count
+	if len(payload) <= header {
+		return nil
+	}
+	from := PCMFormat{
+		Rate:     binary.LittleEndian.Uint32(payload[1:5]),
+		Channels: binary.LittleEndian.Uint16(payload[5:7]),
+		Bits:     16,
+	}
+	to := PCMFormat{Rate: f.SamplesPerSec, Channels: f.Channels, Bits: f.BitsPerSample}
+	pcm := payload[header:]
+	if !from.valid() || !to.valid() || len(pcm)%from.bytesPerFrame() != 0 {
+		return nil
+	}
+	if from == to {
+		return pcm
+	}
+	return convertPCM(pcm, from, to, maxWSPayload)
+}

@@ -18,6 +18,9 @@ import (
 // wsMagicGUID is the fixed suffix for the WebSocket accept key.
 const wsMagicGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
+// maxWSPayload bounds an incoming message and its converted audio.
+const maxWSPayload = 64 * 1024 * 1024
+
 // wsConn wraps a hijacked [net.Conn] with the [bufio.Reader] from the HTTP
 // server. Reads go through the buffered reader (so any bytes the HTTP
 // server read ahead aren't lost), writes go directly to the connection.
@@ -186,7 +189,6 @@ func readWSPayload(r io.Reader, length byte, buf []byte) ([]byte, error) {
 		}
 	}
 
-	const maxWSPayload = 64 * 1024 * 1024 // 64 MB
 	if payloadLen > maxWSPayload {
 		return nil, fmt.Errorf("WebSocket payload too large: %d bytes", payloadLen)
 	}

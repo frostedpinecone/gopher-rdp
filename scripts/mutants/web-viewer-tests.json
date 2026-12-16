@@ -1,0 +1,346 @@
+[
+  {
+    "name": "Lose signed PCM amplitude",
+    "file": "display/web/resample.go",
+    "package": "./display/web",
+    "run": "^TestResamplePCM$",
+    "old": "value*float64(bias)",
+    "new": "value*128"
+  },
+  {
+    "name": "Ignore the signed high byte of 24-bit input",
+    "file": "display/web/resample.go",
+    "package": "./display/web",
+    "run": "^TestResamplePCM$",
+    "old": "if f.Bits == 24 {",
+    "new": "if false && f.Bits == 24 {"
+  },
+  {
+    "name": "Keep only the left channel in mono output",
+    "file": "display/web/resample.go",
+    "package": "./display/web",
+    "run": "^TestResamplePCM$",
+    "old": "if stereoToMono {",
+    "new": "if false && stereoToMono {"
+  },
+  {
+    "name": "Silence the extra output channel",
+    "file": "display/web/resample.go",
+    "package": "./display/web",
+    "run": "^TestResamplePCM$",
+    "old": "ch = 0",
+    "new": "return 0"
+  },
+  {
+    "name": "Disable interpolation",
+    "file": "display/web/resample.go",
+    "package": "./display/web",
+    "run": "^TestResamplePCM$",
+    "old": "pos-float64(idx)",
+    "new": "0"
+  },
+  {
+    "name": "Round up the destination frame count",
+    "file": "display/web/resample.go",
+    "package": "./display/web",
+    "run": "^TestResamplePCM$",
+    "old": "int64(n) * int64(to.Rate) / int64(from.Rate)",
+    "new": "(int64(n) * int64(to.Rate) + int64(from.Rate) - 1) / int64(from.Rate)"
+  },
+  {
+    "name": "Allow rates below the minimum",
+    "file": "display/web/resample.go",
+    "package": "./display/web",
+    "run": "^TestPCMFormatLimits$",
+    "old": "f.Rate >= 8000",
+    "new": "f.Rate >= 7999"
+  },
+  {
+    "name": "Accept nine audio channels",
+    "file": "display/web/resample.go",
+    "package": "./display/web",
+    "run": "^TestPCMFormatLimits$",
+    "old": "f.Channels <= 8",
+    "new": "f.Channels <= 9"
+  },
+  {
+    "name": "Reject the maximum rate",
+    "file": "display/web/resample.go",
+    "package": "./display/web",
+    "run": "^TestPCMFormatLimits$",
+    "old": "f.Rate <= 192000",
+    "new": "f.Rate < 192000"
+  },
+  {
+    "name": "Reject the exact byte budget",
+    "file": "display/web/resample.go",
+    "package": "./display/web",
+    "run": "^TestPCMFormatLimits$",
+    "old": "frames > int64(limit/to.bytesPerFrame())",
+    "new": "frames >= int64(limit/to.bytesPerFrame())"
+  },
+  {
+    "name": "Allow oversized output",
+    "file": "display/web/resample.go",
+    "package": "./display/web",
+    "run": "^TestPCMFormatLimits$",
+    "old": "frames > int64(limit/to.bytesPerFrame())",
+    "new": "false && frames > int64(limit/to.bytesPerFrame())"
+  },
+  {
+    "name": "Lose the extended key flag",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestViewerInput$",
+    "old": "flags&pdu.KbdFlagsExtended != 0",
+    "new": "false && flags&pdu.KbdFlagsExtended != 0"
+  },
+  {
+    "name": "Press a released key",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestViewerInput$",
+    "old": "flags&pdu.KbdFlagsRelease == 0",
+    "new": "true || flags&pdu.KbdFlagsRelease == 0"
+  },
+  {
+    "name": "Send an unsigned wheel delta",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestViewerInput$",
+    "old": "int(buttons^0x8000) - 0x8000",
+    "new": "int(buttons)"
+  },
+  {
+    "name": "Ignore monitor offsets",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestViewerInput$",
+    "old": "x += mon.X",
+    "new": "x += 0 * mon.X"
+  },
+  {
+    "name": "Send an incomplete wheel packet",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestViewerInput$",
+    "old": "if len(payload) < 7 || wheel && len(payload) < 8 {",
+    "new": "if wheel && len(payload) == 7 { return client.SendMouseWheel(0,0,0,false) }\n\tif len(payload) < 7 || wheel && len(payload) < 8 {"
+  },
+  {
+    "name": "Drop matching PCM",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestMicrophonePackets$",
+    "old": "if from == to {\n\t\treturn pcm",
+    "new": "if from == to {\n\t\treturn nil"
+  },
+  {
+    "name": "Pass a partial stereo frame",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestMicrophonePackets$",
+    "old": "len(pcm)%from.bytesPerFrame() != 0",
+    "new": "false && len(pcm)%from.bytesPerFrame() != 0"
+  },
+  {
+    "name": "Send unconverted microphone samples",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestMicrophonePackets$",
+    "old": "return convertPCM(pcm, from, to, maxWSPayload)",
+    "new": "return pcm"
+  },
+  {
+    "name": "Send after recording stops",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestMicrophonePackets$",
+    "old": "client.AudioInputFormat(); ok {",
+    "new": "client.AudioInputFormat(); true || ok {"
+  },
+  {
+    "name": "Forget the primary origin",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestMonitorResize$",
+    "old": "layout.monitors[i].Left -= origin",
+    "new": "layout.monitors[i].Left -= 0 * origin"
+  },
+  {
+    "name": "Skip the placeholder monitor offset",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestMonitorResize$",
+    "old": "monitors[i].X, monitors[i].Y = int(layout.width), 0",
+    "new": "monitors[i].X, monitors[i].Y = 0, 0"
+  },
+  {
+    "name": "Wrap the total desktop width",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestMonitorResize$",
+    "old": "mw > math.MaxUint16-int(layout.width)",
+    "new": "false && mw > math.MaxUint16-int(layout.width)"
+  },
+  {
+    "name": "Publish rejected dimensions",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestMonitorResize$",
+    "old": "if err == nil {\n\t\tcopy(d.monitors, layout.rects)",
+    "new": "if true || err == nil {\n\t\tcopy(d.monitors, layout.rects)"
+  },
+  {
+    "name": "Hide a desktop width validation error",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestMonitorResize$",
+    "old": "return err\n\t}\n\treturn client.RefreshRect",
+    "new": "return nil\n\t}\n\treturn client.RefreshRect"
+  },
+  {
+    "name": "Use only the last monitor height",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestDesktopLayout$",
+    "old": "max(layout.height, uint16(mh))",
+    "new": "uint16(mh)"
+  },
+  {
+    "name": "Truncate a monitor height",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestDesktopLayout$",
+    "old": "mh > math.MaxUint16",
+    "new": "false && mh > math.MaxUint16"
+  },
+  {
+    "name": "Drop valid size overrides",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^TestViewerOptions$",
+    "old": "if w, h := viewerSize(query); w != 0 {",
+    "new": "if w, h := viewerSize(query); false && w != 0 {"
+  },
+  {
+    "name": "Narrow a wide browser width",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^TestViewerOptions$",
+    "old": "query.Get(\"w\"), 10, 16",
+    "new": "query.Get(\"w\"), 10, 32"
+  },
+  {
+    "name": "Narrow an overflowing scale",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^TestViewerOptions$",
+    "old": "query.Get(\"scale\"), 10, 32",
+    "new": "query.Get(\"scale\"), 10, 64"
+  },
+  {
+    "name": "Require padding after the last row",
+    "file": "display/web/paint.go",
+    "package": "./display/web",
+    "run": "^TestStridedPixels$",
+    "old": "height-1 > (len(data)-rowBytes)/stride",
+    "new": "height > len(data)/stride"
+  },
+  {
+    "name": "Treat a short final row as zero padded",
+    "file": "display/web/paint.go",
+    "package": "./display/web",
+    "run": "^TestStridedPixels$",
+    "old": "height-1 > (len(data)-rowBytes)/stride {\n\t\treturn nil",
+    "new": "height-1 > (len(data)-rowBytes)/stride {\n\t\treturn make([]byte, rowBytes*height)"
+  },
+  {
+    "name": "Allow overlapping surface rows",
+    "file": "display/web/paint.go",
+    "package": "./display/web",
+    "run": "^TestStridedPixels$",
+    "old": "stride < rowBytes",
+    "new": "stride < rowBytes-1"
+  },
+  {
+    "name": "Swap H.264 quality fields",
+    "file": "display/web/paint.go",
+    "package": "./display/web",
+    "run": "^TestH264Frame$",
+    "old": "reg.QPVal, reg.QualityVal",
+    "new": "reg.QualityVal, reg.QPVal"
+  },
+  {
+    "name": "Accept a negative H.264 coordinate",
+    "file": "display/web/paint.go",
+    "package": "./display/web",
+    "run": "^TestH264Frame$",
+    "old": "f.Left < 0",
+    "new": "false && f.Left < 0"
+  },
+  {
+    "name": "Accept a wrapped coordinate",
+    "file": "display/web/paint.go",
+    "package": "./display/web",
+    "run": "^TestH264Frame$",
+    "old": "f.Right > math.MaxUint16",
+    "new": "false && f.Right > math.MaxUint16"
+  },
+  {
+    "name": "Wrap the H.264 region count",
+    "file": "display/web/paint.go",
+    "package": "./display/web",
+    "run": "^TestH264Frame$",
+    "old": "regions > math.MaxUint16",
+    "new": "false && regions > math.MaxUint16"
+  },
+  {
+    "name": "Hide the RDP resize failure",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestMonitorResize$",
+    "old": "return err\n}\n\n// clipBitmapToMonitor",
+    "new": "return nil\n}\n\n// clipBitmapToMonitor"
+  },
+  {
+    "name": "Allow invalid destination bit depths",
+    "file": "display/web/resample.go",
+    "package": "./display/web",
+    "run": "^TestPCMFormatLimits$",
+    "old": "!srcFmt.valid() || !dstFmt.valid()",
+    "new": "!srcFmt.valid() || (!dstFmt.valid() && dstFmt.Bits != 12)"
+  },
+  {
+    "name": "Narrow an overflowing device scale",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^TestViewerOptions$",
+    "old": "query.Get(\"devscale\"), 10, 32",
+    "new": "query.Get(\"devscale\"), 10, 64"
+  },
+  {
+    "name": "Narrow a wide browser height",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^TestViewerOptions$",
+    "old": "query.Get(\"h\"), 10, 16",
+    "new": "query.Get(\"h\"), 10, 32"
+  },
+  {
+    "name": "Retain the reused browser input buffer",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestClipboardImageOwnership$",
+    "old": "return client.SetClipboardImage(slices.Clone(payload[1:]))",
+    "new": "_ = slices.Clone(payload[1:])\n\t\t\treturn client.SetClipboardImage(payload[1:])"
+  },
+  {
+    "name": "Forward a standalone image in monitor mode",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestClipboardImageOwnership$",
+    "old": "case 0x09:\n\t\tif s.dispatcher == nil {",
+    "new": "case 0x09:\n\t\tif true || s.dispatcher == nil {"
+  }
+]

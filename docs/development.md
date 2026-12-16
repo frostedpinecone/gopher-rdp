@@ -115,6 +115,9 @@ The repository includes targeted mutation cases.
   arguments, interface selection and claim fallback with simulated devices.
 - [Web cases](../scripts/mutants/web-tests.json) cover control messages and
   reporting of failed page writes.
+- [Viewer cases](../scripts/mutants/web-viewer-tests.json) check microphone
+  conversion, clipboard image ownership, keyboard and wheel events,
+  display sizes and frame encoding.
 
 In a disposable copy, run the named package with the case's `run` filter.
 Confirm the test passes first. Replace `old` with `new` once in `file`,

@@ -29,6 +29,12 @@
   reporting when image transfers fail.
 - Fixed 15-bit bitmap sizing and bottom-up cropping across web monitors.
   The web viewer now skips incomplete rectangles in a frame.
+- Fixed microphone volume when converting bit depths and mixed both stereo
+  channels into mono. The web viewer drops malformed microphone packets.
+- Preserved extended keys across browser tabs and fixed cropped updates at
+  the bottom of the desktop. The viewer now checks monitor dimensions,
+  scale values and H.264 metadata before encoding them.
+- Kept clipboard images intact when the web viewer reuses its input buffer.
 
 ## Inherited upstream history
 

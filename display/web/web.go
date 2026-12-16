@@ -73,7 +73,7 @@ func NewWebHandler(client *rdp.Client, logger *slog.Logger, width, height int, k
 	})
 
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
-		handleWS(w, r, client, log, width, height, kbMode, 0)
+		handleWS(w, r, client, log, width, height, 0)
 	})
 
 	return mux
@@ -95,15 +95,10 @@ func NewAutoWebHandler(opts *rdp.Options) (http.Handler, <-chan struct{}) {
 
 	mux := http.NewServeMux()
 	sessionDone := make(chan struct{})
-	var sessionOnce sync.Once
-
-	var (
-		client    *rdp.Client
-		clientW   int
-		clientH   int
-		clientMu  sync.Mutex
-		clientErr error
-	)
+	var connect sync.Once
+	var client *rdp.Client
+	var width, height int
+	var failure int
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
@@ -112,22 +107,7 @@ func NewAutoWebHandler(opts *rdp.Options) (http.Handler, <-chan struct{}) {
 		}
 		// Redirect to include keyboard mode param if not present
 		if r.URL.Query().Get("kb") == "" {
-			kb := "scancode"
-			if opts.KeyboardMode == rdp.KeyboardUnicode {
-				kb = "unicode"
-			}
-			abuf := 0
-			if opts.AudioOut != nil {
-				abuf = opts.AudioOut.BufMs
-			}
-			redirectURL := fmt.Sprintf("/?kb=%s&abuf=%d&token=%s", kb, abuf, url.QueryEscape(r.URL.Query().Get("token")))
-			if opts.Interpolate {
-				redirectURL += "&interpolate=1"
-			}
-			if opts.NoDPR {
-				redirectURL += "&nodpr=1"
-			}
-			http.Redirect(w, r, redirectURL, http.StatusFound)
+			http.Redirect(w, r, viewerRedirect(opts, r.URL.Query().Get("token")), http.StatusFound)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
@@ -135,100 +115,101 @@ func NewAutoWebHandler(opts *rdp.Options) (http.Handler, <-chan struct{}) {
 	})
 
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
-		// Read browser resolution from WS URL params
-		wStr := r.URL.Query().Get("w")
-		hStr := r.URL.Query().Get("h")
-		bw, _ := strconv.Atoi(wStr)
-		bh, _ := strconv.Atoi(hStr)
-		if bw <= 0 || bh <= 0 {
-			bw, bh = int(opts.Width), int(opts.Height)
-		}
-
-		// Optional DPI scaling (MS-RDPBCGR Client Core Data desktopScaleFactor /
-		// deviceScaleFactor). When ?scale=N is present, override opts so the
-		// initial RDP connection negotiates the requested DPI. Validation against
-		// the allowed value list is performed by rdp.NewClient().
-		scaleStr := r.URL.Query().Get("scale")
-		devScaleStr := r.URL.Query().Get("devscale")
-
-		clientMu.Lock()
-		if client == nil && clientErr == nil {
-			// First connection — connect RDP at browser resolution
-			opts.Width = uint16(bw)
-			opts.Height = uint16(bh)
-			if scaleStr != "" {
-				if v, err := strconv.Atoi(scaleStr); err == nil && v > 0 {
-					opts.DesktopScaleFactor = uint32(v)
-				}
+		connect.Do(func() {
+			cfg := *opts
+			applyViewerOptions(&cfg, r.URL.Query())
+			width, height = int(cfg.Width), int(cfg.Height)
+			client, failure = connectViewer(&cfg, log, r.URL.Query().Get("avc") == "1")
+			if client != nil {
+				go func() {
+					<-client.Done()
+					close(sessionDone)
+				}()
 			}
-			if devScaleStr != "" {
-				if v, err := strconv.Atoi(devScaleStr); err == nil && v > 0 {
-					opts.DeviceScaleFactor = uint32(v)
-				}
-			}
-			log.Debug("browser resolution, connecting RDP", "width", bw, "height", bh,
-				"desktopScale", opts.DesktopScaleFactor, "deviceScale", opts.DeviceScaleFactor)
-			c, err := rdp.NewClient(opts)
-			if err != nil {
-				clientErr = err
-				clientMu.Unlock()
-				log.Error("failed to create RDP client", "error", err)
-				http.Error(w, "RDP client error", http.StatusInternalServerError)
-				return
-			}
-			// Enable H.264 pass-through if the browser supports WebCodecs
-			// and NoAVC is not set. Must register before Connect() so the
-			// EGFX handler advertises AVC in CAPS_ADVERTISE.
-			if r.URL.Query().Get("avc") == "1" && !opts.NoAVC {
-				c.OnH264Frame(func(*egfx.H264Frame) {})
-			}
-			if err := c.Connect(); err != nil {
-				clientErr = err
-				clientMu.Unlock()
-				log.Error("RDP connection failed", "error", err)
-				http.Error(w, "RDP connection failed", http.StatusBadGateway)
-				return
-			}
-			client = c
-			clientW = bw
-			clientH = bh
-			log.Info("RDP connected", "width", bw, "height", bh)
-			go func() {
-				<-c.Done()
-				sessionOnce.Do(func() { close(sessionDone) })
-			}()
-		}
-		if clientErr != nil {
-			clientMu.Unlock()
-			http.Error(w, "RDP connection failed", http.StatusBadGateway)
+		})
+		if failure == http.StatusInternalServerError {
+			http.Error(w, "RDP client error", failure)
 			return
 		}
-		c, cw, ch := client, clientW, clientH
-		clientMu.Unlock()
-
+		if failure != 0 {
+			http.Error(w, "RDP connection failed", failure)
+			return
+		}
 		aiBuf := 0
 		if opts.AudioIn != nil {
 			aiBuf = opts.AudioIn.BufMs
 		}
-		handleWS(w, r, c, log, cw, ch, opts.KeyboardMode, aiBuf)
+		handleWS(w, r, client, log, width, height, aiBuf)
 	})
 
 	return mux, sessionDone
 }
 
-// cursorMsg is a cursor update safe to send across goroutines.
-type cursorMsg struct {
-	Type       byte
-	CacheIndex uint16
-	HotSpotX   uint16
-	HotSpotY   uint16
-	Width      uint16
-	Height     uint16
-	Data       []byte // owned RGBA copy (PointerShape only)
+// viewerRedirect includes input, audio and scaling preferences on first load.
+func viewerRedirect(opts *rdp.Options, token string) string {
+	kb := "scancode"
+	if opts.KeyboardMode == rdp.KeyboardUnicode {
+		kb = "unicode"
+	}
+	abuf := 0
+	if opts.AudioOut != nil {
+		abuf = opts.AudioOut.BufMs
+	}
+	redirectURL := fmt.Sprintf("/?kb=%s&abuf=%d&token=%s", kb, abuf, url.QueryEscape(token))
+	if opts.Interpolate {
+		redirectURL += "&interpolate=1"
+	}
+	if opts.NoDPR {
+		redirectURL += "&nodpr=1"
+	}
+	return redirectURL
+}
+
+// viewerSize reads a complete pair of dimensions that fit the RDP fields.
+func viewerSize(query url.Values) (uint16, uint16) {
+	w, errW := strconv.ParseUint(query.Get("w"), 10, 16)
+	h, errH := strconv.ParseUint(query.Get("h"), 10, 16)
+	if errW != nil || errH != nil || w == 0 || h == 0 {
+		return 0, 0
+	}
+	return uint16(w), uint16(h)
+}
+
+// applyViewerOptions leaves defaults in place for missing or malformed
+// parameters. The client validates the supported DPI scale values.
+func applyViewerOptions(opts *rdp.Options, query url.Values) {
+	if w, h := viewerSize(query); w != 0 {
+		opts.Width, opts.Height = w, h
+	}
+	if v, err := strconv.ParseUint(query.Get("scale"), 10, 32); err == nil && v > 0 {
+		opts.DesktopScaleFactor = uint32(v)
+	}
+	if v, err := strconv.ParseUint(query.Get("devscale"), 10, 32); err == nil && v > 0 {
+		opts.DeviceScaleFactor = uint32(v)
+	}
+}
+
+// connectViewer enables AVC before capability negotiation and reports an
+// HTTP failure status when client setup or the connection fails.
+func connectViewer(opts *rdp.Options, log *slog.Logger, avc bool) (*rdp.Client, int) {
+	client, err := rdp.NewClient(opts)
+	if err != nil {
+		log.Error("failed to create RDP client", "error", err)
+		return nil, http.StatusInternalServerError
+	}
+	if avc && !opts.NoAVC {
+		client.OnH264Frame(func(*egfx.H264Frame) {})
+	}
+	if err := client.Connect(); err != nil {
+		log.Error("RDP connection failed", "error", err)
+		return nil, http.StatusBadGateway
+	}
+	log.Info("RDP connected", "width", opts.Width, "height", opts.Height)
+	return client, 0
 }
 
 // handleWS runs a single viewer session over an upgraded connection.
-func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *slog.Logger, width, height int, kbMode rdp.KeyboardMode, audioInputBufMs int) {
+func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *slog.Logger, width, height, bufMs int) {
 	conn, err := upgradeWebSocket(w, r)
 	if err != nil {
 		log.Error("WebSocket upgrade failed", "error", err)
@@ -237,215 +218,31 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 	defer conn.shutdown(log, false)
 	log.Info("WebSocket connected", "remote", r.RemoteAddr)
 
-	// Request full screen redraw so the new viewer gets the current desktop.
-	if err := client.RefreshRect(0, 0, width, height); err != nil {
-		log.Debug("RefreshRect failed", "error", err)
+	s := newMonitorSession(conn, log, bufMs)
+	if r.URL.Query().Get("avc") == "1" {
+		s.h264Ch = make(chan []byte, 64)
 	}
-
-	// Channel for bitmap update batches. Each entry is a frame's worth of
-	// rects (or a single out-of-frame rect). Batching per frame prevents
-	// channel overflow during heavy repaints (resize, initial desktop).
-	avcMode := r.URL.Query().Get("avc") == "1"
-
-	bitmapCh := make(chan []bitmapMsg, 512)
-	cursorCh := make(chan cursorMsg, 64)
-	clipCh := make(chan string, 4)
-	clipImageCh := make(chan []byte, 4)
-	audioCh := make(chan []byte, 32) // complete audio frames
-	h264Ch := make(chan []byte, 64)  // pre-built WS frames with 10-byte header room
-
-	// Frame-level batching: accumulate bitmap rects during an EGFX frame
-	// flush and send them as a single channel entry at EndPaint.
-	var frameBatch []bitmapMsg
-	var h264Batch [][]byte // pre-built WS frames for H.264, batched during paint
-	var inPaint bool
-	var dropped int
-
-	sendBatch := func(batch []bitmapMsg) {
-		select {
-		case bitmapCh <- batch:
-		default:
-			dropped += len(batch)
-			if dropped%100 < len(batch) {
-				log.Warn("dropped bitmap updates", "count", dropped)
-			}
-		}
-	}
-
-	client.OnBeginPaint(func() {
-		inPaint = true
-		frameBatch = frameBatch[:0]
-		h264Batch = h264Batch[:0]
-	})
-	client.OnEndPaint(func() {
-		inPaint = false
-		if len(frameBatch) > 0 {
-			// Send the batch — make a copy of the slice header so the
-			// backing array can be reused for the next frame.
-			batch := make([]bitmapMsg, len(frameBatch))
-			copy(batch, frameBatch)
-			sendBatch(batch)
-		}
-		for _, buf := range h264Batch {
-			select {
-			case h264Ch <- buf:
-			default:
-				log.Debug("H.264 frame dropped, channel full")
-			}
-		}
-	})
-
-	// Strided callback for GFX pipeline updates — extract contiguous copy
-	// directly from surface data, skipping the intermediate callbackBuf.
-	client.OnStridedBitmap(func(x, y, w, h int, data []byte, stride int) {
-		dstStride := w * 4
-		dataCopy := make([]byte, dstStride*h)
-		for row := range h {
-			copy(dataCopy[row*dstStride:row*dstStride+dstStride], data[row*stride:row*stride+dstStride])
-		}
-		msg := bitmapMsg{
-			X:            x,
-			Y:            y,
-			Width:        w,
-			Height:       h,
-			BitsPerPixel: 32,
-			TopDown:      true,
-			Data:         dataCopy,
-		}
-		if inPaint {
-			frameBatch = append(frameBatch, msg)
-		} else {
-			sendBatch([]bitmapMsg{msg})
-		}
-	})
-
-	// Legacy callback for non-GFX bitmap updates (orders, bitmap cache).
-	client.OnBitmap(func(u *rdp.BitmapUpdate) {
-		dataCopy := make([]byte, len(u.Data))
-		copy(dataCopy, u.Data)
-		msg := bitmapMsg{
-			X:            u.X,
-			Y:            u.Y,
-			Width:        u.Width,
-			Height:       u.Height,
-			BitsPerPixel: u.BitsPerPixel,
-			TopDown:      u.TopDown,
-			Data:         dataCopy,
-		}
-		if inPaint {
-			frameBatch = append(frameBatch, msg)
-		} else {
-			sendBatch([]bitmapMsg{msg})
-		}
-	})
-
-	// Register pointer callback — Data is already an owned copy from client.go.
-	client.OnPointer(func(u *rdp.PointerUpdate) {
-		msg := cursorMsg{
-			Type:       u.Type,
-			CacheIndex: u.CacheIndex,
-			HotSpotX:   u.HotSpotX,
-			HotSpotY:   u.HotSpotY,
-			Width:      u.Width,
-			Height:     u.Height,
-			Data:       u.Data,
-		}
-		select {
-		case cursorCh <- msg:
-		default:
-			// cursor updates are less frequent; dropping is acceptable
-		}
-	})
-
-	// Register clipboard callbacks — bridge remote↔browser clipboard.
-	client.OnClipboardUpdate(requestClipboardFormats(client, log))
-	client.OnClipboardText(func(text string) {
-		select {
-		case clipCh <- text:
-		default:
-		}
-	})
-	client.OnClipboardImage(func(pngData []byte) {
-		select {
-		case clipImageCh <- pngData:
-		default:
-		}
-	})
-
-	client.OnAudioData(func(s *rdpsnd.AudioSample) {
-		select {
-		case audioCh <- audioFrame(s, log):
-		default:
-			log.Debug("audio output dropped, channel full")
-		}
-	})
-
-	controls := browserControls{conn: conn, log: log, bufMs: audioInputBufMs}
-	client.OnAudioInputOpen(controls.startAudioInput)
-	client.OnAudioInputClose(controls.stopAudioInput)
-
-	// If audio input is already recording (server opened it before browser
-	// connected), send the format now so the browser can start mic capture.
+	registerPaint(client, s.queueBitmaps, s.h264Ch, log)
+	registerMedia(client, log, func(send func(*monitorSession)) { send(s) })
+	client.OnAudioInputOpen(s.startAudioInput)
+	client.OnAudioInputClose(s.stopAudioInput)
 	if f, ok := client.AudioInputFormat(); ok {
-		controls.startAudioInput(f)
+		s.startAudioInput(f)
 	}
-
-	// Register H.264 pass-through callback when browser supports WebCodecs.
-	if avcMode {
-		client.OnH264Frame(func(f *egfx.H264Frame) {
-			// Build WS frame: [10 hdr room][0x0A][surfId:u16][mode:u8][left:u16][top:u16][right:u16][bottom:u16]
-			//   [numRegions:u16][N × {left:u16,top:u16,right:u16,bottom:u16,qp:u8,quality:u8}][nalData...]
-			hdrLen := 1 + 2 + 1 + 8 + 2 + len(f.Regions)*10
-			payloadLen := hdrLen + len(f.NALData)
-			buf := make([]byte, 10+payloadLen)
-			off := 10
-			buf[off] = wsMsgH264
-			binary.LittleEndian.PutUint16(buf[off+1:], f.SurfaceID)
-			buf[off+3] = f.CodecMode
-			binary.LittleEndian.PutUint16(buf[off+4:], uint16(f.Left))
-			binary.LittleEndian.PutUint16(buf[off+6:], uint16(f.Top))
-			binary.LittleEndian.PutUint16(buf[off+8:], uint16(f.Right))
-			binary.LittleEndian.PutUint16(buf[off+10:], uint16(f.Bottom))
-			binary.LittleEndian.PutUint16(buf[off+12:], uint16(len(f.Regions)))
-			roff := off + 14
-			for _, reg := range f.Regions {
-				binary.LittleEndian.PutUint16(buf[roff:], reg.Left)
-				binary.LittleEndian.PutUint16(buf[roff+2:], reg.Top)
-				binary.LittleEndian.PutUint16(buf[roff+4:], reg.Right)
-				binary.LittleEndian.PutUint16(buf[roff+6:], reg.Bottom)
-				buf[roff+8] = reg.QPVal
-				buf[roff+9] = reg.QualityVal
-				roff += 10
-			}
-			copy(buf[roff:], f.NALData)
-			if inPaint {
-				h264Batch = append(h264Batch, buf)
-			} else {
-				select {
-				case h264Ch <- buf:
-				default:
-					log.Debug("H.264 frame dropped, channel full")
-				}
-			}
-		})
-	}
-
-	// Register RDPECAM webcam callbacks — notify browser to start/stop capture.
 	if cam := client.CameraHandler(); cam != nil {
-		cam.OnStartCapture(controls.startCamera)
-		cam.OnStopCapture(controls.stopCamera)
+		cam.OnStartCapture(s.startCamera)
+		cam.OnStopCapture(s.stopCamera)
 	}
-
-	// Register resize callback — notify browser of confirmed server resize.
 	client.OnResize(func(newW, newH int) {
-		controls.resize(newW, newH)
-		// Request full redraw at new resolution
+		s.resize(newW, newH)
 		if err := client.RefreshRect(0, 0, newW, newH); err != nil {
 			log.Debug("RefreshRect after resize failed", "error", err)
 		}
 	})
+	if err := client.RefreshRect(0, 0, width, height); err != nil {
+		log.Debug("RefreshRect failed", "error", err)
+	}
 
-	// Disconnect watcher: when RDP connection ends, notify browser and tear down.
 	go func() {
 		select {
 		case <-client.Done():
@@ -453,225 +250,9 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 		case <-conn.done:
 		}
 	}()
-
-	// Audio send loop: dedicated goroutine so audio is never blocked behind
-	// bitmaps. Uses locked writes to serialize with the bitmap send loop.
-	go func() {
-		defer conn.shutdown(log, false)
-		for {
-			select {
-			case abuf := <-audioCh:
-				if _, err := conn.Write(abuf); err != nil {
-					log.Error("WebSocket audio write error", "error", err)
-					return
-				}
-			case <-conn.done:
-				return
-			}
-		}
-	}()
-
-	// H.264 send loop: dedicated goroutine for low-latency H.264 delivery.
-	go func() {
-		defer conn.shutdown(log, false)
-		for {
-			select {
-			case buf := <-h264Ch:
-				if _, err := conn.Write(binaryFrame(buf)); err != nil {
-					log.Error("WebSocket H.264 write error", "error", err)
-					return
-				}
-			case <-conn.done:
-				return
-			}
-		}
-	}()
-
-	// Send loop: bitmap/cursor/clipboard → WebSocket
-	go func() {
-		defer conn.shutdown(log, false)
-		var frames bitmapBuffer
-		for {
-			select {
-			case batch, ok := <-bitmapCh:
-				if !ok {
-					return
-				}
-				if err := frames.writeBatch(conn, batch); err != nil {
-					log.Error("WebSocket write error", "error", err)
-					return
-				}
-
-			case cm := <-cursorCh:
-				if err := sendCursorMsg(conn, &cm); err != nil {
-					log.Error("WebSocket cursor write error", "error", err)
-					return
-				}
-
-			case text := <-clipCh:
-				msg := make([]byte, 1+len(text))
-				msg[0] = wsMsgClipboard
-				copy(msg[1:], text)
-				if err := writeWSFrame(conn, msg); err != nil {
-					log.Error("WebSocket clipboard write error", "error", err)
-					return
-				}
-
-			case pngData := <-clipImageCh:
-				msg := make([]byte, 1+len(pngData))
-				msg[0] = wsMsgClipboardImage
-				copy(msg[1:], pngData)
-				if err := writeWSFrame(conn, msg); err != nil {
-					log.Error("WebSocket clipboard image write error", "error", err)
-					return
-				}
-
-			case <-conn.done:
-				return
-			}
-		}
-	}()
-
-	// Recv loop: WebSocket → keyboard/mouse input
-	readBuf := make([]byte, 65536) // large enough for mic PCM chunks
-	for {
-		payload, err := readWSFrame(conn, readBuf, log)
-		if err != nil {
-			conn.shutdown(log, false)
-			log.Info("WebSocket disconnected, closing RDP session")
-			if err := client.Close(); err != nil {
-				log.Warn("RDP close failed", "error", err)
-			}
-			return
-		}
-
-		if len(payload) < 1 {
-			continue
-		}
-
-		// Stop forwarding input after RDP disconnect
-		select {
-		case <-client.Done():
-			continue
-		default:
-		}
-
-		switch payload[0] {
-		case 0x01: // Keyboard: [0x01][scancode:u16 LE][flags:u16 LE]
-			if len(payload) < 5 {
-				continue
-			}
-			scancode := binary.LittleEndian.Uint16(payload[1:3])
-			flags := binary.LittleEndian.Uint16(payload[3:5])
-			pressed := flags&0x8000 == 0  // KBDFLAG_RELEASE = 0x8000
-			extended := flags&0x0100 != 0 // KBDFLAG_EXTENDED = 0x0100
-			if err := client.SendKeyboardExtended(scancode, pressed, extended); err != nil {
-				log.Debug("SendKeyboard error", "error", err)
-			}
-
-		case 0x02: // Mouse: [0x02][x:u16 LE][y:u16 LE][buttons:u16 LE]
-			if len(payload) < 7 {
-				continue
-			}
-			x := int(binary.LittleEndian.Uint16(payload[1:3]))
-			y := int(binary.LittleEndian.Uint16(payload[3:5]))
-			buttons := binary.LittleEndian.Uint16(payload[5:7])
-			if err := client.SendMouse(x, y, buttons); err != nil {
-				log.Debug("SendMouse error", "error", err)
-			}
-
-		case 0x03: // Wheel: [0x03][x:u16 LE][y:u16 LE][delta:i16 LE][horiz:u8]
-			if len(payload) < 8 {
-				continue
-			}
-			x := int(binary.LittleEndian.Uint16(payload[1:3]))
-			y := int(binary.LittleEndian.Uint16(payload[3:5]))
-			delta := int(int16(binary.LittleEndian.Uint16(payload[5:7])))
-			horizontal := payload[7] != 0
-			if err := client.SendMouseWheel(x, y, delta, horizontal); err != nil {
-				log.Debug("SendMouseWheel error", "error", err)
-			}
-
-		case 0x04: // Resize: [0x04][w:u16 LE][h:u16 LE]
-			if len(payload) < 5 {
-				continue
-			}
-			newW := int(binary.LittleEndian.Uint16(payload[1:3]))
-			newH := int(binary.LittleEndian.Uint16(payload[3:5]))
-			log.Info("resize request", "width", newW, "height", newH)
-			if err := client.Resize(newW, newH); err != nil {
-				log.Error("Resize failed", "error", err)
-			}
-
-		case 0x05: // Clipboard text: [0x05][utf8 text...]
-			if len(payload) < 2 {
-				continue
-			}
-			text := string(payload[1:])
-			if err := client.SetClipboard(text); err != nil {
-				log.Error("SetClipboard failed", "error", err)
-			}
-
-		case 0x09: // Clipboard image: [0x09][png bytes...]
-			if len(payload) < 2 {
-				continue
-			}
-			if err := client.SetClipboardImage(payload[1:]); err != nil {
-				log.Error("SetClipboardImage failed", "error", err)
-			}
-
-		case 0x06: // Unicode keyboard: [0x06][codepoint:u16 LE][flags:u16 LE]
-			if len(payload) < 5 {
-				continue
-			}
-			codepoint := binary.LittleEndian.Uint16(payload[1:3])
-			flags := binary.LittleEndian.Uint16(payload[3:5])
-			pressed := flags&0x8000 == 0
-			if err := client.SendUnicode(codepoint, pressed); err != nil {
-				log.Debug("SendUnicode error", "error", err)
-			}
-
-		case 0x07: // Audio input PCM: [0x07][srcRate:u32 LE][srcCh:u16 LE][pcm S16LE...]
-			const micHdr = 1 + 4 + 2 // type + rate + channels
-			if len(payload) < micHdr+2 {
-				continue
-			}
-			srcRate := binary.LittleEndian.Uint32(payload[1:5])
-			srcCh := binary.LittleEndian.Uint16(payload[5:7])
-			pcm := payload[micHdr:]
-			log.Debug("mic data from browser", "bytes", len(pcm), "srcRate", srcRate, "srcCh", srcCh)
-
-			// Resample to server's active format if needed
-			if f, ok := client.AudioInputFormat(); ok {
-				if srcRate != f.SamplesPerSec || srcCh != f.Channels || f.BitsPerSample != 16 {
-					pcm = ResamplePCM(pcm,
-						PCMFormat{Rate: srcRate, Channels: srcCh, Bits: 16},
-						PCMFormat{Rate: f.SamplesPerSec, Channels: f.Channels, Bits: f.BitsPerSample},
-					)
-					if pcm == nil {
-						continue
-					}
-				}
-			}
-
-			if err := client.SendAudioInput(pcm); err != nil {
-				log.Debug("SendAudioInput error", "error", err)
-			}
-
-		case 0x0C: // Camera H.264 data: [0x0C][nalData...]
-			if len(payload) < 2 {
-				continue
-			}
-			client.SendCameraSample(payload[1:])
-
-		case 0x0D: // JS log: [0x0D][utf8 text...]
-			if len(payload) > 1 {
-				log.Info("JS: " + string(payload[1:]))
-			}
-
-		default:
-			log.Warn("unknown input type", "type", fmt.Sprintf("0x%02X", payload[0]))
-		}
+	s.run(client)
+	if err := client.Close(); err != nil {
+		log.Warn("RDP close failed", "error", err)
 	}
 }
 
@@ -691,7 +272,7 @@ func audioFrame(s *rdpsnd.AudioSample, log *slog.Logger) []byte {
 }
 
 // sendCursorMsg writes a cursor update WS message under the write mutex.
-func sendCursorMsg(conn *wsConn, cm *cursorMsg) error {
+func sendCursorMsg(conn *wsConn, cm *rdp.PointerUpdate) error {
 	switch cm.Type {
 	case rdp.PointerNull:
 		return writeWSFrame(conn, []byte{wsMsgCursor, cursorNull})
@@ -760,8 +341,6 @@ ws.onclose=function(){window.close();};
 // The landing page at "/" lists all monitors with links.
 // Wrap the returned handler with WithSessionToken before serving it.
 func NewMultiMonitorHandler(d *Dispatcher) http.Handler {
-	kbMode := d.KBMode()
-
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -778,35 +357,7 @@ func NewMultiMonitorHandler(d *Dispatcher) http.Handler {
 		writePage(w, d.Log(), "monitors", page)
 	})
 
-	mux.HandleFunc("/monitor/", func(w http.ResponseWriter, r *http.Request) {
-		monitors := d.Monitors()
-		idxStr := r.URL.Path[len("/monitor/"):]
-		idx, err := strconv.Atoi(idxStr)
-		if err != nil || idx < 0 || idx >= len(monitors) {
-			http.NotFound(w, r)
-			return
-		}
-		m := monitors[idx]
-		kb := "scancode"
-		if kbMode == rdp.KeyboardUnicode {
-			kb = "unicode"
-		}
-		// For auto-detect monitors (Width=0), redirect without w/h params —
-		// index.html will detect from browser viewport.
-		pri := "0"
-		if m.Primary {
-			pri = "1"
-		}
-		abuf := 0
-		if d.opts.AudioOut != nil {
-			abuf = d.opts.AudioOut.BufMs
-		}
-		if m.Width == 0 {
-			http.Redirect(w, r, fmt.Sprintf("/?monitor=%d&kb=%s&primary=%s&abuf=%d&token=%s", idx, kb, pri, abuf, url.QueryEscape(r.URL.Query().Get("token"))), http.StatusFound)
-		} else {
-			http.Redirect(w, r, fmt.Sprintf("/?w=%d&h=%d&monitor=%d&kb=%s&primary=%s&abuf=%d&token=%s", m.Width, m.Height, idx, kb, pri, abuf, url.QueryEscape(r.URL.Query().Get("token"))), http.StatusFound)
-		}
-	})
+	mux.HandleFunc("/monitor/", d.redirectMonitor)
 
 	mux.HandleFunc("/disconnect", func(w http.ResponseWriter, _ *http.Request) {
 		d.Close()
@@ -831,29 +382,61 @@ func NewMultiMonitorHandler(d *Dispatcher) http.Handler {
 		d.Close()
 	})
 
-	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
-		monitors := d.Monitors()
-		idxStr := r.URL.Query().Get("monitor")
-		idx, err := strconv.Atoi(idxStr)
-		if err != nil || idx < 0 || idx >= len(monitors) {
-			http.Error(w, "invalid monitor index", http.StatusBadRequest)
-			return
-		}
-		// Read resolution from WS URL params (browser-detected).
-		bw, _ := strconv.Atoi(r.URL.Query().Get("w"))
-		bh, _ := strconv.Atoi(r.URL.Query().Get("h"))
-		conn, err := upgradeWebSocket(w, r)
-		if err != nil {
-			return
-		}
-		defer conn.shutdown(d.Log(), false)
-		if err := d.Attach(idx, conn, bw, bh); err != nil {
-			// Log is internal; just return — connection already upgraded.
-			return
-		}
-	})
+	mux.HandleFunc("/ws", d.attachMonitor)
 
 	return mux
+}
+
+// redirectMonitor preserves the token and includes fixed dimensions when known.
+func (d *Dispatcher) redirectMonitor(w http.ResponseWriter, r *http.Request) {
+	monitors := d.Monitors()
+	idxStr := r.URL.Path[len("/monitor/"):]
+	idx, err := strconv.Atoi(idxStr)
+	if err != nil || idx < 0 || idx >= len(monitors) {
+		http.NotFound(w, r)
+		return
+	}
+	m := monitors[idx]
+	kb := "scancode"
+	if d.KBMode() == rdp.KeyboardUnicode {
+		kb = "unicode"
+	}
+	// For auto-detect monitors (Width=0), redirect without w/h params —
+	// index.html will detect from browser viewport.
+	pri := "0"
+	if m.Primary {
+		pri = "1"
+	}
+	abuf := 0
+	if d.opts.AudioOut != nil {
+		abuf = d.opts.AudioOut.BufMs
+	}
+	if m.Width == 0 {
+		http.Redirect(w, r, fmt.Sprintf("/?monitor=%d&kb=%s&primary=%s&abuf=%d&token=%s", idx, kb, pri, abuf, url.QueryEscape(r.URL.Query().Get("token"))), http.StatusFound)
+	} else {
+		http.Redirect(w, r, fmt.Sprintf("/?w=%d&h=%d&monitor=%d&kb=%s&primary=%s&abuf=%d&token=%s", m.Width, m.Height, idx, kb, pri, abuf, url.QueryEscape(r.URL.Query().Get("token"))), http.StatusFound)
+	}
+}
+
+// attachMonitor upgrades the connection for the selected monitor.
+func (d *Dispatcher) attachMonitor(w http.ResponseWriter, r *http.Request) {
+	monitors := d.Monitors()
+	idxStr := r.URL.Query().Get("monitor")
+	idx, err := strconv.Atoi(idxStr)
+	if err != nil || idx < 0 || idx >= len(monitors) {
+		http.Error(w, "invalid monitor index", http.StatusBadRequest)
+		return
+	}
+	// Read resolution from WS URL params (browser-detected).
+	bw, bh := viewerSize(r.URL.Query())
+	conn, err := upgradeWebSocket(w, r)
+	if err != nil {
+		return
+	}
+	defer conn.shutdown(d.Log(), false)
+	if err := d.Attach(idx, conn, int(bw), int(bh)); err != nil {
+		d.log.Warn("monitor attach failed", "monitor", idx, "error", err)
+	}
 }
 
 // ListenAddr converts a port number to a loopback listen address.

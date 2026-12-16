@@ -1,0 +1,201 @@
+package web
+
+import (
+	"bytes"
+	"errors"
+	"slices"
+	"testing"
+
+	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/protocol/audin"
+	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
+)
+
+// inputRecorder captures browser events at the RDP boundary.
+type inputRecorder struct {
+	inputClient
+	key         uint16
+	pressed     bool
+	extended    bool
+	x, y, delta int
+	horizontal  bool
+	wheels      int
+	format      audin.AudioFormat
+	recording   bool
+	packets     [][]byte
+	images      [][]byte
+	layouts     [][]disp.MonitorLayout
+	errResize   error
+	refreshes   []MonitorRect
+}
+
+// SendKeyboardExtended records the scancode and both keyboard flags.
+func (r *inputRecorder) SendKeyboardExtended(key uint16, pressed, extended bool) error {
+	r.key, r.pressed, r.extended = key, pressed, extended
+	return nil
+}
+
+// SendMouseWheel records the translated pointer and signed wheel delta.
+func (r *inputRecorder) SendMouseWheel(x, y, delta int, horizontal bool) error {
+	r.x, r.y, r.delta, r.horizontal = x, y, delta, horizontal
+	r.wheels++
+	return nil
+}
+
+// AudioInputFormat returns the simulated server recording state.
+func (r *inputRecorder) AudioInputFormat() (audin.AudioFormat, bool) {
+	return r.format, r.recording
+}
+
+// SendAudioInput records a copy of every forwarded packet.
+func (r *inputRecorder) SendAudioInput(pcm []byte) error {
+	r.packets = append(r.packets, bytes.Clone(pcm))
+	return nil
+}
+
+// SetClipboardImage retains the slice until a later paste, like CLIPRDR.
+func (r *inputRecorder) SetClipboardImage(data []byte) error {
+	r.images = append(r.images, data)
+	return nil
+}
+
+// ResizeMulti records each attempted change, including rejected layouts.
+func (r *inputRecorder) ResizeMulti(layout []disp.MonitorLayout) error {
+	r.layouts = append(r.layouts, slices.Clone(layout))
+	return r.errResize
+}
+
+// RefreshRect records the virtual desktop area requested after resizing.
+func (r *inputRecorder) RefreshRect(x, y, width, height int) error {
+	r.refreshes = append(r.refreshes, MonitorRect{X: x, Y: y, Width: width, Height: height})
+	return nil
+}
+
+// TestViewerInput checks extended keys, signed wheel motion and offsets.
+func TestViewerInput(t *testing.T) {
+	d := &Dispatcher{monitors: []MonitorRect{{}, {X: 800, Y: 40}}}
+	for _, s := range []*monitorSession{{}, {dispatcher: d, index: 1}} {
+		var r inputRecorder
+		if err := s.handleInput(&r, []byte{1, 0x4d, 0, 0, 1}); err != nil {
+			t.Fatal(err)
+		}
+		if r.key != 0x4d || !r.pressed || !r.extended {
+			t.Fatalf("right arrow got code %x pressed %t extended %t", r.key, r.pressed, r.extended)
+		}
+		if err := s.handleInput(&r, []byte{1, 0x20, 0, 0, 0x80}); err != nil {
+			t.Fatal(err)
+		}
+		if r.key != 0x20 || r.pressed || r.extended {
+			t.Fatalf("release got code %x pressed %t extended %t", r.key, r.pressed, r.extended)
+		}
+		wheel := []byte{3, 5, 0, 10, 0, 0x88, 0xff, 1}
+		if err := s.handleInput(&r, wheel); err != nil {
+			t.Fatal(err)
+		}
+		mon := d.monitors[s.index]
+		if r.x != 5+mon.X || r.y != 10+mon.Y || r.delta != -120 || !r.horizontal {
+			t.Fatalf("wheel got (%d,%d) delta %d horizontal %t", r.x, r.y, r.delta, r.horizontal)
+		}
+		if err := s.handleInput(&r, wheel[:7]); err != nil || r.wheels != 1 {
+			t.Fatalf("partial wheel packet produced %d total events, err %v", r.wheels, err)
+		}
+	}
+}
+
+// TestClipboardImageOwnership overwrites the WebSocket read buffer before
+// checking the image retained for a later remote paste.
+func TestClipboardImageOwnership(t *testing.T) {
+	s := &monitorSession{}
+	var r inputRecorder
+	packet := []byte{9, 0x89, 'P', 'N', 'G'}
+	if err := s.handleInput(&r, packet); err != nil {
+		t.Fatal(err)
+	}
+	clear(packet)
+	if len(r.images) != 1 || !bytes.Equal(r.images[0], []byte{0x89, 'P', 'N', 'G'}) {
+		t.Fatalf("retained image got %x", r.images)
+	}
+	s.dispatcher = &Dispatcher{}
+	if err := s.handleInput(&r, []byte{9, 1}); err != nil || len(r.images) != 1 {
+		t.Fatalf("monitor forwarded a standalone clipboard image, got %x, err %v", r.images, err)
+	}
+}
+
+// TestMicrophonePackets checks matching, converted and malformed messages
+// at the call that would stop the client's silence fill.
+func TestMicrophonePackets(t *testing.T) {
+	s := &monitorSession{}
+	r := &inputRecorder{
+		format:    audin.AudioFormat{Channels: 2, SamplesPerSec: 48000, BitsPerSample: 16},
+		recording: true,
+	}
+	packet := []byte{7, 0x80, 0xbb, 0, 0, 2, 0, 0, 64, 0, 0}
+	if err := s.handleInput(r, packet); err != nil || len(r.packets) != 1 || !bytes.Equal(r.packets[0], packet[7:]) {
+		t.Fatalf("matching packet got %x, err %v", r.packets, err)
+	}
+	for i := range len(packet) {
+		if err := s.handleInput(r, packet[:i]); err != nil || len(r.packets) != 1 {
+			t.Fatalf("truncated at %d bytes, got %x, err %v", i, r.packets, err)
+		}
+	}
+	r.format.Channels, r.format.BitsPerSample = 1, 8
+	if err := s.handleInput(r, packet); err != nil || len(r.packets) != 2 || !bytes.Equal(r.packets[1], []byte{160}) {
+		t.Fatalf("converted packet got %x, err %v", r.packets, err)
+	}
+	r.recording = false
+	if err := s.handleInput(r, packet); err != nil || len(r.packets) != 2 {
+		t.Fatalf("inactive microphone got %x, err %v", r.packets, err)
+	}
+}
+
+// TestMonitorResize checks relative layout coordinates, redraw bounds and
+// the last accepted layout after local validation or remote failure.
+func TestMonitorResize(t *testing.T) {
+	d := &Dispatcher{monitors: []MonitorRect{{}, {Primary: true}}}
+	s := &monitorSession{dispatcher: d, index: 1}
+	r := &inputRecorder{}
+	if err := s.handleInput(r, []byte{4, 0x20, 3, 0x58, 2}); err != nil {
+		t.Fatal(err)
+	}
+	want := []disp.MonitorLayout{
+		{Left: -800, Width: 800, Height: 600},
+		{Flags: disp.MonitorLayoutPrimary, Width: 800, Height: 600},
+	}
+	if len(r.layouts) != 1 || !slices.Equal(r.layouts[0], want) {
+		t.Fatalf("initial layout got %+v, want %+v", r.layouts, want)
+	}
+	if !slices.Equal(r.refreshes, []MonitorRect{{X: 800, Width: 800, Height: 600}}) {
+		t.Fatalf("redraw got %+v", r.refreshes)
+	}
+	before := d.Monitors()
+	s.index = 0
+	if err := s.resizeDesktop(r, 65535, 600); err == nil || len(r.layouts) != 1 || !slices.Equal(d.Monitors(), before) {
+		t.Fatalf("overflow changed layout to %+v, attempts %d, err %v", d.Monitors(), len(r.layouts), err)
+	}
+	r.errResize = errors.New("resize rejected")
+	if err := s.resizeDesktop(r, 640, 480); !errors.Is(err, r.errResize) || len(r.layouts) != 2 {
+		t.Fatalf("failed resize attempts %d, err %v", len(r.layouts), err)
+	}
+	if !slices.Equal(d.Monitors(), before) || len(r.refreshes) != 1 {
+		t.Fatalf("rejected resize changed monitors to %+v or refreshed %+v", d.Monitors(), r.refreshes)
+	}
+}
+
+// TestDesktopLayout checks initial geometry at the 16-bit desktop limit.
+func TestDesktopLayout(t *testing.T) {
+	d := &Dispatcher{monitors: []MonitorRect{{Width: 640, Height: 600}, {Primary: true}}}
+	layout, err := d.monitorLayout(1, 64895, 480)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []rdp.MonitorConfig{
+		{X: -640, Width: 640, Height: 600},
+		{Primary: true, Width: 64895, Height: 480},
+	}
+	if layout.width != 65535 || layout.height != 600 || !slices.Equal(layout.configs(), want) {
+		t.Fatalf("desktop %dx%d, monitors %+v", layout.width, layout.height, layout.configs())
+	}
+	if _, err := d.monitorLayout(1, 640, 65536); err == nil {
+		t.Fatal("accepted out-of-range monitor height")
+	}
+}

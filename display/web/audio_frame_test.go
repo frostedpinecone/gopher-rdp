@@ -19,7 +19,14 @@ import (
 func TestMonitorAudioFrame(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		log := slog.New(slog.DiscardHandler)
-		d := NewDispatcher(rdp.DefaultOptions(), make([]MonitorRect, 2), log, rdp.KeyboardScancode)
+		opts := rdp.DefaultOptions()
+		opts.Host = "unused.invalid"
+		client, err := rdp.NewClient(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		d := NewDispatcher(opts, make([]MonitorRect, 2), log, rdp.KeyboardScancode)
 		var peers [2]net.Conn
 		for i := range peers {
 			server, peer := net.Pipe()
@@ -32,7 +39,7 @@ func TestMonitorAudioFrame(t *testing.T) {
 				audioCh:         make(chan []byte, 1),
 			}
 			d.sessions[i] = s
-			go d.runSession(s, i)
+			go s.run(client)
 		}
 		synctest.Wait()
 
