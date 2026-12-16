@@ -106,6 +106,9 @@ The repository includes targeted mutation cases.
 
 - [Client and protocol cases](../scripts/mutants/client-protocol-tests.json)
   cover profile flags, frame acknowledgements, camera samples and Unix baud rates.
+- [Clipboard cases](../scripts/mutants/cliprdr-tests.json) check request
+  ordering, failed transfers, the sharing toggle and bitmap conversion
+  with an in-memory channel.
 - [Display cases](../scripts/mutants/display-tests.json) cover pixel conversion,
   monitor clipping and WebSocket frames. Clipboard tests on Linux and macOS
   use temporary helper programs and leave the system clipboard untouched.

@@ -3,12 +3,15 @@ package cliprdr
 import (
 	"bytes"
 	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
+	"strings"
 	"testing"
 )
 
+// TestEncodeDecodeUTF16LE round-trips text including surrogate pairs.
 func TestEncodeDecodeUTF16LE(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -31,6 +34,7 @@ func TestEncodeDecodeUTF16LE(t *testing.T) {
 	}
 }
 
+// TestDecodeUTF16LE_TrailingNulls strips repeated terminators.
 func TestDecodeUTF16LE_TrailingNulls(t *testing.T) {
 	// "AB" in UTF-16LE + 2 null code units
 	data := []byte{0x41, 0x00, 0x42, 0x00, 0x00, 0x00, 0x00, 0x00}
@@ -40,6 +44,7 @@ func TestDecodeUTF16LE_TrailingNulls(t *testing.T) {
 	}
 }
 
+// TestDecodeUTF16LE_OddLength ignores an incomplete final code unit.
 func TestDecodeUTF16LE_OddLength(t *testing.T) {
 	// 5 bytes — last byte should be dropped
 	data := []byte{0x41, 0x00, 0x42, 0x00, 0xFF}
@@ -49,6 +54,7 @@ func TestDecodeUTF16LE_OddLength(t *testing.T) {
 	}
 }
 
+// TestDecodeUTF16LE_TooShort handles fewer than two input bytes.
 func TestDecodeUTF16LE_TooShort(t *testing.T) {
 	if got := decodeUTF16LE(nil); got != "" {
 		t.Errorf("nil: got %q, want empty", got)
@@ -58,6 +64,7 @@ func TestDecodeUTF16LE_TooShort(t *testing.T) {
 	}
 }
 
+// TestTextToWire checks CRLF expansion and the UTF-16 terminator.
 func TestTextToWire(t *testing.T) {
 	// "a\nb" should become "a\r\nb" in UTF-16LE with null terminator
 	wire := textToWire("a\nb")
@@ -74,6 +81,7 @@ func TestTextToWire(t *testing.T) {
 	}
 }
 
+// TestTextToWire_ExistingCRLF preserves an existing line ending.
 func TestTextToWire_ExistingCRLF(t *testing.T) {
 	// Already-normalized CR-LF should not be doubled
 	wire := textToWire("a\r\nb")
@@ -89,6 +97,7 @@ func TestTextToWire_ExistingCRLF(t *testing.T) {
 	}
 }
 
+// TestTextFromWire restores LF and removes the null terminator.
 func TestTextFromWire(t *testing.T) {
 	// "a\r\nb" in UTF-16LE with null terminator
 	wire := []byte{
@@ -104,6 +113,7 @@ func TestTextFromWire(t *testing.T) {
 	}
 }
 
+// TestLineEndingRoundTrip covers empty and multiline text.
 func TestLineEndingRoundTrip(t *testing.T) {
 	tests := []string{
 		"hello\nworld",
@@ -123,6 +133,7 @@ func TestLineEndingRoundTrip(t *testing.T) {
 
 // --- DIB ↔ PNG conversion tests ---
 
+// TestDibToPNG_24bit checks BGR order, row padding and vertical order.
 func TestDibToPNG_24bit(t *testing.T) {
 	// 2x2 bottom-up 24-bit DIB: row stride = (2*3 + 3) &^ 3 = 8
 	w, h := 2, 2
@@ -171,6 +182,7 @@ func TestDibToPNG_24bit(t *testing.T) {
 	}
 }
 
+// TestDibToPNG_32bit preserves an explicit alpha channel.
 func TestDibToPNG_32bit(t *testing.T) {
 	// 1x1 32-bit BGRA bottom-up
 	w, h := 1, 1
@@ -206,6 +218,7 @@ func TestDibToPNG_32bit(t *testing.T) {
 	}
 }
 
+// TestDibToPNG_TopDown accepts a negative bitmap height.
 func TestDibToPNG_TopDown(t *testing.T) {
 	// Negative height = top-down
 	w, h := 1, 1
@@ -238,6 +251,7 @@ func TestDibToPNG_TopDown(t *testing.T) {
 	}
 }
 
+// TestDibToPNG_Errors rejects short headers and unsupported formats.
 func TestDibToPNG_Errors(t *testing.T) {
 	// Too short
 	if _, err := dibToPNG([]byte{1, 2, 3}); err == nil {
@@ -265,6 +279,7 @@ func TestDibToPNG_Errors(t *testing.T) {
 	}
 }
 
+// TestDibToPNG_SizeOverflow rejects images too large for their data.
 func TestDibToPNG_SizeOverflow(t *testing.T) {
 	for _, height := range []uint32{0x7fffffff, 0x80000000, 1} {
 		for _, bpp := range []uint16{24, 32} {
@@ -280,6 +295,7 @@ func TestDibToPNG_SizeOverflow(t *testing.T) {
 	}
 }
 
+// TestPngToDIB_RoundTrip checks bitmap headers and restored pixels.
 func TestPngToDIB_RoundTrip(t *testing.T) {
 	// Create a 3x2 NRGBA image
 	img := image.NewNRGBA(image.Rect(0, 0, 3, 2))
@@ -334,8 +350,89 @@ func TestPngToDIB_RoundTrip(t *testing.T) {
 	}
 }
 
+// TestPngToDIB_Invalid rejects data without a PNG signature.
 func TestPngToDIB_Invalid(t *testing.T) {
 	if _, err := pngToDIB([]byte{1, 2, 3}); err == nil {
 		t.Error("expected error for invalid PNG")
+	}
+}
+
+// TestClipboardAlpha checks the actual BGRA bytes before decoding again.
+func TestClipboardAlpha(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 1, 2))
+	img.SetNRGBA(0, 0, color.NRGBA{R: 202, G: 81, B: 36, A: 128})
+	img.SetNRGBA(0, 1, color.NRGBA{R: 31, G: 42, B: 53, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	dib, err := pngToDIB(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []byte{53, 42, 31, 255, 36, 81, 202, 128}
+	if !bytes.Equal(dib[bihSize:], want) {
+		t.Fatalf("bottom-up BGRA got %v, want %v", dib[bihSize:], want)
+	}
+}
+
+// TestClipboardImageSize uses a valid PNG header without pixel data.
+// At the limit the decoder reaches the missing data. Above it the size
+// check must stop processing before decoding any pixels.
+func TestClipboardImageSize(t *testing.T) {
+	header := createTestPNG(t, 1, 1)[:33]
+	for _, tt := range []struct {
+		w, h uint32
+		want string
+	}{
+		{maxDIBPixels / 2, 2, "PNG decode failed"},
+		{maxDIBPixels/2 + 1, 2, "exceeds clipboard size limit"},
+	} {
+		binary.BigEndian.PutUint32(header[16:20], tt.w)
+		binary.BigEndian.PutUint32(header[20:24], tt.h)
+		binary.BigEndian.PutUint32(header[29:33], crc32.ChecksumIEEE(header[12:29]))
+		cfg, err := png.DecodeConfig(bytes.NewReader(header))
+		if err != nil || cfg.Width != int(tt.w) || cfg.Height != int(tt.h) {
+			t.Fatalf("invalid header control %dx%d, err %v", cfg.Width, cfg.Height, err)
+		}
+		if dib, err := pngToDIB(header); dib != nil || err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%dx%d produced %d bytes, err %v, want %q", tt.w, tt.h, len(dib), err, tt.want)
+		}
+	}
+}
+
+// TestClipboardBitmapRows checks top-down rows and both locations of
+// the channel masks in bitfield images.
+func TestClipboardBitmapRows(t *testing.T) {
+	for _, size := range []uint32{40, 108} {
+		offset := max(bihSize+12, int(size))
+		dib := make([]byte, offset+8)
+		binary.LittleEndian.PutUint32(dib, size)
+		binary.LittleEndian.PutUint32(dib[4:], 1)
+		binary.LittleEndian.PutUint32(dib[8:], 0xfffffffe) // two top-down rows
+		binary.LittleEndian.PutUint16(dib[12:], 1)
+		binary.LittleEndian.PutUint16(dib[14:], 32)
+		binary.LittleEndian.PutUint32(dib[16:], biBitfields)
+		binary.LittleEndian.PutUint32(dib[40:], 0xff0000)
+		binary.LittleEndian.PutUint32(dib[44:], 0x00ff00)
+		binary.LittleEndian.PutUint32(dib[48:], 0x0000ff)
+		copy(dib[offset:], []byte{1, 2, 3, 255, 4, 5, 6, 255})
+
+		data, err := dibToPNG(dib)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		top := color.NRGBAModel.Convert(img.At(0, 0))
+		bottom := color.NRGBAModel.Convert(img.At(0, 1))
+		if top != (color.NRGBA{3, 2, 1, 255}) || bottom != (color.NRGBA{6, 5, 4, 255}) {
+			t.Errorf("header %d produced rows %v, %v", size, top, bottom)
+		}
+		if layout, err := parseDIB(dib[:offset+7]); err == nil || layout.pixels != nil {
+			t.Errorf("header %d admitted an incomplete last row", size)
+		}
 	}
 }

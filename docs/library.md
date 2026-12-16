@@ -127,6 +127,16 @@ the available formats. After a user requests a paste, use
 via `OnClipboardText` or `OnClipboardImage` (PNG). To offer data to the
 remote session, use `SetClipboard` or `SetClipboardImage`.
 
+When you request both formats, the client waits for the first reply before
+sending the second request. It keeps one queued request per format. A
+queued call returns immediately and the client logs any later send error.
+Turning sharing off clears the queue and discards the outstanding reply.
+
+The [clipboard handler](../protocol/cliprdr/encoding.go) checks the PNG
+dimensions before decoding pixels. The outgoing bitmap must fit in 64 MiB,
+including the headers. Each pixel takes four bytes, regardless of the
+compressed PNG size.
+
 Register the following callbacks before connecting. This example reports
 availability and size only. It leaves the request for content to the
 user's paste action.

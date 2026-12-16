@@ -10,8 +10,10 @@ import (
 	"testing"
 )
 
+// testLog records handler diagnostics for the in-memory channel tests.
 var testLog = slog.Default()
 
+// TestDecodePDU reads the message type, flags and declared payload.
 func TestDecodePDU(t *testing.T) {
 	// Build a PDU: type=0x0002, flags=0x0001, dataLen=4, payload=[0x0D,0x00,0x00,0x00]
 	data := make([]byte, 12)
@@ -38,6 +40,7 @@ func TestDecodePDU(t *testing.T) {
 	}
 }
 
+// TestDecodePDU_TooShort rejects incomplete headers.
 func TestDecodePDU_TooShort(t *testing.T) {
 	_, _, _, err := decodePDU([]byte{0, 1, 2})
 	if err == nil {
@@ -45,6 +48,7 @@ func TestDecodePDU_TooShort(t *testing.T) {
 	}
 }
 
+// TestDecodePDU_TruncatedPayload limits a reply to the bytes received.
 func TestDecodePDU_TruncatedPayload(t *testing.T) {
 	// Header says 100 bytes but only 4 present
 	data := make([]byte, 12)
@@ -63,8 +67,27 @@ func TestDecodePDU_TruncatedPayload(t *testing.T) {
 	}
 }
 
+// TestClipboardPayloadLength checks unsigned lengths before index arithmetic.
+func TestClipboardPayloadLength(t *testing.T) {
+	data := encodePDU(CBFormatDataResponse, CBResponseOK, []byte{1, 2, 3, 4})
+	for _, tt := range []struct {
+		declared uint32
+		want     []byte
+	}{
+		{2, []byte{1, 2}},
+		{0xffffffff, []byte{1, 2, 3, 4}},
+	} {
+		binary.LittleEndian.PutUint32(data[4:8], tt.declared)
+		_, _, payload, err := decodePDU(data)
+		if err != nil || !bytes.Equal(payload, tt.want) {
+			t.Fatalf("length %d got %v, err %v, want %v", tt.declared, payload, err, tt.want)
+		}
+	}
+}
+
+// TestEncodeDecodeCapsPDU checks version 2 long-name negotiation.
 func TestEncodeDecodeCapsPDU(t *testing.T) {
-	pdu := encodeCapsPDU(CBCapsVersion2, CBUseLongFormatNames)
+	pdu := encodeCapsPDU(CBUseLongFormatNames)
 
 	// Decode outer header
 	msgType, _, payload, err := decodePDU(pdu)
@@ -87,6 +110,7 @@ func TestEncodeDecodeCapsPDU(t *testing.T) {
 	}
 }
 
+// TestDecodeCapsPDU_TooShort requires a complete capability set.
 func TestDecodeCapsPDU_TooShort(t *testing.T) {
 	_, _, err := decodeCapsPDU([]byte{1, 2, 3})
 	if err == nil {
@@ -94,6 +118,7 @@ func TestDecodeCapsPDU_TooShort(t *testing.T) {
 	}
 }
 
+// TestEncodeDecodeFormatListLong round-trips UTF-16 format names.
 func TestEncodeDecodeFormatListLong(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -141,6 +166,7 @@ func TestEncodeDecodeFormatListLong(t *testing.T) {
 	}
 }
 
+// TestEncodeDecodeFormatListShort checks fixed-size name records.
 func TestEncodeDecodeFormatListShort(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -189,6 +215,7 @@ func TestEncodeDecodeFormatListShort(t *testing.T) {
 	}
 }
 
+// TestEncodeFormatDataRequest checks the requested format ID.
 func TestEncodeFormatDataRequest(t *testing.T) {
 	pdu := encodeFormatDataRequest(CFUnicodeText)
 	if len(pdu) != 12 {
@@ -210,6 +237,7 @@ func TestEncodeFormatDataRequest(t *testing.T) {
 	}
 }
 
+// TestEncodeFormatDataResponse distinguishes success from failure.
 func TestEncodeFormatDataResponse(t *testing.T) {
 	// Success with data
 	data := []byte{0x41, 0x00, 0x00, 0x00} // "A" in UTF-16LE + null
@@ -242,6 +270,7 @@ func TestEncodeFormatDataResponse(t *testing.T) {
 	}
 }
 
+// TestHandlerHandshake_WithLongFormatNames checks compact name records.
 func TestHandlerHandshake_WithLongFormatNames(t *testing.T) {
 	var sent [][]byte
 	h := NewHandler(func(data []byte) error {
@@ -252,7 +281,7 @@ func TestHandlerHandshake_WithLongFormatNames(t *testing.T) {
 	}, testLog)
 
 	// Simulate server sending CB_CLIP_CAPS with long format names
-	capsPDU := encodeCapsPDU(CBCapsVersion2, CBUseLongFormatNames)
+	capsPDU := encodeCapsPDU(CBUseLongFormatNames)
 	h.ProcessPDU(capsPDU)
 
 	if h.serverCaps != CBUseLongFormatNames {
@@ -298,6 +327,7 @@ func TestHandlerHandshake_WithLongFormatNames(t *testing.T) {
 	}
 }
 
+// TestHandlerHandshake_WithoutLongFormatNames checks legacy records.
 func TestHandlerHandshake_WithoutLongFormatNames(t *testing.T) {
 	var sent [][]byte
 	h := NewHandler(func(data []byte) error {
@@ -308,7 +338,7 @@ func TestHandlerHandshake_WithoutLongFormatNames(t *testing.T) {
 	}, testLog)
 
 	// Simulate server sending CB_CLIP_CAPS WITHOUT long format names
-	capsPDU := encodeCapsPDU(CBCapsVersion2, 0)
+	capsPDU := encodeCapsPDU(0)
 	h.ProcessPDU(capsPDU)
 
 	// Simulate server sending CB_MONITOR_READY
@@ -350,6 +380,7 @@ func TestHandlerHandshake_WithoutLongFormatNames(t *testing.T) {
 	}
 }
 
+// TestHandlerHandshake_NoCaps defaults to fixed-size format names.
 func TestHandlerHandshake_NoCaps(t *testing.T) {
 	var sent [][]byte
 	h := NewHandler(func(data []byte) error {
@@ -396,6 +427,7 @@ func TestHandlerHandshake_NoCaps(t *testing.T) {
 	}
 }
 
+// TestHandlerFormatListCallback checks text detection and the reply.
 func TestHandlerFormatListCallback(t *testing.T) {
 	var sent [][]byte
 	h := NewHandler(func(data []byte) error {
@@ -407,7 +439,7 @@ func TestHandlerFormatListCallback(t *testing.T) {
 
 	var gotHasText bool
 	var callbackCalled bool
-	h.OnRemoteCopy(func(hasText, hasImage bool) {
+	h.OnRemoteCopy(func(hasText, _ bool) {
 		callbackCalled = true
 		gotHasText = hasText
 	})
@@ -439,11 +471,13 @@ func TestHandlerFormatListCallback(t *testing.T) {
 	}
 }
 
+// TestHandlerFormatListCallback_NoText distinguishes ANSI from Unicode.
 func TestHandlerFormatListCallback_NoText(t *testing.T) {
-	h := NewHandler(func(data []byte) error { return nil }, testLog)
+	h := NewHandler(func([]byte) error { return nil }, testLog)
 
-	var gotHasText bool
-	h.OnRemoteCopy(func(hasText, hasImage bool) {
+	var gotHasText, called bool
+	h.OnRemoteCopy(func(hasText, _ bool) {
+		called = true
 		gotHasText = hasText
 	})
 
@@ -451,11 +485,15 @@ func TestHandlerFormatListCallback_NoText(t *testing.T) {
 	serverFormatList := encodeFormatListShort([]FormatListEntry{{FormatID: 1}}) // CF_TEXT, not UNICODE
 	h.ProcessPDU(serverFormatList)
 
+	if !called {
+		t.Fatal("missing format list callback")
+	}
 	if gotHasText {
 		t.Error("hasText should be false when CF_UNICODETEXT not in list")
 	}
 }
 
+// TestHandlerDataRequestResponse returns locally offered Unicode text.
 func TestHandlerDataRequestResponse(t *testing.T) {
 	var sent [][]byte
 	h := NewHandler(func(data []byte) error {
@@ -494,6 +532,7 @@ func TestHandlerDataRequestResponse(t *testing.T) {
 	}
 }
 
+// TestHandlerDataRequestResponse_Empty rejects missing local data.
 func TestHandlerDataRequestResponse_Empty(t *testing.T) {
 	var sent [][]byte
 	h := NewHandler(func(data []byte) error {
@@ -516,8 +555,9 @@ func TestHandlerDataRequestResponse_Empty(t *testing.T) {
 	}
 }
 
+// TestHandlerTextDataCallback delivers decoded Unicode text.
 func TestHandlerTextDataCallback(t *testing.T) {
-	h := NewHandler(func(data []byte) error { return nil }, testLog)
+	h := NewHandler(func([]byte) error { return nil }, testLog)
 
 	var gotText string
 	h.OnTextData(func(text string) {
@@ -534,6 +574,7 @@ func TestHandlerTextDataCallback(t *testing.T) {
 	}
 }
 
+// TestHandlerSetLocalClipboard advertises newly copied text.
 func TestHandlerSetLocalClipboard(t *testing.T) {
 	var sent [][]byte
 	h := NewHandler(func(data []byte) error {
@@ -571,6 +612,7 @@ func TestHandlerSetLocalClipboard(t *testing.T) {
 	}
 }
 
+// TestHandlerRequestRemoteText tracks the outgoing Unicode request.
 func TestHandlerRequestRemoteText(t *testing.T) {
 	var sent [][]byte
 	h := NewHandler(func(data []byte) error {
@@ -584,8 +626,8 @@ func TestHandlerRequestRemoteText(t *testing.T) {
 		t.Fatalf("RequestRemoteText: %v", err)
 	}
 
-	if !h.pendingReq {
-		t.Error("pendingReq should be true")
+	if h.pendingFormat != CFUnicodeText {
+		t.Errorf("pendingFormat = %d, want %d", h.pendingFormat, CFUnicodeText)
 	}
 
 	if len(sent) != 1 {
@@ -601,6 +643,7 @@ func TestHandlerRequestRemoteText(t *testing.T) {
 	}
 }
 
+// TestCapabilityConstants checks the two high capability bits.
 func TestCapabilityConstants(t *testing.T) {
 	// Verify constants match MS-RDPECLIP spec
 	if CBCanLockClipData != 0x00000010 {
@@ -613,18 +656,20 @@ func TestCapabilityConstants(t *testing.T) {
 
 // --- SetEnabled toggle tests ---
 
+// TestSetEnabled_DefaultEnabled starts with clipboard sharing enabled.
 func TestSetEnabled_DefaultEnabled(t *testing.T) {
-	h := NewHandler(func(data []byte) error { return nil }, testLog)
+	h := NewHandler(func([]byte) error { return nil }, testLog)
 	if !h.Enabled() {
 		t.Error("new handler should be enabled by default")
 	}
 }
 
+// TestSetEnabled_SuppressesCallbacks mutes remote copy events.
 func TestSetEnabled_SuppressesCallbacks(t *testing.T) {
-	h := NewHandler(func(data []byte) error { return nil }, testLog)
+	h := NewHandler(func([]byte) error { return nil }, testLog)
 
 	var callbackCalled bool
-	h.OnRemoteCopy(func(hasText, hasImage bool) {
+	h.OnRemoteCopy(func(bool, bool) {
 		callbackCalled = true
 	})
 
@@ -639,6 +684,7 @@ func TestSetEnabled_SuppressesCallbacks(t *testing.T) {
 	}
 }
 
+// TestSetEnabled_RejectsDataRequests refuses reads while disabled.
 func TestSetEnabled_RejectsDataRequests(t *testing.T) {
 	var sent [][]byte
 	h := NewHandler(func(data []byte) error {
@@ -664,6 +710,7 @@ func TestSetEnabled_RejectsDataRequests(t *testing.T) {
 	}
 }
 
+// TestSetEnabled_NoopOutboundWhenDisabled sends no updates or requests.
 func TestSetEnabled_NoopOutboundWhenDisabled(t *testing.T) {
 	var sent [][]byte
 	h := NewHandler(func(data []byte) error {
@@ -693,6 +740,7 @@ func TestSetEnabled_NoopOutboundWhenDisabled(t *testing.T) {
 	}
 }
 
+// TestSetEnabled_ReEnableSendsFormatList renews the offer on resume.
 func TestSetEnabled_ReEnableSendsFormatList(t *testing.T) {
 	var sent [][]byte
 	h := NewHandler(func(data []byte) error {
@@ -718,8 +766,9 @@ func TestSetEnabled_ReEnableSendsFormatList(t *testing.T) {
 
 // --- CF_DIB bitmap tests ---
 
+// TestHandlerFormatListCallback_WithImage reports both formats.
 func TestHandlerFormatListCallback_WithImage(t *testing.T) {
-	h := NewHandler(func(data []byte) error { return nil }, testLog)
+	h := NewHandler(func([]byte) error { return nil }, testLog)
 
 	var gotHasText, gotHasImage bool
 	h.OnRemoteCopy(func(hasText, hasImage bool) {
@@ -741,6 +790,7 @@ func TestHandlerFormatListCallback_WithImage(t *testing.T) {
 	}
 }
 
+// TestHandlerRequestRemoteImage tracks the outgoing DIB request.
 func TestHandlerRequestRemoteImage(t *testing.T) {
 	var sent [][]byte
 	h := NewHandler(func(data []byte) error {
@@ -754,9 +804,6 @@ func TestHandlerRequestRemoteImage(t *testing.T) {
 		t.Fatalf("RequestRemoteImage: %v", err)
 	}
 
-	if !h.pendingReq {
-		t.Error("pendingReq should be true")
-	}
 	if h.pendingFormat != CFDIB {
 		t.Errorf("pendingFormat = %d, want %d", h.pendingFormat, CFDIB)
 	}
@@ -774,10 +821,12 @@ func TestHandlerRequestRemoteImage(t *testing.T) {
 	}
 }
 
+// TestHandlerImageDataCallback delivers an incoming bitmap as PNG.
 func TestHandlerImageDataCallback(t *testing.T) {
-	h := NewHandler(func(data []byte) error { return nil }, testLog)
-	h.pendingReq = true
-	h.pendingFormat = CFDIB
+	h := NewHandler(func([]byte) error { return nil }, testLog)
+	if err := h.RequestRemoteImage(); err != nil {
+		t.Fatal(err)
+	}
 
 	// Create a minimal valid 1x1 24-bit DIB
 	dib := make([]byte, bihSize+4) // 1px row padded to 4 bytes
@@ -807,6 +856,7 @@ func TestHandlerImageDataCallback(t *testing.T) {
 	}
 }
 
+// TestHandlerDataRequestResponse_DIB returns a DIB for a local PNG.
 func TestHandlerDataRequestResponse_DIB(t *testing.T) {
 	var sent [][]byte
 	h := NewHandler(func(data []byte) error {

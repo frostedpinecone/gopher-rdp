@@ -35,6 +35,12 @@
   the bottom of the desktop. The viewer now checks monitor dimensions,
   scale values and H.264 metadata before encoding them.
 - Kept clipboard images intact when the web viewer reuses its input buffer.
+- Fixed clipboard transfers when a copy offers both text and an image.
+  The client now requests one format at a time and discards pending data
+  when sharing is disabled.
+- Preserved translucent clipboard colors, corrected bitmap row offsets and
+  checked clipboard lengths on 32-bit builds. Outgoing images must fit
+  within 64 MiB after conversion to a bitmap, including the message headers.
 
 ## Inherited upstream history
 

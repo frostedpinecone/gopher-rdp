@@ -1,0 +1,210 @@
+[
+  {
+    "name": "Send both untagged requests at once",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestMixedClipboard$",
+    "old": "if h.pendingFormat != 0 {\n\t\tif !slices.Contains",
+    "new": "if false && h.pendingFormat != 0 {\n\t\tif !slices.Contains"
+  },
+  {
+    "name": "Stop after the first reply",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestMixedClipboard$",
+    "old": "defer h.finishRequest()",
+    "new": "defer func() {}()"
+  },
+  {
+    "name": "Route the bitmap reply to the text callback",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestMixedClipboard$",
+    "old": "if format == CFDIB {",
+    "new": "if false && format == CFDIB {"
+  },
+  {
+    "name": "Keep completed requests active",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestMixedClipboard$",
+    "old": "h.pendingFormat = 0",
+    "new": "h.pendingFormat = CFUnicodeText"
+  },
+  {
+    "name": "Swallow the initial send error",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardRequestFailure$",
+    "old": "h.finishRequest()\n\t\treturn err",
+    "new": "h.finishRequest()\n\t\treturn nil"
+  },
+  {
+    "name": "Keep a failed request active",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardRequestFailure$",
+    "old": "h.finishRequest()\n\t\treturn err",
+    "new": "return err"
+  },
+  {
+    "name": "Enqueue duplicate formats",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardQueueFailure$",
+    "old": "if !slices.Contains(h.queued, format)",
+    "new": "if true || !slices.Contains(h.queued, format)"
+  },
+  {
+    "name": "Do not advance past a failed queued write",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardQueueFailure$",
+    "old": "\"failed to request queued clipboard format\", \"format\", format, \"error\", err)\n\t\t\tcontinue",
+    "new": "\"failed to request queued clipboard format\", \"format\", format, \"error\", err)\n\t\t\treturn"
+  },
+  {
+    "name": "Lose the cause of a deferred write failure",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardQueueFailure$",
+    "old": "\"failed to request queued clipboard format\", \"format\", format, \"error\", err",
+    "new": "\"failed to request queued clipboard format\", \"format\", format"
+  },
+  {
+    "name": "Pass an unsuccessful response to the text callback",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardQueueFailure$",
+    "old": "if flags&CBResponseOK == 0 {\n\t\th.log.Warn",
+    "new": "if false && flags&CBResponseOK == 0 {\n\t\th.log.Warn"
+  },
+  {
+    "name": "Keep queued formats across a disable",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardDisable$",
+    "old": "h.queued = nil",
+    "new": "_ = h.queued"
+  },
+  {
+    "name": "Deliver a stale reply after enabling",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardDisable$",
+    "old": "h.enabled && !h.discardPending",
+    "new": "h.enabled"
+  },
+  {
+    "name": "Discard fresh replies too",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardDisable$",
+    "old": "h.discardPending = false",
+    "new": "h.discardPending = true"
+  },
+  {
+    "name": "Abandon queued requests after a blocked send fails",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardDuringSend$",
+    "old": "h.finishRequest()\n\t\treturn err",
+    "new": "h.mu.Lock()\n\t\th.queued = nil\n\t\th.mu.Unlock()\n\t\th.finishRequest()\n\t\treturn err"
+  },
+  {
+    "name": "Report a queued request as failed",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardDuringSend$",
+    "old": "h.queued = append(h.queued, format)\n\t\t}\n\t\th.mu.Unlock()\n\t\treturn nil",
+    "new": "h.queued = append(h.queued, format)\n\t\t}\n\t\th.mu.Unlock()\n\t\treturn fmt.Errorf(\"queue busy\")"
+  },
+  {
+    "name": "Omit callbacks for lists without Unicode text",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestHandlerFormatListCallback_NoText$",
+    "old": "notify(hasText, hasImage)",
+    "new": "if hasText { notify(hasText, hasImage) }"
+  },
+  {
+    "name": "Ignore a smaller declared payload length",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardPayloadLength$",
+    "old": "if uint64(dataLen) < uint64(len(payload))",
+    "new": "if false && uint64(dataLen) < uint64(len(payload))"
+  },
+  {
+    "name": "Drop available bytes when a length exceeds signed 32 bits",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardPayloadLength$",
+    "old": "return msgType, msgFlags, payload, nil",
+    "new": "if dataLen > math.MaxInt32 { payload = nil }\n\treturn msgType, msgFlags, payload, nil"
+  },
+  {
+    "name": "Premultiply a translucent pixel before encoding",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardAlpha$",
+    "old": "dst[4*x], dst[4*x+1], dst[4*x+2], dst[4*x+3] = c.B, c.G, c.R, c.A",
+    "new": "r, g, b, a := c.RGBA()\n\t\t\tdst[4*x], dst[4*x+1], dst[4*x+2], dst[4*x+3] = uint8(b >> 8), uint8(g >> 8), uint8(r >> 8), uint8(a >> 8)"
+  },
+  {
+    "name": "Write PNG rows in top-down order",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardAlpha$",
+    "old": "dib[bihSize+(h-1-y)*w*4:]",
+    "new": "dib[bihSize+y*w*4:]"
+  },
+  {
+    "name": "Reject an image that fits exactly",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardImageSize$",
+    "old": "w > maxDIBPixels/h",
+    "new": "w >= maxDIBPixels/h"
+  },
+  {
+    "name": "Decode pixels before checking expanded size",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardImageSize$",
+    "old": "w > maxDIBPixels/h",
+    "new": "false && w > maxDIBPixels/h"
+  },
+  {
+    "name": "Read color masks as pixels",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardBitmapRows$",
+    "old": "offset = max(offset, bihSize+12)",
+    "new": "offset = max(offset, bihSize)"
+  },
+  {
+    "name": "Ignore the declared extended header size",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardBitmapRows$",
+    "old": "offset := int(header.Size)",
+    "new": "offset := bihSize"
+  },
+  {
+    "name": "Accept a truncated final scanline",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardBitmapRows$",
+    "old": "stride > (len(dib)-offset)/height",
+    "new": "false && stride > (len(dib)-offset)/height"
+  },
+  {
+    "name": "Reverse negative-height bitmaps",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardBitmapRows$",
+    "old": "topDown: header.Height < 0",
+    "new": "topDown: false"
+  }
+]

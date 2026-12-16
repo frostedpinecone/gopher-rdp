@@ -10,6 +10,9 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log/slog"
+	"math"
+	"slices"
+	"sync"
 
 	"github.com/frostedpinecone/gopher-rdp/util"
 )
@@ -50,10 +53,10 @@ const (
 	CFUnicodeText uint32 = 13
 )
 
-// PDU header size: msgType(2) + msgFlags(2) + dataLen(4).
+// pduHeaderSize covers the type, flags and payload length.
 const pduHeaderSize = 8
 
-// Short format name entry size: formatId(4) + formatName[32] = 36.
+// shortFormatEntrySize includes a format ID and its 32-byte name.
 const shortFormatEntrySize = 36
 
 // FormatListEntry represents one clipboard format in a CB_FORMAT_LIST PDU.
@@ -64,10 +67,15 @@ type FormatListEntry struct {
 
 // encodePDU builds a cliprdr PDU: 8-byte header + payload.
 func encodePDU(msgType, msgFlags uint16, payload []byte) []byte {
-	buf := make([]byte, pduHeaderSize+len(payload))
+	// Both the channel length and the allocation include this header.
+	n := len(payload)
+	if n > math.MaxInt-pduHeaderSize || int64(n) > math.MaxUint32-pduHeaderSize {
+		return nil
+	}
+	buf := make([]byte, pduHeaderSize+n)
 	binary.LittleEndian.PutUint16(buf[0:2], msgType)
 	binary.LittleEndian.PutUint16(buf[2:4], msgFlags)
-	binary.LittleEndian.PutUint32(buf[4:8], uint32(len(payload)))
+	binary.LittleEndian.PutUint32(buf[4:8], uint32(n))
 	copy(buf[pduHeaderSize:], payload)
 	return buf
 }
@@ -80,19 +88,22 @@ func decodePDU(data []byte) (msgType, msgFlags uint16, payload []byte, err error
 	msgType = binary.LittleEndian.Uint16(data[0:2])
 	msgFlags = binary.LittleEndian.Uint16(data[2:4])
 	dataLen := binary.LittleEndian.Uint32(data[4:8])
-	end := min(pduHeaderSize+int(dataLen), len(data))
-	return msgType, msgFlags, data[pduHeaderSize:end], nil
+	// Clamp to the available bytes before indexing, even on 32-bit hosts.
+	payload = data[pduHeaderSize:]
+	if uint64(dataLen) < uint64(len(payload)) {
+		payload = payload[:dataLen]
+	}
+	return msgType, msgFlags, payload, nil
 }
 
-// encodeCapsPDU builds a CB_CLIP_CAPS PDU (header + 16 bytes payload).
-// Payload: cCapabilitiesSets(2) + pad(2) + capType(2) + length(2) + version(4) + generalFlags(4).
-func encodeCapsPDU(version, flags uint32) []byte {
+// encodeCapsPDU builds the version 2 general capability set.
+func encodeCapsPDU(flags uint32) []byte {
 	var payload [16]byte
 	binary.LittleEndian.PutUint16(payload[0:2], 1) // cCapabilitiesSets
 	// payload[2:4] = pad (zero)
 	binary.LittleEndian.PutUint16(payload[4:6], uint16(CBCapsGeneral)) // capType
 	binary.LittleEndian.PutUint16(payload[6:8], 12)                    // length (capType+length+version+flags)
-	binary.LittleEndian.PutUint32(payload[8:12], version)
+	binary.LittleEndian.PutUint32(payload[8:12], CBCapsVersion2)
 	binary.LittleEndian.PutUint32(payload[12:16], flags)
 	return encodePDU(CBClipCaps, 0, payload[:])
 }
@@ -140,17 +151,13 @@ func encodeFormatListLong(formats []FormatListEntry) []byte {
 
 // encodeFormatListShort builds a CB_FORMAT_LIST PDU using short format names.
 // Each entry: formatId(4) + formatName[32] = 36 bytes fixed.
-// This is the legacy format used when CB_USE_LONG_FORMAT_NAMES is not negotiated.
+// Used when the peers have not negotiated long format names.
 func encodeFormatListShort(formats []FormatListEntry) []byte {
 	payload := make([]byte, shortFormatEntrySize*len(formats))
 	for i, f := range formats {
 		off := i * shortFormatEntrySize
 		binary.LittleEndian.PutUint32(payload[off:], f.FormatID)
-		// formatName[32] is already zeroed; copy ASCII name if present
-		if f.FormatName != "" {
-			n := copy(payload[off+4:off+shortFormatEntrySize], f.FormatName)
-			_ = n // null-padded by zeroed slice
-		}
+		copy(payload[off+4:off+shortFormatEntrySize], f.FormatName)
 	}
 	return encodePDU(CBFormatList, 0, payload)
 }
@@ -212,19 +219,23 @@ func encodeFormatDataResponse(ok bool, data []byte) []byte {
 	return encodePDU(CBFormatDataResponse, flags, data)
 }
 
-// Handler manages the cliprdr protocol over the "cliprdr" static virtual channel.
+// Handler manages clipboard exchange over the static cliprdr channel.
 type Handler struct {
-	sendFn             func([]byte) error
-	log                *slog.Logger
-	serverCaps         uint32            // generalFlags from server
-	useLongFormatNames bool              // both sides negotiated CB_USE_LONG_FORMAT_NAMES
-	ready              bool              // true after monitor-ready handshake
-	enabled            bool              // runtime toggle; when false, suppress callbacks and outbound data
-	localText          string            // current local clipboard content (UTF-8)
-	localImage         []byte            // current local clipboard image (PNG-encoded)
-	remoteFormats      []FormatListEntry // last format list from server
-	pendingReq         bool              // waiting for FORMAT_DATA_RESPONSE
-	pendingFormat      uint32            // which format was requested (CFUnicodeText or CFDIB)
+	sendFn func([]byte) error
+	log    *slog.Logger
+
+	// Viewer calls can overlap the channel reader. Release mu before
+	// sending a PDU, converting images or calling application code.
+	mu                 sync.Mutex
+	serverCaps         uint32
+	useLongFormatNames bool
+	ready              bool
+	enabled            bool
+	localText          string
+	localImage         []byte
+	pendingFormat      uint32
+	discardPending     bool
+	queued             []uint32
 	onRemoteCopy       func(hasText, hasImage bool)
 	onTextData         func(text string)
 	onImageData        func(pngData []byte)
@@ -242,15 +253,23 @@ func NewHandler(sendFn func([]byte) error, log *slog.Logger) *Handler {
 // When re-enabled after being disabled, a fresh CB_FORMAT_LIST is sent to
 // re-announce available formats.
 func (h *Handler) SetEnabled(enabled bool) {
-	was := h.enabled
+	h.mu.Lock()
+	announce := enabled && !h.enabled && h.ready
 	h.enabled = enabled
-	if enabled && !was && h.ready {
+	if !enabled {
+		h.queued = nil
+		h.discardPending = h.pendingFormat != 0
+	}
+	h.mu.Unlock()
+	if announce {
 		h.sendFormatList()
 	}
 }
 
 // Enabled returns the current enabled state.
 func (h *Handler) Enabled() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	return h.enabled
 }
 
@@ -258,18 +277,24 @@ func (h *Handler) Enabled() bool {
 // hasText is true if CF_UNICODETEXT is among the advertised formats.
 // hasImage is true if CF_DIB is among the advertised formats.
 func (h *Handler) OnRemoteCopy(fn func(hasText, hasImage bool)) {
+	h.mu.Lock()
 	h.onRemoteCopy = fn
+	h.mu.Unlock()
 }
 
-// OnTextData sets the callback invoked when the server responds with clipboard text data.
+// OnTextData registers a callback for remote clipboard text.
 func (h *Handler) OnTextData(fn func(text string)) {
+	h.mu.Lock()
 	h.onTextData = fn
+	h.mu.Unlock()
 }
 
 // OnImageData sets the callback invoked when the server responds with
 // clipboard image data. The pngData is PNG-encoded.
 func (h *Handler) OnImageData(fn func(pngData []byte)) {
+	h.mu.Lock()
 	h.onImageData = fn
+	h.mu.Unlock()
 }
 
 // ProcessPDU dispatches an incoming cliprdr PDU.
@@ -292,47 +317,42 @@ func (h *Handler) ProcessPDU(data []byte) {
 		h.handleFormatDataRequest(payload)
 	case CBFormatDataResponse:
 		h.handleFormatDataResponse(msgFlags, payload)
-	case CBLockClipData:
-		var clipDataId uint32
+	case CBLockClipData, CBUnlockClipData:
+		var clipDataID uint32
 		if len(payload) >= 4 {
-			clipDataId = binary.LittleEndian.Uint32(payload)
+			clipDataID = binary.LittleEndian.Uint32(payload)
 		}
-		h.log.LogAttrs(context.Background(), slog.LevelDebug, "lock clipboard data", slog.Int("clipDataId", int(clipDataId)))
-	case CBUnlockClipData:
-		var clipDataId uint32
-		if len(payload) >= 4 {
-			clipDataId = binary.LittleEndian.Uint32(payload)
-		}
-		h.log.LogAttrs(context.Background(), slog.LevelDebug, "unlock clipboard data", slog.Int("clipDataId", int(clipDataId)))
+		h.log.Debug("clipboard lock update", "locked", msgType == CBLockClipData, "clipDataId", clipDataID)
 	default:
 		h.log.LogAttrs(context.Background(), slog.LevelWarn, "unknown PDU type", util.Hex4("type", msgType))
 	}
 }
 
+// handleCaps records the server flags for the monitor-ready handshake.
 func (h *Handler) handleCaps(payload []byte) {
 	version, flags, err := decodeCapsPDU(payload)
 	if err != nil {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to decode caps", slog.Any("error", err))
 		return
 	}
+	h.mu.Lock()
 	h.serverCaps = flags
+	h.mu.Unlock()
 	h.log.LogAttrs(context.Background(), slog.LevelDebug, "server caps", slog.Int("version", int(version)), util.Hex8("flags", flags))
 }
 
+// handleMonitorReady negotiates format names and advertises local formats.
 func (h *Handler) handleMonitorReady() {
-	h.log.LogAttrs(context.Background(), slog.LevelInfo, "monitor ready", util.Hex8("serverCaps", h.serverCaps))
+	h.mu.Lock()
+	caps := h.serverCaps
+	h.useLongFormatNames = caps&CBUseLongFormatNames != 0
 	h.ready = true
-
-	// Negotiate long format names if server supports it (MS-RDPECLIP 2.2.2.2).
-	// Modern Windows servers with CB_USE_LONG_FORMAT_NAMES silently reject
-	// short format lists. Send CB_CLIP_CAPS to confirm our capabilities.
-	if h.serverCaps&CBUseLongFormatNames != 0 {
-		h.useLongFormatNames = true
-	}
+	h.mu.Unlock()
+	h.log.LogAttrs(context.Background(), slog.LevelInfo, "monitor ready", util.Hex8("serverCaps", caps))
 
 	// Send CB_CLIP_CAPS with our supported flags.
 	clientFlags := CBUseLongFormatNames
-	capsPDU := encodeCapsPDU(CBCapsVersion2, clientFlags)
+	capsPDU := encodeCapsPDU(clientFlags)
 	h.log.LogAttrs(context.Background(), slog.LevelDebug, "sending client caps", slog.Int("version", 2), util.Hex8("flags", clientFlags))
 	if err := h.sendFn(capsPDU); err != nil {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send caps", slog.Any("error", err))
@@ -342,59 +362,48 @@ func (h *Handler) handleMonitorReady() {
 	h.sendFormatList()
 }
 
-// advertisedFormats returns the format list entries to advertise.
-// Always advertise both text and image regardless of current local content.
-func (h *Handler) advertisedFormats() []FormatListEntry {
-	return []FormatListEntry{
-		{FormatID: CFUnicodeText},
-		{FormatID: CFDIB},
-	}
-}
-
-// sendFormatList sends a CB_FORMAT_LIST PDU with our advertised formats.
+// sendFormatList reports an initial or renewed format announcement.
 func (h *Handler) sendFormatList() {
-	fmtList := h.encodeFormatList(h.advertisedFormats())
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "sending format list",
-		slog.Int("bytes", len(fmtList)), slog.Bool("useLongFormatNames", h.useLongFormatNames))
-	if err := h.sendFn(fmtList); err != nil {
-		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send format list", slog.Any("error", err))
+	if err := h.sendFn(h.formatList()); err != nil {
+		h.log.Error("failed to send format list", "error", err)
 	}
 }
 
-// encodeFormatList encodes using long or short format names based on negotiation.
-func (h *Handler) encodeFormatList(formats []FormatListEntry) []byte {
-	if h.useLongFormatNames {
+// formatList advertises text and images using the negotiated encoding.
+func (h *Handler) formatList() []byte {
+	formats := []FormatListEntry{{FormatID: CFUnicodeText}, {FormatID: CFDIB}}
+	h.mu.Lock()
+	longNames := h.useLongFormatNames
+	h.mu.Unlock()
+	if longNames {
 		return encodeFormatListLong(formats)
 	}
 	return encodeFormatListShort(formats)
 }
 
-// decodeFormatList decodes using long or short format names based on negotiation.
-func (h *Handler) decodeFormatList(payload []byte) []FormatListEntry {
-	if h.useLongFormatNames {
-		return decodeFormatListLong(payload)
-	}
-	return decodeFormatListShort(payload)
-}
-
+// handleFormatList acknowledges the list and reports supported formats.
 func (h *Handler) handleFormatList(payload []byte) {
-	h.remoteFormats = h.decodeFormatList(payload)
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "server format list", slog.Int("formats", len(h.remoteFormats)))
-
 	// Always ACK the format list to keep the protocol valid.
 	if err := h.sendFn(encodePDU(CBFormatListResponse, CBResponseOK, nil)); err != nil {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send format list response", slog.Any("error", err))
 		return
 	}
 
-	// Suppress callback when disabled.
-	if !h.enabled {
+	h.mu.Lock()
+	enabled, notify, longNames := h.enabled, h.onRemoteCopy, h.useLongFormatNames
+	h.mu.Unlock()
+	if !enabled || notify == nil {
 		return
 	}
 
-	hasText := false
-	hasImage := false
-	for _, f := range h.remoteFormats {
+	var formats []FormatListEntry
+	if longNames {
+		formats = decodeFormatListLong(payload)
+	} else {
+		formats = decodeFormatListShort(payload)
+	}
+	var hasText, hasImage bool
+	for _, f := range formats {
 		switch f.FormatID {
 		case CFUnicodeText:
 			hasText = true
@@ -402,131 +411,163 @@ func (h *Handler) handleFormatList(payload []byte) {
 			hasImage = true
 		}
 	}
-	if h.onRemoteCopy != nil {
-		h.onRemoteCopy(hasText, hasImage)
-	}
+	notify(hasText, hasImage)
 }
 
+// handleFormatListResponse reports rejection of our format announcement.
 func (h *Handler) handleFormatListResponse(flags uint16) {
 	if flags&CBResponseOK == 0 {
 		h.log.LogAttrs(context.Background(), slog.LevelWarn, "server rejected our format list")
 	}
 }
 
+// handleFormatDataRequest answers each request with data or a failure.
 func (h *Handler) handleFormatDataRequest(payload []byte) {
 	if len(payload) < 4 {
-		h.log.LogAttrs(context.Background(), slog.LevelWarn, "format data request too short")
+		h.log.Warn("format data request too short")
 		return
 	}
-	formatID := binary.LittleEndian.Uint32(payload[0:4])
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "server requests format", slog.Int("formatID", int(formatID)))
+	format := binary.LittleEndian.Uint32(payload)
+	h.mu.Lock()
+	enabled, text, image := h.enabled, h.localText, h.localImage
+	h.mu.Unlock()
 
-	// When disabled, reject all data requests.
-	if !h.enabled {
-		if err := h.sendFn(encodeFormatDataResponse(false, nil)); err != nil {
-			h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send fail response", slog.Any("error", err))
-		}
-		return
-	}
-
+	var data []byte
 	switch {
-	case formatID == CFUnicodeText && h.localText != "":
-		wireData := textToWire(h.localText)
-		if err := h.sendFn(encodeFormatDataResponse(true, wireData)); err != nil {
-			h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send data response", slog.Any("error", err))
-		}
-	case formatID == CFDIB && len(h.localImage) > 0:
-		dib, err := pngToDIB(h.localImage)
+	case enabled && format == CFUnicodeText && text != "":
+		data = textToWire(text)
+	case enabled && format == CFDIB && len(image) > 0:
+		dib, err := pngToDIB(image)
 		if err != nil {
-			h.log.LogAttrs(context.Background(), slog.LevelError, "pngToDIB failed", slog.Any("error", err))
-			if err2 := h.sendFn(encodeFormatDataResponse(false, nil)); err2 != nil {
-				h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send fail response", slog.Any("error", err2))
-			}
-			return
+			h.log.Error("pngToDIB failed", "error", err)
+		} else {
+			data = dib
 		}
-		if err := h.sendFn(encodeFormatDataResponse(true, dib)); err != nil {
-			h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send data response", slog.Any("error", err))
-		}
-	default:
-		if err := h.sendFn(encodeFormatDataResponse(false, nil)); err != nil {
-			h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send fail response", slog.Any("error", err))
-		}
+	}
+	response := encodeFormatDataResponse(data != nil, data)
+	if response == nil {
+		h.log.Warn("clipboard data exceeds channel length", "bytes", len(data))
+		response = encodeFormatDataResponse(false, nil)
+	}
+	if err := h.sendFn(response); err != nil {
+		h.log.Error("failed to send data response", "error", err)
 	}
 }
 
+// handleFormatDataResponse dispatches the reply using the active format.
+// The response itself carries no format ID.
 func (h *Handler) handleFormatDataResponse(flags uint16, payload []byte) {
-	pendingFmt := h.pendingFormat
-	h.pendingReq = false
-	h.pendingFormat = 0
-
+	h.mu.Lock()
+	format := h.pendingFormat
+	deliver := h.enabled && !h.discardPending
+	text, image := h.onTextData, h.onImageData
+	h.mu.Unlock()
+	if format != 0 {
+		defer h.finishRequest()
+	}
 	if flags&CBResponseOK == 0 {
-		h.log.LogAttrs(context.Background(), slog.LevelWarn, "server returned format data error")
+		h.log.Warn("server returned format data error")
 		return
 	}
-
-	// Suppress callback when disabled.
-	if !h.enabled {
+	if !deliver {
 		return
 	}
-
-	switch pendingFmt {
-	case CFDIB:
-		pngData, err := dibToPNG(payload)
-		if err != nil {
-			h.log.LogAttrs(context.Background(), slog.LevelError, "dibToPNG failed", slog.Any("error", err))
+	if format == CFDIB {
+		if image == nil {
 			return
 		}
-		h.log.LogAttrs(context.Background(), slog.LevelDebug, "received image", slog.Int("pngBytes", len(pngData)))
-		if h.onImageData != nil {
-			h.onImageData(pngData)
+		pngData, err := dibToPNG(payload)
+		if err != nil {
+			h.log.Error("dibToPNG failed", "error", err)
+			return
 		}
-	default:
-		text := textFromWire(payload)
-		h.log.LogAttrs(context.Background(), slog.LevelDebug, "received text", slog.Int("chars", len(text)))
-		if h.onTextData != nil {
-			h.onTextData(text)
-		}
+		image(pngData)
+		return
+	}
+	if text != nil {
+		text(textFromWire(payload))
 	}
 }
 
 // SetLocalClipboard updates the local clipboard text and notifies the server.
 func (h *Handler) SetLocalClipboard(text string) error {
+	h.mu.Lock()
 	if !h.enabled {
+		h.mu.Unlock()
 		return nil
 	}
 	h.localText = text
-	return h.sendFn(h.encodeFormatList(h.advertisedFormats()))
+	h.mu.Unlock()
+	return h.sendFn(h.formatList())
 }
 
-// SetLocalImage updates the local clipboard image (PNG-encoded) and
-// notifies the server that CF_DIB is available.
+// SetLocalImage advertises a PNG for later conversion to CF_DIB.
+// The caller must keep the bytes unchanged while they are advertised.
 func (h *Handler) SetLocalImage(pngData []byte) error {
+	h.mu.Lock()
 	if !h.enabled {
+		h.mu.Unlock()
 		return nil
 	}
 	h.localImage = pngData
-	return h.sendFn(h.encodeFormatList(h.advertisedFormats()))
+	h.mu.Unlock()
+	return h.sendFn(h.formatList())
 }
 
-// RequestRemoteText sends a CB_FORMAT_DATA_REQUEST for CF_UNICODETEXT.
-// The result is delivered asynchronously via the OnTextData callback.
+// RequestRemoteText requests Unicode text for the OnTextData callback.
 func (h *Handler) RequestRemoteText() error {
-	if !h.enabled {
-		return nil
-	}
-	h.pendingReq = true
-	h.pendingFormat = CFUnicodeText
-	return h.sendFn(encodeFormatDataRequest(CFUnicodeText))
+	return h.requestFormat(CFUnicodeText)
 }
 
-// RequestRemoteImage sends a CB_FORMAT_DATA_REQUEST for CF_DIB.
-// The result is delivered asynchronously via the OnImageData callback
-// after DIB→PNG conversion.
+// RequestRemoteImage requests a bitmap for the OnImageData callback.
 func (h *Handler) RequestRemoteImage() error {
+	return h.requestFormat(CFDIB)
+}
+
+// requestFormat allows only one unanswered request. Keep at most one
+// follow-up per format, even if the clipboard changes during a transfer.
+func (h *Handler) requestFormat(format uint32) error {
+	h.mu.Lock()
 	if !h.enabled {
+		h.mu.Unlock()
 		return nil
 	}
-	h.pendingReq = true
-	h.pendingFormat = CFDIB
-	return h.sendFn(encodeFormatDataRequest(CFDIB))
+	if h.pendingFormat != 0 {
+		if !slices.Contains(h.queued, format) {
+			h.queued = append(h.queued, format)
+		}
+		h.mu.Unlock()
+		return nil
+	}
+	h.pendingFormat = format
+	h.mu.Unlock()
+	if err := h.sendFn(encodeFormatDataRequest(format)); err != nil {
+		h.finishRequest()
+		return err
+	}
+	return nil
+}
+
+// finishRequest advances the queue even after a failed response or send.
+// Queued requests have already returned to their callers, so log errors.
+func (h *Handler) finishRequest() {
+	for {
+		h.mu.Lock()
+		h.discardPending = false
+		if len(h.queued) == 0 {
+			h.pendingFormat = 0
+			h.mu.Unlock()
+			return
+		}
+		format := h.queued[0]
+		h.queued = h.queued[1:]
+		h.pendingFormat = format
+		h.mu.Unlock()
+
+		if err := h.sendFn(encodeFormatDataRequest(format)); err != nil {
+			h.log.Error("failed to request queued clipboard format", "format", format, "error", err)
+			continue
+		}
+		return
+	}
 }

@@ -5,12 +5,14 @@ import (
 	"encoding/binary"
 	"fmt"
 	"image"
+	"image/color"
 	"image/png"
+	"math"
 	"strings"
 	"unicode/utf16"
 )
 
-// encodeUTF16LE encodes a Go string as UTF-16LE bytes (without null terminator).
+// encodeUTF16LE encodes a string without a terminating null.
 func encodeUTF16LE(s string) []byte {
 	if s == "" {
 		return nil
@@ -23,7 +25,7 @@ func encodeUTF16LE(s string) []byte {
 	return buf
 }
 
-// decodeUTF16LE decodes UTF-16LE bytes into a Go string, stripping trailing nulls.
+// decodeUTF16LE decodes complete code units and strips trailing nulls.
 func decodeUTF16LE(data []byte) string {
 	if len(data) < 2 {
 		return ""
@@ -64,92 +66,97 @@ func textFromWire(data []byte) string {
 	return strings.ReplaceAll(s, "\r\n", "\n")
 }
 
-// BITMAPINFOHEADER constants (MS-RDPECLIP, referencing MS-WMF 2.2.2.3).
-const (
-	bihSize     = 40 // sizeof(BITMAPINFOHEADER)
-	biRGB       = 0  // BI_RGB (uncompressed)
-	biBitfields = 3  // BI_BITFIELDS
-)
+// bihSize is the size of BITMAPINFOHEADER, excluding any color masks.
+const bihSize = 40
 
-// dibToPNG converts a CF_DIB payload (BITMAPINFOHEADER + pixel data) to PNG.
-// Supports BI_RGB with 24-bit (BGR) and 32-bit (BGRA), and BI_BITFIELDS
-// with standard 32-bit BGRA masks.
-func dibToPNG(dib []byte) ([]byte, error) {
+// biRGB identifies uncompressed BGR or BGRA pixels.
+const biRGB = 0
+
+// biBitfields specifies explicit red, green and blue masks.
+const biBitfields = 3
+
+// maxDIBPixels keeps an outgoing 32-bit image and its headers within
+// the client's 64 MiB virtual channel reassembly budget.
+const maxDIBPixels = (64<<20 - pduHeaderSize - bihSize) / 4
+
+// dibLayout describes the validated, padded scanlines in a CF_DIB payload.
+type dibLayout struct {
+	width, height int
+	stride, bpp   int
+	topDown       bool
+	pixels        []byte
+}
+
+// parseDIB checks dimensions and row storage before allocating an image.
+func parseDIB(dib []byte) (dibLayout, error) {
 	if len(dib) < bihSize {
-		return nil, fmt.Errorf("cliprdr: DIB too short (%d bytes)", len(dib))
+		return dibLayout{}, fmt.Errorf("cliprdr: DIB too short (%d bytes)", len(dib))
 	}
-
-	biWidth := int(int32(binary.LittleEndian.Uint32(dib[4:8])))
-	biHeight := int(int32(binary.LittleEndian.Uint32(dib[8:12])))
-	biBitCount := binary.LittleEndian.Uint16(dib[14:16])
-	biCompression := binary.LittleEndian.Uint32(dib[16:20])
-
-	if biWidth <= 0 {
-		return nil, fmt.Errorf("cliprdr: invalid DIB width %d", biWidth)
+	var header struct {
+		Size          uint32
+		Width, Height int32
+		Planes, Bits  uint16
+		Compression   uint32
 	}
-
-	// Negative height = top-down; positive = bottom-up.
-	topDown := biHeight < 0
-	if topDown {
-		biHeight = -biHeight
+	if _, err := binary.Decode(dib, binary.LittleEndian, &header); err != nil {
+		return dibLayout{}, fmt.Errorf("cliprdr: DIB header: %w", err)
 	}
-	if biHeight <= 0 {
-		return nil, fmt.Errorf("cliprdr: invalid DIB height %d", biHeight)
+	if header.Size < bihSize || uint64(header.Size) > uint64(len(dib)) {
+		return dibLayout{}, fmt.Errorf("cliprdr: invalid DIB header size %d", header.Size)
 	}
-
-	// Determine bytes per pixel and validate compression.
-	var bpp int
+	if header.Width <= 0 || header.Height == 0 || header.Height == math.MinInt32 {
+		return dibLayout{}, fmt.Errorf("cliprdr: invalid DIB dimensions %dx%d", header.Width, header.Height)
+	}
+	offset := int(header.Size)
 	switch {
-	case biCompression == biRGB && biBitCount == 24:
-		bpp = 3
-	case biCompression == biRGB && biBitCount == 32:
-		bpp = 4
-	case biCompression == biBitfields && biBitCount == 32:
-		bpp = 4
+	case header.Compression == biRGB && (header.Bits == 24 || header.Bits == 32):
+	case header.Compression == biBitfields && header.Bits == 32:
+		// The three channel masks follow the 40-byte header. Extended
+		// headers already include the masks in their declared size.
+		offset = max(offset, bihSize+12)
 	default:
-		return nil, fmt.Errorf("cliprdr: unsupported DIB format (compression=%d, bitCount=%d)", biCompression, biBitCount)
+		return dibLayout{}, fmt.Errorf("cliprdr: unsupported DIB compression %d at %d bits", header.Compression, header.Bits)
 	}
 
-	// Skip color masks for BI_BITFIELDS (3 × uint32 after header).
-	pixelOffset := bihSize
-	if biCompression == biBitfields {
-		pixelOffset += 12
+	width, height := int(header.Width), int(header.Height)
+	if height < 0 {
+		height = -height
 	}
+	if width > math.MaxInt/4/height {
+		return dibLayout{}, fmt.Errorf("cliprdr: DIB dimensions too large")
+	}
+	bpp := int(header.Bits / 8)
+	stride := (width*bpp + 3) &^ 3
+	if offset > len(dib) || stride > (len(dib)-offset)/height {
+		return dibLayout{}, fmt.Errorf("cliprdr: DIB data truncated for %dx%d image", width, height)
+	}
+	return dibLayout{
+		width: width, height: height, bpp: bpp, stride: stride,
+		topDown: header.Height < 0, pixels: dib[offset:],
+	}, nil
+}
 
-	// Each row is padded to a 4-byte boundary.
-	rowSize := (uint64(biWidth)*uint64(bpp) + 3) &^ 3
-	if len(dib) < pixelOffset || rowSize > uint64(len(dib)-pixelOffset)/uint64(biHeight) {
-		return nil, fmt.Errorf("cliprdr: DIB data truncated for %dx%d image", biWidth, biHeight)
+// dibToPNG converts padded BGR or BGRA rows to a top-down PNG.
+func dibToPNG(dib []byte) ([]byte, error) {
+	d, err := parseDIB(dib)
+	if err != nil {
+		return nil, err
 	}
-	rowBytes := int(rowSize)
-	// RGBA output must also fit an int on 32-bit builds.
-	if uint64(biWidth)*uint64(biHeight) > uint64(int(^uint(0)>>1))/4 {
-		return nil, fmt.Errorf("cliprdr: DIB dimensions too large")
-	}
-
-	img := image.NewNRGBA(image.Rect(0, 0, biWidth, biHeight))
-	for y := 0; y < biHeight; y++ {
-		// Source row index: bottom-up rows start from the bottom.
+	img := image.NewNRGBA(image.Rect(0, 0, d.width, d.height))
+	for y := range d.height {
 		srcY := y
-		if !topDown {
-			srcY = biHeight - 1 - y
+		if !d.topDown {
+			srcY = d.height - 1 - y
 		}
-		srcRow := dib[pixelOffset+srcY*rowBytes:]
-		dstOff := y * img.Stride
-		for x := range biWidth {
-			off := x * bpp
-			b := srcRow[off]
-			g := srcRow[off+1]
-			r := srcRow[off+2]
-			a := uint8(255)
-			if bpp == 4 {
-				a = srcRow[off+3]
+		src := d.pixels[srcY*d.stride:]
+		dst := img.Pix[y*img.Stride:]
+		for x := range d.width {
+			off := x * d.bpp
+			alpha := byte(255)
+			if d.bpp == 4 {
+				alpha = src[off+3]
 			}
-			img.Pix[dstOff] = r
-			img.Pix[dstOff+1] = g
-			img.Pix[dstOff+2] = b
-			img.Pix[dstOff+3] = a
-			dstOff += 4
+			dst[4*x], dst[4*x+1], dst[4*x+2], dst[4*x+3] = src[off+2], src[off+1], src[off], alpha
 		}
 	}
 
@@ -160,47 +167,38 @@ func dibToPNG(dib []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// pngToDIB converts a PNG image to a CF_DIB payload (BITMAPINFOHEADER +
-// 32-bit BGRA pixel data, bottom-up rows).
+// pngToDIB checks the expanded size before decoding and writes bottom-up
+// BGRA rows. The color channels must retain their unassociated values.
 func pngToDIB(pngData []byte) ([]byte, error) {
+	cfg, err := png.DecodeConfig(bytes.NewReader(pngData))
+	if err != nil {
+		return nil, fmt.Errorf("cliprdr: PNG header: %w", err)
+	}
+	w, h := cfg.Width, cfg.Height
+	if w <= 0 || w > maxDIBPixels || h <= 0 || h > maxDIBPixels || w > maxDIBPixels/h {
+		return nil, fmt.Errorf("cliprdr: image %dx%d exceeds clipboard size limit", w, h)
+	}
 	img, err := png.Decode(bytes.NewReader(pngData))
 	if err != nil {
 		return nil, fmt.Errorf("cliprdr: PNG decode failed: %w", err)
 	}
 
-	bounds := img.Bounds()
-	w := bounds.Dx()
-	h := bounds.Dy()
-	if w <= 0 || h <= 0 {
-		return nil, fmt.Errorf("cliprdr: invalid image dimensions %dx%d", w, h)
-	}
-
-	bpp := 4
-	rowBytes := w * bpp // 32-bit already 4-byte aligned
-	pixelSize := rowBytes * h
+	pixelSize := uint32(w) * uint32(h) * 4
 	dib := make([]byte, bihSize+pixelSize)
+	binary.LittleEndian.PutUint32(dib[0:4], bihSize)
+	binary.LittleEndian.PutUint32(dib[4:8], uint32(w))
+	binary.LittleEndian.PutUint32(dib[8:12], uint32(h))
+	binary.LittleEndian.PutUint16(dib[12:14], 1)
+	binary.LittleEndian.PutUint16(dib[14:16], 32)
+	binary.LittleEndian.PutUint32(dib[16:20], biRGB)
+	binary.LittleEndian.PutUint32(dib[20:24], pixelSize)
 
-	// BITMAPINFOHEADER
-	binary.LittleEndian.PutUint32(dib[0:4], bihSize)             // biSize
-	binary.LittleEndian.PutUint32(dib[4:8], uint32(w))           // biWidth
-	binary.LittleEndian.PutUint32(dib[8:12], uint32(h))          // biHeight (positive = bottom-up)
-	binary.LittleEndian.PutUint16(dib[12:14], 1)                 // biPlanes
-	binary.LittleEndian.PutUint16(dib[14:16], 32)                // biBitCount
-	binary.LittleEndian.PutUint32(dib[16:20], biRGB)             // biCompression
-	binary.LittleEndian.PutUint32(dib[20:24], uint32(pixelSize)) // biSizeImage
-
-	// Write pixels bottom-up as BGRA.
 	for y := range h {
-		dstRow := dib[bihSize+(h-1-y)*rowBytes:]
+		dst := dib[bihSize+(h-1-y)*w*4:]
 		for x := range w {
-			r, g, b, a := img.At(bounds.Min.X+x, bounds.Min.Y+y).RGBA()
-			off := x * bpp
-			dstRow[off] = uint8(b >> 8)
-			dstRow[off+1] = uint8(g >> 8)
-			dstRow[off+2] = uint8(r >> 8)
-			dstRow[off+3] = uint8(a >> 8)
+			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+			dst[4*x], dst[4*x+1], dst[4*x+2], dst[4*x+3] = c.B, c.G, c.R, c.A
 		}
 	}
-
 	return dib, nil
 }
