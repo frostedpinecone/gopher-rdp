@@ -1,0 +1,82 @@
+[
+  {
+    "name": "Replace explicit true with a bare flag",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestParseConfigFile$/^toggle_true$",
+    "old": "if value == \"\" {",
+    "new": "if value == \"\" || value == \"true\" {"
+  },
+  {
+    "name": "Drop explicit false from the config",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestParseConfigFile$/^toggle_false$",
+    "old": "case isBoolStyleFlag[key]:",
+    "new": "case isBoolStyleFlag[key]:\n\t\t\tif value == \"false\" { continue }"
+  },
+  {
+    "name": "Change the acknowledged frame ID",
+    "file": "protocol/egfx/egfx.go",
+    "package": "./protocol/egfx",
+    "run": "^TestFrameAcknowledge$",
+    "old": "PutUint32(ackBuf[12:16], frameID)",
+    "new": "PutUint32(ackBuf[12:16], frameID+1)"
+  },
+  {
+    "name": "Misreport elapsed frame time",
+    "file": "protocol/egfx/egfx.go",
+    "package": "./protocol/egfx",
+    "run": "^TestQoEFrameAcknowledge$",
+    "old": "PutUint16(qoeBuf[16:18], uint16(diffSE))",
+    "new": "PutUint16(qoeBuf[16:18], uint16(diffSE+1))"
+  },
+  {
+    "name": "Omit the regular acknowledgement on version 8.1",
+    "file": "protocol/egfx/egfx.go",
+    "package": "./protocol/egfx",
+    "run": "^TestQoEFrameAcknowledgeOnV81Suppressed$",
+    "old": "h.framesDecoded++",
+    "new": "h.framesDecoded++\n\tif h.negotiatedCapVersion == CapVersion81 { return }"
+  },
+  {
+    "name": "Corrupt a camera sample without changing its size",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "run": "^TestStartStreamsAndSampleRequest$",
+    "old": "copy(h.sampleBuf[1:], nalData)",
+    "new": "copy(h.sampleBuf[1:], nalData)\n\t\t\th.sampleBuf[1] ^= 1"
+  },
+  {
+    "name": "Respond before receiving a camera sample",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "run": "^TestSampleRequestWaitsForData$",
+    "old": "case nalData := <-h.sampleCh:",
+    "new": "default:\n\t\t\th.sendDevMsg(chID, msgSampleErrorResponse, nil)\n\t\tcase nalData := <-h.sampleCh:"
+  },
+  {
+    "name": "Omit the response after sample delivery",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "run": "^TestSampleRequestWaitsForData$",
+    "old": "h.sendDevMsg(chID, msgSampleResponse, payload)",
+    "new": "_ = payload"
+  },
+  {
+    "name": "Map 9600 baud to the wrong speed",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialBaudRateMapping$",
+    "old": "case 9600:\n\t\treturn b9600",
+    "new": "case 9600:\n\t\treturn b19200"
+  },
+  {
+    "name": "Decode a termios speed as the wrong baud rate",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialSpeedToBaudRoundTrip$",
+    "old": "case b9600:\n\t\treturn 9600",
+    "new": "case b9600:\n\t\treturn 19200"
+  }
+]

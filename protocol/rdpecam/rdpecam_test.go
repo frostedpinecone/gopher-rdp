@@ -1,19 +1,19 @@
 package rdpecam
 
 import (
+	"bytes"
 	"encoding/binary"
 	"log/slog"
 	"testing"
-	"time"
+	"testing/synctest"
 )
 
 const testChID = 1
 
+// testSendFn records a copy before the handler reuses its send buffer.
 func testSendFn(devSent *[][]byte) func([]byte) error {
 	return func(data []byte) error {
-		cp := make([]byte, len(data))
-		copy(cp, data)
-		*devSent = append(*devSent, cp)
+		*devSent = append(*devSent, bytes.Clone(data))
 		return nil
 	}
 }
@@ -106,80 +106,79 @@ func TestMediaTypeListResponse(t *testing.T) {
 	}
 }
 
+// TestStartStreamsAndSampleRequest checks the capture settings and sample.
 func TestStartStreamsAndSampleRequest(t *testing.T) {
-	var devSent [][]byte
-	var startW, startH, startFPS int
-	h := NewHandler(slog.New(slog.DiscardHandler), "Test Camera")
-	h.SetDevSendFn(testChID, testSendFn(&devSent))
-	h.OnStartCapture(func(w, hh, fps int) {
-		startW = w
-		startH = hh
-		startFPS = fps
+	synctest.Test(t, func(t *testing.T) {
+		var devSent [][]byte
+		var startW, startH, startFPS int
+		h := NewHandler(slog.New(slog.DiscardHandler), "Test Camera")
+		t.Cleanup(h.Stop)
+		h.SetDevSendFn(testChID, testSendFn(&devSent))
+		h.OnStartCapture(func(w, hh, fps int) {
+			startW = w
+			startH = hh
+			startFPS = fps
+		})
+
+		pdu := make([]byte, 2+1+26)
+		pdu[0] = protoVersion
+		pdu[1] = msgStartStreamsRequest
+		pdu[2] = 0 // StreamIndex
+		mt := MediaType{Format: FormatH264, Width: 640, Height: 480, FPSNum: 15, FPSDenom: 1, PARNum: 1, PARDenom: 1, Flags: 0x01}
+		mt.marshal(pdu[3:29])
+
+		h.ProcessDevPDU(testChID, pdu)
+
+		if len(devSent) != 1 || !bytes.Equal(devSent[0], []byte{protoVersion, msgSuccessResponse}) {
+			t.Fatal("expected SuccessResponse for StartStreams")
+		}
+		if startW != 640 || startH != 480 || startFPS != 15 {
+			t.Fatalf("start capture = %dx%d@%d, want 640x480@15", startW, startH, startFPS)
+		}
+
+		devSent = devSent[:0]
+		h.ProcessDevPDU(testChID, []byte{protoVersion, msgSampleRequest, 0})
+		nalData := []byte{0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x28}
+		h.SendSample(nalData)
+		synctest.Wait()
+
+		want := append([]byte{protoVersion, msgSampleResponse, 0}, nalData...)
+		if len(devSent) != 1 || !bytes.Equal(devSent[0], want) {
+			t.Fatalf("sample response = %x, want [%x]", devSent, want)
+		}
 	})
-
-	pdu := make([]byte, 2+1+26)
-	pdu[0] = protoVersion
-	pdu[1] = msgStartStreamsRequest
-	pdu[2] = 0 // StreamIndex
-	mt := MediaType{Format: FormatH264, Width: 640, Height: 480, FPSNum: 15, FPSDenom: 1, PARNum: 1, PARDenom: 1, Flags: 0x01}
-	mt.marshal(pdu[3:29])
-
-	h.ProcessDevPDU(testChID, pdu)
-
-	if len(devSent) != 1 || devSent[0][1] != msgSuccessResponse {
-		t.Fatal("expected SuccessResponse for StartStreams")
-	}
-	if startW != 640 || startH != 480 || startFPS != 15 {
-		t.Fatalf("start capture = %dx%d@%d, want 640x480@15", startW, startH, startFPS)
-	}
-
-	// SampleRequest — handler blocks in goroutine until sample arrives
-	devSent = devSent[:0]
-	h.ProcessDevPDU(testChID, []byte{protoVersion, msgSampleRequest, 0})
-
-	// Deliver a sample from "browser" — unblocks the goroutine
-	nalData := []byte{0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x28}
-	h.SendSample(nalData)
-	time.Sleep(50 * time.Millisecond)
-
-	if len(devSent) != 1 {
-		t.Fatalf("expected 1 message, got %d", len(devSent))
-	}
-	if devSent[0][1] != msgSampleResponse {
-		t.Fatalf("msgId = 0x%02X, want 0x%02X (SampleResponse)", devSent[0][1], msgSampleResponse)
-	}
-	payload := devSent[0][2:]
-	if payload[0] != 0 {
-		t.Fatalf("streamIndex = %d, want 0", payload[0])
-	}
-	if len(payload)-1 != len(nalData) {
-		t.Fatalf("nal data len = %d, want %d", len(payload)-1, len(nalData))
-	}
 }
 
+// TestSampleRequestWaitsForData checks that an empty queue leaves the
+// request pending until the browser supplies a sample.
 func TestSampleRequestWaitsForData(t *testing.T) {
-	var devSent [][]byte
-	h := NewHandler(slog.New(slog.DiscardHandler), "Test Camera")
-	h.SetDevSendFn(testChID, testSendFn(&devSent))
+	synctest.Test(t, func(t *testing.T) {
+		var devSent [][]byte
+		h := NewHandler(slog.New(slog.DiscardHandler), "Test Camera")
+		t.Cleanup(h.Stop)
+		h.SetDevSendFn(testChID, testSendFn(&devSent))
 
-	// SampleRequest with no data — should NOT send error, just wait
-	h.ProcessDevPDU(testChID, []byte{protoVersion, msgSampleRequest, 0})
-	time.Sleep(20 * time.Millisecond)
+		h.ProcessDevPDU(testChID, []byte{protoVersion, msgActivateDeviceRequest})
+		if len(devSent) != 1 || !bytes.Equal(devSent[0], []byte{protoVersion, msgSuccessResponse}) {
+			t.Fatalf("expected activation response, got %x", devSent)
+		}
+		devSent = devSent[:0]
 
-	if len(devSent) != 0 {
-		t.Fatalf("expected 0 messages (waiting), got %d", len(devSent))
-	}
+		h.ProcessDevPDU(testChID, []byte{protoVersion, msgSampleRequest, 0})
+		// Let the request worker reach its receive before checking for replies.
+		synctest.Wait()
+		if len(devSent) != 0 {
+			t.Fatalf("unexpected response before sample delivery: %x", devSent)
+		}
 
-	// Now deliver data — goroutine should send SampleResponse
-	h.SendSample([]byte{0x00, 0x00, 0x01, 0x65})
-	time.Sleep(50 * time.Millisecond)
-
-	if len(devSent) != 1 {
-		t.Fatalf("expected 1 message after sample, got %d", len(devSent))
-	}
-	if devSent[0][1] != msgSampleResponse {
-		t.Fatalf("msgId = 0x%02X, want 0x%02X", devSent[0][1], msgSampleResponse)
-	}
+		sample := []byte{0x00, 0x00, 0x01, 0x65}
+		h.SendSample(sample)
+		synctest.Wait()
+		want := append([]byte{protoVersion, msgSampleResponse, 0}, sample...)
+		if len(devSent) != 1 || !bytes.Equal(devSent[0], want) {
+			t.Fatalf("response after sample delivery = %x, want [%x]", devSent, want)
+		}
+	})
 }
 
 func TestStopStreams(t *testing.T) {

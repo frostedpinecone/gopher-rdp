@@ -164,10 +164,9 @@ type MonitorConfig struct {
 }
 
 // DefaultOptions returns Options with sensible defaults.
-// Experience defaults: theming, cursor, and font smoothing enabled for
-// correct rendering; wallpaper, window drag, menu animations, and desktop
-// composition disabled to reduce bandwidth. Use -enable-all-visuals for
-// full desktop fidelity.
+// The library enables theming, cursor effects and font smoothing.
+// It disables wallpaper, full window dragging, menu animations and desktop
+// composition to reduce bandwidth.
 func DefaultOptions() *Options {
 	return &Options{
 		Logger:           slog.New(slog.DiscardHandler),

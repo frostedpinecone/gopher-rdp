@@ -9,6 +9,7 @@ import (
 	rdp "github.com/bouncyball-git/gopher-rdp"
 )
 
+// TestParseConfigFile checks how config entries become command-line flags.
 func TestParseConfigFile(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -43,12 +44,12 @@ func TestParseConfigFile(t *testing.T) {
 		{
 			name:    "toggle true",
 			content: "theming true\nfont-smoothing true\nwallpaper\n",
-			want:    []string{"-theming", "-font-smoothing", "-wallpaper"},
+			want:    []string{"-theming=true", "-font-smoothing=true", "-wallpaper"},
 		},
 		{
 			name:    "toggle false",
 			content: "theming false\nwallpaper false\n",
-			want:    nil,
+			want:    []string{"-theming=false", "-wallpaper=false"},
 		},
 		{
 			name:    "bare-bool flags",

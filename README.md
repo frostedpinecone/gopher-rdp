@@ -30,6 +30,7 @@ Compiles and runs on Linux (primarily developed for), Windows and MacOS (with so
 - [Build & Test](#build--test)
 - [Changelog](#changelog)
 - [License](#license)
+- [Resources](#resources)
 
 ## Quick Start
 
@@ -574,19 +575,23 @@ var (
 
 ### Visual Effects
 
-Pass a flag to toggle its default. Theming, cursors, and font smoothing are on by default; the rest are off.
+The CLI enables all visual effects by default. To turn one off, use
+`-wallpaper=false` on the command line or `wallpaper false` in the
+[config file](gopher-rdp.conf). A bare flag enables that effect.
+`-disable-visuals` overrides all individual settings.
+The Go library has [separate defaults](#options-fields).
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-wallpaper` | off | Desktop wallpaper |
-| `-window-drag` | off | Window contents while dragging |
-| `-menu-animations` | off | Menu animations |
+| `-wallpaper` | on | Desktop wallpaper |
+| `-window-drag` | on | Window contents while dragging |
+| `-menu-animations` | on | Menu animations |
 | `-theming` | on | Visual themes (Aero/Luna) |
 | `-cursor-shadow` | on | Cursor shadow |
 | `-cursor-settings` | on | Cursor blink settings |
 | `-font-smoothing` | on | ClearType font smoothing |
-| `-desktop-composition` | off | Desktop composition (Aero Glass) |
-| `-enable-all-visuals` | | Enable all visual effects |
+| `-desktop-composition` | on | Desktop composition (Aero Glass) |
+| `-disable-visuals` | off | Disable all visual effects |
 
 ### Redirect
 
@@ -810,3 +815,12 @@ go vet ./...                          # Static analysis
 ## License
 
 MIT License - see [LICENSE](LICENSE)
+
+## Resources
+
+The [mutation test cases](scripts/mutants/client-protocol-tests.json) cover
+config flags, frame acknowledgements, camera samples and Unix baud rates.
+For each case, run the named test with the `run` filter in its `package`.
+After it passes, replace `old` with `new` once in a scratch copy of `file`
+and rerun the test. Check that the intended assertion fails. Start each
+case from an unchanged copy of the project.

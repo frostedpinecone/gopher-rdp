@@ -1,10 +1,11 @@
 package egfx
 
 import (
+	"bytes"
 	"encoding/binary"
 	"log/slog"
-	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -15,6 +16,7 @@ func TestSendCapsAdvertise(t *testing.T) {
 		copy(sent, data)
 		return nil
 	}, slog.New(slog.DiscardHandler))
+	t.Cleanup(h.Close)
 
 	if err := h.SendCapsAdvertise(); err != nil {
 		t.Fatalf("SendCapsAdvertise error: %v", err)
@@ -77,6 +79,7 @@ func TestSendCapsAdvertise(t *testing.T) {
 
 func TestCreateAndDeleteSurface(t *testing.T) {
 	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
+	t.Cleanup(h.Close)
 
 	// Create surface
 	data := make([]byte, 7)
@@ -127,26 +130,43 @@ func TestCreateAndDeleteSurface(t *testing.T) {
 	}
 }
 
+// captureFrameAcks collects replies for one frame after the ACK worker drains
+// its queue. A zero version leaves the handler in its initial state.
+func captureFrameAcks(t *testing.T, version, frameID uint32) [][]byte {
+	t.Helper()
+	var acks [][]byte
+	synctest.Test(t, func(t *testing.T) {
+		h := NewHandler(func(data []byte) error {
+			acks = append(acks, bytes.Clone(data))
+			return nil
+		}, slog.New(slog.DiscardHandler))
+		t.Cleanup(h.Close)
+
+		if version != 0 {
+			var confirm [12]byte
+			binary.LittleEndian.PutUint32(confirm[:4], version)
+			binary.LittleEndian.PutUint32(confirm[4:8], 4)
+			h.handleCapsConfirm(confirm[:])
+		}
+
+		var start [8]byte
+		binary.LittleEndian.PutUint32(start[4:], frameID)
+		h.handleStartFrame(start[:])
+		// Advance the test clock to give the QoE response a known duration.
+		time.Sleep(5 * time.Millisecond)
+		h.handleEndFrame(start[4:])
+		synctest.Wait()
+	})
+	return acks
+}
+
+// TestFrameAcknowledge checks the regular ACK and its queue depth.
 func TestFrameAcknowledge(t *testing.T) {
-	var sent []byte
-	h := NewHandler(func(data []byte) error {
-		sent = make([]byte, len(data))
-		copy(sent, data)
-		return nil
-	}, slog.New(slog.DiscardHandler))
-
-	// Start frame
-	startData := make([]byte, 8)
-	binary.LittleEndian.PutUint32(startData[0:4], 0)  // timestamp
-	binary.LittleEndian.PutUint32(startData[4:8], 42) // frameId
-	h.handleStartFrame(startData)
-
-	// End frame — ACK is sent asynchronously via ackCh goroutine
-	endData := make([]byte, 4)
-	binary.LittleEndian.PutUint32(endData[0:4], 42) // frameId
-	h.handleEndFrame(endData)
-	time.Sleep(50 * time.Millisecond)
-
+	acks := captureFrameAcks(t, 0, 42)
+	if len(acks) != 1 {
+		t.Fatalf("got %d frame acknowledgements, want 1", len(acks))
+	}
+	sent := acks[0]
 	if len(sent) != 20 {
 		t.Fatalf("frame ack = %d bytes, want 20", len(sent))
 	}
@@ -172,63 +192,31 @@ func TestFrameAcknowledge(t *testing.T) {
 	}
 }
 
-// TestQoEFrameAcknowledge verifies that on cap version 10+ a
-// RDPGFX_QOE_FRAME_ACKNOWLEDGE_PDU is sent in addition to the regular
-// frame ack, with non-zero timeDiffSE and the correct frame ID.
+// TestQoEFrameAcknowledge checks that version 10 sends both ACKs.
 func TestQoEFrameAcknowledge(t *testing.T) {
-	var mu sync.Mutex
-	var sends [][]byte
-	h := NewHandler(func(data []byte) error {
-		mu.Lock()
-		defer mu.Unlock()
-		buf := make([]byte, len(data))
-		copy(buf, data)
-		sends = append(sends, buf)
-		return nil
-	}, slog.New(slog.DiscardHandler))
-
-	// Negotiate cap version 10 so QoE acks are enabled.
-	confirmData := make([]byte, 12)
-	binary.LittleEndian.PutUint32(confirmData[0:4], CapVersion10)
-	binary.LittleEndian.PutUint32(confirmData[4:8], 4)
-	h.handleCapsConfirm(confirmData)
-
-	// Start frame
-	startData := make([]byte, 8)
-	binary.LittleEndian.PutUint32(startData[0:4], 0)  // timestamp
-	binary.LittleEndian.PutUint32(startData[4:8], 99) // frameId
-	h.handleStartFrame(startData)
-
-	// Brief delay so timeDiffSE is measurable.
-	time.Sleep(5 * time.Millisecond)
-
-	// End frame — expect regular ack + QoE ack via ackCh goroutine
-	endData := make([]byte, 4)
-	binary.LittleEndian.PutUint32(endData[0:4], 99)
-	h.handleEndFrame(endData)
-	time.Sleep(50 * time.Millisecond)
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(sends) != 2 {
-		t.Fatalf("send count = %d, want 2 (regular ack + QoE ack)", len(sends))
+	acks := captureFrameAcks(t, CapVersion10, 99)
+	if len(acks) != 2 {
+		t.Fatalf("got %d frame acknowledgements, want regular and QoE", len(acks))
 	}
-
-	// Find the QoE ack (cmdId 0x0016) — order is not guaranteed across the
-	// async ack channel, but in practice the regular ack is sent first.
 	var qoe []byte
-	for _, b := range sends {
-		if len(b) >= 2 && binary.LittleEndian.Uint16(b[0:2]) == CmdQoEFrameAcknowledge {
-			qoe = b
-			break
+	for _, ack := range acks {
+		if len(ack) != 20 {
+			t.Fatalf("ack = %d bytes, want 20", len(ack))
+		}
+		switch cmd := binary.LittleEndian.Uint16(ack[:2]); cmd {
+		case CmdFrameAcknowledge:
+			continue
+		case CmdQoEFrameAcknowledge:
+			if qoe != nil {
+				t.Fatal("duplicate QoE acknowledgement")
+			}
+			qoe = ack
+		default:
+			t.Fatalf("unexpected acknowledgement command %#x", cmd)
 		}
 	}
 	if qoe == nil {
-		t.Fatal("no QoE frame ack found in sent buffers")
-	}
-
-	if len(qoe) != 20 {
-		t.Fatalf("QoE ack = %d bytes, want 20", len(qoe))
+		t.Fatal("no QoE frame acknowledgement")
 	}
 	if got := binary.LittleEndian.Uint32(qoe[4:8]); got != 20 {
 		t.Errorf("pduLength = %d, want 20", got)
@@ -239,54 +227,23 @@ func TestQoEFrameAcknowledge(t *testing.T) {
 	if got := binary.LittleEndian.Uint32(qoe[12:16]); got == 0 {
 		t.Errorf("timestamp = 0, want non-zero")
 	}
-	diffSE := binary.LittleEndian.Uint16(qoe[16:18])
-	if diffSE == 0 {
-		t.Errorf("timeDiffSE = 0, want >= 5 (we slept 5ms before EndFrame)")
+	if got := binary.LittleEndian.Uint16(qoe[16:18]); got != 5 {
+		t.Errorf("timeDiffSE = %d ms, want 5", got)
 	}
-	// timeDiffEDR may legitimately be 0 since no display callbacks are wired.
 }
 
-// TestQoEFrameAcknowledgeOnV81Suppressed verifies that QoE acks are NOT
-// sent when the negotiated cap version is below v10 — sending them on
-// v8/v8.1 is a protocol error per MS-RDPEGFX 2.2.3.2.
+// TestQoEFrameAcknowledgeOnV81Suppressed checks that v8.1 sends only
+// the regular ACK, as required by MS-RDPEGFX 2.2.3.2.
 func TestQoEFrameAcknowledgeOnV81Suppressed(t *testing.T) {
-	var mu sync.Mutex
-	var sends [][]byte
-	h := NewHandler(func(data []byte) error {
-		mu.Lock()
-		defer mu.Unlock()
-		buf := make([]byte, len(data))
-		copy(buf, data)
-		sends = append(sends, buf)
-		return nil
-	}, slog.New(slog.DiscardHandler))
-
-	// Negotiate cap version 8.1 — QoE must be suppressed.
-	confirmData := make([]byte, 12)
-	binary.LittleEndian.PutUint32(confirmData[0:4], CapVersion81)
-	binary.LittleEndian.PutUint32(confirmData[4:8], 4)
-	h.handleCapsConfirm(confirmData)
-
-	startData := make([]byte, 8)
-	binary.LittleEndian.PutUint32(startData[4:8], 7)
-	h.handleStartFrame(startData)
-
-	endData := make([]byte, 4)
-	binary.LittleEndian.PutUint32(endData[0:4], 7)
-	h.handleEndFrame(endData)
-	time.Sleep(50 * time.Millisecond)
-
-	mu.Lock()
-	defer mu.Unlock()
-	for _, b := range sends {
-		if len(b) >= 2 && binary.LittleEndian.Uint16(b[0:2]) == CmdQoEFrameAcknowledge {
-			t.Fatal("QoE frame ack must not be sent on cap version below 10")
-		}
+	acks := captureFrameAcks(t, CapVersion81, 7)
+	if len(acks) != 1 || len(acks[0]) != 20 || binary.LittleEndian.Uint16(acks[0]) != CmdFrameAcknowledge {
+		t.Fatalf("expected only the regular frame acknowledgement, got %x", acks)
 	}
 }
 
 func TestSolidFill(t *testing.T) {
 	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
+	t.Cleanup(h.Close)
 
 	// Create a 10x10 surface
 	createData := make([]byte, 7)
@@ -331,6 +288,7 @@ func TestSolidFill(t *testing.T) {
 
 func TestResetGraphics(t *testing.T) {
 	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
+	t.Cleanup(h.Close)
 
 	// Create a surface first
 	createData := make([]byte, 7)
@@ -363,6 +321,7 @@ func TestResetGraphics(t *testing.T) {
 
 func TestSurfaceToSurfaceOverlap(t *testing.T) {
 	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
+	t.Cleanup(h.Close)
 
 	// Create a 10x1 surface with pixels [0,1,2,3,4,5,6,7,8,9]
 	createData := make([]byte, 7)
@@ -410,6 +369,7 @@ func TestWireToSurface1Uncompressed(t *testing.T) {
 	var gotData []byte
 
 	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
+	t.Cleanup(h.Close)
 	h.OnBitmap(func(_ uint16, x, y, w, hh int, data []byte) {
 		gotX = x
 		gotY = y
@@ -528,6 +488,7 @@ func TestSendCapsAdvertiseAVCEnabled(t *testing.T) {
 		copy(sent, data)
 		return nil
 	}, slog.New(slog.DiscardHandler))
+	t.Cleanup(h.Close)
 
 	h.SetAVCEnabled(true)
 	if err := h.SendCapsAdvertise(); err != nil {
@@ -565,6 +526,7 @@ func TestSendCapsAdvertiseAVCEnabled(t *testing.T) {
 
 func TestWireToSurface1AVC420(t *testing.T) {
 	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
+	t.Cleanup(h.Close)
 
 	var gotFrame *H264Frame
 	h.OnH264Frame(func(f *H264Frame) {
@@ -636,6 +598,7 @@ func TestWireToSurface1AVC420(t *testing.T) {
 
 func TestAVC420FrameBatching(t *testing.T) {
 	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
+	t.Cleanup(h.Close)
 
 	var frames []*H264Frame
 	h.OnH264Frame(func(f *H264Frame) {
@@ -695,7 +658,6 @@ func TestAVC420FrameBatching(t *testing.T) {
 	endData := make([]byte, 4)
 	binary.LittleEndian.PutUint32(endData[0:4], 1)
 	h.handleEndFrame(endData)
-	time.Sleep(50 * time.Millisecond) // allow async ACK
 
 	// Now both frames should have been delivered
 	if len(frames) != 2 {

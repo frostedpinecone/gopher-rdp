@@ -4,4 +4,5 @@ gopher-rdp.log
 gopher-rdp
 gopher-rdp-race
 dist
+/bin/
 /docs-internal/
