@@ -5,7 +5,7 @@ package main
 import (
 	"fmt"
 
-	rdp "github.com/bouncyball-git/gopher-rdp"
+	rdp "github.com/frostedpinecone/gopher-rdp"
 )
 
 const guiAvailable = false

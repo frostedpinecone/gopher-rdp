@@ -12,7 +12,7 @@ import (
 	"log/slog"
 	"unicode/utf16"
 
-	"github.com/bouncyball-git/gopher-rdp/util"
+	"github.com/frostedpinecone/gopher-rdp/util"
 )
 
 // GCC data block types — client to server

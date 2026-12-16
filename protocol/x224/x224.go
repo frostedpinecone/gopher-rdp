@@ -18,7 +18,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/bouncyball-git/gopher-rdp/util"
+	"github.com/frostedpinecone/gopher-rdp/util"
 )
 
 // TPDU type codes (X.224 section 13)

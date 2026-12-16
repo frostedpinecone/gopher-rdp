@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	rdp "github.com/bouncyball-git/gopher-rdp"
+	rdp "github.com/frostedpinecone/gopher-rdp"
 )
 
 func TestSessionToken(t *testing.T) {

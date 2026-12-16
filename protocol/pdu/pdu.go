@@ -6,7 +6,7 @@ import (
 	"encoding/binary"
 	"log/slog"
 
-	"github.com/bouncyball-git/gopher-rdp/util"
+	"github.com/frostedpinecone/gopher-rdp/util"
 )
 
 // Share Control PDU types (low 4 bits of pduType field)

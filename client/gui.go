@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"os"
 
-	rdp "github.com/bouncyball-git/gopher-rdp"
-	"github.com/bouncyball-git/gopher-rdp/display/gui"
+	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/display/gui"
 )
 
 const guiAvailable = true

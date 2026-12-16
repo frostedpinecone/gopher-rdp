@@ -14,11 +14,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	rdp "github.com/bouncyball-git/gopher-rdp"
-	"github.com/bouncyball-git/gopher-rdp/display"
-	"github.com/bouncyball-git/gopher-rdp/protocol/pdu"
-	"github.com/bouncyball-git/gopher-rdp/util"
-	"github.com/bouncyball-git/gopher-rdp/protocol/rdpsnd"
+	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/display"
+	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
+	"github.com/frostedpinecone/gopher-rdp/util"
+	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/audio"

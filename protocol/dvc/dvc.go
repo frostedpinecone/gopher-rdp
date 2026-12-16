@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/bouncyball-git/gopher-rdp/util"
+	"github.com/frostedpinecone/gopher-rdp/util"
 )
 
 // DRDYNVC command constants (bits 7-4 of the header byte).

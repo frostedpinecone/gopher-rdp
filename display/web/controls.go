@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"math"
 
-	rdp "github.com/bouncyball-git/gopher-rdp"
-	"github.com/bouncyball-git/gopher-rdp/protocol/audin"
+	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/protocol/audin"
 )
 
 // browserControls sends camera, microphone and resize events to one viewer.

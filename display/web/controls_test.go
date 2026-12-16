@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	rdp "github.com/bouncyball-git/gopher-rdp"
-	"github.com/bouncyball-git/gopher-rdp/protocol/audin"
+	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/protocol/audin"
 )
 
 // TestBrowserControls checks each control frame on a failed connection

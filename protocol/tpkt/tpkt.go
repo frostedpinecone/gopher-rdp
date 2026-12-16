@@ -23,7 +23,7 @@ import (
 	"log/slog"
 	"net"
 
-	"github.com/bouncyball-git/gopher-rdp/util"
+	"github.com/frostedpinecone/gopher-rdp/util"
 )
 
 const (

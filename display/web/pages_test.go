@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	rdp "github.com/bouncyball-git/gopher-rdp"
+	rdp "github.com/frostedpinecone/gopher-rdp"
 )
 
 // failedPageWriter tracks whether the handler kept writing after failure.

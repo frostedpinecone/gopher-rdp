@@ -6,7 +6,7 @@ import (
 	"encoding/binary"
 	"sync"
 
-	"github.com/bouncyball-git/gopher-rdp/protocol/rdpsnd"
+	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
 )
 
 const ringBufSize = 262144 // 256KB

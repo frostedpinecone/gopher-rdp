@@ -1,4 +1,4 @@
-module github.com/bouncyball-git/gopher-rdp
+module github.com/frostedpinecone/gopher-rdp
 
 go 1.26.0
 

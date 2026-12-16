@@ -14,7 +14,7 @@ import (
 	"log/slog"
 	"math"
 
-	"github.com/bouncyball-git/gopher-rdp/util"
+	"github.com/frostedpinecone/gopher-rdp/util"
 )
 
 // Dynamic channel name for display control.

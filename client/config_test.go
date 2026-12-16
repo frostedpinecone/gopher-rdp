@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	rdp "github.com/bouncyball-git/gopher-rdp"
+	rdp "github.com/frostedpinecone/gopher-rdp"
 )
 
 // TestParseConfigFile checks how config entries become command-line flags.

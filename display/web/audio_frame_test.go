@@ -10,8 +10,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	rdp "github.com/bouncyball-git/gopher-rdp"
-	"github.com/bouncyball-git/gopher-rdp/protocol/rdpsnd"
+	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
 )
 
 // TestMonitorAudioFrame checks each monitor receives one intact frame

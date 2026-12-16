@@ -7,7 +7,7 @@ import (
 	"encoding/binary"
 	"log/slog"
 
-	"github.com/bouncyball-git/gopher-rdp/util"
+	"github.com/frostedpinecone/gopher-rdp/util"
 )
 
 // Capability set type constants

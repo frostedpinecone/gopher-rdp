@@ -13,7 +13,7 @@ import (
 	"io"
 	"log/slog"
 
-	"github.com/bouncyball-git/gopher-rdp/util"
+	"github.com/frostedpinecone/gopher-rdp/util"
 )
 
 // ErrCredentialsFatal is returned when the server rejects credentials with an

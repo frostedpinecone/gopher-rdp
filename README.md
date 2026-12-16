@@ -147,7 +147,8 @@ package main
 
 import (
     "log"
-    "gopher-rdp"
+
+    rdp "github.com/frostedpinecone/gopher-rdp"
 )
 
 func main() {

@@ -2,7 +2,7 @@
 
 package gui
 
-import "github.com/bouncyball-git/gopher-rdp/display"
+import "github.com/frostedpinecone/gopher-rdp/display"
 
 func readClipboardImpl() (string, error) {
 	return display.ReadClipboard()

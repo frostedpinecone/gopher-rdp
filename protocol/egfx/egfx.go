@@ -12,10 +12,10 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/bouncyball-git/gopher-rdp/protocol/rfx"
-	"github.com/bouncyball-git/gopher-rdp/protocol/rle"
-	"github.com/bouncyball-git/gopher-rdp/protocol/zgfx"
-	sloghex "github.com/bouncyball-git/gopher-rdp/util"
+	"github.com/frostedpinecone/gopher-rdp/protocol/rfx"
+	"github.com/frostedpinecone/gopher-rdp/protocol/rle"
+	"github.com/frostedpinecone/gopher-rdp/protocol/zgfx"
+	sloghex "github.com/frostedpinecone/gopher-rdp/util"
 )
 
 // levelTrace is a custom log level below Debug for very verbose diagnostics.

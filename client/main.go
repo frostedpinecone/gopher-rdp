@@ -21,8 +21,8 @@ import (
 	"syscall"
 	"time"
 
-	rdp "github.com/bouncyball-git/gopher-rdp"
-	"github.com/bouncyball-git/gopher-rdp/display/web"
+	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/display/web"
 )
 
 const version = "1.0.0"

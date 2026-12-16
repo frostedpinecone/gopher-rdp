@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"sync"
 
-	rdp "github.com/bouncyball-git/gopher-rdp"
-	"github.com/bouncyball-git/gopher-rdp/display"
-	"github.com/bouncyball-git/gopher-rdp/protocol/egfx"
-	"github.com/bouncyball-git/gopher-rdp/protocol/rdpsnd"
+	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/display"
+	"github.com/frostedpinecone/gopher-rdp/protocol/egfx"
+	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
 )
 
 // indexHTML is the embedded viewer shared by all display modes.

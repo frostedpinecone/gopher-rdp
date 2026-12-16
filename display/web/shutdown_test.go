@@ -12,7 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	rdp "github.com/bouncyball-git/gopher-rdp"
+	rdp "github.com/frostedpinecone/gopher-rdp"
 )
 
 // TestWebSocketShutdown checks which writes are attempted and which

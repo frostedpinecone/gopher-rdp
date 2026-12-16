@@ -8,11 +8,11 @@ import (
 	"slices"
 	"sync"
 
-	rdp "github.com/bouncyball-git/gopher-rdp"
-	"github.com/bouncyball-git/gopher-rdp/display"
-	"github.com/bouncyball-git/gopher-rdp/protocol/audin"
-	"github.com/bouncyball-git/gopher-rdp/protocol/disp"
-	"github.com/bouncyball-git/gopher-rdp/protocol/rdpsnd"
+	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/display"
+	"github.com/frostedpinecone/gopher-rdp/protocol/audin"
+	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
+	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
 )
 
 // MonitorRect describes a monitor's position and size in the virtual desktop.
