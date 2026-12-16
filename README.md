@@ -822,6 +822,9 @@ The [client and protocol mutation cases](scripts/mutants/client-protocol-tests.j
 cover config flags, frame acknowledgements, camera samples and Unix baud rates.
 The [PPM cases](scripts/mutants/ppm-tests.json) check pixel output and failures
 while writing or closing a screenshot.
+The [web cases](scripts/mutants/web-tests.json) check browser control messages
+and how the viewer reports failed writes.
+
 For each case, run the named test with the `run` filter in its `package`.
 After it passes, replace `old` with `new` once in a scratch copy of `file`
 and rerun the test. Check that the intended assertion fails. Start each

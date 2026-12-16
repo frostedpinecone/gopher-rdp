@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -46,8 +47,8 @@ type Dispatcher struct {
 
 // monitorSession holds per-monitor channels and connection state.
 type monitorSession struct {
+	browserControls
 	monitor     MonitorRect
-	conn        *wsConn
 	bitmapCh    chan []bitmapMsg
 	cursorCh    chan cursorMsg
 	clipCh      chan string
@@ -62,6 +63,7 @@ func (s *monitorSession) close() {
 	s.once.Do(func() { close(s.done) })
 }
 
+// audioInBufMs returns the requested microphone buffer duration.
 func (d *Dispatcher) audioInBufMs() int {
 	if d.opts.AudioIn != nil {
 		return d.opts.AudioIn.BufMs
@@ -225,14 +227,7 @@ func (d *Dispatcher) registerCallbacks() {
 		})
 	})
 
-	d.client.OnClipboardUpdate(func(hasText, hasImage bool) {
-		if hasText {
-			d.client.RequestClipboard()
-		}
-		if hasImage {
-			d.client.RequestClipboardImage()
-		}
-	})
+	d.client.OnClipboardUpdate(requestClipboardFormats(d.client, d.log))
 	d.client.OnClipboardText(func(text string) {
 		d.broadcast(func(s *monitorSession) {
 			select {
@@ -270,37 +265,14 @@ func (d *Dispatcher) registerCallbacks() {
 
 	// Audio input callbacks — silence fill is handled by the client layer.
 	d.client.OnAudioInputOpen(func(f audin.AudioFormat) {
-		var buf [11]byte
-		buf[0] = wsMsgAudioInput
-		binary.LittleEndian.PutUint16(buf[1:3], f.Channels)
-		binary.LittleEndian.PutUint32(buf[3:7], f.SamplesPerSec)
-		binary.LittleEndian.PutUint16(buf[7:9], f.BitsPerSample)
-		binary.LittleEndian.PutUint16(buf[9:11], uint16(d.audioInBufMs()))
-		msg := buf // copy
-		d.broadcast(func(s *monitorSession) {
-			lockedWriteWSFrame(s.conn, msg[:])
-		})
-		d.log.Info("audio input open, notified browsers", "channels", f.Channels, "rate", f.SamplesPerSec, "bps", f.BitsPerSample, "bufMs", d.audioInBufMs())
+		d.notifyViewers(func(b browserControls) { b.startAudioInput(f) })
 	})
 	d.client.OnAudioInputClose(func() {
-		var buf [11]byte
-		buf[0] = wsMsgAudioInput
-		msg := buf // copy
-		d.broadcast(func(s *monitorSession) {
-			lockedWriteWSFrame(s.conn, msg[:])
-		})
-		d.log.Info("audio input closed, notified browsers")
+		d.notifyViewers(browserControls.stopAudioInput)
 	})
 
 	d.client.OnResize(func(newW, newH int) {
-		var buf [5]byte
-		buf[0] = wsMsgResize
-		binary.LittleEndian.PutUint16(buf[1:3], uint16(newW))
-		binary.LittleEndian.PutUint16(buf[3:5], uint16(newH))
-		msg := buf // copy
-		d.broadcast(func(s *monitorSession) {
-			lockedWriteWSFrame(s.conn, msg[:])
-		})
+		d.notifyViewers(func(b browserControls) { b.resize(newW, newH) })
 	})
 
 	// H.264 frames are broadcast to all monitors — the encoded stream
@@ -358,6 +330,18 @@ func (d *Dispatcher) broadcast(fn func(*monitorSession)) {
 		}
 	}
 	d.mu.Unlock()
+}
+
+// notifyViewers releases the dispatcher lock before writing to sockets.
+func (d *Dispatcher) notifyViewers(notify func(browserControls)) {
+	d.mu.Lock()
+	sessions := slices.Clone(d.sessions)
+	d.mu.Unlock()
+	for _, s := range sessions {
+		if s != nil {
+			notify(s.browserControls)
+		}
+	}
 }
 
 // Attach connects a WebSocket to a monitor slot. If the monitor was
@@ -422,8 +406,12 @@ func (d *Dispatcher) Attach(monitorIndex int, conn *wsConn, w, h int) error {
 
 	monRect := *mon // copy current state
 	s := &monitorSession{
+		browserControls: browserControls{
+			conn:  conn,
+			log:   d.log.With("monitor", monitorIndex),
+			bufMs: d.audioInBufMs(),
+		},
 		monitor:     monRect,
-		conn:        conn,
 		bitmapCh:    make(chan []bitmapMsg, 512),
 		cursorCh:    make(chan cursorMsg, 64),
 		clipCh:      make(chan string, 4),
@@ -448,13 +436,7 @@ func (d *Dispatcher) Attach(monitorIndex int, conn *wsConn, w, h int) error {
 
 	// If audio input is already recording, send format to this new session.
 	if f, ok := client.AudioInputFormat(); ok {
-		var buf [11]byte
-		buf[0] = wsMsgAudioInput
-		binary.LittleEndian.PutUint16(buf[1:3], f.Channels)
-		binary.LittleEndian.PutUint32(buf[3:7], f.SamplesPerSec)
-		binary.LittleEndian.PutUint16(buf[7:9], f.BitsPerSample)
-		binary.LittleEndian.PutUint16(buf[9:11], uint16(d.audioInBufMs()))
-		lockedWriteWSFrame(s.conn, buf[:])
+		s.startAudioInput(f)
 	}
 
 	// Run send/recv loops (blocks until done).

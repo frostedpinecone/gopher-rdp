@@ -1,7 +1,7 @@
 package web
 
 import (
-	"embed"
+	_ "embed"
 	"encoding/binary"
 	"fmt"
 	"log/slog"
@@ -13,13 +13,14 @@ import (
 
 	rdp "github.com/bouncyball-git/gopher-rdp"
 	"github.com/bouncyball-git/gopher-rdp/display"
-	"github.com/bouncyball-git/gopher-rdp/protocol/audin"
 	"github.com/bouncyball-git/gopher-rdp/protocol/egfx"
 	"github.com/bouncyball-git/gopher-rdp/protocol/rdpsnd"
 )
 
+// indexHTML is the embedded viewer shared by all display modes.
+//
 //go:embed index.html
-var indexHTML embed.FS
+var indexHTML []byte
 
 // Server→browser message type prefixes.
 const (
@@ -69,10 +70,8 @@ func NewWebHandler(client *rdp.Client, logger *slog.Logger, width, height int, k
 			http.Redirect(w, r, fmt.Sprintf("/?w=%d&h=%d&kb=%s&token=%s", width, height, kb, url.QueryEscape(r.URL.Query().Get("token"))), http.StatusFound)
 			return
 		}
-		data, _ := indexHTML.ReadFile("index.html")
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-		w.Write(data)
+		writePage(w, log, "viewer", indexHTML)
 	})
 
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
@@ -133,10 +132,8 @@ func NewAutoWebHandler(opts *rdp.Options) (http.Handler, <-chan struct{}) {
 			http.Redirect(w, r, redirectURL, http.StatusFound)
 			return
 		}
-		data, _ := indexHTML.ReadFile("index.html")
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-		w.Write(data)
+		writePage(w, log, "viewer", indexHTML)
 	})
 
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
@@ -375,14 +372,7 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 	})
 
 	// Register clipboard callbacks — bridge remote↔browser clipboard.
-	client.OnClipboardUpdate(func(hasText, hasImage bool) {
-		if hasText {
-			client.RequestClipboard()
-		}
-		if hasImage {
-			client.RequestClipboardImage()
-		}
-	})
+	client.OnClipboardUpdate(requestClipboardFormats(client, log))
 	client.OnClipboardText(func(text string) {
 		select {
 		case clipCh <- text:
@@ -415,33 +405,14 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 		}
 	})
 
-	// Register audio input callbacks — forward format negotiation to browser.
-	// Silence fill is handled by the client layer to keep the DVC alive.
-
-	sendAudioInputFormat := func(f audin.AudioFormat) {
-		var buf [11]byte
-		buf[0] = wsMsgAudioInput
-		binary.LittleEndian.PutUint16(buf[1:3], f.Channels)
-		binary.LittleEndian.PutUint32(buf[3:7], f.SamplesPerSec)
-		binary.LittleEndian.PutUint16(buf[7:9], f.BitsPerSample)
-		binary.LittleEndian.PutUint16(buf[9:11], uint16(audioInputBufMs))
-		lockedWriteWSFrame(conn, buf[:])
-		log.Info("audio input open, notified browser", "channels", f.Channels, "rate", f.SamplesPerSec, "bps", f.BitsPerSample, "bufMs", audioInputBufMs)
-	}
-	client.OnAudioInputOpen(func(f audin.AudioFormat) {
-		sendAudioInputFormat(f)
-	})
-	client.OnAudioInputClose(func() {
-		var buf [11]byte
-		buf[0] = wsMsgAudioInput
-		lockedWriteWSFrame(conn, buf[:])
-		log.Info("audio input closed, notified browser")
-	})
+	controls := browserControls{conn: conn, log: log, bufMs: audioInputBufMs}
+	client.OnAudioInputOpen(controls.startAudioInput)
+	client.OnAudioInputClose(controls.stopAudioInput)
 
 	// If audio input is already recording (server opened it before browser
 	// connected), send the format now so the browser can start mic capture.
 	if f, ok := client.AudioInputFormat(); ok {
-		sendAudioInputFormat(f)
+		controls.startAudioInput(f)
 	}
 
 	// Register H.264 pass-through callback when browser supports WebCodecs.
@@ -486,31 +457,13 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 
 	// Register RDPECAM webcam callbacks — notify browser to start/stop capture.
 	if cam := client.CameraHandler(); cam != nil {
-		cam.OnStartCapture(func(width, height, fps int) {
-			// Send camera start: [0x0B][0x01][w:u16][h:u16][fps:u8]
-			var buf [8]byte
-			buf[0] = wsMsgCameraCtrl
-			buf[1] = 0x01 // start
-			binary.LittleEndian.PutUint16(buf[2:4], uint16(width))
-			binary.LittleEndian.PutUint16(buf[4:6], uint16(height))
-			binary.LittleEndian.PutUint16(buf[6:8], uint16(fps))
-			lockedWriteWSFrame(conn, buf[:])
-			log.Info("camera start sent to browser", "width", width, "height", height, "fps", fps)
-		})
-		cam.OnStopCapture(func() {
-			// Send camera stop: [0x0B][0x02]
-			lockedWriteWSFrame(conn, []byte{wsMsgCameraCtrl, 0x02})
-			log.Info("camera stop sent to browser")
-		})
+		cam.OnStartCapture(controls.startCamera)
+		cam.OnStopCapture(controls.stopCamera)
 	}
 
 	// Register resize callback — notify browser of confirmed server resize.
 	client.OnResize(func(newW, newH int) {
-		var buf [5]byte
-		buf[0] = wsMsgResize
-		binary.LittleEndian.PutUint16(buf[1:3], uint16(newW))
-		binary.LittleEndian.PutUint16(buf[3:5], uint16(newH))
-		lockedWriteWSFrame(conn, buf[:])
+		controls.resize(newW, newH)
 		// Request full redraw at new resolution
 		if err := client.RefreshRect(0, 0, newW, newH); err != nil {
 			log.Debug("RefreshRect after resize failed", "error", err)
@@ -819,7 +772,43 @@ func lockedSendCursorMsg(conn *wsConn, cm *cursorMsg) error {
 	return nil
 }
 
-// NewMultiMonitorHandler returns an http.Handler for multi-monitor web viewing.
+// writePage sends a complete HTML response and reports failed writes.
+func writePage(w http.ResponseWriter, log *slog.Logger, page string, data []byte) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if _, err := w.Write(data); err != nil {
+		log.Warn("page write failed", "page", page, "error", err)
+	}
+}
+
+// monitorPage lists the current monitor sizes, including unresolved ones.
+func monitorPage(monitors []MonitorRect, token string) []byte {
+	token = url.QueryEscape(token)
+	page := []byte(`<!DOCTYPE html><html><head><title>gopher-rdp (multi monitor)</title>
+<style>body{background:#1a1a2e;color:#cc7000;font:18px sans-serif;padding:40px;}
+a{color:#cc7000;}h1{margin-bottom:20px;}
+.disconnect{margin-top:20px;color:#cc4400;}</style></head><body>
+<h1>gopher-rdp</h1><ul>`)
+	for _, m := range monitors {
+		res := fmt.Sprintf("%dx%d", m.Width, m.Height)
+		if m.Width == 0 {
+			res = "auto-detect"
+		}
+		label := fmt.Sprintf("Display %d &mdash; %s", m.Index, res)
+		if m.Primary {
+			label += " (primary)"
+		}
+		page = fmt.Appendf(page, `<li><a href="/monitor/%d?token=%s" target="_blank">%s</a></li>`, m.Index, token, label)
+	}
+	return fmt.Appendf(page, `</ul>
+<p class="disconnect"><a href="/disconnect?token=%s">Disconnect</a></p>
+<script>
+var proto=location.protocol==="https:"?"wss:":"ws:";
+var ws=new WebSocket(proto+"//"+location.host+"/ws/control?token="+encodeURIComponent(new URLSearchParams(location.search).get("token")||""));
+ws.onclose=function(){window.close();};
+</script></body></html>`, token)
+}
+
+// NewMultiMonitorHandler returns an [http.Handler] for multiple monitors.
 // Each monitor is served at /monitor/{N} and connects via /ws?monitor=N.
 // The landing page at "/" lists all monitors with links.
 // Wrap the returned handler with WithSessionToken before serving it.
@@ -835,37 +824,11 @@ func NewMultiMonitorHandler(d *Dispatcher) http.Handler {
 		}
 		if r.URL.Query().Get("w") != "" || r.URL.Query().Get("monitor") != "" {
 			// Serve index.html for viewer (redirected from /monitor/N)
-			data, _ := indexHTML.ReadFile("index.html")
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Write(data)
+			writePage(w, d.Log(), "viewer", indexHTML)
 			return
 		}
-		// Landing page listing monitors (read live state for auto-detect status).
-		monitors := d.Monitors()
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, `<!DOCTYPE html><html><head><title>gopher-rdp (multi monitor)</title>
-<style>body{background:#1a1a2e;color:#cc7000;font:18px sans-serif;padding:40px;}
-a{color:#cc7000;}h1{margin-bottom:20px;}
-.disconnect{margin-top:20px;color:#cc4400;}</style></head><body>
-<h1>gopher-rdp</h1><ul>`)
-		for _, m := range monitors {
-			res := fmt.Sprintf("%dx%d", m.Width, m.Height)
-			if m.Width == 0 {
-				res = "auto-detect"
-			}
-			label := fmt.Sprintf("Display %d &mdash; %s", m.Index, res)
-			if m.Primary {
-				label += " (primary)"
-			}
-			fmt.Fprintf(w, `<li><a href="/monitor/%d?token=%s" target="_blank">%s</a></li>`, m.Index, url.QueryEscape(r.URL.Query().Get("token")), label)
-		}
-		fmt.Fprintf(w, `</ul>
-<p class="disconnect"><a href="/disconnect?token=%s">Disconnect</a></p>
-<script>
-var proto=location.protocol==="https:"?"wss:":"ws:";
-var ws=new WebSocket(proto+"//"+location.host+"/ws/control?token="+encodeURIComponent(new URLSearchParams(location.search).get("token")||""));
-ws.onclose=function(){window.close();};
-</script></body></html>`, url.QueryEscape(r.URL.Query().Get("token")))
+		page := monitorPage(d.Monitors(), r.URL.Query().Get("token"))
+		writePage(w, d.Log(), "monitors", page)
 	})
 
 	mux.HandleFunc("/monitor/", func(w http.ResponseWriter, r *http.Request) {
@@ -900,10 +863,9 @@ ws.onclose=function(){window.close();};
 
 	mux.HandleFunc("/disconnect", func(w http.ResponseWriter, r *http.Request) {
 		d.Close()
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, `<!DOCTYPE html><html><head><title>gopher-rdp</title>
+		writePage(w, d.Log(), "disconnect", []byte(`<!DOCTYPE html><html><head><title>gopher-rdp</title>
 <style>body{background:#1a1a2e;color:#cc7000;font:48px sans-serif;display:flex;justify-content:center;align-items:center;height:100vh;}</style>
-</head><body>Disconnected</body></html>`)
+</head><body>Disconnected</body></html>`))
 	})
 
 	mux.HandleFunc("/ws/control", func(w http.ResponseWriter, r *http.Request) {

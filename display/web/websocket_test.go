@@ -102,33 +102,38 @@ func sendClientFrame(conn net.Conn, payload []byte) error {
 	return err
 }
 
-// failingConn records attempted writes and fails cleanup independently.
-type failingConn struct {
+// recordingConn records writes and can fail each operation independently.
+type recordingConn struct {
 	net.Conn
 	errDeadline error
+	errWrite    error
+	errClose    error
 	writes      [][]byte
 	closes      int
 }
 
 // SetDeadline injects a failure before any bytes are written.
-func (c *failingConn) SetDeadline(time.Time) error { return c.errDeadline }
+func (c *recordingConn) SetDeadline(time.Time) error { return c.errDeadline }
 
 // Write records exactly which message reached the connection.
-func (c *failingConn) Write(data []byte) (int, error) {
+func (c *recordingConn) Write(data []byte) (int, error) {
 	c.writes = append(c.writes, bytes.Clone(data))
-	return 0, io.ErrShortWrite
+	if c.errWrite != nil {
+		return 0, c.errWrite
+	}
+	return len(data), nil
 }
 
-// Close counts cleanup attempts and returns a distinct error.
-func (c *failingConn) Close() error {
+// Close counts cleanup attempts even if closing fails.
+func (c *recordingConn) Close() error {
 	c.closes++
-	return io.ErrClosedPipe
+	return c.errClose
 }
 
 // upgradeWriter supplies the test connection and the HTTP buffers.
 type upgradeWriter struct {
 	*httptest.ResponseRecorder
-	conn *failingConn
+	conn *recordingConn
 	rw   *bufio.ReadWriter
 }
 
@@ -152,7 +157,7 @@ func TestUpgradeFailures(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			conn := &failingConn{errDeadline: tt.errDeadline}
+			conn := &recordingConn{errDeadline: tt.errDeadline, errWrite: io.ErrShortWrite, errClose: io.ErrClosedPipe}
 			rw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
 			if _, err := rw.WriteString(tt.buffered); err != nil {
 				t.Fatal(err)
@@ -182,7 +187,7 @@ func TestUpgradeFailures(t *testing.T) {
 func TestPongWriteFailure(t *testing.T) {
 	// A masked empty ping followed by a separate binary frame.
 	input := bytes.NewReader([]byte{0x89, 0x80, 1, 2, 3, 4, 0x82, 1, 42})
-	conn := &failingConn{}
+	conn := &recordingConn{errWrite: io.ErrShortWrite}
 	rw := struct {
 		io.Reader
 		io.Writer
