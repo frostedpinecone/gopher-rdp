@@ -1,0 +1,146 @@
+[
+  {
+    "name": "Use consecutive interface numbers",
+    "file": "protocol/urbdrc/usbdevfs_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestUSBInterfaceNumbers$",
+    "old": "numbers = append(numbers, desc[2])",
+    "new": "numbers = append(numbers, uint8(len(numbers)))"
+  },
+  {
+    "name": "Claim alternate settings twice",
+    "file": "protocol/urbdrc/usbdevfs_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestUSBInterfaceNumbers$",
+    "old": "&& !seen[desc[2]]",
+    "new": "&& (!seen[desc[2]] || desc[3] != 0)"
+  },
+  {
+    "name": "Omit sparse interfaces from the server configuration",
+    "file": "protocol/urbdrc/usbdevfs_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestUSBInterfaceNumbers$",
+    "old": "if iface, ok := ifaces[number]; ok {",
+    "new": "if iface, ok := ifaces[number]; ok && int(number) < numIfaces {"
+  },
+  {
+    "name": "Accept a short configuration read",
+    "file": "protocol/urbdrc/usbdevfs_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestUSBInterfaceNumbers$",
+    "old": "if n != len(buf) {",
+    "new": "if false && n != len(buf) {"
+  },
+  {
+    "name": "Assume the first configuration is active",
+    "file": "protocol/urbdrc/usbdevfs_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestUSBActiveConfiguration$",
+    "old": "|| header[5] == active",
+    "new": "|| header[5] == active || header[5] == 1"
+  },
+  {
+    "name": "Reclaim interfaces after unconfiguring",
+    "file": "protocol/urbdrc/usbdevfs_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestUSBActiveConfiguration$",
+    "old": "if bConfigurationValue == 0 {\n\t\td.configDesc",
+    "new": "if false && bConfigurationValue == 0 {\n\t\td.configDesc"
+  },
+  {
+    "name": "Send the old standalone disconnect request",
+    "file": "protocol/urbdrc/usbdevfs_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestDetachKernelDriver$",
+    "old": "d.ioctl(usbdevfsIoctl, unsafe.Pointer(&req))",
+    "new": "d.ioctl(0x80045516, unsafe.Pointer(&req))"
+  },
+  {
+    "name": "Pass the wrong inner disconnect code",
+    "file": "protocol/urbdrc/usbdevfs_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestDetachKernelDriver$",
+    "old": "Code: usbdevfsDisconnect",
+    "new": "Code: 0x5517"
+  },
+  {
+    "name": "Disconnect the wrong interface",
+    "file": "protocol/urbdrc/usbdevfs_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestDetachKernelDriver$",
+    "old": "Interface: int32(number), Code:",
+    "new": "Interface: int32(number) + 1, Code:"
+  },
+  {
+    "name": "Treat an unbound interface as a failure",
+    "file": "protocol/urbdrc/usbdevfs_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestDetachKernelDriver$",
+    "old": "case syscall.ENODATA:\n\t\treturn nil",
+    "new": "case syscall.ENODATA:\n\t\treturn errno"
+  },
+  {
+    "name": "Fail when the driver disappears before disconnect",
+    "file": "protocol/urbdrc/usbdevfs_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestDetachKernelDriver$",
+    "old": "errno != 0 && errno != syscall.ENODATA",
+    "new": "errno != 0"
+  },
+  {
+    "name": "Disconnect an existing usbfs claim",
+    "file": "protocol/urbdrc/usbdevfs_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestDetachKernelDriverOwnership$",
+    "old": "if bytes.HasPrefix(driver.Driver[:]",
+    "new": "if false && bytes.HasPrefix(driver.Driver[:]"
+  },
+  {
+    "name": "Allow atomic claims to disconnect usbfs",
+    "file": "protocol/urbdrc/usbdevfs_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestUSBClaimFallback$",
+    "old": "Flags:     usbdevfsDisconnectClaimExceptDriver",
+    "new": "Flags:     0"
+  },
+  {
+    "name": "Do not retry an unsupported atomic claim",
+    "file": "protocol/urbdrc/usbdevfs_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestUSBClaimFallback$",
+    "old": "case syscall.ENOTTY:",
+    "new": "case syscall.ENOTTY:\n\t\treturn errno"
+  },
+  {
+    "name": "Drop the failed detach from a failed claim",
+    "file": "protocol/urbdrc/usbdevfs_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestUSBClaimFallback$",
+    "old": "if errDetach != nil {",
+    "new": "if false && errDetach != nil {"
+  },
+  {
+    "name": "Use separate detach on a busy interface",
+    "file": "protocol/urbdrc/usbdevfs_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestUSBClaimFailure$",
+    "old": "case syscall.ENOTTY:",
+    "new": "case syscall.ENOTTY, syscall.EBUSY:"
+  },
+  {
+    "name": "Skip the plain claim after a port reset",
+    "file": "protocol/urbdrc/usbdevfs_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestUSBClaimAfterReset$",
+    "old": "if afterReset {",
+    "new": "if false && afterReset {"
+  },
+  {
+    "name": "Skip the atomic retry for a rebound driver",
+    "file": "protocol/urbdrc/usbdevfs_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestUSBClaimAfterReset$",
+    "old": "case syscall.EBUSY:",
+    "new": "case syscall.EBUSY:\n\t\t\treturn errno"
+  }
+]

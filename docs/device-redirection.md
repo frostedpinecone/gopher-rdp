@@ -84,9 +84,13 @@ socket is `/var/run/pcscd/pcscd.comm`. Supply another socket with
 
 ## Raw USB on Linux
 
-This shares the device itself. A local application may lose access while
-the client claims its interfaces. Start with one explicit device you can
-safely take out of local use. Check permissions and local use first.
+Raw USB shares the whole device. The client tries to claim every interface
+in the active configuration. For example, redirecting a webcam with a
+built-in microphone can take both functions away from local applications.
+Check device permissions and close applications using the device first.
+
+Use the bus number and device address to select one device. A vendor and
+product ID pair can match several devices.
 
 | Profile entry | What it selects |
 | --- | --- |
@@ -105,3 +109,4 @@ unless you specifically need device-level forwarding.
 - [Redirection options in the CLI](cli.md#redirect)
 - [Browser video encoder support](https://developer.mozilla.org/en-US/docs/Web/API/VideoEncoder/isConfigSupported_static)
 - [Device channel implementations](../protocol/rdpdr/)
+- [Linux USB backend](../protocol/urbdrc/usbdevfs_linux.go)

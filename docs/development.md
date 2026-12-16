@@ -108,6 +108,8 @@ The repository includes targeted mutation cases.
   cover profile flags, frame acknowledgements, camera samples and Unix baud rates.
 - [PPM cases](../scripts/mutants/ppm-tests.json) cover pixel output and write
   and close failures.
+- [Linux USB cases](../scripts/mutants/usb-tests.json) check the ioctl
+  arguments, interface selection and claim fallback with simulated devices.
 - [Web cases](../scripts/mutants/web-tests.json) cover control messages and
   reporting of failed page writes.
 

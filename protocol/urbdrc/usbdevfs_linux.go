@@ -3,6 +3,7 @@
 package urbdrc
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -20,16 +21,31 @@ const (
 	usbdevfsBulk            = 0xC0185502 // USBDEVFS_BULK
 	usbdevfsSetInterface    = 0x80085504 // USBDEVFS_SETINTERFACE
 	usbdevfsSetConfig       = 0x80045505 // USBDEVFS_SETCONFIGURATION
+	usbdevfsGetDriver       = 0x41045508 // USBDEVFS_GETDRIVER
 	usbdevfsClaimInterface  = 0x8004550F // USBDEVFS_CLAIMINTERFACE
 	usbdevfsRelease         = 0x80045510 // USBDEVFS_RELEASEINTERFACE
-	usbdevfsDisconnect      = 0x80045516 // USBDEVFS_DISCONNECT
-	usbdevfsConnect         = 0x80045517 // USBDEVFS_CONNECT
+	usbdevfsIoctl           = 0xC0005512 | unsafe.Sizeof(usbdevfsIoctlReq{})<<16
 	usbdevfsClearHalt       = 0x80045515 // USBDEVFS_CLEAR_HALT
+	usbdevfsDisconnect      = 0x5516     // USBDEVFS_DISCONNECT inside USBDEVFS_IOCTL
 	usbdevfsDisconnectClaim = 0x8108551B // USBDEVFS_DISCONNECT_CLAIM
 )
 
-// USBDEVFS_DISCONNECT_CLAIM flags.
-const usbdevfsDisconnectClaimExceptDriver = 0x02 // disconnect any driver except the named one
+// usbdevfsDisconnectClaimExceptDriver protects the named driver.
+const usbdevfsDisconnectClaimExceptDriver = 0x02
+
+// usbdevfsGetDriverReq matches struct usbdevfs_getdriver.
+type usbdevfsGetDriverReq struct {
+	Interface uint32
+	Driver    [256]byte
+}
+
+// usbdevfsIoctlReq matches struct usbdevfs_ioctl. The native pointer
+// width also determines the size encoded in USBDEVFS_IOCTL.
+type usbdevfsIoctlReq struct {
+	Interface int32
+	Code      int32
+	Data      uintptr
+}
 
 // usbdevfsDisconnectClaimReq matches struct usbdevfs_disconnect_claim.
 type usbdevfsDisconnectClaimReq struct {
@@ -68,15 +84,18 @@ type LinuxUSBDevice struct {
 	fd        int
 	busNum    uint8
 	devAddr   uint8
-	devPath   string // e.g. "1-4"
+	sysfsDir  string // e.g. /sys/bus/usb/devices/1-4
 	desc      DeviceDescriptor
 	rawDesc   [18]byte // raw device descriptor bytes
 	composite bool
 
 	// Cached active configuration
 	configDesc []byte
-	numIfaces  int
-	claimed    []int // claimed interface numbers
+	interfaces []uint8 // distinct bInterfaceNumber values
+	claimed    []uint8
+
+	// Interface requests use the current fd, including after a reset.
+	ioctl func(request uintptr, arg unsafe.Pointer) syscall.Errno
 }
 
 // OpenLinuxUSBDevice opens a USB device by bus number and device address.
@@ -92,6 +111,7 @@ func OpenLinuxUSBDevice(busNum, devAddr uint8) (*LinuxUSBDevice, error) {
 		busNum:  busNum,
 		devAddr: devAddr,
 	}
+	dev.ioctl = dev.deviceIOCTL
 
 	// Read device descriptor (first 18 bytes of device node)
 	n, err := syscall.Pread(fd, dev.rawDesc[:], 0)
@@ -100,9 +120,10 @@ func OpenLinuxUSBDevice(busNum, devAddr uint8) (*LinuxUSBDevice, error) {
 		return nil, fmt.Errorf("read device descriptor: %w", err)
 	}
 	dev.parseDescriptor()
-	dev.devPath = dev.readSysfsPath()
-	dev.detectComposite()
-	dev.readConfigDescriptor()
+	dev.sysfsDir = dev.findSysfsDir()
+	if err := dev.readConfigDescriptor(); err != nil {
+		return nil, errors.Join(err, syscall.Close(fd))
+	}
 
 	// Detach kernel drivers and claim all interfaces. For devices using the
 	// UAS driver (USB 3.0 storage), detaching causes a device reset and
@@ -119,7 +140,7 @@ func OpenLinuxUSBDevice(busNum, devAddr uint8) (*LinuxUSBDevice, error) {
 // the device if it re-enumerated (common for USB 3.0 UAS devices whose
 // driver disconnect triggers a port reset).
 func (d *LinuxUSBDevice) detachAndClaim() error {
-	if err := d.claimAllInterfaces(); err != nil {
+	if err := d.claimAllInterfaces(false); err != nil {
 		return err
 	}
 
@@ -138,8 +159,7 @@ func (d *LinuxUSBDevice) detachAndClaim() error {
 
 // reopenAfterReset waits for a re-enumerated device to reappear in sysfs
 // with a new address, reopens the device node, and claims interfaces using
-// plain CLAIMINTERFACE (no DISCONNECT_CLAIM) to avoid triggering another
-// reset cycle.
+// plain CLAIMINTERFACE first to avoid triggering another reset cycle.
 func (d *LinuxUSBDevice) reopenAfterReset() error {
 	d.releaseAllInterfaces()
 	syscall.Close(d.fd)
@@ -149,14 +169,14 @@ func (d *LinuxUSBDevice) reopenAfterReset() error {
 	var newAddr uint8
 	for range 50 {
 		time.Sleep(100 * time.Millisecond)
-		a := d.readSysfsDevnum()
-		if a != 0 && a != d.devAddr {
+		a, err := readSysfsNumber(d.sysfsDir, "devnum")
+		if err == nil && a != 0 && a != d.devAddr {
 			newAddr = a
 			break
 		}
 	}
 	if newAddr == 0 {
-		return fmt.Errorf("device %s did not reappear after port reset", d.devPath)
+		return fmt.Errorf("device %s did not reappear after port reset", d.Path())
 	}
 
 	// Wait a bit for udev to create the device node.
@@ -175,47 +195,27 @@ func (d *LinuxUSBDevice) reopenAfterReset() error {
 		return fmt.Errorf("re-read descriptor from %s: %w", newNode, err)
 	}
 	d.parseDescriptor()
-	d.readConfigDescriptor()
+	if err := d.readConfigDescriptor(); err != nil {
+		return err
+	}
 
-	// Claim interfaces with plain CLAIMINTERFACE first — this avoids
-	// calling any driver's disconnect handler (which would trigger
-	// another reset for UAS). Only fall back to DISCONNECT_CLAIM if
-	// a driver already bound.
-	d.claimed = d.claimed[:0]
-	for i := range d.numIfaces {
-		ifnum := uint32(i)
-		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(d.fd),
-			uintptr(usbdevfsClaimInterface), uintptr(unsafe.Pointer(&ifnum)))
-		if errno == 0 {
-			d.claimed = append(d.claimed, i)
-			continue
-		}
-		// Driver already bound — use DISCONNECT_CLAIM as last resort.
-		var dc usbdevfsDisconnectClaimReq
-		dc.Interface = ifnum
-		dc.Flags = usbdevfsDisconnectClaimExceptDriver
-		copy(dc.Driver[:], "usbfs")
-		_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, uintptr(d.fd),
-			uintptr(usbdevfsDisconnectClaim), uintptr(unsafe.Pointer(&dc)))
-		if errno != 0 {
-			return fmt.Errorf("claim interface %d after reopen: %w", i, errno)
-		}
-		d.claimed = append(d.claimed, i)
+	if err := d.claimAllInterfaces(true); err != nil {
+		return fmt.Errorf("after reopen: %w", err)
 	}
 	return nil
 }
 
-func (d *LinuxUSBDevice) readSysfsDevnum() uint8 {
-	path := fmt.Sprintf("/sys/bus/usb/devices/%s/devnum", d.devPath)
-	data, err := os.ReadFile(path)
+// readSysfsNumber reads a decimal USB device attribute.
+func readSysfsNumber(dir, name string) (uint8, error) {
+	data, err := os.ReadFile(filepath.Join(dir, name))
 	if err != nil {
-		return 0
+		return 0, err
 	}
-	v, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	v, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 8)
 	if err != nil {
-		return 0
+		return 0, fmt.Errorf("read %s: %w", name, err)
 	}
-	return uint8(v)
+	return uint8(v), nil
 }
 
 func (d *LinuxUSBDevice) parseDescriptor() {
@@ -238,119 +238,112 @@ func (d *LinuxUSBDevice) parseDescriptor() {
 	}
 }
 
-func (d *LinuxUSBDevice) readSysfsPath() string {
-	// Read from /sys/bus/usb/devices/ to find the path "bus-port"
+// findSysfsDir locates the device directory by bus and device number.
+func (d *LinuxUSBDevice) findSysfsDir() string {
 	pattern := fmt.Sprintf("/sys/bus/usb/devices/%d-*", d.busNum)
 	matches, err := filepath.Glob(pattern)
-	if err != nil || len(matches) == 0 {
-		return fmt.Sprintf("%d-%d", d.busNum, d.devAddr)
+	if err == nil {
+		for _, dir := range matches {
+			if num, err := readSysfsNumber(dir, "devnum"); err == nil && num == d.devAddr {
+				return dir
+			}
+		}
 	}
+	return fmt.Sprintf("/sys/bus/usb/devices/%d-%d", d.busNum, d.devAddr)
+}
 
-	for _, m := range matches {
-		devnumFile := filepath.Join(m, "devnum")
-		data, err := os.ReadFile(devnumFile)
+// readConfigBytes requires the entire header or descriptor at offset.
+func (d *LinuxUSBDevice) readConfigBytes(buf []byte, offset int64) error {
+	n, err := syscall.Pread(d.fd, buf, offset)
+	if err != nil {
+		return fmt.Errorf("read USB configuration: %w", err)
+	}
+	if n != len(buf) {
+		return fmt.Errorf("short USB configuration: read %d of %d bytes", n, len(buf))
+	}
+	return nil
+}
+
+// readConfigDescriptor selects the active configuration before claiming
+// any interfaces. usbfs lists configurations in descriptor order.
+func (d *LinuxUSBDevice) readConfigDescriptor() error {
+	d.configDesc = nil
+	d.interfaces = nil
+	var active uint8
+	if d.desc.BNumConfigurations > 1 {
+		value, err := readSysfsNumber(d.sysfsDir, "bConfigurationValue")
 		if err != nil {
-			continue
+			return err
 		}
-		num, err := strconv.Atoi(strings.TrimSpace(string(data)))
-		if err != nil {
-			continue
-		}
-		if uint8(num) == d.devAddr {
-			return filepath.Base(m)
-		}
+		active = value
 	}
-	return fmt.Sprintf("%d-%d", d.busNum, d.devAddr)
+
+	var header [9]byte
+	offset := int64(len(d.rawDesc))
+	for range d.desc.BNumConfigurations {
+		if err := d.readConfigBytes(header[:], offset); err != nil {
+			return err
+		}
+		size := int(le16(header[2:4]))
+		if header[1] != 2 || header[0] < 9 || size < int(header[0]) {
+			return errors.New("invalid USB configuration header")
+		}
+		if d.desc.BNumConfigurations == 1 || header[5] == active {
+			config := make([]byte, size)
+			if err := d.readConfigBytes(config, offset); err != nil {
+				return err
+			}
+			return d.parseConfiguration(config)
+		}
+		offset += int64(size)
+	}
+	return fmt.Errorf("USB configuration %d not found", active)
 }
 
-func (d *LinuxUSBDevice) detectComposite() {
-	// A device is composite if it has class 0 (per-interface) and multiple interfaces.
-	// Or class 0xEF/0x02/0x01 (IAD).
-	if d.desc.BDeviceClass == 0xEF && d.desc.BDeviceSubClass == 0x02 && d.desc.BDeviceProtocol == 0x01 {
-		d.composite = true
-		return
-	}
-	if d.desc.BDeviceClass == 0 && d.desc.BNumConfigurations == 1 {
-		// Will check numIfaces after reading config descriptor
-		d.composite = true // tentative, refined in readConfigDescriptor
-	}
-}
-
-func (d *LinuxUSBDevice) readConfigDescriptor() {
-	// Read the full descriptor from the device node (it follows the device descriptor)
-	buf := make([]byte, 4096)
-	n, err := syscall.Pread(d.fd, buf, 0)
-	if err != nil || n < 18 {
-		return
-	}
-
-	// Skip device descriptor (first 18 bytes)
-	off := 18
-	if off >= n {
-		return
-	}
-
-	// The config descriptor follows
-	if off+4 > n {
-		return
-	}
-	if buf[off+1] != 0x02 { // bDescriptorType != CONFIGURATION
-		return
-	}
-	wTotalLength := int(le16(buf[off+2 : off+4]))
-	if off+wTotalLength > n {
-		wTotalLength = n - off
-	}
-	d.configDesc = make([]byte, wTotalLength)
-	copy(d.configDesc, buf[off:off+wTotalLength])
-
-	// Count interfaces
-	if wTotalLength >= 5 {
-		d.numIfaces = int(buf[off+4]) // bNumInterfaces
-	}
-
-	// Refine composite detection
-	if d.desc.BDeviceClass == 0 && d.numIfaces > 1 {
-		d.composite = true
-	} else if d.desc.BDeviceClass == 0 && d.numIfaces <= 1 {
-		d.composite = false
-	}
-
-	// Always override device class from first interface when bDeviceClass is 0
-	// (per-interface class). This ensures CompatibilityIDs report the actual
-	// interface class (e.g. 0x0B for CCID) rather than 0x00, which Windows
-	// needs to find the correct driver. Matches reference implementation behavior
-	// at libusb_udevice.c:1829-1832.
-	if d.numIfaces > 0 {
-		d.overrideClassFromFirstInterface()
-	}
-}
-
-func (d *LinuxUSBDevice) overrideClassFromFirstInterface() {
-	// Walk config descriptor to find first interface descriptor
-	off := 0
-	for off+2 <= len(d.configDesc) {
-		bLength := int(d.configDesc[off])
-		if bLength < 2 {
-			break
+// parseConfiguration records each bInterfaceNumber once. The count in
+// bNumInterfaces does not identify which interfaces usbfs should claim.
+func (d *LinuxUSBDevice) parseConfiguration(config []byte) error {
+	var seen [256]bool
+	numbers := make([]uint8, 0, config[4])
+	var first []byte
+	for desc := config; len(desc) > 0; {
+		length := int(desc[0])
+		if length < 2 || length > len(desc) {
+			return errors.New("invalid USB descriptor length")
 		}
-		bDescType := d.configDesc[off+1]
-		if bDescType == 0x04 && bLength >= 9 { // INTERFACE descriptor
-			d.desc.BDeviceClass = d.configDesc[off+5]
-			d.desc.BDeviceSubClass = d.configDesc[off+6]
-			d.desc.BDeviceProtocol = d.configDesc[off+7]
-			return
+		if desc[1] == 4 && length >= 9 && !seen[desc[2]] {
+			if first == nil {
+				first = desc[:length]
+			}
+			seen[desc[2]] = true
+			numbers = append(numbers, desc[2])
 		}
-		off += bLength
+		desc = desc[length:]
 	}
+	if len(numbers) != int(config[4]) {
+		return fmt.Errorf("found %d USB interfaces, expected %d", len(numbers), config[4])
+	}
+
+	d.configDesc = config
+	d.interfaces = numbers
+	d.composite = (d.rawDesc[4] == 0 && len(numbers) > 1) ||
+		(d.rawDesc[4] == 0xEF && d.rawDesc[5] == 2 && d.rawDesc[6] == 1)
+	if first != nil {
+		// Windows uses the first interface class to match a driver.
+		d.desc.BDeviceClass = first[5]
+		d.desc.BDeviceSubClass = first[6]
+		d.desc.BDeviceProtocol = first[7]
+	}
+	return nil
 }
 
 func (d *LinuxUSBDevice) Descriptor() DeviceDescriptor {
 	return d.desc
 }
 
+// Path returns the device's bus and port path, for example "1-4".
 func (d *LinuxUSBDevice) Path() string {
-	return d.devPath
+	return filepath.Base(d.sysfsDir)
 }
 
 func (d *LinuxUSBDevice) BusAddr() (uint8, uint8) {
@@ -361,58 +354,102 @@ func (d *LinuxUSBDevice) IsComposite() bool {
 	return d.composite
 }
 
+// DeviceText returns the product name from sysfs, if available.
 func (d *LinuxUSBDevice) DeviceText() string {
-	// Try to read from sysfs product file
-	sysfsDir := fmt.Sprintf("/sys/bus/usb/devices/%s", d.devPath)
-	data, err := os.ReadFile(filepath.Join(sysfsDir, "product"))
+	data, err := os.ReadFile(filepath.Join(d.sysfsDir, "product"))
 	if err == nil {
 		return strings.TrimSpace(string(data))
 	}
 	return ""
 }
 
+// deviceIOCTL keeps the argument pointer live until the syscall returns.
+func (d *LinuxUSBDevice) deviceIOCTL(request uintptr, arg unsafe.Pointer) syscall.Errno {
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(d.fd), request, uintptr(arg))
+	return errno
+}
+
 // DetachKernelDriver tries every interface and reports failures together.
-// ENODATA means there was no driver to detach.
 func (d *LinuxUSBDevice) DetachKernelDriver() error {
 	var errs []error
-	for i := range d.numIfaces {
-		ifnum := uint32(i)
-		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(d.fd),
-			uintptr(usbdevfsDisconnect), uintptr(unsafe.Pointer(&ifnum)))
-		if errno != 0 && errno != syscall.ENODATA {
-			errs = append(errs, fmt.Errorf("detach interface %d: %w", i, errno))
+	for _, number := range d.interfaces {
+		if err := d.detachInterface(number); err != nil {
+			errs = append(errs, fmt.Errorf("detach interface %d: %w", number, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// claimAllInterfaces tries the atomic claim even if a separate detach
-// failed. Only report detach failures when the claim also fails.
-func (d *LinuxUSBDevice) claimAllInterfaces() error {
-	errDetach := d.DetachKernelDriver()
-	d.claimed = d.claimed[:0]
-	for i := range d.numIfaces {
-		ifnum := uint32(i)
-		// Use USBDEVFS_DISCONNECT_CLAIM to atomically detach any kernel
-		// driver and claim the interface. This is critical for devices
-		// whose kernel driver (e.g. usb-storage) cannot be detached via
-		// the separate USBDEVFS_DISCONNECT ioctl when the device is in
-		// use. Matches libusb's detach_kernel_driver_and_claim() approach.
-		var dc usbdevfsDisconnectClaimReq
-		dc.Interface = ifnum
-		dc.Flags = usbdevfsDisconnectClaimExceptDriver
-		copy(dc.Driver[:], "usbfs")
-		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(d.fd),
-			uintptr(usbdevfsDisconnectClaim), uintptr(unsafe.Pointer(&dc)))
-		if errno != 0 {
-			// Fall back to simple claim for kernels without DISCONNECT_CLAIM.
-			_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, uintptr(d.fd),
-				uintptr(usbdevfsClaimInterface), uintptr(unsafe.Pointer(&ifnum)))
-			if errno != 0 {
-				return errors.Join(fmt.Errorf("claim interface %d: %w", i, errno), errDetach)
-			}
+// detachInterface checks for another usbfs owner before disconnecting.
+// ENODATA also covers a driver disappearing between the two requests.
+func (d *LinuxUSBDevice) detachInterface(number uint8) error {
+	driver := usbdevfsGetDriverReq{Interface: uint32(number)}
+	switch errno := d.ioctl(usbdevfsGetDriver, unsafe.Pointer(&driver)); errno {
+	case syscall.ENODATA:
+		return nil
+	case 0:
+		if bytes.HasPrefix(driver.Driver[:], []byte("usbfs\x00")) {
+			return syscall.EBUSY
 		}
-		d.claimed = append(d.claimed, i)
+	default:
+		return fmt.Errorf("get driver: %w", errno)
+	}
+
+	req := usbdevfsIoctlReq{Interface: int32(number), Code: usbdevfsDisconnect}
+	if errno := d.ioctl(usbdevfsIoctl, unsafe.Pointer(&req)); errno != 0 && errno != syscall.ENODATA {
+		return errno
+	}
+	return nil
+}
+
+// claimAllInterfaces records only successful claims for later release.
+func (d *LinuxUSBDevice) claimAllInterfaces(afterReset bool) error {
+	d.claimed = d.claimed[:0]
+	for _, number := range d.interfaces {
+		if err := d.claimInterface(number, afterReset); err != nil {
+			return fmt.Errorf("claim interface %d: %w", number, err)
+		}
+		d.claimed = append(d.claimed, number)
+	}
+	return nil
+}
+
+// claimInterface prefers an atomic claim that excludes other usbfs
+// owners. After a port reset, try a plain claim first to avoid another
+// reset if the driver has not rebound yet.
+func (d *LinuxUSBDevice) claimInterface(number uint8, afterReset bool) error {
+	ifnum := uint32(number)
+	if afterReset {
+		switch errno := d.ioctl(usbdevfsClaimInterface, unsafe.Pointer(&ifnum)); errno {
+		case 0:
+			return nil
+		case syscall.EBUSY:
+			// A driver may have rebound to this interface.
+		default:
+			return errno
+		}
+	}
+
+	req := usbdevfsDisconnectClaimReq{
+		Interface: ifnum,
+		Flags:     usbdevfsDisconnectClaimExceptDriver,
+	}
+	copy(req.Driver[:], "usbfs")
+	switch errno := d.ioctl(usbdevfsDisconnectClaim, unsafe.Pointer(&req)); errno {
+	case 0:
+		return nil
+	case syscall.ENOTTY:
+		// Older kernels need separate detach and claim requests.
+	default:
+		return errno
+	}
+
+	errDetach := d.detachInterface(number)
+	if errno := d.ioctl(usbdevfsClaimInterface, unsafe.Pointer(&ifnum)); errno != 0 {
+		if errDetach != nil {
+			return errors.Join(errno, fmt.Errorf("detach: %w", errDetach))
+		}
+		return errno
 	}
 	return nil
 }
@@ -430,13 +467,11 @@ func (d *LinuxUSBDevice) SelectConfiguration(bConfigurationValue uint8) error {
 	// If the requested config is already active, skip SETCONFIGURATION.
 	// The ioctl causes a port reset on USB 3.0 devices, which re-enumerates
 	// the device with a new address and invalidates our file descriptor.
-	// Skip the ioctl if the requested config is already active.
 	activeConfig := uint8(0)
 	if len(d.configDesc) >= 6 {
 		activeConfig = d.configDesc[5] // bConfigurationValue
 	}
 	if bConfigurationValue != 0 && bConfigurationValue == activeConfig {
-		// Already at the right config — just re-claim interfaces.
 		return nil
 	}
 
@@ -446,15 +481,19 @@ func (d *LinuxUSBDevice) SelectConfiguration(bConfigurationValue uint8) error {
 	if bConfigurationValue == 0 {
 		val = -1 // unconfigure
 	}
-	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(d.fd),
-		uintptr(usbdevfsSetConfig), uintptr(unsafe.Pointer(&val)))
-	if errno != 0 {
+	if errno := d.ioctl(usbdevfsSetConfig, unsafe.Pointer(&val)); errno != 0 {
 		return fmt.Errorf("set configuration %d: %w", bConfigurationValue, errno)
 	}
+	if bConfigurationValue == 0 {
+		d.configDesc = nil
+		d.interfaces = nil
+		return nil
+	}
 
-	// Re-read config descriptor
-	d.readConfigDescriptor()
-	return d.claimAllInterfaces()
+	if err := d.readConfigDescriptor(); err != nil {
+		return err
+	}
+	return d.claimAllInterfaces(false)
 }
 
 func (d *LinuxUSBDevice) SelectInterface(interfaceNumber, alternateSetting uint8) error {
@@ -672,8 +711,8 @@ func (d *LinuxUSBDevice) buildMSUSBConfig() *MSUSBConfig {
 
 	// Build ordered interface list
 	cfg.Interfaces = make([]*MSUSBInterface, 0, numIfaces)
-	for i := range numIfaces {
-		if iface, ok := ifaces[uint8(i)]; ok {
+	for _, number := range d.interfaces {
+		if iface, ok := ifaces[number]; ok {
 			iface.Length = uint16(msusbInterfaceWriteSize(iface))
 			cfg.Interfaces = append(cfg.Interfaces, iface)
 		}

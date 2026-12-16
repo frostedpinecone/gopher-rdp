@@ -28,6 +28,8 @@ are separate steps.
 | Rendering fails after connection | Try `-no-avc`, then test `-no-gfx` separately to isolate the graphics path. |
 | Multiple tabs disconnect together | Keep the monitor selection page open. Its control connection owns the session. |
 | A redirected device is missing | Check the [platform table](compatibility.md), local permissions, browser permissions and server redirection policy. |
+| Linux USB logs show `claim interface` and `device or resource busy` | Another application may already hold one of the device's interfaces. Close it and retry [raw USB redirection](device-redirection.md#raw-usb-on-linux). |
+| `no matching USB devices found` with a vendor and product ID | This also appears when the client cannot open any matching device. Check the IDs and device permissions. Select by bus and address to see the individual error. |
 
 ## Collect diagnostics
 
@@ -41,6 +43,7 @@ viewer and sends selected diagnostics to standard error.
   -log RDP,WEB -log-level debug
 ```
 
+For raw USB diagnostics, add `URBDRC` to the comma-separated `-log` list.
 Change one option at a time. Include the first relevant error and the
 viewer mode in a report. Remove the URL, host, user, credentials and
 screen data. Follow the [security policy](../SECURITY.md) for sensitive reports.
