@@ -44,24 +44,32 @@
     "file": "protocol/rdpecam/rdpecam.go",
     "package": "./protocol/rdpecam",
     "run": "^TestStartStreamsAndSampleRequest$",
-    "old": "copy(h.sampleBuf[1:], nalData)",
-    "new": "copy(h.sampleBuf[1:], nalData)\n\t\t\th.sampleBuf[1] ^= 1"
+    "old": "msg.data[2] = streamIdx",
+    "new": "msg.data[2] = streamIdx\n\t\t\tmsg.data[3] ^= 1"
+  },
+  {
+    "name": "Send all concurrent sample responses to the same stream",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "run": "^TestConcurrentSampleRequests$",
+    "old": "msg.data[2] = streamIdx",
+    "new": "msg.data[2] = streamIdx & 0"
   },
   {
     "name": "Respond before receiving a camera sample",
     "file": "protocol/rdpecam/rdpecam.go",
     "package": "./protocol/rdpecam",
     "run": "^TestSampleRequestWaitsForData$",
-    "old": "case nalData := <-h.sampleCh:",
-    "new": "default:\n\t\t\th.sendDevMsg(chID, msgSampleErrorResponse, nil)\n\t\tcase nalData := <-h.sampleCh:"
+    "old": "case msg := <-h.sampleCh:\n\t\t\tmsg.data[2] = streamIdx",
+    "new": "default:\n\t\t\th.sendDevMsg(chID, newDeviceMessage(msgSampleErrorResponse))\n\t\tcase msg := <-h.sampleCh:\n\t\t\tmsg.data[2] = streamIdx"
   },
   {
     "name": "Omit the response after sample delivery",
     "file": "protocol/rdpecam/rdpecam.go",
     "package": "./protocol/rdpecam",
     "run": "^TestSampleRequestWaitsForData$",
-    "old": "h.sendDevMsg(chID, msgSampleResponse, payload)",
-    "new": "_ = payload"
+    "old": "h.sendDevMsg(chID, msg)",
+    "new": "sendBufPool.Put(msg)"
   },
   {
     "name": "Map 9600 baud to the wrong speed",

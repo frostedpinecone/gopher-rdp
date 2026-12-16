@@ -124,10 +124,9 @@ type Handler struct {
 	onStopCapture  func()                       // notify browser to stop capture
 
 	// Camera data from browser
-	sampleCh  chan []byte // buffered H.264 NAL data from browser
-	sampleBuf []byte      // reusable buffer for SampleResponse payload
-	done      chan struct{}
-	doneOnce  sync.Once
+	sampleCh chan *deviceMessage
+	done     chan struct{}
+	doneOnce sync.Once
 }
 
 // NewHandler creates an RDPECAM handler for a virtual webcam.
@@ -138,7 +137,7 @@ func NewHandler(log *slog.Logger, deviceName string) *Handler {
 		deviceID:   "gopher-rdp-cam0",
 		deviceName: deviceName,
 		devSendFns: make(map[uint32]func([]byte) error),
-		sampleCh:   make(chan []byte, 8),
+		sampleCh:   make(chan *deviceMessage, 8),
 		done:       make(chan struct{}),
 		currentMedia: MediaType{
 			Format:   FormatH264,
@@ -188,12 +187,19 @@ func (h *Handler) RemoveDevSendFn(chID uint32) {
 	h.mu.Unlock()
 }
 
-// SendSample delivers an H.264 NAL unit from the browser for the next SampleResponse.
+// SendSample queues a copy of an H.264 NAL unit for the next request.
+// The browser reader can reuse its buffer as soon as this returns.
 func (h *Handler) SendSample(nalData []byte) {
+	if len(nalData) == 0 {
+		return
+	}
+	// Reserve the stream index until we know which request gets this frame.
+	msg := newDeviceMessage(msgSampleResponse, []byte{0}, nalData)
 	select {
-	case h.sampleCh <- nalData:
+	case h.sampleCh <- msg:
 	default:
-		// Drop if buffer full — camera frame drop is acceptable
+		// Drop the frame if the queue is full.
+		sendBufPool.Put(msg)
 	}
 }
 
@@ -227,7 +233,7 @@ func (h *Handler) ProcessDevPDU(chID uint32, data []byte) {
 
 	switch msgID {
 	case msgActivateDeviceRequest:
-		h.sendDevMsg(chID, msgSuccessResponse, nil)
+		h.sendDevMsg(chID, newDeviceMessage(msgSuccessResponse))
 	case msgDeactivateDeviceReq:
 		h.handleDeactivate(chID)
 	case msgStreamListRequest:
@@ -243,7 +249,7 @@ func (h *Handler) ProcessDevPDU(chID uint32, data []byte) {
 	case msgSampleRequest:
 		h.handleSampleRequest(chID, data)
 	case msgPropertyListRequest:
-		h.sendDevMsg(chID, msgPropertyListResponse, nil)
+		h.sendDevMsg(chID, newDeviceMessage(msgPropertyListResponse))
 	}
 }
 
@@ -297,26 +303,26 @@ func (h *Handler) handleStreamListRequest(chID uint32) {
 	payload[3] = 1 // Selected
 	payload[4] = 0 // CanBeShared
 
-	h.sendDevMsg(chID, msgStreamListResponse, payload[:])
+	h.sendDevMsg(chID, newDeviceMessage(msgStreamListResponse, payload[:]))
 }
 
 func (h *Handler) handleMediaTypeListRequest(chID uint32) {
 	var buf [26]byte
 	h.currentMedia.marshal(buf[:])
-	h.sendDevMsg(chID, msgMediaTypeListResponse, buf[:])
+	h.sendDevMsg(chID, newDeviceMessage(msgMediaTypeListResponse, buf[:]))
 }
 
 func (h *Handler) handleCurrentMediaTypeRequest(chID uint32) {
 	var buf [26]byte
 	h.currentMedia.marshal(buf[:])
-	h.sendDevMsg(chID, msgCurrentMediaTypeResp, buf[:])
+	h.sendDevMsg(chID, newDeviceMessage(msgCurrentMediaTypeResp, buf[:]))
 }
 
 func (h *Handler) handleStartStreams(chID uint32, data []byte) {
 	// Format: [version(1)][msgId(1)][StreamIndex(1)][MediaTypeDescription(26)]
 	// No N_Infos byte — count is payload_length / 27.
 	if len(data) < 2+1+26 {
-		h.sendDevMsg(chID, msgSuccessResponse, nil)
+		h.sendDevMsg(chID, newDeviceMessage(msgSuccessResponse))
 		return
 	}
 	// streamIdx := data[2]
@@ -339,7 +345,7 @@ func (h *Handler) handleStartStreams(chID uint32, data []byte) {
 		slog.Int("width", int(mt.Width)), slog.Int("height", int(mt.Height)),
 		slog.Int("fps", fps), slog.Int("format", int(mt.Format)))
 
-	h.sendDevMsg(chID, msgSuccessResponse, nil)
+	h.sendDevMsg(chID, newDeviceMessage(msgSuccessResponse))
 
 	if h.onStartCapture != nil {
 		h.onStartCapture(int(mt.Width), int(mt.Height), fps)
@@ -354,7 +360,8 @@ func (h *Handler) handleStopStreams(chID uint32) {
 	// Drain sample channel
 	for {
 		select {
-		case <-h.sampleCh:
+		case msg := <-h.sampleCh:
+			sendBufPool.Put(msg)
 		default:
 			goto drained
 		}
@@ -362,7 +369,7 @@ func (h *Handler) handleStopStreams(chID uint32) {
 drained:
 
 	h.log.LogAttrs(context.Background(), slog.LevelInfo, "RDPECAM stop streams")
-	h.sendDevMsg(chID, msgSuccessResponse, nil)
+	h.sendDevMsg(chID, newDeviceMessage(msgSuccessResponse))
 
 	if h.onStopCapture != nil {
 		h.onStopCapture()
@@ -373,6 +380,7 @@ func (h *Handler) handleDeactivate(chID uint32) {
 	h.handleStopStreams(chID)
 }
 
+// handleSampleRequest pairs one request with the next available frame.
 func (h *Handler) handleSampleRequest(chID uint32, data []byte) {
 	streamIdx := byte(0)
 	if len(data) >= 3 {
@@ -385,24 +393,9 @@ func (h *Handler) handleSampleRequest(chID uint32, data []byte) {
 	// Run in a goroutine so we don't block the DVC receive loop.
 	go func() {
 		select {
-		case nalData := <-h.sampleCh:
-			if len(nalData) == 0 {
-				return
-			}
-			// Reuse buffer: sendDevMsg prepends 2-byte header, so total = 2+1+len(nalData).
-			// We build the payload (streamIdx + NAL) and sendDevMsg wraps it.
-			need := 1 + len(nalData)
-			h.mu.Lock()
-			if cap(h.sampleBuf) >= need {
-				h.sampleBuf = h.sampleBuf[:need]
-			} else {
-				h.sampleBuf = make([]byte, need)
-			}
-			h.sampleBuf[0] = streamIdx
-			copy(h.sampleBuf[1:], nalData)
-			payload := h.sampleBuf
-			h.mu.Unlock()
-			h.sendDevMsg(chID, msgSampleResponse, payload)
+		case msg := <-h.sampleCh:
+			msg.data[2] = streamIdx
+			h.sendDevMsg(chID, msg)
 		case <-h.done:
 			return
 		}
@@ -439,31 +432,38 @@ func (h *Handler) sendEnumMsg(msgID byte, payload []byte) {
 	}
 }
 
-// sendBuf is a reusable buffer for sendDevMsg. Guarded by mu in handleSampleRequest;
-// other callers run on the DVC receive goroutine (single-threaded), so no contention.
-var sendBufPool = sync.Pool{New: func() any { return make([]byte, 0, 256) }}
+// deviceMessage owns the encoded bytes of one device channel response.
+type deviceMessage struct {
+	data []byte
+}
 
-func (h *Handler) sendDevMsg(chID uint32, msgID byte, payload []byte) {
-	need := 2 + len(payload)
-	buf := sendBufPool.Get().([]byte)
-	if cap(buf) >= need {
-		buf = buf[:need]
-	} else {
-		buf = make([]byte, need)
+// sendBufPool recycles messages after delivery or a dropped frame.
+var sendBufPool = sync.Pool{New: func() any {
+	return &deviceMessage{data: make([]byte, 0, 256)}
+}}
+
+// newDeviceMessage copies the header and payload into one pooled buffer.
+func newDeviceMessage(msgID byte, parts ...[]byte) *deviceMessage {
+	msg := sendBufPool.Get().(*deviceMessage)
+	msg.data = append(msg.data[:0], protoVersion, msgID)
+	for _, part := range parts {
+		msg.data = append(msg.data, part...)
 	}
-	buf[0] = protoVersion
-	buf[1] = msgID
-	copy(buf[2:], payload)
+	return msg
+}
+
+// sendDevMsg holds the message until the send callback returns.
+func (h *Handler) sendDevMsg(chID uint32, msg *deviceMessage) {
 	h.log.LogAttrs(context.Background(), slog.LevelDebug, "RDPECAM dev send",
-		slog.Int("chId", int(chID)), slog.Int("msgId", int(msgID)), slog.Int("len", need))
+		slog.Int("chId", int(chID)), slog.Int("msgId", int(msg.data[1])), slog.Int("len", len(msg.data)))
 	h.mu.Lock()
 	fn := h.devSendFns[chID]
 	h.mu.Unlock()
 	if fn != nil {
-		if err := fn(buf); err != nil {
+		if err := fn(msg.data); err != nil {
 			h.log.LogAttrs(context.Background(), slog.LevelError, "RDPECAM dev send error",
 				slog.Any("err", err))
 		}
 	}
-	sendBufPool.Put(buf[:0])
+	sendBufPool.Put(msg)
 }

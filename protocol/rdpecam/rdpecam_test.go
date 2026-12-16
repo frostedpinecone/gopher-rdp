@@ -181,6 +181,70 @@ func TestSampleRequestWaitsForData(t *testing.T) {
 	})
 }
 
+// TestQueuedSampleOwnsData models the web reader reusing its input buffer.
+func TestQueuedSampleOwnsData(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var sent [][]byte
+		h := NewHandler(slog.New(slog.DiscardHandler), "Test Camera")
+		t.Cleanup(h.Stop)
+		h.SetDevSendFn(testChID, testSendFn(&sent))
+
+		frame := []byte{0x65, 0x42}
+		h.SendSample(frame)
+		clear(frame)
+		h.ProcessDevPDU(testChID, []byte{protoVersion, msgSampleRequest, 3})
+		synctest.Wait()
+
+		want := []byte{protoVersion, msgSampleResponse, 3, 0x65, 0x42}
+		if len(sent) != 1 || !bytes.Equal(sent[0], want) {
+			t.Fatalf("queued response = %x, want [%x]", sent, want)
+		}
+	})
+}
+
+// TestConcurrentSampleRequests checks that each pending send owns its
+// response until the callback returns, regardless of request order.
+func TestConcurrentSampleRequests(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := NewHandler(slog.New(slog.DiscardHandler), "Test Camera")
+		t.Cleanup(h.Stop)
+		const count = 8
+		sent := make(chan []byte, count)
+		release := make(chan struct{})
+		defer close(release)
+		h.SetDevSendFn(testChID, func(data []byte) error {
+			sent <- data
+			<-release
+			return nil
+		})
+
+		for i := range byte(count) {
+			h.ProcessDevPDU(testChID, []byte{protoVersion, msgSampleRequest, i})
+		}
+		synctest.Wait()
+		for i := range byte(count) {
+			h.SendSample([]byte{0x65, i})
+		}
+		synctest.Wait()
+
+		if len(sent) != count {
+			t.Fatalf("got %d pending responses, want %d", len(sent), count)
+		}
+		var streams, samples [count]bool
+		for range count {
+			data := <-sent
+			if len(data) != 5 || data[0] != protoVersion || data[1] != msgSampleResponse || data[3] != 0x65 {
+				t.Fatalf("unexpected sample response %x", data)
+			}
+			stream, sample := data[2], data[4]
+			if stream >= count || sample >= count || streams[stream] || samples[sample] {
+				t.Fatalf("duplicate or out-of-range stream %d or sample %d", stream, sample)
+			}
+			streams[stream], samples[sample] = true, true
+		}
+	})
+}
+
 func TestStopStreams(t *testing.T) {
 	var stopped bool
 	h := NewHandler(slog.New(slog.DiscardHandler), "Test Camera")
