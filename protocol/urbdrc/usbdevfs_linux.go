@@ -119,7 +119,6 @@ func OpenLinuxUSBDevice(busNum, devAddr uint8) (*LinuxUSBDevice, error) {
 // the device if it re-enumerated (common for USB 3.0 UAS devices whose
 // driver disconnect triggers a port reset).
 func (d *LinuxUSBDevice) detachAndClaim() error {
-	_ = d.DetachKernelDriver()
 	if err := d.claimAllInterfaces(); err != nil {
 		return err
 	}
@@ -372,22 +371,27 @@ func (d *LinuxUSBDevice) DeviceText() string {
 	return ""
 }
 
+// DetachKernelDriver tries every interface and reports failures together.
+// ENODATA means there was no driver to detach.
 func (d *LinuxUSBDevice) DetachKernelDriver() error {
-	for i := 0; i < d.numIfaces; i++ {
+	var errs []error
+	for i := range d.numIfaces {
 		ifnum := uint32(i)
-		// Try to disconnect kernel driver; ignore errors (may not be attached)
 		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(d.fd),
 			uintptr(usbdevfsDisconnect), uintptr(unsafe.Pointer(&ifnum)))
 		if errno != 0 && errno != syscall.ENODATA {
-			// ENODATA means no driver was attached, which is fine
+			errs = append(errs, fmt.Errorf("detach interface %d: %w", i, errno))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
+// claimAllInterfaces tries the atomic claim even if a separate detach
+// failed. Only report detach failures when the claim also fails.
 func (d *LinuxUSBDevice) claimAllInterfaces() error {
+	errDetach := d.DetachKernelDriver()
 	d.claimed = d.claimed[:0]
-	for i := 0; i < d.numIfaces; i++ {
+	for i := range d.numIfaces {
 		ifnum := uint32(i)
 		// Use USBDEVFS_DISCONNECT_CLAIM to atomically detach any kernel
 		// driver and claim the interface. This is critical for devices
@@ -405,7 +409,7 @@ func (d *LinuxUSBDevice) claimAllInterfaces() error {
 			_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, uintptr(d.fd),
 				uintptr(usbdevfsClaimInterface), uintptr(unsafe.Pointer(&ifnum)))
 			if errno != 0 {
-				return fmt.Errorf("claim interface %d: %w", i, errno)
+				return errors.Join(fmt.Errorf("claim interface %d: %w", i, errno), errDetach)
 			}
 		}
 		d.claimed = append(d.claimed, i)
@@ -450,7 +454,6 @@ func (d *LinuxUSBDevice) SelectConfiguration(bConfigurationValue uint8) error {
 
 	// Re-read config descriptor
 	d.readConfigDescriptor()
-	_ = d.DetachKernelDriver()
 	return d.claimAllInterfaces()
 }
 

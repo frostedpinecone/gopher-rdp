@@ -1350,7 +1350,6 @@ func (c *Client) mcsConnect() error {
 				c.rdpdrHandler.AddSmartcard(nextID, backend)
 				rdpdrLog.LogAttrs(context.Background(), slog.LevelInfo, "smartcard registered",
 					slog.String("socket", c.opts.Smartcard.SocketPath))
-				nextID++
 			}
 		}
 		c.registerChannelHandler("rdpdr", func(_ uint16, data []byte) {
@@ -1375,7 +1374,10 @@ func (c *Client) mcsConnect() error {
 			if c.dvc == nil {
 				return
 			}
-			c.dvc.CloseChannel(channelID)
+			if err := c.dvc.CloseChannel(channelID); err != nil {
+				urbdrcLog.LogAttrs(context.Background(), slog.LevelWarn, "USB channel close failed",
+					slog.Int("id", int(channelID)), slog.Any("err", err))
+			}
 		})
 
 		var hotplugFilters []urbdrc.USBDeviceFilter
@@ -1409,11 +1411,8 @@ func (c *Client) mcsConnect() error {
 				}
 				continue
 			}
+			// Both open paths have already claimed the device interfaces.
 			for _, dev := range devs {
-				if e := dev.DetachKernelDriver(); e != nil {
-					urbdrcLog.LogAttrs(context.Background(), slog.LevelWarn, "detach kernel driver failed",
-						slog.Any("err", e))
-				}
 				c.urbdrcHandler.AddDevice(dev)
 				desc := dev.Descriptor()
 				urbdrcLog.LogAttrs(context.Background(), slog.LevelInfo, "USB device registered",
