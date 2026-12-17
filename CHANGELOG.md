@@ -41,6 +41,9 @@
 - Preserved translucent clipboard colors, corrected bitmap row offsets and
   checked clipboard lengths on 32-bit builds. Outgoing images must fit
   within 64 MiB after conversion to a bitmap, including the message headers.
+- Fixed ADPCM recording when a PCM sample spans two writes or the server
+  switches formats during a send. Playback and recording now reject invalid
+  block sizes and derive missing sample counts from the block layout.
 
 ## Inherited upstream history
 

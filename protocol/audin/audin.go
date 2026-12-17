@@ -15,8 +15,12 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log/slog"
+	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
+
+	"github.com/frostedpinecone/gopher-rdp/protocol/internal/adpcm"
 )
 
 // PDU message types (MS-RDPEAI 2.2).
@@ -33,12 +37,11 @@ const (
 // Audio format tags.
 const (
 	WaveFormatPCM      uint16 = 0x0001
-	WaveFormatADPCM    uint16 = 0x0002 // MS-ADPCM
-	WaveFormatIMAADPCM uint16 = 0x0011 // IMA ADPCM (DVI)
+	WaveFormatADPCM    uint16 = adpcm.TagMS  // MS-ADPCM
+	WaveFormatIMAADPCM uint16 = adpcm.TagIMA // IMA ADPCM (DVI)
 )
 
-// audioFormatFixedSize is the size of AUDIO_FORMAT without extra data:
-// tag(2) + channels(2) + samplesPerSec(4) + avgBytesPerSec(4) + blockAlign(2) + bitsPerSample(2) + cbSize(2) = 18.
+// audioFormatFixedSize includes cbSize and excludes variable extra data.
 const audioFormatFixedSize = 18
 
 // AudioFormat represents an AUDIO_FORMAT structure (MS-RDPEAI 2.2.1).
@@ -65,15 +68,16 @@ type Handler struct {
 	log    *slog.Logger
 	filter FormatFilter
 
-	// Format state (protected by mu)
-	mu            sync.Mutex
-	serverFormats []AudioFormat // all formats offered by server
-	clientFormats []AudioFormat // PCM subset we accepted
-	activeFormat  AudioFormat   // currently active format for recording
+	// sendMu serializes protocol replies, audio packets and format changes.
+	// A block and its DATA_INCOMING announcement use one format throughout.
+	sendMu        sync.Mutex
+	serverFormats []AudioFormat
+	clientFormats []AudioFormat
+	activeFormat  AudioFormat
 
-	// sendMu serialises sendFn calls so DATA_INCOMING + DATA pairs
-	// are never interleaved by concurrent callers (silence fill vs real data).
-	sendMu sync.Mutex
+	// ActiveFormat can be queried even while a send is in progress.
+	mu        sync.Mutex
+	pcmFormat AudioFormat
 
 	// Recording state
 	recording atomic.Bool
@@ -82,11 +86,10 @@ type Handler struct {
 	sendBuf []byte
 
 	// ADPCM encoding state.
-	encodeBuf      []int16     // reusable buffer for byte→int16 PCM conversion
-	adpcmBuf       []byte      // reusable buffer for encoded ADPCM output
-	IMAEncState    IMAEncState // IMA ADPCM encoder state carried across blocks
-	pcmFormat      AudioFormat // PCM-equivalent format exposed to callers when ADPCM is active
-	pendingSamples []int16     // leftover samples that didn't fill a complete ADPCM block
+	encodeBuf   []int16
+	adpcmBuf    []byte
+	IMAEncState IMAEncState
+	pendingPCM  []byte // partial PCM block, including split samples
 
 	// Callbacks
 	onOpen  func(AudioFormat)
@@ -101,11 +104,13 @@ func NewHandler(sendFn func([]byte) error, log *slog.Logger) *Handler {
 
 // SetSendFn replaces the function used to send PDUs back to the server.
 func (h *Handler) SetSendFn(fn func([]byte) error) {
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
 	h.sendFn = fn
 }
 
 // SetFormatFilter configures which server-offered formats are accepted.
-// Must be called before the handshake (before ProcessPDU sees MSG_SNDIN_FORMATS).
+// Set it before the server sends MSG_SNDIN_FORMATS.
 func (h *Handler) SetFormatFilter(f FormatFilter) {
 	h.filter = f
 }
@@ -177,6 +182,8 @@ func (h *Handler) handleVersion(body []byte) {
 	var buf [5]byte
 	buf[0] = MsgVersion
 	binary.LittleEndian.PutUint32(buf[1:5], clientVersion)
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
 	if err := h.sendFn(buf[:]); err != nil {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send version", slog.Any("err", err))
 	}
@@ -188,7 +195,7 @@ func (h *Handler) acceptFormat(f AudioFormat) bool {
 	case WaveFormatPCM:
 		// always acceptable codec
 	case WaveFormatADPCM, WaveFormatIMAADPCM:
-		if h.filter.PCMOnly {
+		if h.filter.PCMOnly || !adpcm.ValidFormat(f.Tag, f.Channels, f.BlockAlign, f.BitsPerSample, f.SamplesPerSec, f.ExtraData) {
 			return false
 		}
 	default:
@@ -242,14 +249,14 @@ func (h *Handler) handleFormats(body []byte) {
 	numFormats := binary.LittleEndian.Uint32(body[0:4])
 	h.log.LogAttrs(context.Background(), slog.LevelDebug, "server formats", slog.Int("numFormats", int(numFormats)))
 
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
 
-	// Parse all server formats, accept only PCM.
+	// Filter invalid blocks before applying codec preferences.
 	h.serverFormats = h.serverFormats[:0]
 	h.clientFormats = h.clientFormats[:0]
 	off := 8
-	for i := 0; i < int(numFormats); i++ {
+	for range numFormats {
 		f, consumed, err := decodeAudioFormat(body, off)
 		if err != nil {
 			h.log.LogAttrs(context.Background(), slog.LevelWarn, "audio format decode error", slog.Any("err", err))
@@ -271,7 +278,7 @@ func (h *Handler) handleFormats(body []byte) {
 	h.sendClientFormats()
 }
 
-// sendClientFormats sends MSG_SNDIN_FORMATS back with PCM-only formats.
+// sendClientFormats sends MSG_SNDIN_FORMATS with the accepted formats.
 //
 // Response layout (MS-RDPEAI 2.2.1):
 //
@@ -280,8 +287,30 @@ func (h *Handler) handleFormats(body []byte) {
 //	[5:9]  cbSizeFormatsPacket (uint32)
 //	[9:]   AUDIO_FORMAT[NumFormats]
 //
-// Caller must hold h.mu.
+// Caller must hold h.sendMu.
 func (h *Handler) sendClientFormats() {
+	size := uint64(9)
+	for i := range h.clientFormats {
+		extra := len(h.clientFormats[i].ExtraData)
+		if extra > math.MaxUint16 {
+			return
+		}
+		size += audioFormatFixedSize + uint64(extra)
+	}
+	count := len(h.clientFormats)
+	if size > math.MaxUint32 || size > math.MaxInt || int64(count) > math.MaxUint32 {
+		return
+	}
+
+	buf := make([]byte, size)
+	buf[0] = MsgFormats
+	binary.LittleEndian.PutUint32(buf[1:5], uint32(count))
+	binary.LittleEndian.PutUint32(buf[5:9], uint32(size))
+	off := 9
+	for i := range h.clientFormats {
+		off += encodeAudioFormat(buf, off, &h.clientFormats[i])
+	}
+
 	// Send DATA_INCOMING before formats reply — required by Windows RDP server
 	// even though MS-RDPEAI spec associates DATA_INCOMING with audio DATA only.
 	var incoming [1]byte
@@ -291,23 +320,7 @@ func (h *Handler) sendClientFormats() {
 		return
 	}
 
-	fmtDataSize := 0
-	for i := range h.clientFormats {
-		fmtDataSize += audioFormatFixedSize + len(h.clientFormats[i].ExtraData)
-	}
-
-	totalSize := 1 + 8 + fmtDataSize // header + NumFormats + cbSizeFormatsPacket + formats
-	buf := make([]byte, totalSize)
-	buf[0] = MsgFormats
-	binary.LittleEndian.PutUint32(buf[1:5], uint32(len(h.clientFormats)))
-	binary.LittleEndian.PutUint32(buf[5:9], uint32(totalSize)) // cbSizeFormatsPacket = entire PDU size
-
-	off := 9
-	for i := range h.clientFormats {
-		off += encodeAudioFormat(buf, off, &h.clientFormats[i])
-	}
-
-	if err := h.sendFn(buf[:off]); err != nil {
+	if err := h.sendFn(buf); err != nil {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send client formats", slog.Any("err", err))
 	}
 }
@@ -324,33 +337,53 @@ func (h *Handler) handleOpen(body []byte) {
 		return
 	}
 
-	framesPerPacket := binary.LittleEndian.Uint32(body[0:4])
-	formatIdx := binary.LittleEndian.Uint32(body[4:8])
+	h.selectFormat(binary.LittleEndian.Uint32(body[4:8]), true)
+}
 
-	h.mu.Lock()
-	if int(formatIdx) >= len(h.clientFormats) {
-		h.mu.Unlock()
-		h.log.LogAttrs(context.Background(), slog.LevelWarn, "open format index out of range", slog.Int("idx", int(formatIdx)), slog.Int("formats", len(h.clientFormats)))
+// handleFormatChange selects a new index into the negotiated format list.
+func (h *Handler) handleFormatChange(body []byte) {
+	if len(body) < 4 {
+		h.log.LogAttrs(context.Background(), slog.LevelWarn, "format change body too short", slog.Int("len", len(body)))
 		return
 	}
-	h.activeFormat = h.clientFormats[formatIdx]
+	h.selectFormat(binary.LittleEndian.Uint32(body[:4]), false)
+}
+
+// selectFormat discards any partial block before starting a new stream.
+func (h *Handler) selectFormat(idx uint32, opening bool) {
+	h.sendMu.Lock()
+	if uint64(idx) >= uint64(len(h.clientFormats)) {
+		h.sendMu.Unlock()
+		h.log.LogAttrs(context.Background(), slog.LevelWarn, "format index out of range", slog.Uint64("idx", uint64(idx)))
+		return
+	}
+	h.activeFormat = h.clientFormats[idx]
 	h.IMAEncState = IMAEncState{}
-	h.pendingSamples = h.pendingSamples[:0]
+	h.pendingPCM = h.pendingPCM[:0]
+	h.mu.Lock()
 	h.computePCMFormat()
 	callerFmt := h.pcmFormat
 	h.mu.Unlock()
+	if opening {
+		h.recording.Store(true)
+		h.sendOpenReply(idx)
+	}
+	h.sendMu.Unlock()
 
-	h.recording.Store(true)
-
-	h.log.LogAttrs(context.Background(), slog.LevelInfo, "audio input opened",
-		slog.Int("framesPerPacket", int(framesPerPacket)),
-		slog.Int("formatIdx", int(formatIdx)),
-		slog.Int("tag", int(h.activeFormat.Tag)),
-		slog.Int("rate", int(callerFmt.SamplesPerSec)),
+	// The callback may immediately call SendAudioData.
+	h.log.LogAttrs(context.Background(), slog.LevelInfo, "audio input format selected",
+		slog.Uint64("formatIdx", uint64(idx)),
+		slog.Uint64("rate", uint64(callerFmt.SamplesPerSec)),
 		slog.Int("channels", int(callerFmt.Channels)),
 		slog.Int("bits", int(callerFmt.BitsPerSample)),
 	)
+	if h.onOpen != nil {
+		h.onOpen(callerFmt)
+	}
+}
 
+// sendOpenReply confirms the initial format before audio can be sent.
+func (h *Handler) sendOpenReply(formatIdx uint32) {
 	// Send OPEN_REPLY with S_OK, then FORMAT_CHANGE confirming the format.
 	var reply [5]byte
 	reply[0] = MsgOpenReply
@@ -366,49 +399,6 @@ func (h *Handler) handleOpen(body []byte) {
 	binary.LittleEndian.PutUint32(fmtChange[1:5], formatIdx)
 	if err := h.sendFn(fmtChange[:]); err != nil {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send format change", slog.Any("err", err))
-	}
-
-	if h.onOpen != nil {
-		h.onOpen(callerFmt)
-	}
-}
-
-// handleFormatChange processes MSG_SNDIN_FORMATCHANGE from the server.
-//
-// Body layout (MS-RDPEAI 2.2.5):
-//
-//	[0:4]  NewFormat (uint32) — index into client's format list
-func (h *Handler) handleFormatChange(body []byte) {
-	if len(body) < 4 {
-		h.log.LogAttrs(context.Background(), slog.LevelWarn, "format change body too short", slog.Int("len", len(body)))
-		return
-	}
-
-	formatIdx := binary.LittleEndian.Uint32(body[0:4])
-
-	h.mu.Lock()
-	if int(formatIdx) >= len(h.clientFormats) {
-		h.mu.Unlock()
-		h.log.LogAttrs(context.Background(), slog.LevelWarn, "format change index out of range", slog.Int("idx", int(formatIdx)), slog.Int("formats", len(h.clientFormats)))
-		return
-	}
-	h.activeFormat = h.clientFormats[formatIdx]
-	h.IMAEncState = IMAEncState{}
-	h.pendingSamples = h.pendingSamples[:0]
-	h.computePCMFormat()
-	callerFmt := h.pcmFormat
-	h.mu.Unlock()
-
-	h.log.LogAttrs(context.Background(), slog.LevelInfo, "audio input format changed",
-		slog.Int("formatIdx", int(formatIdx)),
-		slog.Int("tag", int(h.activeFormat.Tag)),
-		slog.Int("rate", int(callerFmt.SamplesPerSec)),
-		slog.Int("channels", int(callerFmt.Channels)),
-		slog.Int("bits", int(callerFmt.BitsPerSample)),
-	)
-
-	if h.onOpen != nil {
-		h.onOpen(callerFmt)
 	}
 }
 
@@ -433,99 +423,71 @@ func (h *Handler) SendAudioData(pcm []byte) error {
 		return nil
 	}
 
-	// Determine wire payload: encode to ADPCM if needed, otherwise send PCM.
-	payload := pcm
-
-	h.mu.Lock()
-	tag := h.activeFormat.Tag
-	channels := int(h.activeFormat.Channels)
-	blockAlign := int(h.activeFormat.BlockAlign)
-	extraData := h.activeFormat.ExtraData
-	h.mu.Unlock()
-
-	if tag == WaveFormatIMAADPCM || tag == WaveFormatADPCM {
-		// Convert PCM bytes to int16 samples.
-		nSamples := len(pcm) / 2
-		if cap(h.encodeBuf) < nSamples {
-			h.encodeBuf = make([]int16, nSamples)
-		}
-		samples := h.encodeBuf[:nSamples]
-		for i := range nSamples {
-			samples[i] = int16(binary.LittleEndian.Uint16(pcm[i*2:]))
-		}
-
-		samplesPerBlock := ADPCMSamplesPerBlock(tag, blockAlign, channels, extraData)
-		samplesPerFrame := samplesPerBlock * channels // interleaved samples per block
-
-		// Prepend any leftover samples from the previous call so that we
-		// only ever encode complete blocks. Partial blocks would be
-		// zero-padded, inserting spurious silence into the decoded stream.
-		if len(h.pendingSamples) > 0 {
-			combined := make([]int16, len(h.pendingSamples)+len(samples))
-			copy(combined, h.pendingSamples)
-			copy(combined[len(h.pendingSamples):], samples)
-			samples = combined
-			h.pendingSamples = h.pendingSamples[:0]
-		}
-
-		// Encode and send complete blocks only.
-		for off := 0; off+samplesPerFrame <= len(samples); off += samplesPerFrame {
-			block := samples[off : off+samplesPerFrame]
-			if tag == WaveFormatIMAADPCM {
-				h.adpcmBuf = EncodeIMAADPCM(block, channels, samplesPerBlock, h.adpcmBuf, &h.IMAEncState)
-			} else {
-				h.adpcmBuf = encodeMSADPCM(block, channels, samplesPerBlock, blockAlign, h.adpcmBuf)
-			}
-			// Send one DATA_INCOMING + DATA per block.
-			var incoming [1]byte
-			incoming[0] = MsgDataIncoming
-			if err := h.sendFn(incoming[:]); err != nil {
-				return fmt.Errorf("audin: send data incoming: %w", err)
-			}
-			n := 1 + len(h.adpcmBuf)
-			if cap(h.sendBuf) < n {
-				h.sendBuf = make([]byte, n)
-			}
-			buf := h.sendBuf[:n]
-			buf[0] = MsgData
-			copy(buf[1:], h.adpcmBuf)
-			if err := h.sendFn(buf); err != nil {
-				return fmt.Errorf("audin: send data: %w", err)
-			}
-		}
-
-		// Save leftover samples that didn't fill a complete block.
-		leftover := len(samples) % samplesPerFrame
-		if leftover > 0 {
-			tail := samples[len(samples)-leftover:]
-			if cap(h.pendingSamples) < leftover {
-				h.pendingSamples = make([]int16, leftover)
-			}
-			h.pendingSamples = h.pendingSamples[:leftover]
-			copy(h.pendingSamples, tail)
-		}
-
-		return nil
+	f := h.activeFormat
+	if f.Tag == WaveFormatIMAADPCM || f.Tag == WaveFormatADPCM {
+		return h.sendADPCM(pcm, f)
 	}
+	return h.sendPacket(pcm)
+}
 
-	// PCM: send as single DATA_INCOMING + DATA.
-	var incoming [1]byte
-	incoming[0] = MsgDataIncoming
-	if err := h.sendFn(incoming[:]); err != nil {
+// sendADPCM buffers at most one incomplete block between calls.
+// Caller holds sendMu for the entire sequence of packets.
+func (h *Handler) sendADPCM(pcm []byte, f AudioFormat) error {
+	channels, align := int(f.Channels), int(f.BlockAlign)
+	frames := ADPCMSamplesPerBlock(f.Tag, align, channels, f.ExtraData)
+	if frames == 0 {
+		return fmt.Errorf("audin: invalid ADPCM block layout")
+	}
+	blockBytes := 2 * frames * channels
+	for len(pcm) > 0 {
+		var block []byte
+		if len(h.pendingPCM) == 0 && len(pcm) >= blockBytes {
+			block, pcm = pcm[:blockBytes], pcm[blockBytes:]
+		} else {
+			n := min(blockBytes-len(h.pendingPCM), len(pcm))
+			h.pendingPCM = append(h.pendingPCM, pcm[:n]...)
+			pcm = pcm[n:]
+			if len(h.pendingPCM) < blockBytes {
+				break
+			}
+			block = h.pendingPCM
+			h.pendingPCM = h.pendingPCM[:0]
+		}
+
+		h.encodeBlock(block, f.Tag, channels, frames, align)
+		if err := h.sendPacket(h.adpcmBuf); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// encodeBlock converts one complete PCM block and pads it to blockAlign.
+func (h *Handler) encodeBlock(block []byte, tag uint16, channels, frames, align int) {
+	h.encodeBuf = slices.Grow(h.encodeBuf[:0], frames*channels)[:frames*channels]
+	for i := range h.encodeBuf {
+		h.encodeBuf[i] = adpcm.ReadSample(block[2*i:])
+	}
+	if tag == WaveFormatIMAADPCM {
+		h.adpcmBuf = slices.Grow(h.adpcmBuf[:0], align)
+		data := EncodeIMAADPCM(h.encodeBuf, channels, frames, h.adpcmBuf, &h.IMAEncState)
+		h.adpcmBuf = data[:align]
+		clear(h.adpcmBuf[len(data):])
+	} else {
+		h.adpcmBuf = encodeMSADPCM(h.encodeBuf, channels, frames, align, h.adpcmBuf)
+	}
+}
+
+// sendPacket announces and sends a single PCM packet or ADPCM block.
+func (h *Handler) sendPacket(payload []byte) error {
+	if err := h.sendFn([]byte{MsgDataIncoming}); err != nil {
 		return fmt.Errorf("audin: send data incoming: %w", err)
 	}
-
-	n := 1 + len(payload)
-	if cap(h.sendBuf) < n {
-		h.sendBuf = make([]byte, n)
-	}
-	buf := h.sendBuf[:n]
-	buf[0] = MsgData
-	copy(buf[1:], payload)
-	if err := h.sendFn(buf); err != nil {
+	h.sendBuf = append(h.sendBuf[:0], MsgData)
+	h.sendBuf = append(h.sendBuf, payload...)
+	if err := h.sendFn(h.sendBuf); err != nil {
 		return fmt.Errorf("audin: send data: %w", err)
 	}
-
 	return nil
 }
 
@@ -549,41 +511,10 @@ func (h *Handler) computePCMFormat() {
 	}
 }
 
-// ADPCMSamplesPerBlock returns the number of samples per block for ADPCM formats.
+// ADPCMSamplesPerBlock returns samples per channel, or zero for an
+// unsupported codec or invalid block layout.
 func ADPCMSamplesPerBlock(tag uint16, blockAlign, channels int, extraData []byte) int {
-	if channels < 1 {
-		channels = 1
-	}
-	switch tag {
-	case WaveFormatIMAADPCM:
-		// From extra data (wSamplesPerBlock) if available.
-		if len(extraData) >= 2 {
-			return int(binary.LittleEndian.Uint16(extraData[0:2]))
-		}
-		// Compute: header gives 1 sample per channel, then nibble data.
-		headerSize := 4 * channels
-		dataBytes := blockAlign - headerSize
-		if dataBytes < 0 {
-			return 1
-		}
-		if channels == 1 {
-			return 1 + dataBytes*2
-		}
-		return 1 + (dataBytes/channels/4)*8
-	case WaveFormatADPCM:
-		// From extra data: [wSamplesPerBlock:u16] [wNumCoef:u16] [coef pairs...]
-		if len(extraData) >= 2 {
-			return int(binary.LittleEndian.Uint16(extraData[0:2]))
-		}
-		// Compute: header is 7*channels, remaining bytes hold nibble pairs.
-		headerSize := 7 * channels
-		dataBytes := blockAlign - headerSize
-		if dataBytes < 0 {
-			return 2
-		}
-		return 2 + dataBytes*2/channels
-	}
-	return 1
+	return adpcm.SamplesPerBlock(tag, blockAlign, channels, extraData)
 }
 
 // Stop stops recording. Called when the DVC is closed.
@@ -599,7 +530,7 @@ func (h *Handler) Stop() {
 // decodeAudioFormat parses one AUDIO_FORMAT at the given offset.
 // Returns the format and the number of bytes consumed.
 func decodeAudioFormat(data []byte, off int) (AudioFormat, int, error) {
-	if off+audioFormatFixedSize > len(data) {
+	if off < 0 || off > len(data)-audioFormatFixedSize {
 		return AudioFormat{}, 0, fmt.Errorf("audin: audio format too short at offset %d", off)
 	}
 	f := AudioFormat{
@@ -612,7 +543,7 @@ func decodeAudioFormat(data []byte, off int) (AudioFormat, int, error) {
 	}
 	cbSize := binary.LittleEndian.Uint16(data[off+16:])
 	consumed := audioFormatFixedSize + int(cbSize)
-	if off+consumed > len(data) {
+	if consumed > len(data)-off {
 		return AudioFormat{}, 0, fmt.Errorf("audin: audio format extra data overflows at offset %d", off)
 	}
 	if cbSize > 0 {
@@ -625,13 +556,17 @@ func decodeAudioFormat(data []byte, off int) (AudioFormat, int, error) {
 // encodeAudioFormat writes one AUDIO_FORMAT at the given offset in buf.
 // Returns the number of bytes written.
 func encodeAudioFormat(buf []byte, off int, f *AudioFormat) int {
+	extra := len(f.ExtraData)
+	if extra > math.MaxUint16 || off < 0 || off > len(buf)-audioFormatFixedSize-extra {
+		return 0
+	}
 	binary.LittleEndian.PutUint16(buf[off:], f.Tag)
 	binary.LittleEndian.PutUint16(buf[off+2:], f.Channels)
 	binary.LittleEndian.PutUint32(buf[off+4:], f.SamplesPerSec)
 	binary.LittleEndian.PutUint32(buf[off+8:], f.AvgBytesPerSec)
 	binary.LittleEndian.PutUint16(buf[off+12:], f.BlockAlign)
 	binary.LittleEndian.PutUint16(buf[off+14:], f.BitsPerSample)
-	cbSize := uint16(len(f.ExtraData))
+	cbSize := uint16(extra)
 	binary.LittleEndian.PutUint16(buf[off+16:], cbSize)
 	copy(buf[off+audioFormatFixedSize:], f.ExtraData)
 	return audioFormatFixedSize + int(cbSize)

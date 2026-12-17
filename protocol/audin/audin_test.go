@@ -1,9 +1,12 @@
 package audin
 
 import (
+	"bytes"
 	"encoding/binary"
 	"log/slog"
+	"math"
 	"testing"
+	"testing/synctest"
 )
 
 // buildPCMFormat creates a PCM AUDIO_FORMAT for testing.
@@ -18,11 +21,13 @@ func buildPCMFormat(channels uint16, rate uint32, bits uint16) AudioFormat {
 	}
 }
 
+// TestEncodeDecodeAudioFormat round-trips PCM format fields.
 func TestEncodeDecodeAudioFormat(t *testing.T) {
 	tests := []struct {
 		name string
 		fmt  AudioFormat
 	}{
+		{"PCM mono 8kHz 8-bit", buildPCMFormat(1, 8000, 8)},
 		{"PCM mono 8kHz 16-bit", buildPCMFormat(1, 8000, 16)},
 		{"PCM stereo 44100Hz 16-bit", buildPCMFormat(2, 44100, 16)},
 		{"PCM mono 48kHz 16-bit", buildPCMFormat(1, 48000, 16)},
@@ -55,6 +60,7 @@ func TestEncodeDecodeAudioFormat(t *testing.T) {
 	}
 }
 
+// TestDecodeAudioFormat_TooShort rejects truncated headers.
 func TestDecodeAudioFormat_TooShort(t *testing.T) {
 	_, _, err := decodeAudioFormat([]byte{0x01, 0x02}, 0)
 	if err == nil {
@@ -104,6 +110,7 @@ func buildFormatChangePDU(formatIdx uint32) []byte {
 	return buf
 }
 
+// TestVersionExchange checks the negotiated protocol version.
 func TestVersionExchange(t *testing.T) {
 	var sent []byte
 	h := NewHandler(func(data []byte) error {
@@ -130,6 +137,7 @@ func TestVersionExchange(t *testing.T) {
 	}
 }
 
+// TestFormatNegotiation_FilterUnsupported excludes unknown tags.
 func TestFormatNegotiation_FilterUnsupported(t *testing.T) {
 	var sent []byte
 	h := NewHandler(func(data []byte) error {
@@ -156,6 +164,7 @@ func TestFormatNegotiation_FilterUnsupported(t *testing.T) {
 	}
 }
 
+// TestFormatNegotiation_AcceptsADPCM checks MS preference over IMA.
 func TestFormatNegotiation_AcceptsADPCM(t *testing.T) {
 	var sent []byte
 	h := NewHandler(func(data []byte) error {
@@ -180,6 +189,7 @@ func TestFormatNegotiation_AcceptsADPCM(t *testing.T) {
 	}
 }
 
+// TestFormatNegotiation_NoSupported checks the empty format reply.
 func TestFormatNegotiation_NoSupported(t *testing.T) {
 	var sent []byte
 	h := NewHandler(func(data []byte) error {
@@ -200,6 +210,7 @@ func TestFormatNegotiation_NoSupported(t *testing.T) {
 	}
 }
 
+// TestOpenAndRecording checks open callbacks and reply order.
 func TestOpenAndRecording(t *testing.T) {
 	var sentPDUs [][]byte
 	h := NewHandler(func(data []byte) error {
@@ -243,6 +254,7 @@ func TestOpenAndRecording(t *testing.T) {
 	}
 }
 
+// TestSendAudioData checks the announcement and PCM payload.
 func TestSendAudioData(t *testing.T) {
 	var sentPDUs [][]byte
 	h := NewHandler(func(data []byte) error {
@@ -295,8 +307,9 @@ func TestSendAudioData(t *testing.T) {
 	}
 }
 
+// TestSendAudioData_EmptyNoop expects no packets for empty PCM.
 func TestSendAudioData_EmptyNoop(t *testing.T) {
-	h := NewHandler(func(data []byte) error {
+	h := NewHandler(func([]byte) error {
 		t.Fatal("should not send for empty data")
 		return nil
 	}, slog.New(slog.DiscardHandler))
@@ -310,6 +323,7 @@ func TestSendAudioData_EmptyNoop(t *testing.T) {
 	}
 }
 
+// TestFormatChange checks the callback after a format switch.
 func TestFormatChange(t *testing.T) {
 	var sentPDUs [][]byte
 	h := NewHandler(func(data []byte) error {
@@ -345,8 +359,9 @@ func TestFormatChange(t *testing.T) {
 	}
 }
 
+// TestStop checks that closing a recording is idempotent.
 func TestStop(t *testing.T) {
-	h := NewHandler(func(data []byte) error { return nil }, slog.New(slog.DiscardHandler))
+	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
 
 	var closeCalled bool
 	h.OnClose(func() { closeCalled = true })
@@ -369,8 +384,9 @@ func TestStop(t *testing.T) {
 	}
 }
 
+// TestOpenADPCM_CallerGetsPCMFormat checks the capture format.
 func TestOpenADPCM_CallerGetsPCMFormat(t *testing.T) {
-	h := NewHandler(func(data []byte) error { return nil }, slog.New(slog.DiscardHandler))
+	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
 
 	var openedFmt AudioFormat
 	h.OnOpen(func(f AudioFormat) {
@@ -411,28 +427,144 @@ func TestOpenADPCM_CallerGetsPCMFormat(t *testing.T) {
 	}
 }
 
+// TestOpenFormatIndexOutOfRange rejects an unknown format index.
 func TestOpenFormatIndexOutOfRange(t *testing.T) {
-	h := NewHandler(func(data []byte) error { return nil }, slog.New(slog.DiscardHandler))
+	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
 
 	pcm := buildPCMFormat(1, 8000, 16)
 	h.ProcessPDU(buildFormatsPDU([]AudioFormat{pcm}))
 
 	// Open with out-of-range index — should not panic or set recording
-	h.ProcessPDU(buildOpenPDU(1024, 99))
-	if h.Recording() {
-		t.Error("should not be recording with invalid format index")
+	for _, idx := range []uint32{1, 99, math.MaxUint32} {
+		h.ProcessPDU(buildOpenPDU(1024, idx))
+		if h.Recording() {
+			t.Fatalf("started recording with invalid index %d", idx)
+		}
+	}
+	h.ProcessPDU(buildOpenPDU(1024, 0))
+	if !h.Recording() {
+		t.Fatal("valid format did not start recording")
 	}
 }
 
-func TestProcessPDU_TooShort(t *testing.T) {
-	h := NewHandler(func(data []byte) error { return nil }, slog.New(slog.DiscardHandler))
+// TestProcessPDU_TooShort checks that empty input is ignored.
+func TestProcessPDU_TooShort(*testing.T) {
+	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
 	// Should not panic
 	h.ProcessPDU(nil)
 	h.ProcessPDU([]byte{})
 }
 
-func TestProcessPDU_UnknownType(t *testing.T) {
-	h := NewHandler(func(data []byte) error { return nil }, slog.New(slog.DiscardHandler))
+// TestProcessPDU_UnknownType checks that unknown PDUs are ignored.
+func TestProcessPDU_UnknownType(*testing.T) {
+	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
 	// Should not panic
 	h.ProcessPDU([]byte{0xFF, 0x01, 0x02})
+}
+
+// TestCaptureBlocks checks split samples, padding and format resets.
+func TestCaptureBlocks(t *testing.T) {
+	var sent [][]byte
+	h := NewHandler(func(data []byte) error {
+		sent = append(sent, bytes.Clone(data))
+		return nil
+	}, slog.New(slog.DiscardHandler))
+	ima := AudioFormat{
+		Tag: WaveFormatIMAADPCM, Channels: 1, SamplesPerSec: 8000,
+		BlockAlign: 7, BitsPerSample: 4, ExtraData: []byte{3, 0},
+	}
+	invalid := ima
+	invalid.Tag = WaveFormatADPCM // Only two frames fit the MS header.
+	next := ima
+	next.SamplesPerSec = 16000
+	h.ProcessPDU(buildFormatsPDU([]AudioFormat{invalid, ima, next}))
+	if len(sent) != 2 || len(h.clientFormats) != 2 || h.clientFormats[0].Tag != WaveFormatIMAADPCM {
+		t.Fatalf("wrong formats after filtering invalid MS block: %+v", h.clientFormats)
+	}
+	h.ProcessPDU(buildOpenPDU(3, 0))
+	if !h.Recording() || h.ActiveFormat().SamplesPerSec != 8000 {
+		t.Fatal("initial format did not open")
+	}
+	sent = nil
+	h.adpcmBuf = bytes.Repeat([]byte{0xee}, 7)
+	if err := h.SendAudioData([]byte{0, 0x80, 0xff}); err != nil || len(sent) != 0 {
+		t.Fatalf("partial block sent %x, err %v", sent, err)
+	}
+	// Finish the split sample, send a second block and start a third.
+	if err := h.SendAudioData([]byte{0x7f, 0, 0x80, 1, 0, 2, 0, 3, 0, 0x55}); err != nil {
+		t.Fatal(err)
+	}
+	first := []byte{MsgData, 0, 0x80, 0, 0, 0xa7, 0, 0}
+	if len(sent) != 4 || !bytes.Equal(sent[0], []byte{MsgDataIncoming}) || !bytes.Equal(sent[1], first) {
+		t.Fatalf("split block or padding incorrect: %x", sent)
+	}
+	if !bytes.Equal(sent[2], []byte{MsgDataIncoming}) || len(sent[3]) != 8 || sent[3][3] != 7 {
+		t.Fatalf("second block did not carry step index 7: %x", sent[2:])
+	}
+
+	h.ProcessPDU(buildFormatChangePDU(1))
+	if h.ActiveFormat().SamplesPerSec != 16000 {
+		t.Fatal("second format did not take effect")
+	}
+	if err := h.SendAudioData(make([]byte, 6)); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 6 || !bytes.Equal(sent[5], []byte{MsgData, 0, 0, 0, 0, 0, 0, 0}) {
+		t.Fatalf("stale PCM or step index after format change: %x", sent)
+	}
+}
+
+// TestFormatDuringSend holds a packet between announcement and data.
+func TestFormatDuringSend(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
+		h.ProcessPDU(buildFormatsPDU([]AudioFormat{buildPCMFormat(1, 8000, 16), buildPCMFormat(2, 44100, 16)}))
+		h.ProcessPDU(buildOpenPDU(128, 0))
+		release := make(chan struct{})
+		var messages []byte
+		h.SetSendFn(func(data []byte) error {
+			messages = append(messages, data[0])
+			if data[0] == MsgDataIncoming {
+				<-release
+			}
+			return nil
+		})
+		done := make(chan error, 1)
+		go func() { done <- h.SendAudioData([]byte{1, 2}) }()
+		synctest.Wait()
+		if !bytes.Equal(messages, []byte{MsgDataIncoming}) {
+			close(release)
+			t.Fatalf("announcement did not block: %x", messages)
+		}
+		// A mutex waiter cannot be used as a synctest.Wait barrier.
+		// Probe the format lock while the transport is still blocked.
+		unlocked := h.sendMu.TryLock()
+		if unlocked {
+			h.sendMu.Unlock()
+		}
+		during := h.ActiveFormat().SamplesPerSec
+		go h.ProcessPDU(buildFormatChangePDU(1))
+		close(release)
+		synctest.Wait()
+		if err := <-done; err != nil || !bytes.Equal(messages, []byte{MsgDataIncoming, MsgData}) {
+			t.Fatalf("sent %x, err %v", messages, err)
+		}
+		if after := h.ActiveFormat().SamplesPerSec; unlocked || during != 8000 || after != 44100 {
+			t.Fatalf("format unlocked %t, rate during send %d, after send %d", unlocked, during, after)
+		}
+	})
+}
+
+// TestFormatLength checks overflow before any header bytes are written.
+func TestFormatLength(t *testing.T) {
+	buf := make([]byte, audioFormatFixedSize+math.MaxUint16+1)
+	f := AudioFormat{Tag: WaveFormatPCM, ExtraData: make([]byte, math.MaxUint16)}
+	if n := encodeAudioFormat(buf, 0, &f); n != len(buf)-1 {
+		t.Fatalf("maximum length wrote %d bytes", n)
+	}
+	clear(buf)
+	f.ExtraData = append(f.ExtraData, 1)
+	if n := encodeAudioFormat(buf, 0, &f); n != 0 || !bytes.Equal(buf, make([]byte, len(buf))) {
+		t.Fatalf("oversized format changed the output, reported %d bytes", n)
+	}
 }

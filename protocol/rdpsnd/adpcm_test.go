@@ -2,6 +2,7 @@ package rdpsnd
 
 import (
 	"encoding/binary"
+	"slices"
 	"testing"
 )
 
@@ -32,6 +33,7 @@ func buildIMAStereoBlock(predL, predR int16, stepL, stepR byte, nibbleBytes []by
 	return blk
 }
 
+// TestDecodeIMAADPCM_Mono checks header samples and nibble order.
 func TestDecodeIMAADPCM_Mono(t *testing.T) {
 	tests := []struct {
 		name            string
@@ -72,7 +74,7 @@ func TestDecodeIMAADPCM_Mono(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			src := buildIMAMonoBlock(tt.predictor, tt.stepIndex, tt.nibbleBytes)
-			got := decodeIMAADPCM(src, 1, tt.samplesPerBlock, len(src), nil)
+			got := decodeBlocks(WaveFormatIMAADPCM, src, 1, tt.samplesPerBlock, len(src), nil)
 			if len(got) != len(tt.want) {
 				t.Fatalf("len(got) = %d, want %d", len(got), len(tt.want))
 			}
@@ -85,13 +87,14 @@ func TestDecodeIMAADPCM_Mono(t *testing.T) {
 	}
 }
 
+// TestDecodeIMAADPCM_Stereo checks left and right sample order.
 func TestDecodeIMAADPCM_Stereo(t *testing.T) {
 	// Stereo block: headers for L and R, then 8 bytes of nibble data
 	// (4 bytes = 8 nibbles for L, 4 bytes = 8 nibbles for R).
 	// All zero nibbles → output is initial predictors repeated.
 	src := buildIMAStereoBlock(100, -100, 0, 0, make([]byte, 8))
 	// samplesPerBlock = 1 (header) + 8 (from nibble data) = 9
-	got := decodeIMAADPCM(src, 2, 9, len(src), nil)
+	got := decodeBlocks(WaveFormatIMAADPCM, src, 2, 9, len(src), nil)
 	// Expected: [100, -100] header, then 8 × [100, -100] since nibbles are 0 at step 0
 	// Actually step 0 means step=7, nibble 0 gives diff = 7>>3 = 0, predictor stays same
 	// Wait: diff = step>>3 = 0 (7>>3=0). So predictor unchanged.
@@ -106,10 +109,11 @@ func TestDecodeIMAADPCM_Stereo(t *testing.T) {
 	}
 }
 
+// TestDecodeIMAADPCM_DstReuse checks reuse of the output buffer.
 func TestDecodeIMAADPCM_DstReuse(t *testing.T) {
 	src := buildIMAMonoBlock(500, 0, nil)
 	dst := make([]int16, 0, 64)
-	got := decodeIMAADPCM(src, 1, 1, len(src), dst)
+	got := decodeBlocks(WaveFormatIMAADPCM, src, 1, 1, len(src), dst)
 	if len(got) != 1 || got[0] != 500 {
 		t.Fatalf("got %v, want [500]", got)
 	}
@@ -130,6 +134,7 @@ func buildMSMonoBlock(predIdx byte, delta int16, samp1, samp2 int16, nibbleBytes
 	return blk
 }
 
+// TestDecodeMSADPCM_Mono checks header samples and nibble order.
 func TestDecodeMSADPCM_Mono(t *testing.T) {
 	tests := []struct {
 		name            string
@@ -168,7 +173,7 @@ func TestDecodeMSADPCM_Mono(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			src := buildMSMonoBlock(tt.predIdx, tt.delta, tt.samp1, tt.samp2, tt.nibbleBytes)
 			blockAlign := len(src)
-			got := decodeMSADPCM(src, 1, tt.samplesPerBlock, blockAlign, nil)
+			got := decodeBlocks(WaveFormatADPCM, src, 1, tt.samplesPerBlock, blockAlign, nil)
 			if len(got) != len(tt.want) {
 				t.Fatalf("len(got) = %d, want %d\ngot: %v", len(got), len(tt.want), got)
 			}
@@ -181,6 +186,7 @@ func TestDecodeMSADPCM_Mono(t *testing.T) {
 	}
 }
 
+// TestDecodeMSADPCM_Stereo checks left and right sample order.
 func TestDecodeMSADPCM_Stereo(t *testing.T) {
 	// Stereo: predIdx(1) × 2 + delta(2) × 2 + samp1(2) × 2 + samp2(2) × 2 = 14 bytes header
 	blk := make([]byte, 14)
@@ -196,7 +202,7 @@ func TestDecodeMSADPCM_Stereo(t *testing.T) {
 	binary.LittleEndian.PutUint16(blk[off:], uint16(100))             // samp2 left
 	binary.LittleEndian.PutUint16(blk[off+2:], uint16((-100)&0xFFFF)) // samp2 right (-100)
 
-	got := decodeMSADPCM(blk, 2, 2, len(blk), nil)
+	got := decodeBlocks(WaveFormatADPCM, blk, 2, 2, len(blk), nil)
 	// samplesPerBlock=2, so we get 2 samples per channel: samp2 then samp1
 	// Interleaved: [samp2L, samp2R, samp1L, samp1R]
 	want := []int16{100, -100, 200, -200}
@@ -210,10 +216,11 @@ func TestDecodeMSADPCM_Stereo(t *testing.T) {
 	}
 }
 
+// TestDecodeMSADPCM_DstReuse checks reuse of the output buffer.
 func TestDecodeMSADPCM_DstReuse(t *testing.T) {
 	src := buildMSMonoBlock(0, 16, 42, 0, nil)
 	dst := make([]int16, 0, 128)
-	got := decodeMSADPCM(src, 1, 2, len(src), dst)
+	got := decodeBlocks(WaveFormatADPCM, src, 1, 2, len(src), dst)
 	if len(got) != 2 {
 		t.Fatalf("got %v, want 2 samples", got)
 	}
@@ -222,6 +229,7 @@ func TestDecodeMSADPCM_DstReuse(t *testing.T) {
 	}
 }
 
+// BenchmarkDecodeIMAADPCM measures a mono block with reused storage.
 func BenchmarkDecodeIMAADPCM(b *testing.B) {
 	const spb = 505
 	// Build a mono block with realistic data bytes.
@@ -233,10 +241,11 @@ func BenchmarkDecodeIMAADPCM(b *testing.B) {
 	dst := make([]int16, spb)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		decodeIMAADPCM(src, 1, spb, len(src), dst)
+		decodeBlocks(WaveFormatIMAADPCM, src, 1, spb, len(src), dst)
 	}
 }
 
+// BenchmarkDecodeIMAADPCM_Stereo measures interleaved playback.
 func BenchmarkDecodeIMAADPCM_Stereo(b *testing.B) {
 	const spb = 505
 	chunks := (spb - 1 + 7) / 8
@@ -248,10 +257,11 @@ func BenchmarkDecodeIMAADPCM_Stereo(b *testing.B) {
 	dst := make([]int16, spb*2)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		decodeIMAADPCM(src, 2, spb, len(src), dst)
+		decodeBlocks(WaveFormatIMAADPCM, src, 2, spb, len(src), dst)
 	}
 }
 
+// BenchmarkDecodeMSADPCM measures a mono block with reused storage.
 func BenchmarkDecodeMSADPCM(b *testing.B) {
 	const spb = 500
 	const blockAlign = 256
@@ -266,15 +276,16 @@ func BenchmarkDecodeMSADPCM(b *testing.B) {
 	dst := make([]int16, spb)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		decodeMSADPCM(blk, 1, spb, blockAlign, dst)
+		decodeBlocks(WaveFormatADPCM, blk, 1, spb, blockAlign, dst)
 	}
 }
 
+// TestDecodeIMAADPCM_Clamp checks saturation at the PCM limit.
 func TestDecodeIMAADPCM_Clamp(t *testing.T) {
 	// Test clamping: start near max and push positive.
 	// stepIndex 40 → step=400. Nibble 0x07 → diff = 400>>3 + 400 + 200 + 100 = 750
 	src := buildIMAMonoBlock(32700, 40, []byte{0x77})
-	got := decodeIMAADPCM(src, 1, 3, len(src), nil)
+	got := decodeBlocks(WaveFormatIMAADPCM, src, 1, 3, len(src), nil)
 	if len(got) != 3 {
 		t.Fatalf("got %d samples, want 3", len(got))
 	}
@@ -284,5 +295,20 @@ func TestDecodeIMAADPCM_Clamp(t *testing.T) {
 	// Should be clamped to 32767
 	if got[1] != 32767 {
 		t.Errorf("sample[1] = %d, want 32767 (clamped)", got[1])
+	}
+}
+
+// TestMSChannelOrder checks signed stereo codes and trailing padding.
+func TestMSChannelOrder(t *testing.T) {
+	block := []byte{
+		0, 0, 16, 0, 32, 0, // predictors and independent deltas
+		10, 0, 0xf6, 0xff, // newer samples 10, -10
+		3, 0, 0xfd, 0xff, // older samples 3, -3
+		0xf2, 0xff, // residuals -1, +2 followed by padding
+	}
+	got := decodeBlocks(WaveFormatADPCM, block, 2, 3, len(block), nil)
+	want := []int16{3, -3, 10, -10, -6, 54}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }

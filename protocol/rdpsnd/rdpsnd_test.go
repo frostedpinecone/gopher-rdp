@@ -1,11 +1,14 @@
 package rdpsnd
 
 import (
+	"bytes"
 	"encoding/binary"
 	"log/slog"
+	"math"
 	"testing"
 )
 
+// TestEncodeDecode_SNDPROLOG round-trips the sound PDU header.
 func TestEncodeDecode_SNDPROLOG(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -34,6 +37,7 @@ func TestEncodeDecode_SNDPROLOG(t *testing.T) {
 	}
 }
 
+// TestDecodePDU_TooShort rejects incomplete sound headers.
 func TestDecodePDU_TooShort(t *testing.T) {
 	_, _, err := decodePDU([]byte{0x01, 0x02})
 	if err == nil {
@@ -53,6 +57,7 @@ func buildPCMFormat(channels uint16, rate uint32, bits uint16) AudioFormat {
 	}
 }
 
+// TestDecodeAudioFormat_PCM checks PCM field offsets.
 func TestDecodeAudioFormat_PCM(t *testing.T) {
 	// Encode a PCM 44100/16/stereo format, then decode it.
 	want := buildPCMFormat(2, 44100, 16)
@@ -80,6 +85,7 @@ func TestDecodeAudioFormat_PCM(t *testing.T) {
 	}
 }
 
+// TestDecodeAudioFormat_WithExtraData checks the format extension.
 func TestDecodeAudioFormat_WithExtraData(t *testing.T) {
 	extra := []byte{0xDE, 0xAD, 0xBE, 0xEF}
 	f := AudioFormat{
@@ -114,6 +120,7 @@ func TestDecodeAudioFormat_WithExtraData(t *testing.T) {
 	}
 }
 
+// TestAudioFormatRoundTrip checks serialized format fields.
 func TestAudioFormatRoundTrip(t *testing.T) {
 	formats := []AudioFormat{
 		buildPCMFormat(1, 8000, 8),
@@ -158,6 +165,7 @@ func buildServerFormatsPDU(version uint16, formats []AudioFormat) []byte {
 	return encodePDU(SNDCFormats, body[:off])
 }
 
+// TestHandshake_ServerFormats checks format and quality replies.
 func TestHandshake_ServerFormats(t *testing.T) {
 	// Server offers 3 formats: PCM 44100/16/2, ADPCM, PCM 22050/8/1
 	pcm1 := buildPCMFormat(2, 44100, 16)
@@ -244,6 +252,7 @@ func TestHandshake_ServerFormats(t *testing.T) {
 	}
 }
 
+// TestHandshake_VersionClamp limits the advertised sound version.
 func TestHandshake_VersionClamp(t *testing.T) {
 	pcm := buildPCMFormat(1, 8000, 8)
 	// Server version 12 → should be clamped to 8
@@ -274,6 +283,7 @@ func TestHandshake_VersionClamp(t *testing.T) {
 	}
 }
 
+// TestTrainingEcho checks the timestamp and packet size echo.
 func TestTrainingEcho(t *testing.T) {
 	var sent [][]byte
 	h := NewHandler(func(data []byte) error {
@@ -309,6 +319,7 @@ func TestTrainingEcho(t *testing.T) {
 	}
 }
 
+// TestWave_TwoPart checks wave reassembly and confirmation.
 func TestWave_TwoPart(t *testing.T) {
 	pcm := buildPCMFormat(1, 8000, 8)
 	var sent [][]byte
@@ -393,6 +404,7 @@ func TestWave_TwoPart(t *testing.T) {
 	}
 }
 
+// TestWave2_SinglePDU checks timestamps, data and confirmation.
 func TestWave2_SinglePDU(t *testing.T) {
 	pcm := buildPCMFormat(2, 44100, 16)
 	var sent [][]byte
@@ -454,6 +466,7 @@ func TestWave2_SinglePDU(t *testing.T) {
 	}
 }
 
+// TestWave_OutOfRangeFormatNo confirms an undeliverable wave.
 func TestWave_OutOfRangeFormatNo(t *testing.T) {
 	pcm := buildPCMFormat(1, 8000, 8)
 	var callbackFired bool
@@ -465,7 +478,7 @@ func TestWave_OutOfRangeFormatNo(t *testing.T) {
 		sent = append(sent, cp)
 		return nil
 	}, slog.New(slog.DiscardHandler))
-	h.OnWaveData(func(s *AudioSample) {
+	h.OnWaveData(func(*AudioSample) {
 		callbackFired = true
 	})
 	h.clientFormats = []AudioFormat{pcm}
@@ -493,9 +506,10 @@ func TestWave_OutOfRangeFormatNo(t *testing.T) {
 	}
 }
 
+// TestClose_Callback checks notification on server close.
 func TestClose_Callback(t *testing.T) {
 	var closeFired bool
-	h := NewHandler(func(data []byte) error { return nil }, slog.New(slog.DiscardHandler))
+	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
 	h.OnClose(func() { closeFired = true })
 	h.ready = true
 
@@ -510,8 +524,9 @@ func TestClose_Callback(t *testing.T) {
 	}
 }
 
+// TestWaveConfirm_LowAlloc checks the wave reply allocation budget.
 func TestWaveConfirm_LowAlloc(t *testing.T) {
-	h := NewHandler(func(data []byte) error { return nil }, slog.New(slog.DiscardHandler))
+	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
 	allocs := testing.AllocsPerRun(100, func() {
 		h.sendWaveConfirm(1234, 5)
 	})
@@ -521,8 +536,9 @@ func TestWaveConfirm_LowAlloc(t *testing.T) {
 	}
 }
 
+// TestTrainingConfirm_LowAlloc checks training reply allocations.
 func TestTrainingConfirm_LowAlloc(t *testing.T) {
-	h := NewHandler(func(data []byte) error { return nil }, slog.New(slog.DiscardHandler))
+	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
 	body := []byte{0x12, 0x34, 0x01, 0x00}
 	allocs := testing.AllocsPerRun(100, func() {
 		h.handleTraining(body)
@@ -530,5 +546,75 @@ func TestTrainingConfirm_LowAlloc(t *testing.T) {
 	// 1 alloc: [8]byte escapes through sendFn func value
 	if allocs > 1 {
 		t.Errorf("handleTraining allocs = %.0f, want <= 1", allocs)
+	}
+}
+
+// TestWaveADPCM checks implicit frame counts and incomplete waves.
+func TestWaveADPCM(t *testing.T) {
+	var sent, waves [][]byte
+	h := NewHandler(func(data []byte) error {
+		sent = append(sent, bytes.Clone(data))
+		return nil
+	}, slog.New(slog.DiscardHandler))
+	h.OnWaveData(func(sample *AudioSample) {
+		if sample.Format.Tag != WaveFormatPCM || sample.Format.AvgBytesPerSec != 16000 {
+			t.Errorf("unexpected playback format: %+v", sample.Format)
+		}
+		waves = append(waves, bytes.Clone(sample.Data))
+	})
+	ima := AudioFormat{
+		Tag: WaveFormatIMAADPCM, Channels: 1, SamplesPerSec: 8000, BlockAlign: 5, BitsPerSample: 4,
+	}
+	bad := ima
+	bad.Tag = WaveFormatADPCM
+	overflow := ima
+	overflow.SamplesPerSec = math.MaxUint32
+	h.ProcessPDU(buildServerFormatsPDU(6, []AudioFormat{bad, overflow, ima}))
+	if !h.ready || len(sent) != 2 || len(h.clientFormats) != 1 || h.clientFormats[0].Tag != WaveFormatIMAADPCM {
+		t.Fatalf("unexpected negotiated formats: %+v", h.clientFormats)
+	}
+
+	sent = nil
+	body := make([]byte, 12, 22)
+	body[4] = 9
+	body = append(body, 0xff, 0xff, 0, 0, 0x11, 0, 0x80, 0, 0, 0)
+	h.ProcessPDU(encodePDU(SNDCWave2, body))
+	want := []byte{0xff, 0xff, 0, 0, 1, 0, 0, 0x80, 0, 0x80, 0, 0x80}
+	if len(waves) != 1 || !bytes.Equal(waves[0], want) {
+		t.Fatalf("decoded two IMA blocks as %x, want %x", waves, want)
+	}
+	body[4] = 10
+	h.ProcessPDU(encodePDU(SNDCWave2, body[:16]))
+	if len(sent) != 2 || sent[1][0] != SNDCWaveConfirm || sent[1][6] != 10 {
+		t.Fatalf("missing confirmation for incomplete block: %x", sent)
+	}
+	if len(waves) != 1 {
+		t.Fatalf("incomplete block reached playback: %x", waves[1:])
+	}
+}
+
+// TestSoundBodyLimit checks the exact 16-bit body size boundary.
+func TestSoundBodyLimit(t *testing.T) {
+	body := make([]byte, math.MaxUint16+1)
+	full := encodePDU(SNDCWave2, body[:math.MaxUint16])
+	if len(full) != sndPrologSize+math.MaxUint16 || binary.LittleEndian.Uint16(full[2:]) != math.MaxUint16 {
+		t.Fatal("maximum sound body was not encoded in full")
+	}
+	if pdu := encodePDU(SNDCWave2, body); pdu != nil {
+		t.Fatalf("encoded oversized body in %d bytes", len(pdu))
+	}
+}
+
+// TestFormatLength checks overflow before any header bytes are written.
+func TestFormatLength(t *testing.T) {
+	buf := make([]byte, audioFormatFixedSize+math.MaxUint16+1)
+	f := AudioFormat{Tag: WaveFormatPCM, ExtraData: make([]byte, math.MaxUint16)}
+	if n := encodeAudioFormat(buf, 0, &f); n != len(buf)-1 {
+		t.Fatalf("maximum length wrote %d bytes", n)
+	}
+	clear(buf)
+	f.ExtraData = append(f.ExtraData, 1)
+	if n := encodeAudioFormat(buf, 0, &f); n != 0 || !bytes.Equal(buf, make([]byte, len(buf))) {
+		t.Fatalf("oversized format changed the output, reported %d bytes", n)
 	}
 }

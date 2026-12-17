@@ -104,6 +104,8 @@ server free of output assertions so the test runner only compiles them.
 
 The repository includes targeted mutation cases.
 
+- [Audio cases](../scripts/mutants/audio-tests.json) check ADPCM block sizes,
+  split microphone samples, format changes during sends and stereo playback.
 - [Client and protocol cases](../scripts/mutants/client-protocol-tests.json)
   cover profile flags, frame acknowledgements, camera samples and Unix baud rates.
 - [Clipboard cases](../scripts/mutants/cliprdr-tests.json) check request

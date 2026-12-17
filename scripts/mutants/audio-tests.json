@@ -1,0 +1,138 @@
+[
+  {
+    "name": "Count a partial stereo IMA group",
+    "file": "protocol/internal/adpcm/adpcm.go",
+    "package": "./protocol/internal/adpcm",
+    "run": "^TestSamplesPerBlock$",
+    "old": "return 1 + (align-8)/8*8",
+    "new": "return 1 + (align-8)"
+  },
+  {
+    "name": "Accept a one-sample MS header",
+    "file": "protocol/internal/adpcm/adpcm.go",
+    "package": "./protocol/internal/adpcm",
+    "run": "^TestSamplesPerBlock$",
+    "old": "(tag != TagMS || frames >= 2)",
+    "new": "(tag != TagMS || frames >= 1)"
+  },
+  {
+    "name": "Allow the adaptation multiplier to overflow",
+    "file": "protocol/internal/adpcm/adpcm.go",
+    "package": "./protocol/internal/adpcm",
+    "run": "^TestMSDelta$",
+    "old": "const maxDelta = math.MaxInt32 / 768",
+    "new": "const maxDelta = math.MaxInt32"
+  },
+  {
+    "name": "Prefer an invalid MS format over usable IMA input",
+    "file": "protocol/audin/audin.go",
+    "package": "./protocol/audin",
+    "run": "^TestCaptureBlocks$",
+    "old": "h.filter.PCMOnly || !adpcm.ValidFormat",
+    "new": "h.filter.PCMOnly || false && !adpcm.ValidFormat"
+  },
+  {
+    "name": "Discard the split PCM sample",
+    "file": "protocol/audin/audin.go",
+    "package": "./protocol/audin",
+    "run": "^TestCaptureBlocks$",
+    "old": "if len(h.pendingPCM) < blockBytes {\n\t\t\t\tbreak",
+    "new": "if len(h.pendingPCM) < blockBytes {\n\t\t\t\th.pendingPCM = h.pendingPCM[:len(h.pendingPCM)&^1]\n\t\t\t\tbreak"
+  },
+  {
+    "name": "Leave old bytes in IMA block padding",
+    "file": "protocol/audin/audin.go",
+    "package": "./protocol/audin",
+    "run": "^TestCaptureBlocks$",
+    "old": "clear(h.adpcmBuf[len(data):])",
+    "new": ""
+  },
+  {
+    "name": "Keep partial PCM after a format change",
+    "file": "protocol/audin/audin.go",
+    "package": "./protocol/audin",
+    "run": "^TestCaptureBlocks$",
+    "old": "h.pendingPCM = h.pendingPCM[:0]\n\th.mu.Lock()",
+    "new": "h.mu.Lock()"
+  },
+  {
+    "name": "Reset the IMA step size between blocks",
+    "file": "protocol/audin/adpcm.go",
+    "package": "./protocol/audin",
+    "run": "^TestCaptureBlocks$",
+    "old": "state.stepIndex[ch] = byte(enc.Index & math.MaxUint8)",
+    "new": "state.stepIndex[ch] = 0"
+  },
+  {
+    "name": "Allow a format change during a packet",
+    "file": "protocol/audin/audin.go",
+    "package": "./protocol/audin",
+    "run": "^TestFormatDuringSend$",
+    "old": "h.sendMu.Lock()\n\tdefer h.sendMu.Unlock()\n\n\t// Re-check",
+    "new": "// Re-check"
+  },
+  {
+    "name": "Wrap the largest format index to zero",
+    "file": "protocol/audin/audin.go",
+    "package": "./protocol/audin",
+    "run": "^TestOpenFormatIndexOutOfRange$",
+    "old": "if uint64(idx) >= uint64(len(h.clientFormats)) {",
+    "new": "if idx == math.MaxUint32 { idx = 0 }\n\tif uint64(idx) >= uint64(len(h.clientFormats)) {"
+  },
+  {
+    "name": "Advertise unusable playback formats",
+    "file": "protocol/rdpsnd/rdpsnd.go",
+    "package": "./protocol/rdpsnd",
+    "run": "^TestWaveADPCM$",
+    "old": "h.filter.PCMOnly || !adpcm.ValidFormat",
+    "new": "h.filter.PCMOnly || false && !adpcm.ValidFormat"
+  },
+  {
+    "name": "Treat missing frame counts as empty playback",
+    "file": "protocol/rdpsnd/rdpsnd.go",
+    "package": "./protocol/rdpsnd",
+    "run": "^TestWaveADPCM$",
+    "old": "frames := adpcm.SamplesPerBlock(af.Tag, align, channels, af.ExtraData)",
+    "new": "frames := adpcm.SamplesPerBlock(af.Tag, align, channels, af.ExtraData)\n\tif len(af.ExtraData) == 0 { frames = 0 }"
+  },
+  {
+    "name": "Deliver an incomplete block to playback",
+    "file": "protocol/rdpsnd/rdpsnd.go",
+    "package": "./protocol/rdpsnd",
+    "run": "^TestWaveADPCM$",
+    "old": "if len(audioData) == 0 {",
+    "new": "if false && len(audioData) == 0 {"
+  },
+  {
+    "name": "Decode the right MS code with left channel state",
+    "file": "protocol/rdpsnd/adpcm.go",
+    "package": "./protocol/rdpsnd",
+    "run": "^TestMSChannelOrder$",
+    "old": "second = &dec[1]",
+    "new": "second = &dec[0]"
+  },
+  {
+    "name": "Truncate the sound body length",
+    "file": "protocol/rdpsnd/rdpsnd.go",
+    "package": "./protocol/rdpsnd",
+    "run": "^TestSoundBodyLimit$",
+    "old": "if size > math.MaxUint16 {",
+    "new": "if false && size > math.MaxUint16 {"
+  },
+  {
+    "name": "Truncate the audin extension length",
+    "file": "protocol/audin/audin.go",
+    "package": "./protocol/audin",
+    "run": "^TestFormatLength$",
+    "old": "if extra > math.MaxUint16 || off < 0",
+    "new": "if off < 0"
+  },
+  {
+    "name": "Truncate the rdpsnd extension length",
+    "file": "protocol/rdpsnd/rdpsnd.go",
+    "package": "./protocol/rdpsnd",
+    "run": "^TestFormatLength$",
+    "old": "if extra > math.MaxUint16 || off < 0",
+    "new": "if off < 0"
+  }
+]

@@ -4,12 +4,13 @@ import (
 	"encoding/binary"
 	"math"
 	"testing"
+
+	"github.com/frostedpinecone/gopher-rdp/protocol/internal/adpcm"
 )
 
-// --- IMA ADPCM helpers (local decode for round-trip testing) ---
-
+// imaDecodeNibble independently reconstructs one IMA sample.
 func imaDecodeNibble(nibble byte, stepIndex *int32, predictor int32) int32 {
-	step := int32(imaStepTable[*stepIndex])
+	step := int32(adpcm.Steps[*stepIndex])
 	diff := step >> 3
 	if nibble&4 != 0 {
 		diff += step
@@ -30,7 +31,7 @@ func imaDecodeNibble(nibble byte, stepIndex *int32, predictor int32) int32 {
 	} else if predictor < -32768 {
 		predictor = -32768
 	}
-	*stepIndex += int32(imaIndexTable[nibble])
+	*stepIndex += int32(adpcm.IndexAdjust[nibble])
 	if *stepIndex < 0 {
 		*stepIndex = 0
 	} else if *stepIndex > 88 {
@@ -65,7 +66,7 @@ func decodeIMAMono(blk []byte, samplesPerBlock int) []int16 {
 	return out
 }
 
-// decodeIMAStereo decodes a single stereo IMA ADPCM block back to interleaved PCM.
+// decodeIMAStereo decodes one IMA ADPCM block into stereo PCM.
 func decodeIMAStereo(blk []byte, samplesPerBlock int) []int16 {
 	if len(blk) < 8 {
 		return nil
@@ -108,8 +109,7 @@ func decodeIMAStereo(blk []byte, samplesPerBlock int) []int16 {
 	return out
 }
 
-// --- MS-ADPCM helpers (local decode for round-trip testing) ---
-
+// msDecodeNibble independently reconstructs one MS-ADPCM sample.
 func msDecodeNibble(nibble int32, delta, samp1, samp2 *int32, coeff [2]int32) int32 {
 	if nibble >= 8 {
 		nibble -= 16
@@ -127,7 +127,7 @@ func msDecodeNibble(nibble int32, delta, samp1, samp2 *int32, coeff [2]int32) in
 	if idx < 0 {
 		idx += 16
 	}
-	*delta = max((*delta*msAdaptTable[idx])>>8, 16)
+	*delta = max((*delta*adpcm.Adapt[idx])>>8, 16)
 	return predictor
 }
 
@@ -140,7 +140,7 @@ func decodeMSMono(blk []byte, samplesPerBlock int) []int16 {
 	if idx > 6 {
 		idx = 0
 	}
-	coeff := msAdpcmCoeffs[idx]
+	coeff := adpcm.Coefficients[idx]
 	delta := int32(int16(binary.LittleEndian.Uint16(blk[1:])))
 	samp1 := int32(int16(binary.LittleEndian.Uint16(blk[3:])))
 	samp2 := int32(int16(binary.LittleEndian.Uint16(blk[5:])))
@@ -163,7 +163,7 @@ func decodeMSMono(blk []byte, samplesPerBlock int) []int16 {
 	return out
 }
 
-// decodeMSStereo decodes a single stereo MS-ADPCM block back to interleaved PCM.
+// decodeMSStereo decodes one MS-ADPCM block into stereo PCM.
 func decodeMSStereo(blk []byte, samplesPerBlock int) []int16 {
 	if len(blk) < 14 {
 		return nil
@@ -180,7 +180,7 @@ func decodeMSStereo(blk []byte, samplesPerBlock int) []int16 {
 		if idx > 6 {
 			idx = 0
 		}
-		coeff[ch] = msAdpcmCoeffs[idx]
+		coeff[ch] = adpcm.Coefficients[idx]
 	}
 	for ch := range 2 {
 		delta[ch] = int32(int16(binary.LittleEndian.Uint16(blk[off:])))
@@ -243,6 +243,7 @@ func rmsError(a, b []int16) float64 {
 	return math.Sqrt(sum / float64(n))
 }
 
+// TestEncodeIMAADPCM_Mono_RoundTrip bounds mono signal error.
 func TestEncodeIMAADPCM_Mono_RoundTrip(t *testing.T) {
 	// Generate a low-frequency sine wave. IMA ADPCM step index starts at 0
 	// and needs warm-up, so use a gentle signal with long period.
@@ -271,6 +272,7 @@ func TestEncodeIMAADPCM_Mono_RoundTrip(t *testing.T) {
 	}
 }
 
+// TestEncodeIMAADPCM_Stereo_RoundTrip checks both channels.
 func TestEncodeIMAADPCM_Stereo_RoundTrip(t *testing.T) {
 	const spb = 505 // samplesPerBlock (per-channel)
 	samples := make([]int16, spb*2)
@@ -301,6 +303,7 @@ func TestEncodeIMAADPCM_Stereo_RoundTrip(t *testing.T) {
 	}
 }
 
+// TestEncodeIMAADPCM_Silence checks that silence stays silent.
 func TestEncodeIMAADPCM_Silence(t *testing.T) {
 	const spb = 100
 	samples := make([]int16, spb) // all zeros
@@ -321,6 +324,7 @@ func TestEncodeIMAADPCM_Silence(t *testing.T) {
 	}
 }
 
+// TestEncodeIMAADPCM_DstReuse checks reuse of the output buffer.
 func TestEncodeIMAADPCM_DstReuse(t *testing.T) {
 	samples := []int16{100, 200, 300, 400}
 	dst := make([]byte, 0, 256)
@@ -330,6 +334,7 @@ func TestEncodeIMAADPCM_DstReuse(t *testing.T) {
 	}
 }
 
+// TestEncodeMSADPCM_Mono_RoundTrip bounds mono signal error.
 func TestEncodeMSADPCM_Mono_RoundTrip(t *testing.T) {
 	const spb = 500
 	const blockAlign = 256 // typical block size
@@ -363,6 +368,7 @@ func TestEncodeMSADPCM_Mono_RoundTrip(t *testing.T) {
 	}
 }
 
+// TestEncodeMSADPCM_Stereo_RoundTrip checks both channels.
 func TestEncodeMSADPCM_Stereo_RoundTrip(t *testing.T) {
 	const spb = 500
 	const blockAlign = 512
@@ -397,6 +403,7 @@ func TestEncodeMSADPCM_Stereo_RoundTrip(t *testing.T) {
 	}
 }
 
+// TestEncodeMSADPCM_Silence checks that silence stays silent.
 func TestEncodeMSADPCM_Silence(t *testing.T) {
 	const spb = 100
 	const blockAlign = 256
@@ -418,6 +425,7 @@ func TestEncodeMSADPCM_Silence(t *testing.T) {
 	}
 }
 
+// TestEncodeMSADPCM_DstReuse checks reuse of the output buffer.
 func TestEncodeMSADPCM_DstReuse(t *testing.T) {
 	samples := make([]int16, 100)
 	dst := make([]byte, 0, 512)
@@ -427,6 +435,7 @@ func TestEncodeMSADPCM_DstReuse(t *testing.T) {
 	}
 }
 
+// TestEncodeMSADPCM_InvalidChannels rejects unsupported layouts.
 func TestEncodeMSADPCM_InvalidChannels(t *testing.T) {
 	got := encodeMSADPCM(nil, 0, 10, 256, nil)
 	if len(got) != 0 {
@@ -438,6 +447,7 @@ func TestEncodeMSADPCM_InvalidChannels(t *testing.T) {
 	}
 }
 
+// BenchmarkEncodeIMAADPCM measures a mono block with reused storage.
 func BenchmarkEncodeIMAADPCM(b *testing.B) {
 	const spb = 505
 	samples := make([]int16, spb)
@@ -451,6 +461,7 @@ func BenchmarkEncodeIMAADPCM(b *testing.B) {
 	}
 }
 
+// BenchmarkEncodeIMAADPCM_Stereo measures a stereo capture block.
 func BenchmarkEncodeIMAADPCM_Stereo(b *testing.B) {
 	const spb = 505
 	samples := make([]int16, spb*2)
@@ -466,6 +477,7 @@ func BenchmarkEncodeIMAADPCM_Stereo(b *testing.B) {
 	}
 }
 
+// BenchmarkEncodeMSADPCM measures a mono block with reused storage.
 func BenchmarkEncodeMSADPCM(b *testing.B) {
 	const spb = 500
 	const blockAlign = 256
@@ -480,6 +492,7 @@ func BenchmarkEncodeMSADPCM(b *testing.B) {
 	}
 }
 
+// BenchmarkEncodeMSADPCM_Stereo measures a stereo capture block.
 func BenchmarkEncodeMSADPCM_Stereo(b *testing.B) {
 	const spb = 500
 	const blockAlign = 512
@@ -495,6 +508,7 @@ func BenchmarkEncodeMSADPCM_Stereo(b *testing.B) {
 	}
 }
 
+// TestEncodeIMAADPCM_InvalidChannels rejects unsupported layouts.
 func TestEncodeIMAADPCM_InvalidChannels(t *testing.T) {
 	got := EncodeIMAADPCM(nil, 0, 10, nil, nil)
 	if len(got) != 0 {
