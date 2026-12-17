@@ -1,0 +1,234 @@
+[
+  {
+    "name": "Treat truncated IDs as channel zero",
+    "file": "protocol/dvc/dvc.go",
+    "package": "./protocol/dvc",
+    "run": "^TestMalformedChannelID$",
+    "old": "if n == 0 {",
+    "new": "if false && n == 0 {"
+  },
+  {
+    "name": "Accept a name without its terminator",
+    "file": "protocol/dvc/dvc.go",
+    "package": "./protocol/dvc",
+    "run": "^TestMalformedChannelID$",
+    "old": "if end <= 0 {",
+    "new": "if end < 0 { end = len(payload) }\n\tif end <= 0 {"
+  },
+  {
+    "name": "Register a channel despite a failed reply",
+    "file": "protocol/dvc/dvc.go",
+    "package": "./protocol/dvc",
+    "run": "^TestCreateWriteFailure$",
+    "old": "if err == nil && !ch.rejected {",
+    "new": "if !ch.rejected {"
+  },
+  {
+    "name": "Ignore a missing or reserved fragment length",
+    "file": "protocol/dvc/dvc.go",
+    "package": "./protocol/dvc",
+    "run": "^TestFragmentBounds$",
+    "old": "if n == 0 || total > maxDVCReassembly {",
+    "new": "if total > maxDVCReassembly {"
+  },
+  {
+    "name": "Start reassembly above the size limit",
+    "file": "protocol/dvc/dvc.go",
+    "package": "./protocol/dvc",
+    "run": "^TestFragmentBounds$",
+    "old": "if n == 0 || total > maxDVCReassembly {",
+    "new": "if n == 0 {"
+  },
+  {
+    "name": "Copy oversized data before discarding it",
+    "file": "protocol/dvc/dvc.go",
+    "package": "./protocol/dvc",
+    "run": "^TestFragmentBounds$",
+    "old": "if len(payload) > remaining {",
+    "new": "if len(payload) > remaining {\n\t\t\tch.reassemBuf = append(ch.reassemBuf, payload...)"
+  },
+  {
+    "name": "Deliver the prefix of a long fragment",
+    "file": "protocol/dvc/dvc.go",
+    "package": "./protocol/dvc",
+    "run": "^TestFragmentBounds$",
+    "old": "if len(payload) > remaining {",
+    "new": "if len(payload) > remaining {\n\t\t\tch.handler(payload[:remaining])"
+  },
+  {
+    "name": "Understate the fragmented message length",
+    "file": "protocol/dvc/dvc.go",
+    "package": "./protocol/dvc",
+    "run": "^TestFragmentRoundTrip$",
+    "old": "total := uint32(size)",
+    "new": "total := uint32(size-1)"
+  },
+  {
+    "name": "Report success when the header cannot fit",
+    "file": "protocol/dvc/dvc.go",
+    "package": "./protocol/dvc",
+    "run": "^TestFragmentRoundTrip$",
+    "old": "return fmt.Errorf(\"dvc: chunk size %d cannot hold fragment header\", h.maxPDUPayload)",
+    "new": "return nil"
+  },
+  {
+    "name": "Release the send lock before the first fragment",
+    "file": "protocol/dvc/dvc.go",
+    "package": "./protocol/dvc",
+    "run": "^TestConcurrentFragments$",
+    "old": "h.sendMu.Lock()\n\tdefer h.sendMu.Unlock()\n\tif size > chunk {",
+    "new": "if size > chunk {"
+  },
+  {
+    "name": "Truncate a channel ID to 8 bits",
+    "file": "protocol/dvc/dvc.go",
+    "package": "./protocol/dvc",
+    "run": "^TestNarrowID$",
+    "old": "if id > math.MaxUint8 {",
+    "new": "if false && id > math.MaxUint8 {"
+  },
+  {
+    "name": "Truncate a channel ID to 16 bits",
+    "file": "protocol/dvc/dvc.go",
+    "package": "./protocol/dvc",
+    "run": "^TestNarrowID$",
+    "old": "if id > math.MaxUint16 {",
+    "new": "if false && id > math.MaxUint16 {"
+  },
+  {
+    "name": "Accept a short declared capability length",
+    "file": "protocol/disp/disp.go",
+    "package": "./protocol/disp",
+    "run": "^TestCapsLength$",
+    "old": "if length < 16 || uint64(length) > uint64(len(data)) {",
+    "new": "if uint64(length) > uint64(len(data)) {"
+  },
+  {
+    "name": "Accept an incomplete capabilities packet",
+    "file": "protocol/disp/disp.go",
+    "package": "./protocol/disp",
+    "run": "^TestCapsLength$",
+    "old": "if length < 16 || uint64(length) > uint64(len(data)) {",
+    "new": "if length < 16 {"
+  },
+  {
+    "name": "Call the readiness hook for each packet",
+    "file": "protocol/disp/disp.go",
+    "package": "./protocol/disp",
+    "run": "^TestCapsLength$",
+    "old": "h.onReady = nil",
+    "new": ""
+  },
+  {
+    "name": "Drop the sign of a monitor position",
+    "file": "protocol/disp/disp.go",
+    "package": "./protocol/disp",
+    "run": "^TestLayoutBounds$",
+    "old": "uint32(int64(m.Top)&math.MaxUint32)",
+    "new": "uint32(int64(m.Top)&math.MaxInt32)"
+  },
+  {
+    "name": "Normalize the caller's monitor slice",
+    "file": "protocol/disp/disp.go",
+    "package": "./protocol/disp",
+    "run": "^TestLayoutBounds$",
+    "old": "m.normalize()",
+    "new": "m.normalize()\n\t\tmonitors[i] = m"
+  },
+  {
+    "name": "Expose mutable server capabilities",
+    "file": "protocol/disp/disp.go",
+    "package": "./protocol/disp",
+    "run": "^TestLayoutBounds$",
+    "old": "caps := *h.caps\n\treturn &caps",
+    "new": "return h.caps"
+  },
+  {
+    "name": "Send more monitors than the server supports",
+    "file": "protocol/disp/disp.go",
+    "package": "./protocol/disp",
+    "run": "^TestLayoutBounds$",
+    "old": "if caps.MaxNumMonitors > 0 &&",
+    "new": "if false && caps.MaxNumMonitors > 0 &&"
+  },
+  {
+    "name": "Wrap a layout size past the wire limit",
+    "file": "protocol/disp/disp.go",
+    "package": "./protocol/disp",
+    "run": "^TestLayoutBounds$",
+    "old": "count < 0 || count > maxCount",
+    "new": "count < 0 || false && count > maxCount"
+  },
+  {
+    "name": "Allow append to overwrite the next header",
+    "file": "protocol/fastpath/fastpath.go",
+    "package": "./protocol/fastpath",
+    "run": "^TestUpdateBoundaries$",
+    "old": "update.Data = data[:size:size]",
+    "new": "update.Data = data[:size]"
+  },
+  {
+    "name": "Return a prefix when the final update is truncated",
+    "file": "protocol/fastpath/fastpath.go",
+    "package": "./protocol/fastpath",
+    "run": "^TestUpdateBoundaries$",
+    "old": "if size > len(data) {\n\t\t\treturn nil, errShortUpdate",
+    "new": "if size > len(data) {\n\t\t\treturn updates, errShortUpdate"
+  },
+  {
+    "name": "Accept a short transport write",
+    "file": "protocol/tpkt/tpkt.go",
+    "package": "./protocol/tpkt",
+    "run": "^TestShortWrite$",
+    "old": "if n != len(packet) {",
+    "new": "if false && n != len(packet) {"
+  },
+  {
+    "name": "Treat a short fast-path length as an empty packet",
+    "file": "protocol/tpkt/tpkt.go",
+    "package": "./protocol/tpkt",
+    "run": "^TestReadPacketLength$",
+    "old": "if length < header {",
+    "new": "if length < header { return 0, nil }\n\tif length < header {"
+  },
+  {
+    "name": "Treat a short TPKT length as an empty packet",
+    "file": "protocol/tpkt/tpkt.go",
+    "package": "./protocol/tpkt",
+    "run": "^TestReadPacketLength$",
+    "old": "if length < HeaderSize {",
+    "new": "if length < HeaderSize { return 0, nil }\n\tif length < HeaderSize {"
+  },
+  {
+    "name": "Accept a length indicator past the packet",
+    "file": "protocol/x224/x224.go",
+    "package": "./protocol/x224",
+    "run": "^TestConfirmLengths$",
+    "old": "if li < 6 || li >= len(data) {",
+    "new": "if li < 6 {"
+  },
+  {
+    "name": "Ignore incomplete negotiation data",
+    "file": "protocol/x224/x224.go",
+    "package": "./protocol/x224",
+    "run": "^TestConfirmLengths$",
+    "old": "if len(data) > negStart {",
+    "new": "if len(data) >= negStart+8 {"
+  },
+  {
+    "name": "Ignore a mismatched negotiation record size",
+    "file": "protocol/x224/x224.go",
+    "package": "./protocol/x224",
+    "run": "^TestConfirmLengths$",
+    "old": "if len(neg) < 8 || binary.LittleEndian.Uint16(neg[2:4]) != 8 {",
+    "new": "if len(neg) < 8 {"
+  },
+  {
+    "name": "Treat part of the header as payload",
+    "file": "protocol/x224/x224.go",
+    "package": "./protocol/x224",
+    "run": "^TestDataLength$",
+    "old": "if offset < 3 || offset > len(data) {",
+    "new": "if offset > len(data) {"
+  }
+]

@@ -11,14 +11,16 @@ import (
 	"time"
 )
 
-// mockConn implements net.Conn for testing
+// mockConn implements [net.Conn] with independent read and write buffers.
 type mockConn struct {
 	readBuf  *bytes.Buffer
 	writeBuf *bytes.Buffer
 	readErr  error
 	writeErr error
+	short    bool
 }
 
+// newMockConn creates a connection with empty input and output buffers.
 func newMockConn() *mockConn {
 	return &mockConn{
 		readBuf:  new(bytes.Buffer),
@@ -26,6 +28,7 @@ func newMockConn() *mockConn {
 	}
 }
 
+// Read returns buffered input or the configured read error.
 func (m *mockConn) Read(b []byte) (int, error) {
 	if m.readErr != nil {
 		return 0, m.readErr
@@ -33,20 +36,36 @@ func (m *mockConn) Read(b []byte) (int, error) {
 	return m.readBuf.Read(b)
 }
 
+// Write records the packet unless a write error was configured.
 func (m *mockConn) Write(b []byte) (int, error) {
 	if m.writeErr != nil {
 		return 0, m.writeErr
 	}
+	if m.short {
+		return m.writeBuf.Write(b[:len(b)-1])
+	}
 	return m.writeBuf.Write(b)
 }
 
-func (m *mockConn) Close() error                       { return nil }
-func (m *mockConn) LocalAddr() net.Addr                { return nil }
-func (m *mockConn) RemoteAddr() net.Addr               { return nil }
-func (m *mockConn) SetDeadline(t time.Time) error      { return nil }
-func (m *mockConn) SetReadDeadline(t time.Time) error  { return nil }
-func (m *mockConn) SetWriteDeadline(t time.Time) error { return nil }
+// Close has no resources to release.
+func (m *mockConn) Close() error { return nil }
 
+// LocalAddr returns nil for the in-memory connection.
+func (m *mockConn) LocalAddr() net.Addr { return nil }
+
+// RemoteAddr returns nil for the in-memory connection.
+func (m *mockConn) RemoteAddr() net.Addr { return nil }
+
+// SetDeadline is a no-op on the in-memory buffers.
+func (m *mockConn) SetDeadline(time.Time) error { return nil }
+
+// SetReadDeadline is a no-op because reads never block.
+func (m *mockConn) SetReadDeadline(time.Time) error { return nil }
+
+// SetWriteDeadline is a no-op because writes never block.
+func (m *mockConn) SetWriteDeadline(time.Time) error { return nil }
+
+// TestReadValidPacket checks that Read strips the TPKT header.
 func TestReadValidPacket(t *testing.T) {
 	mock := newMockConn()
 	// TPKT: version=3, reserved=0, length=7 (4 header + 3 payload)
@@ -63,6 +82,7 @@ func TestReadValidPacket(t *testing.T) {
 	}
 }
 
+// TestReadEmptyPayload accepts a header-only packet.
 func TestReadEmptyPayload(t *testing.T) {
 	mock := newMockConn()
 	// length=4 means header only, no payload
@@ -78,6 +98,7 @@ func TestReadEmptyPayload(t *testing.T) {
 	}
 }
 
+// TestReadInvalidVersion rejects an unexpected version byte.
 func TestReadInvalidVersion(t *testing.T) {
 	mock := newMockConn()
 	mock.readBuf.Write([]byte{0x02, 0x00, 0x00, 0x05, 0xFF})
@@ -89,6 +110,7 @@ func TestReadInvalidVersion(t *testing.T) {
 	}
 }
 
+// TestReadLengthTooSmall rejects lengths shorter than the header.
 func TestReadLengthTooSmall(t *testing.T) {
 	mock := newMockConn()
 	// Length 3 is less than HeaderSize (4)
@@ -101,6 +123,7 @@ func TestReadLengthTooSmall(t *testing.T) {
 	}
 }
 
+// TestReadTruncatedHeader rejects an incomplete TPKT header.
 func TestReadTruncatedHeader(t *testing.T) {
 	mock := newMockConn()
 	mock.readBuf.Write([]byte{0x03, 0x00}) // Only 2 bytes of header
@@ -112,6 +135,7 @@ func TestReadTruncatedHeader(t *testing.T) {
 	}
 }
 
+// TestReadTruncatedPayload rejects an incomplete TPKT body.
 func TestReadTruncatedPayload(t *testing.T) {
 	mock := newMockConn()
 	// Header says 10 bytes total, but only 2 bytes of payload
@@ -124,6 +148,7 @@ func TestReadTruncatedPayload(t *testing.T) {
 	}
 }
 
+// TestWriteValidData checks the header and payload on the wire.
 func TestWriteValidData(t *testing.T) {
 	mock := newMockConn()
 	c := NewConn(mock, slog.Default())
@@ -152,6 +177,7 @@ func TestWriteValidData(t *testing.T) {
 	}
 }
 
+// TestWriteEmptyPayload checks the length of a header-only packet.
 func TestWriteEmptyPayload(t *testing.T) {
 	mock := newMockConn()
 	c := NewConn(mock, slog.Default())
@@ -170,6 +196,7 @@ func TestWriteEmptyPayload(t *testing.T) {
 	}
 }
 
+// TestWriteOversizedPacket rejects payloads beyond the wire limit.
 func TestWriteOversizedPacket(t *testing.T) {
 	mock := newMockConn()
 	c := NewConn(mock, slog.Default())
@@ -181,6 +208,7 @@ func TestWriteOversizedPacket(t *testing.T) {
 	}
 }
 
+// TestWriteError checks propagation of connection write failures.
 func TestWriteError(t *testing.T) {
 	mock := newMockConn()
 	mock.writeErr = errors.New("write failed")
@@ -192,6 +220,7 @@ func TestWriteError(t *testing.T) {
 	}
 }
 
+// TestReadError checks propagation of connection read failures.
 func TestReadError(t *testing.T) {
 	mock := newMockConn()
 	mock.readErr = errors.New("read failed")
@@ -203,6 +232,7 @@ func TestReadError(t *testing.T) {
 	}
 }
 
+// TestRoundTrip sends a framed packet through an in-memory pipe.
 func TestRoundTrip(t *testing.T) {
 	// Use a pipe for a real read/write round-trip
 	server, client := net.Pipe()
@@ -232,6 +262,7 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
+// TestRoundTripMultiplePackets checks boundaries between packets.
 func TestRoundTripMultiplePackets(t *testing.T) {
 	server, client := net.Pipe()
 	defer server.Close()
@@ -263,6 +294,7 @@ func TestRoundTripMultiplePackets(t *testing.T) {
 	}
 }
 
+// TestReadPacketTPKT checks slow-path detection and payload.
 func TestReadPacketTPKT(t *testing.T) {
 	mock := newMockConn()
 	// TPKT: version=3, reserved=0, length=7 (4 header + 3 payload)
@@ -284,6 +316,7 @@ func TestReadPacketTPKT(t *testing.T) {
 	}
 }
 
+// TestReadPacketTPKTEmptyPayload accepts a four-byte TPKT.
 func TestReadPacketTPKTEmptyPayload(t *testing.T) {
 	mock := newMockConn()
 	mock.readBuf.Write([]byte{0x03, 0x00, 0x00, 0x04})
@@ -301,6 +334,7 @@ func TestReadPacketTPKTEmptyPayload(t *testing.T) {
 	}
 }
 
+// TestReadPacketFastPath1ByteLength checks short framing.
 func TestReadPacketFastPath1ByteLength(t *testing.T) {
 	mock := newMockConn()
 	// Fast-path: action=0x00, length=5 (total PDU), payload = 3 bytes
@@ -322,6 +356,7 @@ func TestReadPacketFastPath1ByteLength(t *testing.T) {
 	}
 }
 
+// TestReadPacketFastPath2ByteLength checks extended framing.
 func TestReadPacketFastPath2ByteLength(t *testing.T) {
 	mock := newMockConn()
 	// Fast-path: action=0x04, 2-byte length: 0x80|0x01, 0x00 = 256 total
@@ -352,6 +387,7 @@ func TestReadPacketFastPath2ByteLength(t *testing.T) {
 	}
 }
 
+// TestReadPacketFastPathZeroPayload accepts an empty body.
 func TestReadPacketFastPathZeroPayload(t *testing.T) {
 	mock := newMockConn()
 	// Fast-path: action=0x00, length=2 (pduLen == consumed, no remaining)
@@ -370,6 +406,7 @@ func TestReadPacketFastPathZeroPayload(t *testing.T) {
 	}
 }
 
+// TestReadPacketTruncated rejects incomplete headers and payloads.
 func TestReadPacketTruncated(t *testing.T) {
 	tests := []struct {
 		name string
@@ -396,6 +433,7 @@ func TestReadPacketTruncated(t *testing.T) {
 	}
 }
 
+// TestSetTCPConn checks that the transport can be replaced.
 func TestSetTCPConn(t *testing.T) {
 	mock1 := newMockConn()
 	mock2 := newMockConn()
@@ -414,6 +452,7 @@ func TestSetTCPConn(t *testing.T) {
 	}
 }
 
+// TestMaxSizePacket checks the largest representable TPKT length.
 func TestMaxSizePacket(t *testing.T) {
 	mock := newMockConn()
 	c := NewConn(mock, slog.Default())
@@ -432,6 +471,7 @@ func TestMaxSizePacket(t *testing.T) {
 	}
 }
 
+// TestReadEOF checks that a closed connection fails the read.
 func TestReadEOF(t *testing.T) {
 	mock := newMockConn()
 	mock.readErr = io.EOF
@@ -440,5 +480,50 @@ func TestReadEOF(t *testing.T) {
 	_, err := c.Read()
 	if err == nil {
 		t.Fatal("expected error on EOF")
+	}
+}
+
+// TestShortWrite checks both preframed and ordinary transport writes.
+func TestShortWrite(t *testing.T) {
+	mock := newMockConn()
+	c := NewConn(mock, slog.Default())
+	packet := []byte{3, 0, 0, 5, 0xab}
+	if err := c.WriteDirect(packet); err != nil || !bytes.Equal(mock.writeBuf.Bytes(), packet) {
+		t.Fatalf("control write %x, err %v", mock.writeBuf.Bytes(), err)
+	}
+	mock.short = true
+	for _, write := range []func() error{
+		func() error { return c.Write(packet[4:]) },
+		func() error { return c.WriteDirect(packet) },
+	} {
+		mock.writeBuf.Reset()
+		err := write()
+		if !bytes.Equal(mock.writeBuf.Bytes(), packet[:4]) || !errors.Is(err, io.ErrShortWrite) {
+			t.Fatalf("partial write %x, err %v", mock.writeBuf.Bytes(), err)
+		}
+	}
+}
+
+// TestReadPacketLength checks header-only and undersized frame lengths.
+func TestReadPacketLength(t *testing.T) {
+	for _, tt := range []struct {
+		header []byte
+		valid  bool
+	}{
+		{[]byte{3, 0, 0, 4}, true},
+		{[]byte{3, 0, 0, 3}, false},
+		{[]byte{0, 2}, true},
+		{[]byte{0, 1}, false},
+		{[]byte{0, 0x80, 3}, true},
+		{[]byte{0, 0x80, 2}, false},
+	} {
+		mock := newMockConn()
+		mock.readBuf.Write(tt.header)
+		mock.readBuf.WriteByte(0xaa)
+		c := NewConn(mock, slog.Default())
+		_, _, data, err := c.ReadPacket()
+		if (err == nil) != tt.valid || len(data) != 0 || !bytes.Equal(mock.readBuf.Bytes(), []byte{0xaa}) {
+			t.Errorf("header %x: data %x, remaining %x, err %v", tt.header, data, mock.readBuf.Bytes(), err)
+		}
 	}
 }

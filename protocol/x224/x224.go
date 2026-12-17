@@ -1,4 +1,4 @@
-// Package x224 implements the X.224 (ISO 8073) connection-oriented transport protocol.
+// Package x224 implements the X.224 connection-oriented transport.
 // In RDP, X.224 is used for the initial connection negotiation.
 //
 // X.224 TPDU (Transport Protocol Data Unit) types used in RDP:
@@ -33,12 +33,12 @@ const (
 
 // RDP Negotiation constants (MS-RDPBCGR 2.2.1.1.1)
 const (
-	// Negotiation request/response types
+	// TypeRDPNegReq identifies a protocol negotiation request.
 	TypeRDPNegReq  = 0x01 // RDP_NEG_REQ
 	TypeRDPNegRsp  = 0x02 // RDP_NEG_RSP
 	TypeRDPNegFail = 0x03 // RDP_NEG_FAILURE
 
-	// Requested protocols (flags can be combined)
+	// ProtocolRDP selects standard RDP security.
 	ProtocolRDP      uint32 = 0x00000000 // Standard RDP Security
 	ProtocolSSL      uint32 = 0x00000001 // TLS 1.0, 1.1, or 1.2
 	ProtocolHybrid   uint32 = 0x00000002 // CredSSP (TLS + NLA)
@@ -141,8 +141,11 @@ func DecodeConnectionConfirm(log *slog.Logger, data []byte) (*ConnectionConfirm,
 	cc := &ConnectionConfirm{}
 
 	// Parse X.224 CC TPDU header
-	li := data[0]       // Length indicator
-	typeCode := data[1] // Should be 0xD0 (CC)
+	li := int(data[0])
+	if li < 6 || li >= len(data) {
+		return nil, fmt.Errorf("invalid connection confirm length indicator %d", li)
+	}
+	typeCode := data[1]
 
 	if typeCode&0xF0 != TypeConnectionConfirm {
 		return nil, fmt.Errorf("expected Connection Confirm (0xD0), got 0x%02X", typeCode)
@@ -152,21 +155,22 @@ func DecodeConnectionConfirm(log *slog.Logger, data []byte) (*ConnectionConfirm,
 	cc.SrcRef = binary.BigEndian.Uint16(data[4:6])
 	cc.Class = data[6]
 
-	// Check for RDP Negotiation Response (after the 7-byte fixed header).
-	// LI includes both fixed fields and negotiation data, so we check
-	// whether enough bytes exist at offset 7 rather than at offset li.
-	_ = li
+	// Some servers count only the fixed fields in LI. The optional
+	// negotiation record always starts immediately after those fields.
 	const negStart = 7
-	if negStart+8 <= len(data) {
-		cc.Type = data[negStart]
-		cc.Flags = data[negStart+1]
-		// Skip length field (2 bytes)
+	if len(data) > negStart {
+		neg := data[negStart:]
+		if len(neg) < 8 || binary.LittleEndian.Uint16(neg[2:4]) != 8 {
+			return nil, fmt.Errorf("invalid X.224 negotiation record length")
+		}
+		cc.Type = neg[0]
+		cc.Flags = neg[1]
 
 		switch cc.Type {
 		case TypeRDPNegRsp:
-			cc.SelectedProto = binary.LittleEndian.Uint32(data[negStart+4 : negStart+8])
+			cc.SelectedProto = binary.LittleEndian.Uint32(neg[4:8])
 		case TypeRDPNegFail:
-			cc.FailureCode = binary.LittleEndian.Uint32(data[negStart+4 : negStart+8])
+			cc.FailureCode = binary.LittleEndian.Uint32(neg[4:8])
 		}
 	}
 
@@ -201,8 +205,8 @@ func DecodeDataTPDU(data []byte) ([]byte, error) {
 	}
 
 	offset := int(li) + 1
-	if offset > len(data) {
-		return nil, fmt.Errorf("data TPDU LI %d exceeds packet length %d", li, len(data))
+	if offset < 3 || offset > len(data) {
+		return nil, fmt.Errorf("invalid data TPDU LI %d for packet length %d", li, len(data))
 	}
 
 	return data[offset:], nil

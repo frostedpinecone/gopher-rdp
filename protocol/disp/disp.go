@@ -1,10 +1,9 @@
 // Package disp implements the MS-RDPEDISP (Display Update Virtual Channel
 // Extension) protocol for dynamic session resize.
 //
-// The server opens the dynamic channel "Microsoft::Windows::RDS::DisplayControl"
-// via DRDYNVC. The client can then send monitor layout PDUs to request
-// resolution changes. The server responds by deactivating and reactivating
-// the session at the new resolution.
+// The server opens the display control channel over DRDYNVC. The client
+// sends monitor layouts to request a resize. The server then deactivates
+// and reactivates the session at the new resolution.
 package disp
 
 import (
@@ -13,11 +12,12 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"sync"
 
 	"github.com/frostedpinecone/gopher-rdp/util"
 )
 
-// Dynamic channel name for display control.
+// ChannelName identifies the dynamic channel for display control.
 const ChannelName = "Microsoft::Windows::RDS::DisplayControl"
 
 // PDU type constants.
@@ -59,47 +59,66 @@ func DecodeCaps(data []byte) (*CapsPDU, error) {
 	if pduType != TypeCaps {
 		return nil, fmt.Errorf("disp: expected caps type 0x%08X, got 0x%08X", TypeCaps, pduType)
 	}
+	length := binary.LittleEndian.Uint32(data[4:8])
+	if length < 16 || uint64(length) > uint64(len(data)) {
+		return nil, fmt.Errorf("disp: invalid caps length %d for %d bytes", length, len(data))
+	}
 	return &CapsPDU{
 		MaxNumMonitors:     binary.LittleEndian.Uint32(data[8:12]),
 		MaxMonitorAreaSize: binary.LittleEndian.Uint32(data[12:16]),
 	}, nil
 }
 
-// EncodeMonitorLayout builds a DISPLAYCONTROL_MONITOR_LAYOUT_PDU.
-// Wire format: type(4) + length(4) + monitorLayoutSize(4) + numMonitors(4) + monitors(40*n)
-func EncodeMonitorLayout(monitors []MonitorLayout) []byte {
-	n := len(monitors)
-	totalLen := 16 + n*monitorLayoutSize
-	buf := make([]byte, totalLen)
+// newLayout reserves one header and a fixed-size record per monitor.
+// The byte count must fit both the wire field and the local slice length.
+func newLayout(count int) []byte {
+	const maxCount = (min(math.MaxInt, math.MaxUint32) - 16) / monitorLayoutSize
+	if count < 0 || count > maxCount {
+		return nil
+	}
+	n := uint32(count)
+	size := 16 + n*monitorLayoutSize
+	buf := make([]byte, size)
 	binary.LittleEndian.PutUint32(buf[0:4], TypeMonitorLayout)
-	binary.LittleEndian.PutUint32(buf[4:8], uint32(totalLen))
+	binary.LittleEndian.PutUint32(buf[4:8], size)
 	binary.LittleEndian.PutUint32(buf[8:12], monitorLayoutSize)
-	binary.LittleEndian.PutUint32(buf[12:16], uint32(n))
+	binary.LittleEndian.PutUint32(buf[12:16], n)
+	return buf
+}
 
-	off := 16
+// EncodeMonitorLayout encodes the supplied fields without normalization.
+// It returns nil if the layout is too large to represent.
+func EncodeMonitorLayout(monitors []MonitorLayout) []byte {
+	buf := newLayout(len(monitors))
+	if buf == nil {
+		return nil
+	}
 	for i := range monitors {
-		m := &monitors[i]
-		binary.LittleEndian.PutUint32(buf[off:], m.Flags)
-		binary.LittleEndian.PutUint32(buf[off+4:], uint32(m.Left))
-		binary.LittleEndian.PutUint32(buf[off+8:], uint32(m.Top))
-		binary.LittleEndian.PutUint32(buf[off+12:], m.Width)
-		binary.LittleEndian.PutUint32(buf[off+16:], m.Height)
-		binary.LittleEndian.PutUint32(buf[off+20:], m.PhysicalWidth)
-		binary.LittleEndian.PutUint32(buf[off+24:], m.PhysicalHeight)
-		binary.LittleEndian.PutUint32(buf[off+28:], m.Orientation)
-		binary.LittleEndian.PutUint32(buf[off+32:], m.DesktopScaleFactor)
-		binary.LittleEndian.PutUint32(buf[off+36:], m.DeviceScaleFactor)
-		off += monitorLayoutSize
+		monitors[i].encode(buf[16+i*monitorLayoutSize:])
 	}
 	return buf
+}
+
+// encode writes a monitor record, retaining signed coordinate bit patterns.
+func (m *MonitorLayout) encode(buf []byte) {
+	binary.LittleEndian.PutUint32(buf, m.Flags)
+	binary.LittleEndian.PutUint32(buf[4:], uint32(int64(m.Left)&math.MaxUint32))
+	binary.LittleEndian.PutUint32(buf[8:], uint32(int64(m.Top)&math.MaxUint32))
+	binary.LittleEndian.PutUint32(buf[12:], m.Width)
+	binary.LittleEndian.PutUint32(buf[16:], m.Height)
+	binary.LittleEndian.PutUint32(buf[20:], m.PhysicalWidth)
+	binary.LittleEndian.PutUint32(buf[24:], m.PhysicalHeight)
+	binary.LittleEndian.PutUint32(buf[28:], m.Orientation)
+	binary.LittleEndian.PutUint32(buf[32:], m.DesktopScaleFactor)
+	binary.LittleEndian.PutUint32(buf[36:], m.DeviceScaleFactor)
 }
 
 // Handler manages the RDPEDISP protocol over a dynamic virtual channel.
 type Handler struct {
 	sendFn  func([]byte) error // sends on the RDPEDISP dynamic channel
 	log     *slog.Logger
+	mu      sync.Mutex
 	caps    *CapsPDU
-	ready   bool   // true after caps exchange
 	onReady func() // called once when caps are received
 }
 
@@ -122,36 +141,51 @@ func (h *Handler) ProcessPDU(data []byte) {
 			h.log.LogAttrs(context.Background(), slog.LevelError, "caps decode error", slog.Any("err", err))
 			return
 		}
+		h.mu.Lock()
 		h.caps = caps
-		h.ready = true
+		onReady := h.onReady
+		h.onReady = nil
+		h.mu.Unlock()
 		h.log.LogAttrs(context.Background(), slog.LevelInfo, "server caps", slog.Int("maxMonitors", int(caps.MaxNumMonitors)), slog.Int("maxArea", int(caps.MaxMonitorAreaSize)))
-		if h.onReady != nil {
-			h.onReady()
-			h.onReady = nil // fire once
+		if onReady != nil {
+			onReady()
 		}
 	default:
 		h.log.LogAttrs(context.Background(), slog.LevelWarn, "unknown PDU type", util.Hex8("type", pduType))
 	}
 }
 
-// OnReady sets a callback that fires once when the server sends its capabilities.
+// OnReady sets a one-shot callback for server capabilities.
 // If caps were already received, fn is called immediately.
 func (h *Handler) OnReady(fn func()) {
-	if h.ready {
-		fn()
+	h.mu.Lock()
+	if h.caps == nil {
+		h.onReady = fn
+		h.mu.Unlock()
 		return
 	}
-	h.onReady = fn
+	h.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // Ready returns true after the server has sent its capabilities.
 func (h *Handler) Ready() bool {
-	return h.ready
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.caps != nil
 }
 
-// Caps returns the server's display capabilities, or nil if not yet received.
+// Caps returns a snapshot of the server capabilities, or nil before setup.
 func (h *Handler) Caps() *CapsPDU {
-	return h.caps
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.caps == nil {
+		return nil
+	}
+	caps := *h.caps
+	return &caps
 }
 
 // Resize sends a monitor layout PDU requesting a single-monitor resize.
@@ -159,30 +193,7 @@ func (h *Handler) Caps() *CapsPDU {
 // dimensions are clamped to [200, 8192]. Physical dimensions are computed
 // assuming 75 DPI.
 func (h *Handler) Resize(width, height uint32) error {
-	if !h.ready {
-		return fmt.Errorf("disp: not ready (no server caps received)")
-	}
-	// Clamp and force even width (MS-RDPEDISP 2.2.2.2.1)
-	width = clampDim(width)
-	height = clampDim(height)
-	width &^= 1 // force even
-
-	// Physical dimensions in mm assuming 75 DPI
-	physW := uint32(math.Round(float64(width) / 75.0 * 25.4))
-	physH := uint32(math.Round(float64(height) / 75.0 * 25.4))
-
-	monitors := []MonitorLayout{{
-		Flags:              0x01, // primary
-		Width:              width,
-		Height:             height,
-		PhysicalWidth:      physW,
-		PhysicalHeight:     physH,
-		DesktopScaleFactor: 100,
-		DeviceScaleFactor:  100,
-	}}
-	data := EncodeMonitorLayout(monitors)
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "sending monitor layout", slog.Int("width", int(width)), slog.Int("height", int(height)), slog.Int("physW", int(physW)), slog.Int("physH", int(physH)))
-	return h.sendFn(data)
+	return h.ResizeMulti([]MonitorLayout{{Flags: MonitorLayoutPrimary, Width: width, Height: height}})
 }
 
 // clampDim clamps a dimension to [200, 8192].
@@ -199,55 +210,66 @@ func clampDim(v uint32) uint32 {
 // MonitorLayoutPrimary is the flag for the primary monitor.
 const MonitorLayoutPrimary uint32 = 0x01
 
+// normalize applies the display channel's dimension and scale defaults.
+func (m *MonitorLayout) normalize() {
+	m.Width = clampDim(m.Width)
+	m.Height = clampDim(m.Height)
+	m.Width &^= 1 // force even
+
+	// Physical dimensions from 75 DPI: px * 25.4 / 75 = px * 254 / 750
+	if m.PhysicalWidth == 0 {
+		m.PhysicalWidth = (m.Width*254 + 375) / 750
+	}
+	if m.PhysicalHeight == 0 {
+		m.PhysicalHeight = (m.Height*254 + 375) / 750
+	}
+	if m.DesktopScaleFactor == 0 {
+		m.DesktopScaleFactor = 100
+	}
+	if m.DeviceScaleFactor == 0 {
+		m.DeviceScaleFactor = 100
+	}
+}
+
 // ResizeMulti sends a monitor layout PDU for multiple monitors.
 // Exactly one monitor must have the PRIMARY flag (0x01). Each monitor's
 // width is forced even, dimensions are clamped to [200, 8192], and physical
-// dimensions are computed from 75 DPI when missing.
+// dimensions are computed from 75 DPI when missing. The input is unchanged.
 func (h *Handler) ResizeMulti(monitors []MonitorLayout) error {
-	if !h.ready {
+	caps := h.Caps()
+	if caps == nil {
 		return fmt.Errorf("disp: not ready (no server caps received)")
 	}
 	if len(monitors) == 0 {
 		return fmt.Errorf("disp: no monitors provided")
 	}
 
-	// Single pass: validate primary count + apply constraints
+	if caps.MaxNumMonitors > 0 && uint64(len(monitors)) > uint64(caps.MaxNumMonitors) {
+		return fmt.Errorf("disp: requested %d monitors, server supports %d", len(monitors), caps.MaxNumMonitors)
+	}
+	data := newLayout(len(monitors))
+	if data == nil {
+		return fmt.Errorf("disp: layout too large for %d monitors", len(monitors))
+	}
 	primaryCount := 0
-	for i := range monitors {
-		m := &monitors[i]
+	for i, m := range monitors {
 		if m.Flags&MonitorLayoutPrimary != 0 {
 			primaryCount++
 		}
-		m.Width = clampDim(m.Width)
-		m.Height = clampDim(m.Height)
-		m.Width &^= 1 // force even
-
-		// Physical dimensions from 75 DPI: px * 25.4 / 75 = px * 254 / 750
-		if m.PhysicalWidth == 0 {
-			m.PhysicalWidth = (m.Width*254 + 375) / 750
-		}
-		if m.PhysicalHeight == 0 {
-			m.PhysicalHeight = (m.Height*254 + 375) / 750
-		}
-		if m.DesktopScaleFactor == 0 {
-			m.DesktopScaleFactor = 100
-		}
-		if m.DeviceScaleFactor == 0 {
-			m.DeviceScaleFactor = 100
-		}
+		m.normalize()
+		m.encode(data[16+i*monitorLayoutSize:])
 	}
 	if primaryCount != 1 {
 		return fmt.Errorf("disp: exactly one primary monitor required, got %d", primaryCount)
 	}
 
-	data := EncodeMonitorLayout(monitors)
 	h.log.LogAttrs(context.Background(), slog.LevelDebug, "sending monitor layout", slog.Int("monitors", len(monitors)))
 	return h.sendFn(data)
 }
 
 // ResizeWithDPI sends a monitor layout PDU with DPI scale factors.
 func (h *Handler) ResizeWithDPI(width, height, desktopScale, deviceScale uint32) error {
-	if !h.ready {
+	if !h.Ready() {
 		return fmt.Errorf("disp: not ready (no server caps received)")
 	}
 	if desktopScale == 0 {

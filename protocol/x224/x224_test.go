@@ -7,6 +7,7 @@ import (
 	"testing"
 )
 
+// TestConnectionRequestEncodeMinimal checks the default request.
 func TestConnectionRequestEncodeMinimal(t *testing.T) {
 	cr := &ConnectionRequest{
 		DestRef: 0,
@@ -35,6 +36,7 @@ func TestConnectionRequestEncodeMinimal(t *testing.T) {
 	}
 }
 
+// TestConnectionRequestEncodeWithCookie checks cookie framing.
 func TestConnectionRequestEncodeWithCookie(t *testing.T) {
 	cr := &ConnectionRequest{
 		Cookie: "testuser",
@@ -47,6 +49,7 @@ func TestConnectionRequestEncodeWithCookie(t *testing.T) {
 	}
 }
 
+// TestConnectionRequestEncodeWithProtocols checks protocol flags.
 func TestConnectionRequestEncodeWithProtocols(t *testing.T) {
 	cr := &ConnectionRequest{
 		RequestedProtos: ProtocolSSL | ProtocolHybrid,
@@ -76,6 +79,7 @@ func TestConnectionRequestEncodeWithProtocols(t *testing.T) {
 	}
 }
 
+// TestConnectionRequestEncodeWithCookieAndProtocols checks total size.
 func TestConnectionRequestEncodeWithCookieAndProtocols(t *testing.T) {
 	cr := &ConnectionRequest{
 		Cookie:          "admin",
@@ -97,6 +101,7 @@ func TestConnectionRequestEncodeWithCookieAndProtocols(t *testing.T) {
 	}
 }
 
+// TestDecodeConnectionConfirmSuccess reads TLS selection with LI 6.
 func TestDecodeConnectionConfirmSuccess(t *testing.T) {
 	// Build a valid CC response with SSL selected
 	// LI covers the fixed header (type + destref + srcref + class = 6 bytes)
@@ -128,6 +133,7 @@ func TestDecodeConnectionConfirmSuccess(t *testing.T) {
 	}
 }
 
+// TestDecodeConnectionConfirmLI14 checks the full length indicator.
 func TestDecodeConnectionConfirmLI14(t *testing.T) {
 	// Real servers set LI=14 (6 fixed + 8 negotiation), not LI=6.
 	// Verify parsing works with the larger LI value.
@@ -157,6 +163,7 @@ func TestDecodeConnectionConfirmLI14(t *testing.T) {
 	}
 }
 
+// TestDecodeConnectionConfirmHybrid checks CredSSP selection.
 func TestDecodeConnectionConfirmHybrid(t *testing.T) {
 	var buf bytes.Buffer
 	buf.WriteByte(6)
@@ -178,6 +185,7 @@ func TestDecodeConnectionConfirmHybrid(t *testing.T) {
 	}
 }
 
+// TestDecodeConnectionConfirmFailure checks the failure code.
 func TestDecodeConnectionConfirmFailure(t *testing.T) {
 	var buf bytes.Buffer
 	buf.WriteByte(6)
@@ -202,6 +210,7 @@ func TestDecodeConnectionConfirmFailure(t *testing.T) {
 	}
 }
 
+// TestDecodeConnectionConfirmTooShort rejects a partial header.
 func TestDecodeConnectionConfirmTooShort(t *testing.T) {
 	_, err := DecodeConnectionConfirm(slog.Default(), []byte{0x05, 0xD0, 0x00})
 	if err == nil {
@@ -209,6 +218,7 @@ func TestDecodeConnectionConfirmTooShort(t *testing.T) {
 	}
 }
 
+// TestDecodeConnectionConfirmWrongType rejects a request as a reply.
 func TestDecodeConnectionConfirmWrongType(t *testing.T) {
 	data := []byte{0x06, TypeConnectionRequest, 0x00, 0x00, 0x00, 0x00, 0x00}
 	_, err := DecodeConnectionConfirm(slog.Default(), data)
@@ -217,6 +227,7 @@ func TestDecodeConnectionConfirmWrongType(t *testing.T) {
 	}
 }
 
+// TestEncodeDataTPDU checks the data header and final flag.
 func TestEncodeDataTPDU(t *testing.T) {
 	data := []byte{0x01, 0x02, 0x03}
 	result := EncodeDataTPDU(data)
@@ -238,6 +249,7 @@ func TestEncodeDataTPDU(t *testing.T) {
 	}
 }
 
+// TestEncodeDataTPDUEmpty checks a header without a payload.
 func TestEncodeDataTPDUEmpty(t *testing.T) {
 	result := EncodeDataTPDU([]byte{})
 	if len(result) != 3 {
@@ -245,6 +257,7 @@ func TestEncodeDataTPDUEmpty(t *testing.T) {
 	}
 }
 
+// TestDecodeDataTPDU extracts the application payload.
 func TestDecodeDataTPDU(t *testing.T) {
 	input := []byte{0x02, TypeData, 0x80, 0xAA, 0xBB}
 	data, err := DecodeDataTPDU(input)
@@ -256,6 +269,7 @@ func TestDecodeDataTPDU(t *testing.T) {
 	}
 }
 
+// TestDecodeDataTPDUNoEOT accepts data without the final flag.
 func TestDecodeDataTPDUNoEOT(t *testing.T) {
 	input := []byte{0x02, TypeData, 0x00, 0xCC}
 	data, err := DecodeDataTPDU(input)
@@ -267,6 +281,7 @@ func TestDecodeDataTPDUNoEOT(t *testing.T) {
 	}
 }
 
+// TestDecodeDataTPDUTooShort rejects an incomplete header.
 func TestDecodeDataTPDUTooShort(t *testing.T) {
 	_, err := DecodeDataTPDU([]byte{0x02, TypeData})
 	if err == nil {
@@ -274,6 +289,7 @@ func TestDecodeDataTPDUTooShort(t *testing.T) {
 	}
 }
 
+// TestDecodeDataTPDUWrongType rejects a non-data packet.
 func TestDecodeDataTPDUWrongType(t *testing.T) {
 	_, err := DecodeDataTPDU([]byte{0x02, TypeConnectionRequest, 0x80, 0x01})
 	if err == nil {
@@ -281,6 +297,7 @@ func TestDecodeDataTPDUWrongType(t *testing.T) {
 	}
 }
 
+// TestDataTPDURoundTrip checks data framing in both directions.
 func TestDataTPDURoundTrip(t *testing.T) {
 	original := []byte("test payload data for round trip")
 	encoded := EncodeDataTPDU(original)
@@ -293,6 +310,7 @@ func TestDataTPDURoundTrip(t *testing.T) {
 	}
 }
 
+// TestProtocolName checks display names for negotiation options.
 func TestProtocolName(t *testing.T) {
 	tests := []struct {
 		proto uint32
@@ -313,6 +331,7 @@ func TestProtocolName(t *testing.T) {
 	}
 }
 
+// TestFailureReason checks descriptions of negotiation failures.
 func TestFailureReason(t *testing.T) {
 	tests := []struct {
 		code uint32
@@ -330,6 +349,38 @@ func TestFailureReason(t *testing.T) {
 		got := FailureReason(tt.code)
 		if got != tt.want {
 			t.Errorf("FailureReason(0x%08X) = %q, want %q", tt.code, got, tt.want)
+		}
+	}
+}
+
+// TestConfirmLengths distinguishes absent and partial negotiation data.
+func TestConfirmLengths(t *testing.T) {
+	header := []byte{6, TypeConnectionConfirm, 0, 0, 0, 0, 0}
+	if cc, err := DecodeConnectionConfirm(slog.Default(), header); err != nil || cc.Type != 0 {
+		t.Fatalf("plain confirmation: %+v, err %v", cc, err)
+	}
+	for _, data := range [][]byte{
+		{5, TypeConnectionConfirm, 0, 0, 0, 0, 0},
+		{14, TypeConnectionConfirm, 0, 0, 0, 0, 0},
+		{6, TypeConnectionConfirm, 0, 0, 0, 0, 0, TypeRDPNegRsp, 0, 8, 0},
+		{14, TypeConnectionConfirm, 0, 0, 0, 0, 0, TypeRDPNegRsp, 0, 7, 0, 1, 0, 0, 0},
+	} {
+		if cc, err := DecodeConnectionConfirm(slog.Default(), data); err == nil || cc != nil {
+			t.Errorf("accepted malformed confirmation %x as %+v", data, cc)
+		}
+	}
+}
+
+// TestDataLength checks that a payload cannot overlap its header.
+func TestDataLength(t *testing.T) {
+	packet := []byte{2, TypeData, 0x80, 'a'}
+	if data, err := DecodeDataTPDU(packet); err != nil || string(data) != "a" {
+		t.Fatalf("valid TPDU: data %x, err %v", data, err)
+	}
+	for _, li := range []byte{0, 1, 4} {
+		packet[0] = li
+		if data, err := DecodeDataTPDU(packet); err == nil || data != nil {
+			t.Errorf("LI %d returned %x, err %v", li, data, err)
 		}
 	}
 }

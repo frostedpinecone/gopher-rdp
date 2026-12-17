@@ -40,6 +40,7 @@ const (
 // PacketType distinguishes TPKT (slow-path) from fast-path framing.
 type PacketType int
 
+// Framing types recognized by ReadPacket.
 const (
 	PacketTPKT     PacketType = iota // TPKT-framed slow-path PDU
 	PacketFastPath                   // Fast-path output PDU
@@ -70,18 +71,10 @@ func (c *Conn) Read() ([]byte, error) {
 		return nil, fmt.Errorf("invalid TPKT version: got %d, expected %d", c.header[0], Version)
 	}
 
-	// Parse length (big-endian 16-bit)
-	length := binary.BigEndian.Uint16(c.header[2:4])
-	if length < HeaderSize {
-		return nil, fmt.Errorf("invalid TPKT length: %d (minimum is %d)", length, HeaderSize)
+	payloadSize, err := c.tpktPayloadSize()
+	if err != nil {
+		return nil, err
 	}
-
-	// Read payload
-	payloadSize := int(length) - HeaderSize
-	if payloadSize == 0 {
-		return []byte{}, nil
-	}
-
 	payload := make([]byte, payloadSize)
 	if _, err := io.ReadFull(c.conn, payload); err != nil {
 		return nil, fmt.Errorf("failed to read TPKT payload: %w", err)
@@ -100,68 +93,62 @@ func (c *Conn) Read() ([]byte, error) {
 // The returned slice is backed by an internal buffer and is only valid until
 // the next call to ReadPacket.
 func (c *Conn) ReadPacket() (PacketType, byte, []byte, error) {
-	// Read first byte to determine framing type.
-	if _, err := io.ReadFull(c.conn, c.header[0:1]); err != nil {
+	if _, err := io.ReadFull(c.conn, c.header[:1]); err != nil {
 		return 0, 0, nil, fmt.Errorf("failed to read packet header: %w", err)
 	}
 
-	if c.header[0] == Version {
-		// TPKT: read remaining 3 header bytes.
-		if _, err := io.ReadFull(c.conn, c.header[1:4]); err != nil {
+	action := c.header[0]
+	kind, name := PacketFastPath, "fast-path"
+	var size int
+	var err error
+	if action == Version {
+		kind, name = PacketTPKT, "TPKT"
+		if _, err = io.ReadFull(c.conn, c.header[1:]); err != nil {
 			return 0, 0, nil, fmt.Errorf("failed to read TPKT header: %w", err)
 		}
-		length := binary.BigEndian.Uint16(c.header[2:4])
-		if length < HeaderSize {
-			return 0, 0, nil, fmt.Errorf("invalid TPKT length: %d (minimum is %d)", length, HeaderSize)
-		}
-		payloadSize := int(length) - HeaderSize
-		payload := c.growReadBuf(payloadSize)
-		if payloadSize == 0 {
-			return PacketTPKT, Version, payload, nil
-		}
-		if _, err := io.ReadFull(c.conn, payload); err != nil {
-			return 0, 0, nil, fmt.Errorf("failed to read TPKT payload: %w", err)
-		}
-		c.log.LogAttrs(context.Background(), slog.LevelDebug, "TPKT packet", slog.Int("len", payloadSize))
-		return PacketTPKT, Version, payload, nil
-	}
-
-	// Fast-path: first byte is the action/flags byte (already read).
-	actionByte := c.header[0]
-
-	// Read second byte for length.
-	if _, err := io.ReadFull(c.conn, c.header[1:2]); err != nil {
-		return 0, 0, nil, fmt.Errorf("failed to read fast-path length: %w", err)
-	}
-
-	var pduLen int
-	var consumed int
-	if c.header[1]&0x80 == 0 {
-		// 1-byte length form: entire length in this byte.
-		pduLen = int(c.header[1])
-		consumed = 2
+		size, err = c.tpktPayloadSize()
 	} else {
-		// 2-byte length form: high 7 bits of header[1] + next byte.
-		if _, err := io.ReadFull(c.conn, c.header[2:3]); err != nil {
-			return 0, 0, nil, fmt.Errorf("failed to read fast-path length byte 2: %w", err)
-		}
-		pduLen = int(c.header[1]&0x7F)<<8 | int(c.header[2])
-		consumed = 3
+		size, err = c.readFastPathSize()
+	}
+	if err != nil {
+		return 0, 0, nil, err
 	}
 
-	remaining := pduLen - consumed
-	if remaining < 0 {
-		return 0, 0, nil, fmt.Errorf("invalid fast-path length: %d (consumed %d)", pduLen, consumed)
-	}
-	payload := c.growReadBuf(remaining)
-	if remaining == 0 {
-		return PacketFastPath, actionByte, payload, nil
-	}
+	payload := c.growReadBuf(size)
 	if _, err := io.ReadFull(c.conn, payload); err != nil {
-		return 0, 0, nil, fmt.Errorf("failed to read fast-path payload: %w", err)
+		return 0, 0, nil, fmt.Errorf("failed to read %s payload: %w", name, err)
 	}
-	c.log.LogAttrs(context.Background(), slog.LevelDebug, "fast-path packet", util.Hex2("action", actionByte), slog.Int("len", remaining))
-	return PacketFastPath, actionByte, payload, nil
+	c.log.LogAttrs(context.Background(), slog.LevelDebug, "packet read", slog.String("framing", name),
+		util.Hex2("action", action), slog.Int("len", size))
+	return kind, action, payload, nil
+}
+
+// tpktPayloadSize excludes the fixed header from the 16-bit wire length.
+func (c *Conn) tpktPayloadSize() (int, error) {
+	length := int(binary.BigEndian.Uint16(c.header[2:]))
+	if length < HeaderSize {
+		return 0, fmt.Errorf("invalid TPKT length: %d (minimum is %d)", length, HeaderSize)
+	}
+	return length - HeaderSize, nil
+}
+
+// readFastPathSize reads either length form after the action byte.
+func (c *Conn) readFastPathSize() (int, error) {
+	if _, err := io.ReadFull(c.conn, c.header[1:2]); err != nil {
+		return 0, fmt.Errorf("failed to read fast-path length: %w", err)
+	}
+	length, header := int(c.header[1]), 2
+	if length&0x80 != 0 {
+		if _, err := io.ReadFull(c.conn, c.header[2:3]); err != nil {
+			return 0, fmt.Errorf("failed to read fast-path length byte 2: %w", err)
+		}
+		length = (length&0x7f)<<8 | int(c.header[2])
+		header++
+	}
+	if length < header {
+		return 0, fmt.Errorf("invalid fast-path length: %d (consumed %d)", length, header)
+	}
+	return length - header, nil
 }
 
 // growReadBuf returns a slice of length n backed by c.readBuf,
@@ -175,10 +162,11 @@ func (c *Conn) growReadBuf(n int) []byte {
 
 // Write writes data as a TPKT packet
 func (c *Conn) Write(data []byte) error {
-	totalLen := HeaderSize + len(data)
-	if totalLen > MaxPacketSize {
-		return fmt.Errorf("packet too large: %d bytes (max %d)", totalLen, MaxPacketSize)
+	size := len(data)
+	if size > MaxPacketSize-HeaderSize {
+		return fmt.Errorf("packet too large: %d payload bytes (max %d)", size, MaxPacketSize-HeaderSize)
 	}
+	totalLen := HeaderSize + size
 
 	// Build packet: header + data
 	packet := make([]byte, totalLen)
@@ -187,9 +175,8 @@ func (c *Conn) Write(data []byte) error {
 	binary.BigEndian.PutUint16(packet[2:4], uint16(totalLen))
 	copy(packet[HeaderSize:], data)
 
-	// Write complete packet in a single syscall
-	if _, err := c.conn.Write(packet); err != nil {
-		return fmt.Errorf("failed to write TPKT packet: %w", err)
+	if err := c.WriteDirect(packet); err != nil {
+		return err
 	}
 
 	c.log.LogAttrs(context.Background(), slog.LevelDebug, "TPKT write", slog.Int("payloadLen", len(data)))
@@ -199,8 +186,12 @@ func (c *Conn) Write(data []byte) error {
 // WriteDirect writes a pre-assembled TPKT packet (header already included)
 // directly to the TCP connection. No allocation, no copy.
 func (c *Conn) WriteDirect(packet []byte) error {
-	if _, err := c.conn.Write(packet); err != nil {
+	n, err := c.conn.Write(packet)
+	if err != nil {
 		return fmt.Errorf("failed to write TPKT packet: %w", err)
+	}
+	if n != len(packet) {
+		return fmt.Errorf("wrote %d of %d TPKT bytes: %w", n, len(packet), io.ErrShortWrite)
 	}
 	return nil
 }

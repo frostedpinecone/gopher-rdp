@@ -44,6 +44,11 @@
 - Fixed ADPCM recording when a PCM sample spans two writes or the server
   switches formats during a send. Playback and recording now reject invalid
   block sizes and derive missing sample counts from the block layout.
+- Kept concurrent dynamic channel messages from mixing fragments. Invalid
+  channel IDs and oversized fragments are discarded before delivery.
+- Fixed error handling for short transport writes and incomplete X.224
+  negotiation records. Display control now checks the server's monitor
+  count before sending a layout.
 
 ## Inherited upstream history
 

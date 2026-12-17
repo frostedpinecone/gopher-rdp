@@ -4,10 +4,13 @@
 package dvc
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
 	"log/slog"
+	"math"
+	"sync"
 
 	"github.com/frostedpinecone/gopher-rdp/util"
 )
@@ -30,16 +33,18 @@ type DynChannel struct {
 	onClose func()       // called when the server closes the channel
 	// Reassembly state for DataFirst/Data sequences
 	reassemBuf   []byte
-	reassemTotal uint32
+	reassemTotal int
 	rejected     bool // set by Reject() to refuse channel creation
 }
 
 // Handler manages DRDYNVC protocol state on the "drdynvc" static channel.
 type Handler struct {
+	sendMu        sync.Mutex         // keep fragments of an outgoing message together
+	mu            sync.Mutex         // guard channel registration and removal
 	sendFn        func([]byte) error // sends on the drdynvc static channel
 	log           *slog.Logger
 	channels      map[uint32]*DynChannel            // open dynamic channels by ID
-	version       uint16                            // negotiated caps version
+	version       uint16                            // server caps version
 	maxPDUPayload int                               // max bytes per SVC chunk (0 = 1600 default)
 	onChannel     func(name string, ch *DynChannel) // callback when server opens a channel
 }
@@ -60,12 +65,13 @@ func NewHandler(sendFn func([]byte) error, log *slog.Logger, maxPDUPayload int) 
 	}
 }
 
-// OnChannel sets the callback invoked when the server creates a dynamic channel.
+// OnChannel registers the callback for server-created channels.
 func (h *Handler) OnChannel(fn func(name string, ch *DynChannel)) {
 	h.onChannel = fn
 }
 
-// SetChannelHandler sets the data handler for a dynamic channel.
+// SetHandler registers a callback for complete messages. Copy any bytes
+// needed after the callback returns.
 func (ch *DynChannel) SetHandler(fn func([]byte)) {
 	ch.handler = fn
 }
@@ -83,30 +89,45 @@ func (ch *DynChannel) OnClose(fn func()) {
 }
 
 // Reject marks this channel to be rejected during creation.
-// Call this from the OnChannel callback to refuse a channel the client cannot handle.
+// Call it from OnChannel to refuse unsupported channels.
 func (ch *DynChannel) Reject() {
 	ch.rejected = true
 }
 
 // ProcessPDU handles a complete PDU received on the drdynvc static channel.
+// Call it in wire order from one reader. Sends may run concurrently.
 func (h *Handler) ProcessPDU(data []byte) {
 	if len(data) < 1 {
 		return
 	}
-	hdr := data[0]
-	cmd := (hdr >> 4) & 0x0F
-	cbId := hdr & 0x03
-	switch cmd {
-	case CmdCaps:
+	cmd := data[0] >> 4
+	if cmd == CmdCaps {
 		h.handleCaps(data)
+		return
+	}
+	cbID := data[0] & 3
+	id, n := getChannelID(data[1:], cbID)
+	if n == 0 {
+		return
+	}
+	payload := data[1+n:]
+	switch cmd {
 	case CmdCreate:
-		h.handleCreate(data, cbId)
-	case CmdData:
-		h.handleData(data, cbId)
-	case CmdDataFirst:
-		h.handleDataFirst(data, cbId)
+		h.handleCreate(id, cbID, payload)
+	case CmdData, CmdDataFirst:
+		h.mu.Lock()
+		ch := h.channels[id]
+		h.mu.Unlock()
+		if ch == nil {
+			h.log.LogAttrs(context.Background(), slog.LevelWarn, "data for unknown channel", slog.Uint64("id", uint64(id)))
+			return
+		}
+		ch.receive(payload, cmd == CmdDataFirst, (data[0]>>2)&3)
 	case CmdClose:
-		h.handleClose(data, cbId)
+		ch := h.removeChannel(id)
+		if ch != nil && ch.onClose != nil {
+			ch.onClose()
+		}
 	default:
 		h.log.LogAttrs(context.Background(), slog.LevelWarn, "unknown command", util.Hex2("cmd", cmd))
 	}
@@ -116,235 +137,180 @@ func (h *Handler) ProcessPDU(data []byte) {
 // If the DVC PDU exceeds the SVC chunk size, it uses CmdDataFirst/CmdData
 // fragmentation so each SVC PDU contains a single complete chunk.
 func (h *Handler) SendData(channelID uint32, data []byte) error {
-	cbId := cbIdSize(channelID)
-	chIDLen := channelIDLen(cbId)
-	dataHdrSize := 1 + chIDLen // CmdData header: hdr(1) + channelId
-
-	// Fast path: small enough for a single CmdData PDU.
-	if dataHdrSize+len(data) <= h.maxPDUPayload {
-		buf := make([]byte, dataHdrSize+len(data))
-		buf[0] = (CmdData << 4) | cbId
-		putChannelID(buf[1:], cbId, channelID)
-		copy(buf[dataHdrSize:], data)
-		return h.sendFn(buf)
+	size := len(data)
+	if int64(size) > math.MaxUint32 {
+		return fmt.Errorf("dvc: message too large: %d bytes", size)
 	}
+	cbID := cbIDSize(channelID)
+	header := 1 + channelIDLen(cbID)
+	chunk := h.maxPDUPayload - header
 
-	// DVC-level fragmentation using CmdDataFirst + CmdData.
-	// CmdDataFirst header: hdr(1) + channelId + totalLength (variable).
-	sp := cbIdSize(uint32(len(data))) // Sp encoding for totalLength
-	spLen := channelIDLen(sp)
-	firstHdrSize := 1 + chIDLen + spLen
-	firstDataLen := h.maxPDUPayload - firstHdrSize
-
-	buf := make([]byte, h.maxPDUPayload)
-	buf[0] = (CmdDataFirst << 4) | cbId | (sp << 2)
-	off := 1
-	off += putChannelID(buf[off:], cbId, channelID)
-	off += putChannelID(buf[off:], sp, uint32(len(data))) // totalLength
-	copy(buf[off:], data[:firstDataLen])
-	if err := h.sendFn(buf); err != nil {
-		return err
-	}
-
-	// Subsequent fragments use CmdData.
-	pos := firstDataLen
-	for pos < len(data) {
-		chunkLen := min(len(data)-pos, h.maxPDUPayload-dataHdrSize)
-		frag := make([]byte, dataHdrSize+chunkLen)
-		frag[0] = (CmdData << 4) | cbId
-		putChannelID(frag[1:], cbId, channelID)
-		copy(frag[dataHdrSize:], data[pos:pos+chunkLen])
-		if err := h.sendFn(frag); err != nil {
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
+	if size > chunk {
+		// The first fragment also carries the full message length.
+		total := uint32(size)
+		sp := cbIDSize(total)
+		first := chunk - channelIDLen(sp)
+		if first < 0 {
+			return fmt.Errorf("dvc: chunk size %d cannot hold fragment header", h.maxPDUPayload)
+		}
+		buf := make([]byte, h.maxPDUPayload)
+		buf[0] = CmdDataFirst<<4 | sp<<2 | cbID
+		putChannelID(buf[1:], cbID, channelID)
+		off := header + putChannelID(buf[header:], sp, total)
+		copy(buf[off:], data[:first])
+		if err := h.sendFn(buf); err != nil {
 			return err
 		}
-		pos += chunkLen
+		data = data[first:]
 	}
-	return nil
+
+	// An unfragmented message, including an empty one, uses CmdData too.
+	for {
+		n := min(len(data), chunk)
+		buf := make([]byte, header+n)
+		buf[0] = CmdData<<4 | cbID
+		putChannelID(buf[1:], cbID, channelID)
+		copy(buf[header:], data[:n])
+		if err := h.sendFn(buf); err != nil {
+			return err
+		}
+		data = data[n:]
+		if len(data) == 0 {
+			return nil
+		}
+	}
 }
 
+// handleCaps records the offered version and replies with our highest match.
 func (h *Handler) handleCaps(data []byte) {
 	// DYNVC_CAPS_VERSION PDU: hdr(1) + pad(1) + version(2) + [prio charge count...]
 	if len(data) < 4 {
 		return
 	}
 	serverVersion := binary.LittleEndian.Uint16(data[2:4])
+	h.mu.Lock()
 	h.version = serverVersion
+	h.mu.Unlock()
 	h.log.LogAttrs(context.Background(), slog.LevelDebug, "server caps", slog.Int("version", int(serverVersion)))
 
 	// Respond with client caps (version 1 is always compatible)
 	clientVersion := min(serverVersion, 3)
 	resp := make([]byte, 4)
-	resp[0] = (CmdCaps << 4) // Sp=0, cbId=0
+	resp[0] = (CmdCaps << 4) // Sp=0, cbID=0
 	resp[1] = 0              // pad
 	binary.LittleEndian.PutUint16(resp[2:4], clientVersion)
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
 	if err := h.sendFn(resp); err != nil {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send caps response", slog.Any("err", err))
 	}
 }
 
-func (h *Handler) handleCreate(data []byte, cbId byte) {
-	off := 1 // skip header byte
-	channelID, n := getChannelID(data[off:], cbId)
-	off += n
-	if off >= len(data) {
+// handleCreate confirms registration before notifying the open callback.
+func (h *Handler) handleCreate(id uint32, cbID byte, payload []byte) {
+	end := bytes.IndexByte(payload, 0)
+	if end <= 0 {
 		return
 	}
-	// Channel name is null-terminated ASCII
-	nameBytes := data[off:]
-	nameEnd := 0
-	for nameEnd < len(nameBytes) && nameBytes[nameEnd] != 0 {
-		nameEnd++
-	}
-	name := string(nameBytes[:nameEnd])
-
-	ch := &DynChannel{
-		ID:   channelID,
-		Name: name,
-	}
-
-	// Notify callback — callback may set a handler or call ch.Reject().
+	ch := &DynChannel{ID: id, Name: string(payload[:end])}
 	if h.onChannel != nil {
-		h.onChannel(name, ch)
+		h.onChannel(ch.Name, ch)
 	}
 
-	// Build create response
-	resp := make([]byte, 1+channelIDLen(cbId)+4)
-	resp[0] = (CmdCreate << 4) | cbId
-	roff := 1
-	roff += putChannelID(resp[roff:], cbId, channelID)
-
+	resp := make([]byte, 1+channelIDLen(cbID)+4)
+	resp[0] = CmdCreate<<4 | cbID
+	off := 1 + putChannelID(resp[1:], cbID, id)
 	if ch.rejected {
-		// Explicitly rejected by callback
-		binary.LittleEndian.PutUint32(resp[roff:], 0xC0000001) // STATUS_UNSUCCESSFUL
-		h.log.LogAttrs(context.Background(), slog.LevelInfo, "channel rejected", slog.String("name", name), slog.Int("id", int(channelID)))
-	} else {
-		// Accept (status=0, already zero)
-		h.channels[channelID] = ch
-		h.log.LogAttrs(context.Background(), slog.LevelInfo, "channel accepted", slog.String("name", name), slog.Int("id", int(channelID)))
+		binary.LittleEndian.PutUint32(resp[off:], 0xC0000001) // STATUS_UNSUCCESSFUL
 	}
 
-	if err := h.sendFn(resp); err != nil {
+	h.sendMu.Lock()
+	err := h.sendFn(resp)
+	if err == nil && !ch.rejected {
+		h.mu.Lock()
+		h.channels[id] = ch
+		h.mu.Unlock()
+	}
+	h.sendMu.Unlock()
+	if err != nil {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send create response", slog.Any("err", err))
+		return
 	}
-
-	// Fire OnOpen callback after the create response has been sent,
-	// so the server has acknowledged the channel before we send data.
+	h.log.LogAttrs(context.Background(), slog.LevelInfo, "channel create response", slog.String("name", ch.Name),
+		slog.Uint64("id", uint64(id)), slog.Bool("accepted", !ch.rejected))
 	if !ch.rejected && ch.onOpen != nil {
 		ch.onOpen()
 	}
 }
 
-func (h *Handler) handleData(data []byte, cbId byte) {
-	off := 1
-	channelID, n := getChannelID(data[off:], cbId)
-	off += n
-	ch := h.channels[channelID]
-	if ch == nil {
-		h.log.LogAttrs(context.Background(), slog.LevelWarn, "data for unknown channel", slog.Int("id", int(channelID)))
-		return
-	}
-	payload := data[off:]
+// maxDVCReassembly limits the declared length of a fragmented message.
+const maxDVCReassembly = 64 << 20
 
-	// If there's a pending reassembly, append and check if complete
-	if ch.reassemTotal > 0 {
-		ch.reassemBuf = append(ch.reassemBuf, payload...)
-		h.log.LogAttrs(context.Background(), slog.LevelDebug, "data fragment", slog.String("name", ch.Name), slog.Int("id", int(channelID)), slog.Int("chunkLen", len(payload)), slog.Int("reassembled", len(ch.reassemBuf)), slog.Int("total", int(ch.reassemTotal)))
-		if uint32(len(ch.reassemBuf)) >= ch.reassemTotal {
-			h.log.LogAttrs(context.Background(), slog.LevelDebug, "reassembly complete", slog.String("name", ch.Name), slog.Int("id", int(channelID)), slog.Int("len", int(ch.reassemTotal)))
-			if ch.handler != nil {
-				ch.handler(ch.reassemBuf[:ch.reassemTotal])
-			}
+// receive hands off only complete messages. A new first fragment replaces
+// any partial message, even if its length field turns out to be invalid.
+func (ch *DynChannel) receive(payload []byte, first bool, sp byte) {
+	if first {
+		ch.reassemBuf = ch.reassemBuf[:0]
+		ch.reassemTotal = 0
+		total, n := getChannelID(payload, sp)
+		if n == 0 || total > maxDVCReassembly {
+			return
+		}
+		ch.reassemTotal = int(total)
+		payload = payload[n:]
+	}
+	if first || ch.reassemTotal > 0 {
+		remaining := ch.reassemTotal - len(ch.reassemBuf)
+		if len(payload) > remaining {
 			ch.reassemBuf = ch.reassemBuf[:0]
 			ch.reassemTotal = 0
+			return
 		}
-		return
+		ch.reassemBuf = append(ch.reassemBuf, payload...)
+		if len(payload) < remaining {
+			return
+		}
+		payload = ch.reassemBuf
+		ch.reassemBuf = ch.reassemBuf[:0]
+		ch.reassemTotal = 0
 	}
-
-	// Single-fragment data
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "data single", slog.String("name", ch.Name), slog.Int("id", int(channelID)), slog.Int("len", len(payload)))
 	if ch.handler != nil {
 		ch.handler(payload)
 	}
 }
 
-func (h *Handler) handleDataFirst(data []byte, cbId byte) {
-	off := 1
-	channelID, n := getChannelID(data[off:], cbId)
-	off += n
-	ch := h.channels[channelID]
-	if ch == nil {
-		h.log.LogAttrs(context.Background(), slog.LevelWarn, "DataFirst for unknown channel", slog.Int("id", int(channelID)))
-		return
-	}
-	// Total data length (same variable-length encoding as cbId but using Sp bits)
-	sp := (data[0] >> 2) & 0x03
-	totalLen, n := getLength(data[off:], sp)
-	off += n
-
-	// Guard against malicious totalLen causing unbounded memory growth.
-	const maxDVCReassembly = 64 * 1024 * 1024 // 64 MB
-	if totalLen > maxDVCReassembly {
-		h.log.LogAttrs(context.Background(), slog.LevelWarn, "DVC DataFirst totalLen exceeds limit, dropping",
-			slog.String("name", ch.Name), slog.Int("id", int(channelID)), slog.Int("totalLen", int(totalLen)))
-		ch.reassemBuf = ch.reassemBuf[:0]
-		ch.reassemTotal = 0
-		return
-	}
-
-	ch.reassemBuf = append(ch.reassemBuf[:0], data[off:]...)
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "DataFirst", slog.String("name", ch.Name), slog.Int("id", int(channelID)), slog.Int("totalLen", int(totalLen)), slog.Int("firstChunk", len(data[off:])))
-
-	// If the first chunk already contains all the data, dispatch immediately.
-	if uint32(len(ch.reassemBuf)) >= totalLen {
-		h.log.LogAttrs(context.Background(), slog.LevelDebug, "DataFirst complete (single fragment)", slog.String("name", ch.Name), slog.Int("id", int(channelID)), slog.Int("len", int(totalLen)))
-		if ch.handler != nil {
-			ch.handler(ch.reassemBuf[:totalLen])
-		}
-		ch.reassemBuf = ch.reassemBuf[:0]
-		ch.reassemTotal = 0
-	} else {
-		ch.reassemTotal = totalLen
-	}
-}
-
-// CloseChannel sends a CmdClose PDU for the given channel and removes it
-// from the channel map. This is a client-initiated close (device removal);
-// the onClose callback is NOT fired (it is reserved for server-initiated closes).
+// CloseChannel removes a channel and sends CmdClose. Only server-initiated
+// closes trigger the channel's OnClose callback.
 func (h *Handler) CloseChannel(channelID uint32) error {
-	ch := h.channels[channelID]
-	if ch == nil {
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
+	if h.removeChannel(channelID) == nil {
 		return nil
 	}
 
-	cbId := cbIdSize(channelID)
-	chIDLen := channelIDLen(cbId)
-	buf := make([]byte, 1+chIDLen)
-	buf[0] = (CmdClose << 4) | cbId
-	putChannelID(buf[1:], cbId, channelID)
-
-	delete(h.channels, channelID)
-	h.log.LogAttrs(context.Background(), slog.LevelInfo, "channel closed (client)",
-		slog.Int("id", int(channelID)))
-
+	cbID := cbIDSize(channelID)
+	buf := make([]byte, 1+channelIDLen(cbID))
+	buf[0] = CmdClose<<4 | cbID
+	putChannelID(buf[1:], cbID, channelID)
 	return h.sendFn(buf)
 }
 
-func (h *Handler) handleClose(data []byte, cbId byte) {
-	off := 1
-	channelID, _ := getChannelID(data[off:], cbId)
-	if ch := h.channels[channelID]; ch != nil {
-		h.log.LogAttrs(context.Background(), slog.LevelInfo, "channel closed", slog.String("name", ch.Name), slog.Int("id", int(channelID)))
-		delete(h.channels, channelID)
-		if ch.onClose != nil {
-			ch.onClose()
-		}
+// removeChannel gives the first closer ownership of the channel.
+func (h *Handler) removeChannel(id uint32) *DynChannel {
+	h.mu.Lock()
+	ch := h.channels[id]
+	delete(h.channels, id)
+	h.mu.Unlock()
+	if ch != nil {
+		h.log.LogAttrs(context.Background(), slog.LevelInfo, "channel closed", slog.String("name", ch.Name), slog.Uint64("id", uint64(id)))
 	}
+	return ch
 }
 
-// --- Variable-length channel ID encoding ---
-
-// cbIdSize returns the cbId field value (0, 1, or 2) for a channel ID.
-func cbIdSize(id uint32) byte {
+// cbIDSize returns the cbID field value (0, 1, or 2) for a channel ID.
+func cbIDSize(id uint32) byte {
 	if id <= 0xFF {
 		return 0
 	}
@@ -354,9 +320,9 @@ func cbIdSize(id uint32) byte {
 	return 2
 }
 
-// channelIDLen returns the byte length for a cbId field value.
-func channelIDLen(cbId byte) int {
-	switch cbId {
+// channelIDLen returns the byte length for a cbID field value.
+func channelIDLen(cbID byte) int {
+	switch cbID {
 	case 0:
 		return 1
 	case 1:
@@ -364,12 +330,12 @@ func channelIDLen(cbId byte) int {
 	case 2:
 		return 4
 	}
-	return 1
+	return 0
 }
 
 // getChannelID reads a variable-length channel ID from data.
-func getChannelID(data []byte, cbId byte) (uint32, int) {
-	switch cbId {
+func getChannelID(data []byte, cbID byte) (uint32, int) {
+	switch cbID {
 	case 0:
 		if len(data) < 1 {
 			return 0, 0
@@ -390,12 +356,21 @@ func getChannelID(data []byte, cbId byte) (uint32, int) {
 }
 
 // putChannelID writes a variable-length channel ID. Returns bytes written.
-func putChannelID(buf []byte, cbId byte, id uint32) int {
-	switch cbId {
+func putChannelID(buf []byte, cbID byte, id uint32) int {
+	if len(buf) < channelIDLen(cbID) {
+		return 0
+	}
+	switch cbID {
 	case 0:
+		if id > math.MaxUint8 {
+			return 0
+		}
 		buf[0] = byte(id)
 		return 1
 	case 1:
+		if id > math.MaxUint16 {
+			return 0
+		}
 		binary.LittleEndian.PutUint16(buf[:2], uint16(id))
 		return 2
 	case 2:
@@ -405,17 +380,16 @@ func putChannelID(buf []byte, cbId byte, id uint32) int {
 	return 0
 }
 
-// getLength reads a variable-length value using the Sp encoding bits.
-func getLength(data []byte, sp byte) (uint32, int) {
-	return getChannelID(data, sp) // same encoding
-}
-
-// Version returns the negotiated DRDYNVC protocol version.
+// Version returns the server's advertised DRDYNVC protocol version.
 func (h *Handler) Version() uint16 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	return h.version
 }
 
 // String returns a description of the handler state.
 func (h *Handler) String() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	return fmt.Sprintf("DVC(version=%d, channels=%d)", h.version, len(h.channels))
 }

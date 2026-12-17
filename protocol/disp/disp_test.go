@@ -3,11 +3,15 @@ package disp
 import (
 	"encoding/binary"
 	"log/slog"
+	"math"
+	"slices"
 	"testing"
 )
 
+// testLogger captures protocol diagnostics during layout tests.
 var testLogger = slog.Default()
 
+// TestDecodeCaps checks the monitor count and area fields.
 func TestDecodeCaps(t *testing.T) {
 	data := make([]byte, 16)
 	binary.LittleEndian.PutUint32(data[0:4], TypeCaps)
@@ -27,6 +31,7 @@ func TestDecodeCaps(t *testing.T) {
 	}
 }
 
+// TestDecodeCapsTooShort rejects a partial capability record.
 func TestDecodeCapsTooShort(t *testing.T) {
 	_, err := DecodeCaps([]byte{0, 0, 0})
 	if err == nil {
@@ -34,6 +39,7 @@ func TestDecodeCapsTooShort(t *testing.T) {
 	}
 }
 
+// TestDecodeCapsWrongType rejects an unexpected message type.
 func TestDecodeCapsWrongType(t *testing.T) {
 	data := make([]byte, 16)
 	binary.LittleEndian.PutUint32(data[0:4], 0x99)
@@ -43,6 +49,7 @@ func TestDecodeCapsWrongType(t *testing.T) {
 	}
 }
 
+// TestEncodeMonitorLayout checks the header and a monitor record.
 func TestEncodeMonitorLayout(t *testing.T) {
 	monitors := []MonitorLayout{
 		{
@@ -103,6 +110,7 @@ func TestEncodeMonitorLayout(t *testing.T) {
 	}
 }
 
+// TestEncodeMonitorLayoutMultiple checks the size of a display pair.
 func TestEncodeMonitorLayoutMultiple(t *testing.T) {
 	monitors := []MonitorLayout{
 		{Flags: 0x01, Width: 1920, Height: 1080},
@@ -119,8 +127,9 @@ func TestEncodeMonitorLayoutMultiple(t *testing.T) {
 	}
 }
 
+// TestHandlerProcessCaps checks readiness after capability exchange.
 func TestHandlerProcessCaps(t *testing.T) {
-	h := NewHandler(func(data []byte) error { return nil }, testLogger)
+	h := NewHandler(func([]byte) error { return nil }, testLogger)
 	if h.Ready() {
 		t.Error("should not be ready before caps")
 	}
@@ -141,6 +150,7 @@ func TestHandlerProcessCaps(t *testing.T) {
 	}
 }
 
+// TestHandlerResizeMulti checks positions and physical dimensions.
 func TestHandlerResizeMulti(t *testing.T) {
 	var sent []byte
 	h := NewHandler(func(data []byte) error {
@@ -194,8 +204,9 @@ func TestHandlerResizeMulti(t *testing.T) {
 	}
 }
 
+// TestHandlerResizeMultiNoPrimary requires a primary monitor.
 func TestHandlerResizeMultiNoPrimary(t *testing.T) {
-	h := NewHandler(func(data []byte) error { return nil }, testLogger)
+	h := NewHandler(func([]byte) error { return nil }, testLogger)
 
 	// Send caps
 	capsData := make([]byte, 16)
@@ -214,6 +225,7 @@ func TestHandlerResizeMultiNoPrimary(t *testing.T) {
 	}
 }
 
+// TestHandlerResizeMultiConstraints checks even width and height limits.
 func TestHandlerResizeMultiConstraints(t *testing.T) {
 	var sent []byte
 	h := NewHandler(func(data []byte) error {
@@ -249,6 +261,7 @@ func TestHandlerResizeMultiConstraints(t *testing.T) {
 	}
 }
 
+// TestHandlerResize checks readiness and a single-monitor request.
 func TestHandlerResize(t *testing.T) {
 	var sent []byte
 	h := NewHandler(func(data []byte) error {
@@ -289,5 +302,70 @@ func TestHandlerResize(t *testing.T) {
 	hh := binary.LittleEndian.Uint32(sent[off+16:])
 	if hh != 1440 {
 		t.Errorf("height = %d, want 1440", hh)
+	}
+}
+
+// TestCapsLength checks readiness and callback timing for short records.
+func TestCapsLength(t *testing.T) {
+	h := NewHandler(func([]byte) error { return nil }, testLogger)
+	called := 0
+	h.OnReady(func() {
+		called++
+		if !h.Ready() || h.Caps().MaxNumMonitors != 2 {
+			t.Error("capabilities unavailable in callback")
+		}
+	})
+	data := make([]byte, 16)
+	binary.LittleEndian.PutUint32(data, TypeCaps)
+	binary.LittleEndian.PutUint32(data[8:], 2)
+	for _, length := range []uint32{15, 20} {
+		binary.LittleEndian.PutUint32(data[4:], length)
+		h.ProcessPDU(data)
+		if h.Ready() || called != 0 {
+			t.Fatalf("invalid length %d triggered readiness", length)
+		}
+	}
+	binary.LittleEndian.PutUint32(data[4:], 16)
+	h.ProcessPDU(data)
+	h.ProcessPDU(data)
+	if !h.Ready() || called != 1 {
+		t.Fatalf("ready %t, calls %d", h.Ready(), called)
+	}
+}
+
+// TestLayoutBounds checks the count and signed coordinate boundaries.
+func TestLayoutBounds(t *testing.T) {
+	var sent [][]byte
+	h := NewHandler(func(data []byte) error {
+		sent = append(sent, data)
+		return nil
+	}, testLogger)
+	h.ProcessPDU([]byte{5, 0, 0, 0, 16, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0})
+	input := []MonitorLayout{
+		{Flags: MonitorLayoutPrimary, Width: 801, Height: 600},
+		{Left: -1024, Top: -50, Width: 1024, Height: 768},
+	}
+	before := slices.Clone(input)
+	if err := h.ResizeMulti(input); err != nil || len(sent) != 1 {
+		t.Fatalf("valid layout: writes %d, err %v", len(sent), err)
+	}
+	if !slices.Equal(input, before) || binary.LittleEndian.Uint32(sent[0][28:]) != 800 {
+		t.Fatalf("width normalization changed input or missed output: %+v", input)
+	}
+	record := sent[0][16+monitorLayoutSize:]
+	if binary.LittleEndian.Uint32(record[4:]) != 0xfffffc00 || binary.LittleEndian.Uint32(record[8:]) != 0xffffffce {
+		t.Fatalf("negative coordinates encoded as %x", record[4:12])
+	}
+	caps := h.Caps()
+	caps.MaxNumMonitors = 3
+	if h.Caps().MaxNumMonitors != 2 {
+		t.Fatal("editing the snapshot changed the negotiated monitor count")
+	}
+	three := []MonitorLayout{input[0], input[1], {Left: 800, Width: 1024, Height: 768}}
+	if err := h.ResizeMulti(three); err == nil || len(sent) != 1 {
+		t.Fatalf("above monitor limit: writes %d, err %v", len(sent), err)
+	}
+	if buf := newLayout(math.MaxUint32/monitorLayoutSize + 1); buf != nil {
+		t.Fatalf("oversized layout allocated %d bytes", len(buf))
 	}
 }

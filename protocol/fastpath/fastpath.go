@@ -8,6 +8,7 @@ package fastpath
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"log/slog"
 )
 
@@ -43,66 +44,39 @@ type Update struct {
 	Data             []byte // sub-slice of input buffer (no copy)
 }
 
-// DecodeUpdates parses the fpOutputUpdates array from a fast-path PDU body
-// (after the framing header/length have been stripped by tpkt.ReadPacket).
-//
-// Each TS_FP_UPDATE:
-//   - updateHeader (1 byte): code = bits 0-3, frag = bits 4-5, compression = bits 6-7
-//   - compressionFlags (1 byte): present only when compression bits == 0x2
-//   - size (2 bytes LE): length of updateData
-//   - updateData: size bytes
-//
-// Data slices reference the input buffer (no copy).
+// errShortUpdate reports an incomplete update header or payload.
+var errShortUpdate = errors.New("fast-path update data too short")
+
+// DecodeUpdates extracts updates from a fast-path packet body. Payloads
+// share the input buffer. A truncated entry invalidates the whole packet.
 func DecodeUpdates(log *slog.Logger, data []byte) ([]Update, error) {
-	// Stack-backed array avoids heap allocation for the common case (≤8 updates).
-	var buf [8]Update
-	updates := buf[:0]
-	off := 0
+	updates := make([]Update, 0, 8)
+	for len(data) > 0 {
+		header := data[0]
+		data = data[1:]
+		update := Update{Code: header & 0x0f, Frag: (header >> 4) & 3}
 
-	for off < len(data) {
-		hdr := data[off]
-		off++
-
-		code := hdr & 0x0F
-		frag := (hdr >> 4) & 0x03
-		compression := (hdr >> 6) & 0x03
-
-		// compressionFlags byte (present when FASTPATH_OUTPUT_COMPRESSION_USED bit is set)
-		var compressionFlags byte
-		if compression&0x2 != 0 {
-			if off >= len(data) {
+		// FASTPATH_OUTPUT_COMPRESSION_USED adds one flags byte.
+		if header&0x80 != 0 {
+			if len(data) < 1 {
 				return nil, errShortUpdate
 			}
-			compressionFlags = data[off]
-			off++
+			update.CompressionFlags = data[0]
+			data = data[1:]
 		}
-
-		// size (2 bytes LE)
-		if off+2 > len(data) {
+		if len(data) < 2 {
 			return nil, errShortUpdate
 		}
-		size := int(binary.LittleEndian.Uint16(data[off : off+2]))
-		off += 2
-
-		// updateData
-		if off+size > len(data) {
+		size := int(binary.LittleEndian.Uint16(data))
+		data = data[2:]
+		if size > len(data) {
 			return nil, errShortUpdate
 		}
-		updates = append(updates, Update{
-			Code:             code,
-			Frag:             frag,
-			CompressionFlags: compressionFlags,
-			Data:             data[off : off+size],
-		})
-		off += size
+		update.Data = data[:size:size]
+		updates = append(updates, update)
+		data = data[size:]
 	}
 
 	log.LogAttrs(context.Background(), slog.LevelDebug, "fast-path updates decoded", slog.Int("count", len(updates)))
 	return updates, nil
 }
-
-type shortErr string
-
-func (e shortErr) Error() string { return string(e) }
-
-var errShortUpdate = shortErr("fast-path update data too short")
