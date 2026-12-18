@@ -1,0 +1,382 @@
+package rdp
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+
+	"github.com/frostedpinecone/gopher-rdp/protocol/ber"
+	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
+	"github.com/frostedpinecone/gopher-rdp/protocol/dvc"
+	"github.com/frostedpinecone/gopher-rdp/protocol/mcs"
+	"github.com/frostedpinecone/gopher-rdp/protocol/urbdrc"
+)
+
+// connectResponse builds a successful MCS Connect Response whose server
+// network data assigns IDs from 1004 to n static channels.
+func connectResponse(n int) []byte {
+	return connectResponseResult(0, n)
+}
+
+// connectResponseResult builds an MCS Connect Response with the given
+// result.
+func connectResponseResult(result, n int) []byte {
+	core := binary.LittleEndian.AppendUint16(nil, mcs.ServerCoreDataType)
+	core = binary.LittleEndian.AppendUint16(core, 16)
+	core = binary.LittleEndian.AppendUint32(core, mcs.VersionRDP5)
+	core = append(core, make([]byte, 8)...)
+	sec := binary.LittleEndian.AppendUint16(nil, mcs.ServerSecurityDataType)
+	sec = binary.LittleEndian.AppendUint16(sec, 12)
+	sec = append(sec, make([]byte, 8)...)
+	network := binary.LittleEndian.AppendUint16(nil, mcs.ServerNetworkDataType)
+	network = binary.LittleEndian.AppendUint16(network, uint16(8+2*n+2*(n%2)))
+	network = binary.LittleEndian.AppendUint16(network, 1003)
+	network = binary.LittleEndian.AppendUint16(network, uint16(n))
+	for i := range n {
+		network = binary.LittleEndian.AppendUint16(network, uint16(1004+i))
+	}
+	network = append(network, make([]byte, 2*(n%2))...)
+	blocks := slices.Concat(core, sec, network)
+	gcc := slices.Concat(make([]byte, 5), []byte("McDn"), []byte{byte(len(blocks))}, blocks)
+
+	var content bytes.Buffer
+	ber.WriteEnumerated(&content, result)
+	ber.WriteInteger(&content, 0)
+	ber.WriteDomainParameters(&content, ber.DomainParameters{
+		MaxChannelIDs: 34, MaxUserIDs: 2, NumPriorities: 1, MaxHeight: 1, MaxMCSPDUSize: 65535, ProtocolVersion: 2,
+	})
+	ber.WriteOctetString(&content, gcc)
+	var full bytes.Buffer
+	ber.WriteTag(&full, ber.ClassApplication, ber.Constructed, mcs.TagConnectResponse)
+	ber.WriteLength(&full, content.Len())
+	full.Write(content.Bytes())
+	return dataTPDU(full.Bytes())
+}
+
+// channelSession runs mcsConnect against a scripted response that
+// assigns IDs to the static channels the options request.
+func channelSession(t *testing.T, change func(*Options)) (*Client, *packetCapture) {
+	t.Helper()
+	c, conn := captureClient()
+	c.log, c.logPdu, c.logSec = discardLogger, discardLogger, discardLogger
+	c.opts.Clipboard = false
+	if change != nil {
+		change(c.opts)
+	}
+	// The client maps as many IDs as it requested channels.
+	conn.input.Reset(connectResponse(4))
+	if err := c.mcsConnect(); err != nil {
+		t.Fatal(err)
+	}
+	return c, conn
+}
+
+// TestStaticChannelDefinitions checks the static channels and options
+// the client requests, in order, and the handlers it registers.
+func TestStaticChannelDefinitions(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*Options)
+		want   []string
+	}{
+		{"minimal", nil, []string{"rdpdr", "drdynvc"}},
+		{"clipboard", func(o *Options) { o.Clipboard = true }, []string{"rdpdr", "cliprdr", "drdynvc"}},
+		{"drive", func(o *Options) { o.Drives = []DriveRedirect{{Name: "share", LocalPath: t.TempDir()}} },
+			[]string{"rdpdr", "rdpsnd", "drdynvc"}},
+		{"serial", func(o *Options) { o.Serials = []SerialRedirect{{Name: "COM3", Path: "/dev/null"}} },
+			[]string{"rdpdr", "rdpsnd", "drdynvc"}},
+		{"parallel", func(o *Options) { o.Parallels = []ParallelRedirect{{Name: "LPT1", Path: "/dev/null"}} },
+			[]string{"rdpdr", "rdpsnd", "drdynvc"}},
+		{"printer", func(o *Options) { o.Printers = []PrinterRedirect{{Name: "P", OutputDir: t.TempDir()}} },
+			[]string{"rdpdr", "rdpsnd", "drdynvc"}},
+		{"smart card", func(o *Options) { o.Smartcard = &SmartcardRedirect{SocketPath: "/nonexistent/pcscd.comm"} },
+			[]string{"rdpdr", "rdpsnd", "drdynvc"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := channelSession(t, tc.change)
+			options := map[string]uint32{"rdpdr": 0xc0000000, "rdpsnd": 0xc0000000, "cliprdr": 0xc0a00000, "drdynvc": 0x80400000}
+			if !slices.Equal(c.channelNames, tc.want) {
+				t.Fatalf("channels %v, want %v", c.channelNames, tc.want)
+			}
+			for i, name := range tc.want {
+				id := uint16(1004 + i)
+				if c.channelMap[id] != name || c.channelOpts[id] != options[name] {
+					t.Fatalf("channel %d is %q with options %#x", id, c.channelMap[id], c.channelOpts[id])
+				}
+			}
+			registered := slices.Sorted(func(yield func(string) bool) {
+				for name := range c.channelHandlers {
+					if !yield(name) {
+						return
+					}
+				}
+			})
+			devices := len(tc.want) == 3 && tc.want[1] == "rdpsnd"
+			want := []string{"drdynvc"}
+			if tc.name == "clipboard" {
+				want = []string{"cliprdr", "drdynvc"}
+			}
+			if devices {
+				want = []string{"drdynvc", "rdpdr"}
+			}
+			if !slices.Equal(registered, want) || (c.clipHandler != nil) != (tc.name == "clipboard") || (c.rdpdrHandler != nil) != devices {
+				t.Fatalf("handlers for %v, clipboard %v, rdpdr %v", registered, c.clipHandler != nil, c.rdpdrHandler != nil)
+			}
+		})
+	}
+}
+
+// dynamicSession is a session whose drdynvc static channel carries the
+// dynamic channel PDUs of a test.
+type dynamicSession struct {
+	t     *testing.T
+	c     *Client
+	conn  *packetCapture
+	names []string // channels reported to OnDynChannel
+}
+
+// newDynamicSession connects with audio, a microphone and a camera, and
+// a USB handler without devices.
+func newDynamicSession(t *testing.T, change func(*Options)) *dynamicSession {
+	t.Helper()
+	s := &dynamicSession{t: t}
+	s.c, s.conn = channelSession(t, func(o *Options) {
+		o.AudioOut, o.AudioIn, o.Camera = &AudioConfig{}, &AudioConfig{}, true
+		if change != nil {
+			change(o)
+		}
+	})
+	s.c.OnDynChannel(func(name string, _ *dvc.DynChannel) { s.names = append(s.names, name) })
+	s.c.urbdrcHandler = urbdrc.NewHandler(func(id uint32, data []byte) error { return s.c.dvc.SendData(id, data) }, discardLogger)
+	return s
+}
+
+// send delivers one dynamic channel PDU and returns the packets the
+// client wrote in reply.
+func (s *dynamicSession) send(pdu []byte) [][]byte {
+	before := len(s.conn.packets)
+	id := uint16(1004 + slices.Index(s.c.channelNames, "drdynvc"))
+	s.c.handleVirtualChannelData(id, channelChunk(uint32(len(pdu)), chunkFirst|chunkLast, string(pdu)))
+	return s.conn.packets[before:]
+}
+
+// create opens a dynamic channel and returns its Create Response status
+// and how many more packets the client sent as the channel opened.
+func (s *dynamicSession) create(id byte, name string) (uint32, int) {
+	replies := s.send(slices.Concat([]byte{dvc.CmdCreate << 4, id}, []byte(name), []byte{0}))
+	if len(replies) == 0 {
+		s.t.Fatalf("no Create Response for %q", name)
+	}
+	response := replies[0]
+	if response[len(response)-5] != id {
+		s.t.Fatalf("Create Response for channel %d instead of %d", response[len(response)-5], id)
+	}
+	return binary.LittleEndian.Uint32(response[len(response)-4:]), len(replies) - 1
+}
+
+// TestDynamicChannelRouting opens each dynamic channel the client knows
+// and checks whether it is accepted, what it sends on opening, which
+// handler takes it and which channels reach OnDynChannel.
+func TestDynamicChannelRouting(t *testing.T) {
+	const rejected = 0xc0000001
+	// RIM_EXCHANGE_CAPABILITY_REQUEST, which only the USB handler answers,
+	// and an RDPECAM Activate Device Request, which only a camera device
+	// channel answers.
+	usbProbe := []byte{0, 0, 0, 0, 5, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0}
+	cameraProbe := []byte{2, 7}
+	for _, tc := range []struct {
+		name      string
+		noAudio   bool
+		status    uint32
+		opening   int
+		handler   func(*Client) bool
+		dyn       bool
+		probe     int    // replies to the probe
+		probeWith []byte // usbProbe when nil
+	}{
+		{name: "Microsoft::Windows::RDS::Video::Control::v08.01", status: rejected},
+		{name: "Microsoft::Windows::RDS::Video::Data::v08.01", status: rejected},
+		{name: "ECHO", dyn: true, probe: 1},
+		{name: "Microsoft::Windows::RDS::DisplayControl", dyn: true, handler: func(c *Client) bool { return c.dispHandler != nil }},
+		{name: "Microsoft::Windows::RDS::Graphics", dyn: true, opening: 1, handler: func(c *Client) bool { return c.egfxHandler != nil }},
+		{name: "AUDIO_PLAYBACK_DVC", dyn: true, handler: func(c *Client) bool { return c.rdpsndHandler != nil }},
+		{name: "AUDIO_PLAYBACK_DVC", noAudio: true, status: rejected, dyn: true, handler: func(c *Client) bool { return c.rdpsndHandler == nil }},
+		{name: "AUDIO_INPUT", dyn: true, handler: func(c *Client) bool { return c.audinHandler != nil }},
+		{name: "RDCamera_Device_Enumerator", dyn: true, opening: 1, handler: func(c *Client) bool { return c.rdpecamHandler != nil }},
+		{name: "gopher-rdp-cam0", dyn: true, probe: 1, probeWith: cameraProbe},
+		{name: "Other camera probe", dyn: true, probeWith: cameraProbe},
+		{name: "URBDRC", dyn: true, probe: 1},
+		{name: "Other", dyn: true},
+	} {
+		t.Run(fmt.Sprintf("%s noAudio=%v", tc.name, tc.noAudio), func(t *testing.T) {
+			s := newDynamicSession(t, func(o *Options) {
+				if tc.noAudio {
+					o.AudioOut = nil
+				}
+			})
+			status, opening := s.create(7, tc.name)
+			if status != tc.status || opening != tc.opening {
+				t.Fatalf("status %#x and %d packets on opening, want %#x and %d", status, opening, tc.status, tc.opening)
+			}
+			if tc.handler != nil && !tc.handler(s.c) {
+				t.Fatal("no handler took the channel")
+			}
+			if tc.status == 0 {
+				probe := tc.probeWith
+				if probe == nil {
+					probe = usbProbe
+				}
+				if replies := s.send(slices.Concat([]byte{dvc.CmdData << 4, 7}, probe)); len(replies) != tc.probe {
+					t.Fatalf("%d replies to probe %x, want %d", len(replies), probe, tc.probe)
+				}
+			}
+			if wantNames := map[bool][]string{true: {tc.name}}[tc.dyn]; !slices.Equal(s.names, wantNames) {
+				t.Fatalf("OnDynChannel saw %q, want %q", s.names, wantNames)
+			}
+		})
+	}
+}
+
+// TestEchoChannel sends data on the ECHO channel back unchanged.
+func TestEchoChannel(t *testing.T) {
+	s := newDynamicSession(t, nil)
+	s.create(9, "ECHO")
+	replies := s.send([]byte{dvc.CmdData << 4, 9, 'p', 'i', 'n', 'g'})
+	if len(replies) != 1 || !bytes.HasSuffix(replies[0], []byte{dvc.CmdData << 4, 9, 'p', 'i', 'n', 'g'}) {
+		t.Fatalf("replies %x", replies)
+	}
+}
+
+// TestMicrophoneChannelWithoutMicrophone accepts AUDIO_INPUT without a
+// microphone handler and only reports it.
+func TestMicrophoneChannelWithoutMicrophone(t *testing.T) {
+	s := newDynamicSession(t, func(o *Options) { o.AudioIn = nil })
+	if status, opening := s.create(6, "AUDIO_INPUT"); status != 0 || opening != 0 || s.c.audinHandler != nil {
+		t.Fatalf("status %#x, %d packets on opening", status, opening)
+	}
+	if !slices.Equal(s.names, []string{"AUDIO_INPUT"}) {
+		t.Fatalf("OnDynChannel saw %q", s.names)
+	}
+}
+
+// TestSecondAudioPlaybackChannel keeps the handler of the first audio
+// output channel.
+func TestSecondAudioPlaybackChannel(t *testing.T) {
+	s := newDynamicSession(t, nil)
+	s.create(3, "AUDIO_PLAYBACK_DVC")
+	first := s.c.rdpsndHandler
+	if status, _ := s.create(4, "AUDIO_PLAYBACK_DVC"); status != 0 || s.c.rdpsndHandler != first {
+		t.Fatalf("status %#x, handler replaced: %v", status, s.c.rdpsndHandler != first)
+	}
+}
+
+// displayCaps is a DISPLAYCONTROL_CAPS_PDU allowing 16 monitors.
+func displayCaps() []byte {
+	caps := binary.LittleEndian.AppendUint32(nil, disp.TypeCaps)
+	caps = binary.LittleEndian.AppendUint32(caps, 16)
+	caps = binary.LittleEndian.AppendUint32(caps, 16)
+	return binary.LittleEndian.AppendUint32(caps, 25600000)
+}
+
+// TestDisplayChannelFlushesQueuedResize sends the single size or layout
+// queued before the display channel's capabilities arrived, once they
+// do, with the session's DPI scale when it has one.
+func TestDisplayChannelFlushesQueuedResize(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		scale              uint32
+		resize             func(*Client) error
+		monitors, wantW    int
+		wantScale, wantDPI uint32
+	}{
+		{"single", 0, func(c *Client) error { return c.Resize(1919, 1080) }, 1, 1918, 100, 100},
+		{"single scaled", 150, func(c *Client) error { return c.Resize(1919, 1080) }, 1, 1918, 150, 100},
+		{"layout", 0, func(c *Client) error {
+			return c.ResizeMulti([]disp.MonitorLayout{
+				{Flags: disp.MonitorLayoutPrimary, Width: 1280, Height: 1024},
+				{Left: 1280, Width: 800, Height: 600},
+			})
+		}, 2, 1280, 100, 100},
+		{"nothing queued", 0, func(*Client) error { return nil }, 0, 0, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newDynamicSession(t, func(o *Options) { o.DesktopScaleFactor = tc.scale })
+			s.c.setState(StateConnected)
+			s.create(5, "Microsoft::Windows::RDS::DisplayControl")
+			if err := tc.resize(s.c); err != nil {
+				t.Fatal(err)
+			}
+			replies := s.send(slices.Concat([]byte{dvc.CmdData << 4, 5}, displayCaps()))
+			if s.c.pendingMonitors != nil || len(replies) != min(tc.monitors, 1) {
+				t.Fatalf("%d replies to the capabilities, layout still queued: %v", len(replies), s.c.pendingMonitors != nil)
+			}
+			if tc.monitors == 0 {
+				return
+			}
+			_, layout, ok := bytes.Cut(replies[0], []byte{dvc.CmdData << 4, 5})
+			if !ok || len(layout) < 16+40*tc.monitors {
+				t.Fatalf("reply %x holds no monitor layout", replies[0])
+			}
+			first := layout[16:]
+			if count, w := binary.LittleEndian.Uint32(layout[12:]), binary.LittleEndian.Uint32(first[12:]); int(count) != tc.monitors || int(w) != tc.wantW {
+				t.Fatalf("layout of %d monitors, first %d wide", count, w)
+			}
+			if scale := binary.LittleEndian.Uint32(first[32:]); scale != tc.wantScale {
+				t.Fatalf("desktop scale %d, want %d", scale, tc.wantScale)
+			}
+		})
+	}
+}
+
+// TestGraphicsReset resizes the framebuffer and the session when the
+// graphics pipeline resets.
+func TestGraphicsReset(t *testing.T) {
+	for _, tc := range []struct{ w, h, wantW int }{{640, 480, 640}, {1025, 31, 1025}} {
+		s := newDynamicSession(t, nil)
+		s.c.framebuf = NewFramebuffer(10, 10)
+		var resized [2]int
+		s.c.OnResize(func(w, h int) { resized = [2]int{w, h} })
+		s.create(8, "Microsoft::Windows::RDS::Graphics")
+		reset := binary.LittleEndian.AppendUint16(nil, 0x000e)
+		reset = binary.LittleEndian.AppendUint16(reset, 0)
+		reset = binary.LittleEndian.AppendUint32(reset, 20)
+		reset = binary.LittleEndian.AppendUint32(reset, uint32(tc.w))
+		reset = binary.LittleEndian.AppendUint32(reset, uint32(tc.h))
+		reset = binary.LittleEndian.AppendUint32(reset, 0)
+		// An uncompressed single ZGFX segment carries the PDU.
+		s.send(slices.Concat([]byte{dvc.CmdData << 4, 8, 0xe0, 0x04}, reset))
+		if int(s.c.opts.Width) != tc.wantW || int(s.c.opts.Height) != tc.h ||
+			s.c.framebuf.Width != tc.w || s.c.framebuf.Height != tc.h || resized != [2]int{tc.w, tc.h} {
+			t.Fatalf("reset to %dx%d: session %dx%d, framebuffer %dx%d, OnResize %v", tc.w, tc.h,
+				s.c.opts.Width, s.c.opts.Height, s.c.framebuf.Width, s.c.framebuf.Height, resized)
+		}
+	}
+}
+
+// TestConnectResponseRefused fails when the server's Connect Response
+// carries a result other than rt-successful, before mapping channels.
+func TestConnectResponseRefused(t *testing.T) {
+	c, conn := captureClient()
+	c.log = discardLogger
+	conn.input.Reset(connectResponseResult(1, 4))
+	if err := c.mcsConnect(); !errors.Is(err, ErrMCSConnectFailed) || c.channelMap != nil || c.dvc != nil {
+		t.Fatalf("mcsConnect = %v, channels %v", err, c.channelMap)
+	}
+}
+
+// TestConnectDesktopSize keeps the size of the desktop a multi-monitor
+// layout spans, which the Connect Initial requested.
+func TestConnectDesktopSize(t *testing.T) {
+	c, _ := channelSession(t, func(o *Options) {
+		o.Monitors = []MonitorConfig{
+			{Width: 1024, Height: 768, Primary: true},
+			{X: -800, Y: -100, Width: 800, Height: 600},
+		}
+	})
+	if c.opts.Width != 1824 || c.opts.Height != 868 {
+		t.Fatalf("desktop %dx%d, want 1824x868", c.opts.Width, c.opts.Height)
+	}
+}

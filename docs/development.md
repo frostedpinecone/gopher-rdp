@@ -224,6 +224,11 @@ The repository includes targeted mutation cases.
 - [Receive path cases](../scripts/mutants/client-receive-tests.json)
   check static virtual channel reassembly and its limits, bulk
   compression, fast-path fragments and the receive loop's dispatch.
+- [Channel setup cases](../scripts/mutants/client-channels-tests.json)
+  check the static channels the client requests and which handler takes
+  each dynamic channel. [The tests](../client_channels_test.go) run
+  `mcsConnect` against a scripted Connect Response and open channels
+  with real Create Requests.
 - [Packet framing cases](../scripts/mutants/framing-tests.json) check dynamic
   channel fragments, monitor layouts, fast-path updates, TPKT writes and
   X.224 negotiation with in-memory transports.

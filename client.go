@@ -30,7 +30,6 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/protocol/audin"
 	"github.com/frostedpinecone/gopher-rdp/protocol/ber"
 	"github.com/frostedpinecone/gopher-rdp/protocol/caps"
-	"github.com/frostedpinecone/gopher-rdp/protocol/clearcodec"
 	"github.com/frostedpinecone/gopher-rdp/protocol/cliprdr"
 	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
 	"github.com/frostedpinecone/gopher-rdp/protocol/dvc"
@@ -771,10 +770,37 @@ func encodeMonitorBlock(monitors []MonitorConfig) ([]byte, uint16, uint16, error
 	return block, uint16(width), uint16(height), nil
 }
 
-// mcsConnect performs the MCS Connect Initial/Response exchange
+// mcsConnect sends the MCS Connect Initial with the client's GCC data,
+// reads the server's response, and sets up the channels it assigns.
 func (c *Client) mcsConnect() error {
 	c.logMcs.LogAttrs(context.Background(), slog.LevelInfo, "MCS Connect Initial")
+	channels := c.staticChannels()
+	c.channelNames = make([]string, len(channels))
+	for i, ch := range channels {
+		c.channelNames[i] = ch.Name
+	}
+	mcsData, width, height, err := c.connectInitial(channels)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrMCSConnectFailed, err)
+	}
+	c.opts.Width, c.opts.Height = width, height
+	if err := c.tpktConn.Write(x224.EncodeDataTPDU(mcsData)); err != nil {
+		return fmt.Errorf("%w: failed to send MCS Connect Initial: %w", ErrMCSConnectFailed, err)
+	}
+	core, sec, network, err := c.readConnectResponse()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrMCSConnectFailed, err)
+	}
+	c.mapChannels(core, sec, network, channels)
+	c.setupChannels()
+	c.logMcs.LogAttrs(context.Background(), slog.LevelInfo, "MCS Connect Response", slog.Int("ioChannel", int(c.ioChannelID)), slog.Int("virtualChannels", len(c.channelIDs)))
+	return nil
+}
 
+// connectInitial encodes the MCS Connect Initial with the client's core,
+// cluster, security, network and monitor data, in the order the
+// conference request requires, and returns the desktop size it asks for.
+func (c *Client) connectInitial(channels []mcs.ChannelDef) ([]byte, uint16, uint16, error) {
 	// Compute the virtual desktop before deriving the core DPI fields.
 	width, height := c.opts.Width, c.opts.Height
 	var monitorBlock []byte
@@ -782,32 +808,9 @@ func (c *Client) mcsConnect() error {
 		var err error
 		monitorBlock, width, height, err = encodeMonitorBlock(c.opts.Monitors)
 		if err != nil {
-			return fmt.Errorf("%w: %w", ErrMCSConnectFailed, err)
+			return nil, 0, 0, err
 		}
 	}
-	coreData := mcs.DefaultClientCoreData(width, height, c.opts.Depth, c.selectedProtocol)
-
-	// RDP 10.0+ and monitor layout support are required for the server to
-	// open the RDPEDISP dynamic channel, enabling mid-session resize.
-	coreData.Version = mcs.VersionRDP10
-	coreData.EarlyCapabilityFlags |= mcs.EarlyCapSupportMonitorLayout
-	if c.opts.GFX {
-		coreData.EarlyCapabilityFlags |= mcs.EarlyCapSupportDynvcGfxProtocol
-	}
-
-	// DPI scale factors (RDP 10.0+)
-	if c.opts.DesktopScaleFactor > 0 {
-		coreData.DesktopScaleFactor = c.opts.DesktopScaleFactor
-		coreData.DeviceScaleFactor = c.opts.DeviceScaleFactor
-		if coreData.DeviceScaleFactor == 0 {
-			coreData.DeviceScaleFactor = 100
-		}
-		// Compute physical dimensions: width_px * 25.4 / (96 * scaleFactor/100)
-		dpi := float64(96) * float64(c.opts.DesktopScaleFactor) / 100.0
-		coreData.DesktopPhysicalWidth = uint32(float64(width) * 25.4 / dpi)
-		coreData.DesktopPhysicalHeight = uint32(float64(height) * 25.4 / dpi)
-	}
-
 	// Per MS-RDPBCGR 2.2.1.3.3: when RDP_NEG_REQ was sent in the X.224 CR,
 	// encryptionMethods SHOULD be set to 0 and extEncryptionMethods contains
 	// the supported methods. If RDP_NEG_REQ was NOT sent (French locale only),
@@ -820,49 +823,48 @@ func (c *Client) mcsConnect() error {
 	if c.opts.ConsoleSession {
 		clusterFlags |= mcs.RedirectedSessionIDFieldValid
 	}
-	clusterData := &mcs.ClientClusterData{
-		Flags: clusterFlags,
-	}
-	channelDefs := []mcs.ChannelDef{
-		{Name: "rdpdr", Options: mcs.ChannelOptionInitialized | mcs.ChannelOptionEncryptRDP},
-	}
-	// The rdpsnd static channel must be advertised for device redirection
-	// (rdpdr) to work: Windows 10 / Server 2016-2022 only initialize the rdpdr
-	// device redirector when rdpsnd is also present, and otherwise never send
-	// the RDPDR Server Announce. Windows 11 dropped this requirement. We do not
-	// drive audio over this channel (audio uses the AUDIO_PLAYBACK_DVC dynamic
-	// channel); it is advertised solely to satisfy that gate, so only when some
-	// device redirection is actually configured. Options match the MS reference client.
-	if len(c.opts.Drives) > 0 || len(c.opts.Serials) > 0 || len(c.opts.Parallels) > 0 || len(c.opts.Printers) > 0 || c.opts.Smartcard != nil {
-		channelDefs = append(channelDefs, mcs.ChannelDef{Name: "rdpsnd", Options: mcs.ChannelOptionInitialized | mcs.ChannelOptionEncryptRDP})
-	}
-	if c.opts.Clipboard {
-		channelDefs = append(channelDefs, mcs.ChannelDef{Name: "cliprdr", Options: mcs.ChannelOptionInitialized | mcs.ChannelOptionEncryptRDP | mcs.ChannelOptionCompressRDP | mcs.ChannelOptionShowProtocol})
-	}
-	// drdynvc must be the last static channel (matches MS reference client ordering).
-	channelDefs = append(channelDefs, mcs.ChannelDef{Name: "drdynvc", Options: mcs.ChannelOptionInitialized | mcs.ChannelOptionCompress})
-	// Audio channels are DVC-only (AUDIO_PLAYBACK_DVC, AUDIO_INPUT).
-	netData := &mcs.ClientNetworkData{
-		Channels: channelDefs,
-	}
-	// Store channel names and options in order for mapping after server responds
-	c.channelNames = make([]string, len(channelDefs))
-	channelDefOpts := make([]uint32, len(channelDefs))
-	for i, ch := range channelDefs {
-		c.channelNames[i] = ch.Name
-		channelDefOpts[i] = ch.Options
-	}
-
-	// The order of these blocks is part of the conference request.
-	clientData := slices.Concat(coreData.EncodeBlock(), clusterData.EncodeBlock(),
-		secData.EncodeBlock(), netData.EncodeBlock(), monitorBlock)
+	clientData := slices.Concat(c.coreData(width, height).EncodeBlock(), (&mcs.ClientClusterData{Flags: clusterFlags}).EncodeBlock(),
+		secData.EncodeBlock(), (&mcs.ClientNetworkData{Channels: channels}).EncodeBlock(), monitorBlock)
 	gccRequest := mcs.EncodeGCCConferenceCreateRequest(clientData)
 	if gccRequest == nil {
-		return fmt.Errorf("%w: GCC data too large (%d bytes)", ErrMCSConnectFailed, len(clientData))
+		return nil, 0, 0, fmt.Errorf("GCC data too large (%d bytes)", len(clientData))
 	}
+	mcsData := connectInitialPDU(gccRequest).Encode()
+	if mcsData == nil {
+		return nil, 0, 0, errors.New("cannot encode connect initial")
+	}
+	return mcsData, width, height, nil
+}
 
-	// Build MCS Connect Initial
-	ci := &mcs.ConnectInitial{
+// coreData returns the client core data for a desktop of the given size.
+// RDP 10.0 and monitor layout support are required for the server to
+// open the RDPEDISP dynamic channel, enabling mid-session resize.
+func (c *Client) coreData(width, height uint16) *mcs.ClientCoreData {
+	coreData := mcs.DefaultClientCoreData(width, height, c.opts.Depth, c.selectedProtocol)
+	coreData.Version = mcs.VersionRDP10
+	coreData.EarlyCapabilityFlags |= mcs.EarlyCapSupportMonitorLayout
+	if c.opts.GFX {
+		coreData.EarlyCapabilityFlags |= mcs.EarlyCapSupportDynvcGfxProtocol
+	}
+	// DPI scale factors (RDP 10.0+)
+	if c.opts.DesktopScaleFactor > 0 {
+		coreData.DesktopScaleFactor = c.opts.DesktopScaleFactor
+		coreData.DeviceScaleFactor = c.opts.DeviceScaleFactor
+		if coreData.DeviceScaleFactor == 0 {
+			coreData.DeviceScaleFactor = 100
+		}
+		// Compute physical dimensions: width_px * 25.4 / (96 * scaleFactor/100)
+		dpi := float64(96) * float64(c.opts.DesktopScaleFactor) / 100.0
+		coreData.DesktopPhysicalWidth = uint32(float64(width) * 25.4 / dpi)
+		coreData.DesktopPhysicalHeight = uint32(float64(height) * 25.4 / dpi)
+	}
+	return coreData
+}
+
+// connectInitialPDU wraps GCC user data in an MCS Connect Initial with
+// the domain parameters the client proposes.
+func connectInitialPDU(gccRequest []byte) *mcs.ConnectInitial {
+	return &mcs.ConnectInitial{
 		CallingDomainSelector: []byte{1},
 		CalledDomainSelector:  []byte{1},
 		UpwardFlag:            true,
@@ -898,563 +900,31 @@ func (c *Client) mcsConnect() error {
 		},
 		UserData: gccRequest,
 	}
+}
 
-	// Wrap in X.224 Data TPDU and send via TPKT
-	mcsData := ci.Encode()
-	if mcsData == nil {
-		return fmt.Errorf("%w: cannot encode connect initial", ErrMCSConnectFailed)
-	}
-	c.opts.Width, c.opts.Height = width, height
-	fullPkt := x224.EncodeDataTPDU(mcsData)
-	if err := c.tpktConn.Write(fullPkt); err != nil {
-		return fmt.Errorf("%w: failed to send MCS Connect Initial: %w", ErrMCSConnectFailed, err)
-	}
-
-	// Read MCS Connect Response
+// readConnectResponse reads the MCS Connect Response and returns the
+// server's core, security and network data.
+func (c *Client) readConnectResponse() (*mcs.ServerCoreData, *mcs.ServerSecurityData, *mcs.ServerNetworkData, error) {
 	resp, err := c.tpktConn.Read()
 	if err != nil {
-		return fmt.Errorf("%w: failed to read MCS Connect Response: %w", ErrMCSConnectFailed, err)
+		return nil, nil, nil, fmt.Errorf("failed to read MCS Connect Response: %w", err)
 	}
-
-	// Strip X.224 Data TPDU header
 	mcsPayload, err := x224.DecodeDataTPDU(resp)
 	if err != nil {
-		return fmt.Errorf("%w: failed to parse X.224 DT: %w", ErrMCSConnectFailed, err)
+		return nil, nil, nil, fmt.Errorf("failed to parse X.224 DT: %w", err)
 	}
-
-	// Parse MCS Connect Response (BER)
 	cr, err := mcs.DecodeConnectResponse(c.logMcs, mcsPayload)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrMCSConnectFailed, err)
+		return nil, nil, nil, err
 	}
-
 	if cr.Result != 0 {
-		return fmt.Errorf("%w: server returned result %d", ErrMCSConnectFailed, cr.Result)
+		return nil, nil, nil, fmt.Errorf("server returned result %d", cr.Result)
 	}
-
-	// Extract GCC Conference Create Response user data
 	gccUserData, err := mcs.DecodeGCCConferenceCreateResponse(cr.UserData)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrMCSConnectFailed, err)
+		return nil, nil, nil, err
 	}
-
-	// Parse server data blocks
-	serverCore, serverSec, serverNet, err := mcs.DecodeServerData(c.logMcs, gccUserData)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrMCSConnectFailed, err)
-	}
-
-	c.serverCore = serverCore
-	c.serverSec = serverSec
-	c.ioChannelID = serverNet.IOChannelID
-	c.channelIDs = serverNet.ChannelIDs
-
-	// Build channel ID → name map and channel ID → options map
-	c.channelMap = make(map[uint16]string, len(c.channelIDs))
-	c.channelOpts = make(map[uint16]uint32, len(c.channelIDs))
-	c.vcReassembly = make(map[uint16]channelMessage)
-	for i, id := range c.channelIDs {
-		if i < len(c.channelNames) {
-			c.channelMap[id] = c.channelNames[i]
-			c.channelOpts[id] = channelDefOpts[i]
-			c.logMcs.LogAttrs(context.Background(), slog.LevelDebug, "channel mapped", slog.String("name", c.channelNames[i]), slog.Int("id", int(id)), util.Hex8("opts", uint32(channelDefOpts[i])))
-		}
-	}
-
-	// Initialize DRDYNVC handler on the "drdynvc" static channel
-	c.dvc = dvc.NewHandler(func(data []byte) error {
-		return c.sendChannelData("drdynvc", data)
-	}, c.opts.Logger.With("component", "DVC"), vcChunkSize)
-	c.dvc.OnChannel(func(name string, ch *dvc.DynChannel) {
-		// Reject MS-RDPEVOR (Video Optimized Remoting) channels.
-		// The server uses these to attempt H.264 video offloading; if the
-		// client accepts but doesn't respond, the server pauses EGFX frame
-		// delivery for ~5-7s waiting for a codec response, causing video
-		// freezes. Rejecting tells the server to stay on EGFX encoding.
-		if name == "Microsoft::Windows::RDS::Video::Control::v08.01" ||
-			name == "Microsoft::Windows::RDS::Video::Data::v08.01" {
-			ch.Reject()
-			return
-		}
-		// ECHO channel: echo received data back to server (round-trip keepalive)
-		if name == "ECHO" {
-			echoID := ch.ID
-			ch.SetHandler(func(data []byte) {
-				_ = c.dvc.SendData(echoID, data)
-			})
-		}
-		// Auto-register RDPEDISP handler
-		if name == disp.ChannelName {
-			c.dispHandler = disp.NewHandler(func(data []byte) error {
-				return c.dvc.SendData(ch.ID, data)
-			}, c.opts.Logger.With("component", "DISP"))
-			ch.SetHandler(func(data []byte) {
-				if c.dispHandler == nil {
-					return
-				}
-				c.dispHandler.ProcessPDU(data)
-			})
-			// Flush any pending resize once the server sends caps
-			c.dispHandler.OnReady(func() {
-				if c.dispHandler == nil {
-					return
-				}
-				if c.pendingMonitors != nil {
-					monitors := c.pendingMonitors
-					c.pendingMonitors = nil
-					c.log.LogAttrs(context.Background(), slog.LevelDebug, "flushing queued multi-monitor resize", slog.Int("monitors", len(monitors)))
-					if err := c.dispHandler.ResizeMulti(monitors); err != nil {
-						c.log.LogAttrs(context.Background(), slog.LevelError, "queued multi-monitor resize failed", slog.Any("err", err))
-					}
-				} else if w, h := c.takePendingResize(); w > 0 && h > 0 {
-					c.log.LogAttrs(context.Background(), slog.LevelDebug, "flushing queued resize", slog.Int("width", int(w)), slog.Int("height", int(h)))
-					var resizeErr error
-					if c.opts.DesktopScaleFactor > 0 {
-						resizeErr = c.dispHandler.ResizeWithDPI(uint32(w), uint32(h), c.opts.DesktopScaleFactor, c.opts.DeviceScaleFactor)
-					} else {
-						resizeErr = c.dispHandler.Resize(uint32(w), uint32(h))
-					}
-					if resizeErr != nil {
-						c.log.LogAttrs(context.Background(), slog.LevelError, "queued resize failed", slog.Any("err", resizeErr))
-					}
-				}
-			})
-			c.log.LogAttrs(context.Background(), slog.LevelInfo, "display control channel opened", slog.Int("id", int(ch.ID)))
-		}
-		// RDPGFX graphics pipeline (MS-RDPEGFX)
-		if name == egfx.ChannelName {
-			c.egfxHandler = egfx.NewHandler(func(data []byte) error {
-				return c.dvc.SendData(ch.ID, data)
-			}, c.opts.Logger.With("component", "EGFX"))
-			c.egfxHandler.SetClearCodecDecoder(clearcodec.New(c.opts.Logger.With("component", "CLEARCODEC")))
-			if loadCallback(c, &c.onH264Frame) != nil && !c.opts.NoAVC {
-				c.egfxHandler.SetAVCEnabled(true)
-				c.egfxHandler.OnH264Frame(func(f *egfx.H264Frame) {
-					loadCallback(c, &c.onH264Frame)(f)
-				})
-			}
-			c.egfxHandler.OnStridedBitmap(func(surfID uint16, x, y, w, h int, data []byte, stride int) {
-				if c.framebuf != nil {
-					c.framebuf.WriteRectStridedTopDown(x, y, w, h, data, stride)
-				}
-				if fn := loadCallback(c, &c.onStridedBitmap); fn != nil {
-					fn(x, y, w, h, data, stride)
-				}
-			})
-			if loadCallback(c, &c.onBitmap) != nil && loadCallback(c, &c.onStridedBitmap) == nil {
-				c.egfxHandler.OnBitmap(func(surfID uint16, x, y, w, h int, data []byte) {
-					c.egfxBitmapUpdate = BitmapUpdate{
-						X: x, Y: y, Width: w, Height: h,
-						BitsPerPixel: 32, TopDown: true, Data: data,
-					}
-					if fn := loadCallback(c, &c.onBitmap); fn != nil {
-						fn(&c.egfxBitmapUpdate)
-					}
-				})
-			}
-			c.egfxHandler.OnBeginPaint(func() {
-				c.beginPaint()
-			})
-			c.egfxHandler.OnEndPaint(func() {
-				c.endPaint()
-			})
-			c.egfxHandler.OnResetGraphics(func(w, h int) {
-				c.log.LogAttrs(context.Background(), slog.LevelDebug, "EGFX ResetGraphics callback", slog.Int("width", w), slog.Int("height", h), slog.Bool("hasFramebuf", c.framebuf != nil))
-				c.opts.Width = uint16(w)
-				c.opts.Height = uint16(h)
-				c.framebufMu.Lock()
-				if c.framebuf != nil {
-					c.framebuf.Resize(w, h)
-				}
-				c.framebufMu.Unlock()
-				if fn := loadCallback(c, &c.onResize); fn != nil {
-					fn(w, h)
-				}
-			})
-			ch.SetHandler(func(data []byte) {
-				if c.egfxHandler == nil {
-					return
-				}
-				c.log.LogAttrs(context.Background(), slog.LevelDebug, "RDPGFX DVC data received", slog.Int("len", len(data)))
-				c.egfxHandler.ProcessPDU(data)
-			})
-			// Send CAPS_ADVERTISE AFTER create response via OnOpen callback
-			ch.OnOpen(func() {
-				if c.egfxHandler == nil {
-					return
-				}
-				c.log.LogAttrs(context.Background(), slog.LevelDebug, "RDPGFX channel sending CAPS_ADVERTISE")
-				if err := c.egfxHandler.SendCapsAdvertise(); err != nil {
-					c.log.LogAttrs(context.Background(), slog.LevelError, "failed to send EGFX caps advertise", slog.Any("err", err))
-				} else {
-					c.log.LogAttrs(context.Background(), slog.LevelDebug, "RDPGFX CAPS_ADVERTISE sent successfully")
-				}
-			})
-			c.log.LogAttrs(context.Background(), slog.LevelInfo, "RDPGFX channel opened", slog.Int("id", int(ch.ID)))
-		}
-		// AUDIO_PLAYBACK_DVC: audio output over dynamic virtual channel (MS-RDPEA).
-		if name == "AUDIO_PLAYBACK_DVC" && c.opts.AudioOut == nil {
-			ch.Reject()
-			c.log.LogAttrs(context.Background(), slog.LevelInfo, "audio playback DVC rejected (no audio-out)")
-		}
-		if name == "AUDIO_PLAYBACK_DVC" && c.opts.AudioOut != nil && c.rdpsndHandler == nil {
-			playbackID := ch.ID
-			c.rdpsndHandler = rdpsnd.NewHandler(func(data []byte) error {
-				if c.dvc == nil {
-					return nil
-				}
-				return c.dvc.SendData(playbackID, data)
-			}, c.opts.Logger.With("component", "RDPSND"))
-			c.rdpsndHandler.SetFormatFilter(rdpsnd.FormatFilter{
-				Stereo:  c.opts.AudioOut.Stereo,
-				MinRate: c.opts.AudioOut.MinRate,
-				PCMOnly: c.opts.AudioOut.PCMOnly,
-			})
-			c.rdpsndHandler.OnWaveData(func(s *rdpsnd.AudioSample) {
-				if fn := loadCallback(c, &c.onAudioData); fn != nil {
-					fn(s)
-				}
-			})
-			c.rdpsndHandler.OnClose(func() {
-				if fn := loadCallback(c, &c.onAudioClose); fn != nil {
-					fn()
-				}
-			})
-			ch.SetHandler(func(data []byte) {
-				if c.rdpsndHandler == nil {
-					return
-				}
-				c.rdpsndHandler.ProcessPDU(data)
-			})
-			c.log.LogAttrs(context.Background(), slog.LevelInfo, "audio playback DVC opened", slog.Int("id", int(playbackID)))
-		}
-		// AUDIO_INPUT: audio input (microphone) over dynamic virtual channel (MS-RDPEAI)
-		if name == "AUDIO_INPUT" && c.audinHandler != nil {
-			audinID := ch.ID
-			c.audinHandler.SetSendFn(func(data []byte) error {
-				if c.dvc == nil {
-					return nil
-				}
-				return c.dvc.SendData(audinID, data)
-			})
-			ch.SetHandler(func(data []byte) {
-				if c.audinHandler == nil {
-					return
-				}
-				c.audinHandler.ProcessPDU(data)
-			})
-			ch.OnClose(func() {
-				if c.audinHandler == nil {
-					return
-				}
-				c.audinHandler.Stop()
-			})
-			c.log.LogAttrs(context.Background(), slog.LevelInfo, "audio input DVC opened", slog.Int("id", int(audinID)))
-		}
-		// RDPECAM: webcam redirection enumeration channel (MS-RDPECAM)
-		if name == rdpecam.EnumChannelName && c.rdpecamHandler != nil {
-			enumID := ch.ID
-			c.rdpecamHandler.SetEnumSendFn(func(data []byte) error {
-				if c.dvc == nil {
-					return nil
-				}
-				return c.dvc.SendData(enumID, data)
-			})
-			ch.SetHandler(func(data []byte) {
-				if c.rdpecamHandler == nil {
-					return
-				}
-				c.rdpecamHandler.ProcessEnumPDU(data)
-			})
-			ch.OnOpen(func() {
-				if c.rdpecamHandler == nil {
-					return
-				}
-				c.rdpecamHandler.EnumChannelOpened()
-			})
-			c.log.LogAttrs(context.Background(), slog.LevelInfo, "RDPECAM enum DVC opened", slog.Int("id", int(enumID)))
-		}
-		// RDPECAM: per-device webcam channel (MS-RDPECAM)
-		if c.rdpecamHandler != nil && name == c.rdpecamHandler.DeviceID() {
-			devID := ch.ID
-			c.rdpecamHandler.SetDevSendFn(devID, func(data []byte) error {
-				if c.dvc == nil {
-					return nil
-				}
-				return c.dvc.SendData(devID, data)
-			})
-			ch.SetHandler(func(data []byte) {
-				if c.rdpecamHandler == nil {
-					return
-				}
-				c.rdpecamHandler.ProcessDevPDU(devID, data)
-			})
-			ch.OnOpen(func() {
-				if c.rdpecamHandler == nil {
-					return
-				}
-				c.rdpecamHandler.DevChannelOpened(devID)
-			})
-			ch.OnClose(func() {
-				if c.rdpecamHandler == nil {
-					return
-				}
-				c.rdpecamHandler.RemoveDevSendFn(devID)
-			})
-			c.log.LogAttrs(context.Background(), slog.LevelInfo, "RDPECAM device DVC opened", slog.Int("id", int(devID)))
-		}
-		// URBDRC: USB device redirection (MS-RDPEUSB)
-		if name == urbdrc.ChannelName && c.urbdrcHandler != nil {
-			chID := ch.ID
-			ch.SetHandler(func(data []byte) {
-				if c.urbdrcHandler == nil {
-					return
-				}
-				c.urbdrcHandler.ProcessPDU(chID, data)
-			})
-			ch.OnOpen(func() {
-				if c.urbdrcHandler == nil {
-					return
-				}
-				c.urbdrcHandler.OnChannelOpen(chID)
-			})
-			ch.OnClose(func() {
-				if c.urbdrcHandler == nil {
-					return
-				}
-				c.urbdrcHandler.OnChannelClose(chID)
-			})
-			c.log.LogAttrs(context.Background(), slog.LevelInfo, "URBDRC channel opened", slog.Int("id", int(chID)))
-		}
-		if fn := loadCallback(c, &c.onDynChannel); fn != nil {
-			fn(name, ch)
-		}
-	})
-	c.registerChannelHandler("drdynvc", func(_ uint16, data []byte) {
-		if len(data) < 1 {
-			c.log.LogAttrs(context.Background(), slog.LevelWarn, "drdynvc empty PDU")
-			return
-		}
-		c.log.LogAttrs(context.Background(), slog.LevelDebug, "drdynvc static channel data", slog.Int("len", len(data)), util.Hex2("hdr", data[0]), util.Hex2("cmd", (data[0]>>4)&0x0F))
-		c.dvc.ProcessPDU(data)
-	})
-
-	// Initialize cliprdr handler on the "cliprdr" static channel
-	if c.opts.Clipboard {
-		c.clipHandler = cliprdr.NewHandler(func(data []byte) error {
-			return c.sendChannelData("cliprdr", data)
-		}, c.log.With("component", "CLIPRDR"))
-		c.clipHandler.OnRemoteCopy(func(hasText, hasImage bool) {
-			if fn := loadCallback(c, &c.onClipboardUpdate); fn != nil {
-				fn(hasText, hasImage)
-			}
-		})
-		c.clipHandler.OnTextData(func(text string) {
-			if fn := loadCallback(c, &c.onClipboardText); fn != nil {
-				fn(text)
-			}
-		})
-		c.clipHandler.OnImageData(func(pngData []byte) {
-			if fn := loadCallback(c, &c.onClipboardImage); fn != nil {
-				fn(pngData)
-			}
-		})
-		c.registerChannelHandler("cliprdr", func(_ uint16, data []byte) {
-			if c.clipHandler == nil {
-				return
-			}
-			c.clipHandler.ProcessPDU(data)
-		})
-	}
-
-	// rdpsnd handler is created when AUDIO_PLAYBACK_DVC is accepted above.
-
-	// audin handler created eagerly; send function replaced when AUDIO_INPUT DVC opens.
-	if c.opts.AudioIn != nil {
-		c.audinHandler = audin.NewHandler(func(data []byte) error {
-			return nil // replaced by DVC send in AUDIO_INPUT handler above
-		}, c.opts.Logger.With("component", "AUDIN"))
-		c.audinHandler.SetFormatFilter(audin.FormatFilter{
-			Stereo:  c.opts.AudioIn.Stereo,
-			MinRate: c.opts.AudioIn.MinRate,
-			PCMOnly: c.opts.AudioIn.PCMOnly,
-		})
-		c.audinHandler.OnOpen(func(f audin.AudioFormat) {
-			// Start silence fill to keep AUDIO_INPUT alive while no real
-			// mic data is flowing (e.g. browser permission prompt pending).
-			c.silenceMu.Lock()
-			c.stopSilenceFillLocked()
-			stop := make(chan struct{})
-			c.silenceStop = stop
-			c.silenceMu.Unlock()
-
-			bytesPerFrame := int(f.Channels) * int(f.BitsPerSample) / 8
-			framesPerTick := int(f.SamplesPerSec) / 100 // 10ms
-			silent := make([]byte, framesPerTick*bytesPerFrame)
-			handler := c.audinHandler
-			c.closeMu.Lock()
-			done := c.done
-			c.closeMu.Unlock()
-			go func() {
-				ticker := time.NewTicker(10 * time.Millisecond)
-				defer ticker.Stop()
-				for {
-					select {
-					case <-ticker.C:
-						if err := handler.SendAudioData(silent); err != nil {
-							return
-						}
-					case <-stop:
-						return
-					case <-done:
-						return
-					}
-				}
-			}()
-			if fn := loadCallback(c, &c.onAudioInputOpen); fn != nil {
-				fn(f)
-			}
-		})
-		c.audinHandler.OnClose(func() {
-			c.silenceMu.Lock()
-			c.stopSilenceFillLocked()
-			c.silenceMu.Unlock()
-			if fn := loadCallback(c, &c.onAudioInputClose); fn != nil {
-				fn()
-			}
-		})
-	}
-
-	// Initialize RDPECAM (webcam redirection) handler
-	if c.opts.Camera {
-		c.rdpecamHandler = rdpecam.NewHandler(c.opts.Logger.With("component", "RDPECAM"), "gopher-rdp Camera")
-	}
-
-	// Initialize rdpdr handler on the "rdpdr" static channel
-	if len(c.opts.Drives) > 0 || len(c.opts.Serials) > 0 || len(c.opts.Parallels) > 0 || len(c.opts.Printers) > 0 || c.opts.Smartcard != nil {
-		computerName := c.opts.Username
-		if computerName == "" {
-			computerName = "RDPCLIENT"
-		}
-		rdpdrLog := c.opts.Logger.With("component", "RDPDR")
-		c.rdpdrHandler = rdpdr.NewHandler(func(data []byte) error {
-			return c.sendChannelData("rdpdr", data)
-		}, rdpdrLog, computerName)
-		nextID := uint32(1)
-		for _, d := range c.opts.Drives {
-			c.rdpdrHandler.AddDrive(nextID, d.Name, d.LocalPath, d.ReadOnly)
-			rdpdrLog.LogAttrs(context.Background(), slog.LevelInfo, "drive registered",
-				slog.String("name", d.Name), slog.String("path", d.LocalPath), slog.Bool("readOnly", d.ReadOnly))
-			nextID++
-		}
-		for _, s := range c.opts.Serials {
-			c.rdpdrHandler.AddSerial(nextID, s.Name, s.Path)
-			rdpdrLog.LogAttrs(context.Background(), slog.LevelInfo, "serial registered",
-				slog.String("name", s.Name), slog.String("path", s.Path))
-			nextID++
-		}
-		for _, p := range c.opts.Parallels {
-			c.rdpdrHandler.AddParallel(nextID, p.Name, p.Path)
-			rdpdrLog.LogAttrs(context.Background(), slog.LevelInfo, "parallel registered",
-				slog.String("name", p.Name), slog.String("path", p.Path))
-			nextID++
-		}
-		for _, pr := range c.opts.Printers {
-			c.rdpdrHandler.AddPrinter(nextID, pr.Name, pr.DriverName, pr.OutputDir, pr.IPPURL, pr.IsDefault)
-			rdpdrLog.LogAttrs(context.Background(), slog.LevelInfo, "printer registered",
-				slog.String("name", pr.Name), slog.String("outputDir", pr.OutputDir),
-				slog.String("ippURL", pr.IPPURL))
-			nextID++
-		}
-		if c.opts.Smartcard != nil {
-			backend, err := rdpdr.NewNativeScardBackend(c.opts.Smartcard.SocketPath)
-			if err != nil {
-				rdpdrLog.LogAttrs(context.Background(), slog.LevelError, "smartcard backend failed",
-					slog.Any("err", err))
-			} else {
-				c.rdpdrHandler.AddSmartcard(nextID, backend)
-				rdpdrLog.LogAttrs(context.Background(), slog.LevelInfo, "smartcard registered",
-					slog.String("socket", c.opts.Smartcard.SocketPath))
-			}
-		}
-		c.registerChannelHandler("rdpdr", func(_ uint16, data []byte) {
-			if c.rdpdrHandler == nil {
-				return
-			}
-			c.rdpdrHandler.ProcessPDU(data)
-		})
-	}
-
-	// Initialize URBDRC handler for USB redirection (MS-RDPEUSB)
-	if len(c.opts.USBDevices) > 0 {
-		urbdrcLog := c.opts.Logger.With("component", "URBDRC")
-		c.urbdrcHandler = urbdrc.NewHandler(func(channelID uint32, data []byte) error {
-			if c.dvc == nil {
-				return fmt.Errorf("DVC handler closed")
-			}
-			return c.dvc.SendData(channelID, data)
-		}, urbdrcLog)
-
-		c.urbdrcHandler.SetDVCClose(func(channelID uint32) {
-			if c.dvc == nil {
-				return
-			}
-			if err := c.dvc.CloseChannel(channelID); err != nil {
-				urbdrcLog.LogAttrs(context.Background(), slog.LevelWarn, "USB channel close failed",
-					slog.Int("id", int(channelID)), slog.Any("err", err))
-			}
-		})
-
-		var hotplugFilters []urbdrc.USBDeviceFilter
-		for _, u := range c.opts.USBDevices {
-			var devs []urbdrc.USBDevice
-			var err error
-			isAuto := u.VID == 0 && u.PID == 0 && u.BusNum == 0 && u.DevAddr == 0
-			if u.VID != 0 || u.PID != 0 {
-				devs, err = urbdrc.OpenUSBDevicesByVIDPID(u.VID, u.PID)
-				hotplugFilters = append(hotplugFilters, urbdrc.USBDeviceFilter{VID: u.VID, PID: u.PID})
-			} else if u.BusNum != 0 || u.DevAddr != 0 {
-				dev, e := urbdrc.OpenUSBDeviceByAddr(u.BusNum, u.DevAddr)
-				if e == nil {
-					devs = []urbdrc.USBDevice{dev}
-				}
-				err = e
-			} else {
-				// Auto mode: don't open devices now — the kernel driver
-				// detach for mass storage can block if the device is in use.
-				// The hotplug monitor will discover and open devices after
-				// the control channel is established.
-				hotplugFilters = append(hotplugFilters, urbdrc.USBDeviceFilter{VID: 0, PID: 0})
-			}
-			if err != nil {
-				if isAuto {
-					urbdrcLog.LogAttrs(context.Background(), slog.LevelDebug, "no USB devices for auto-redirect",
-						slog.Any("err", err))
-				} else {
-					urbdrcLog.LogAttrs(context.Background(), slog.LevelError, "failed to open USB device",
-						slog.Any("err", err))
-				}
-				continue
-			}
-			// Both open paths have already claimed the device interfaces.
-			for _, dev := range devs {
-				c.urbdrcHandler.AddDevice(dev)
-				desc := dev.Descriptor()
-				urbdrcLog.LogAttrs(context.Background(), slog.LevelInfo, "USB device registered",
-					slog.String("path", dev.Path()),
-					slog.String("vid", fmt.Sprintf("%04x", desc.IDVendor)),
-					slog.String("pid", fmt.Sprintf("%04x", desc.IDProduct)))
-			}
-		}
-		if len(hotplugFilters) > 0 {
-			c.urbdrcHandler.SetHotplugFilters(hotplugFilters)
-			c.urbdrcHandler.SetContext(context.Background())
-		}
-	}
-
-	c.logMcs.LogAttrs(context.Background(), slog.LevelInfo, "MCS Connect Response", slog.Int("ioChannel", int(c.ioChannelID)), slog.Int("virtualChannels", len(c.channelIDs)))
-
-	return nil
+	return mcs.DecodeServerData(c.logMcs, gccUserData)
 }
 
 // mcsErectDomain sends the MCS Erect Domain Request

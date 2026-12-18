@@ -34,7 +34,9 @@ callbacks and translates local input into client calls.
    The browser supplies the viewport size when it opens a WebSocket.
 3. `Connect` establishes TCP, negotiates the transport and security path,
    joins channels, completes licensing and exchanges capabilities. See
-   [protocol coverage](protocols.md) for the relevant packages.
+   [protocol coverage](protocols.md) for the relevant packages. The
+   [channel setup](../channels.go) attaches a handler to each static
+   channel and to each dynamic channel the server opens.
 4. The receive loop dispatches screen updates, input-related events and
    virtual channel traffic. The application's callbacks determine how to
    present or forward them. Input and display requests travel back through

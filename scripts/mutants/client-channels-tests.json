@@ -1,0 +1,346 @@
+[
+  {
+    "name": "Request rdpsnd without device redirection",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tif c.redirectsDevices() {\n\t\tchannels = append(channels, mcs.ChannelDef{Name: \"rdpsnd\"",
+    "new": "\tif false && c.redirectsDevices() {\n\t\tchannels = append(channels, mcs.ChannelDef{Name: \"rdpsnd\""
+  },
+  {
+    "name": "Request cliprdr without its show protocol option",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "mcs.ChannelOptionCompressRDP | mcs.ChannelOptionShowProtocol})",
+    "new": "mcs.ChannelOptionCompressRDP})"
+  },
+  {
+    "name": "Request drdynvc with RDP compression",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "{Name: \"drdynvc\", Options: mcs.ChannelOptionInitialized | mcs.ChannelOptionCompress}",
+    "new": "{Name: \"drdynvc\", Options: mcs.ChannelOptionInitialized | mcs.ChannelOptionCompressRDP}"
+  },
+  {
+    "name": "Ignore redirected drives",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "return len(c.opts.Drives) > 0 || len(c.opts.Serials) > 0 ||",
+    "new": "return len(c.opts.Serials) > 0 ||"
+  },
+  {
+    "name": "Ignore redirected serial ports",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "len(c.opts.Drives) > 0 || len(c.opts.Serials) > 0 ||",
+    "new": "len(c.opts.Drives) > 0 ||"
+  },
+  {
+    "name": "Ignore redirected parallel ports",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "len(c.opts.Parallels) > 0 ||\n",
+    "new": "\n"
+  },
+  {
+    "name": "Ignore redirected printers",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\t\tlen(c.opts.Printers) > 0 || c.opts.Smartcard != nil",
+    "new": "\t\tc.opts.Smartcard != nil"
+  },
+  {
+    "name": "Ignore smart card redirection",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "len(c.opts.Printers) > 0 || c.opts.Smartcard != nil",
+    "new": "len(c.opts.Printers) > 0"
+  },
+  {
+    "name": "Map no channel options",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\t\t\tc.channelOpts[id] = channels[i].Options\n",
+    "new": "\t\t\tc.channelOpts[id] = 0\n"
+  },
+  {
+    "name": "Map channel names off by one",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\t\t\tc.channelMap[id] = channels[i].Name\n",
+    "new": "\t\t\tc.channelMap[id] = channels[max(i-1, 0)].Name\n"
+  },
+  {
+    "name": "Ignore dynamic channels",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tc.dvc.OnChannel(c.openDynamicChannel)\n",
+    "new": ""
+  },
+  {
+    "name": "Accept video remoting channels",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tcase name == videoControlChannel || name == videoDataChannel:\n\t\tch.Reject()\n\t\treturn",
+    "new": "\tcase name == videoControlChannel || name == videoDataChannel:\n\t\treturn"
+  },
+  {
+    "name": "Report refused video channels",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\t\tch.Reject()\n\t\treturn\n\tcase name == \"ECHO\":",
+    "new": "\t\tch.Reject()\n\tcase name == \"ECHO\":"
+  },
+  {
+    "name": "Accept the video data channel",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "name == videoControlChannel || name == videoDataChannel:",
+    "new": "name == videoControlChannel:"
+  },
+  {
+    "name": "Stop echoing",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\t\t\t_ = c.dvc.SendData(echoID, data)\n",
+    "new": "\t\t\t_ = echoID\n"
+  },
+  {
+    "name": "Leave the display channel unhandled",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tcase name == disp.ChannelName:\n\t\tc.openDisplayChannel(ch)",
+    "new": "\tcase name == disp.ChannelName:"
+  },
+  {
+    "name": "Leave the graphics channel unhandled",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tcase name == egfx.ChannelName:\n\t\tc.openGraphicsChannel(ch)",
+    "new": "\tcase name == egfx.ChannelName:"
+  },
+  {
+    "name": "Open the microphone channel without a handler",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tcase name == \"AUDIO_INPUT\" && c.audinHandler != nil:",
+    "new": "\tcase name == \"AUDIO_INPUT\":"
+  },
+  {
+    "name": "Leave the camera enumerator unhandled",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tcase name == rdpecam.EnumChannelName && c.rdpecamHandler != nil:\n\t\tc.openCameraEnumerator(ch)",
+    "new": "\tcase name == rdpecam.EnumChannelName && c.rdpecamHandler != nil:"
+  },
+  {
+    "name": "Leave the camera device unhandled",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tcase c.rdpecamHandler != nil && name == c.rdpecamHandler.DeviceID():\n\t\tc.openCameraDevice(ch)",
+    "new": "\tcase c.rdpecamHandler != nil && name == c.rdpecamHandler.DeviceID():"
+  },
+  {
+    "name": "Leave the USB channel unhandled",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tcase name == urbdrc.ChannelName && c.urbdrcHandler != nil:\n\t\tc.openUSBChannel(ch)",
+    "new": "\tcase name == urbdrc.ChannelName && c.urbdrcHandler != nil:"
+  },
+  {
+    "name": "Report no dynamic channels",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tif fn := loadCallback(c, &c.onDynChannel); fn != nil {\n\t\tfn(name, ch)",
+    "new": "\tif fn := loadCallback(c, &c.onDynChannel); fn != nil {\n\t\t_ = fn"
+  },
+  {
+    "name": "Forget a queued resize when capabilities arrive",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\t\tc.flushPendingResize()\n",
+    "new": "\t\t_ = 0\n"
+  },
+  {
+    "name": "Keep a flushed layout queued",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\t\tmonitors := c.pendingMonitors\n\t\tc.pendingMonitors = nil\n",
+    "new": "\t\tmonitors := c.pendingMonitors\n"
+  },
+  {
+    "name": "Send a queued layout as one monitor",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\t\tif err := c.dispHandler.ResizeMulti(monitors); err != nil {",
+    "new": "\t\tif err := c.dispHandler.ResizeMulti(monitors[:1]); err != nil {"
+  },
+  {
+    "name": "Drop the session scale from a queued resize",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tif c.opts.DesktopScaleFactor > 0 {\n\t\tresizeErr = c.dispHandler.ResizeWithDPI(",
+    "new": "\tif false && c.opts.DesktopScaleFactor > 0 {\n\t\tresizeErr = c.dispHandler.ResizeWithDPI("
+  },
+  {
+    "name": "Flush a zero queued size",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tif w == 0 || h == 0 {\n\t\treturn\n\t}\n\tc.log.LogAttrs(context.Background(), slog.LevelDebug, \"flushing queued resize\"",
+    "new": "\tif false && (w == 0 || h == 0) {\n\t\treturn\n\t}\n\tc.log.LogAttrs(context.Background(), slog.LevelDebug, \"flushing queued resize\""
+  },
+  {
+    "name": "Advertise no graphics capabilities",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\t\tif err := c.egfxHandler.SendCapsAdvertise(); err != nil {",
+    "new": "\t\tif err := error(nil); err != nil {"
+  },
+  {
+    "name": "Keep the session size after a graphics reset",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\t\tc.opts.Width, c.opts.Height = clampUint16(w), clampUint16(h)\n",
+    "new": "\t\t_, _ = clampUint16(w), clampUint16(h)\n"
+  },
+  {
+    "name": "Keep the framebuffer size after a graphics reset",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\t\tif c.framebuf != nil {\n\t\t\tc.framebuf.Resize(w, h)\n\t\t}",
+    "new": "\t\tif false && c.framebuf != nil {\n\t\t\tc.framebuf.Resize(w, h)\n\t\t}"
+  },
+  {
+    "name": "Report no resize after a graphics reset",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\t\tif fn := loadCallback(c, &c.onResize); fn != nil {\n\t\t\tfn(w, h)",
+    "new": "\t\tif fn := loadCallback(c, &c.onResize); fn != nil {\n\t\t\tfn(h, w)"
+  },
+  {
+    "name": "Accept audio output without a configuration",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tif c.opts.AudioOut == nil {\n\t\tch.Reject()\n",
+    "new": "\tif c.opts.AudioOut == nil {\n"
+  },
+  {
+    "name": "Replace the first audio output handler",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tif c.rdpsndHandler != nil {\n\t\treturn\n\t}\n\tplaybackID := ch.ID",
+    "new": "\tplaybackID := ch.ID"
+  },
+  {
+    "name": "Ignore USB channel data",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\t\tc.urbdrcHandler.ProcessPDU(chID, data)\n",
+    "new": "\t\t_ = data\n"
+  },
+  {
+    "name": "Register no clipboard handler",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tif c.opts.Clipboard {\n\t\tc.setupClipboard()\n\t}",
+    "new": "\tif false && c.opts.Clipboard {\n\t\tc.setupClipboard()\n\t}"
+  },
+  {
+    "name": "Create no microphone handler",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tif c.opts.AudioIn != nil {\n\t\tc.setupAudioInput()\n\t}",
+    "new": "\tif false && c.opts.AudioIn != nil {\n\t\tc.setupAudioInput()\n\t}"
+  },
+  {
+    "name": "Create no camera handler",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tif c.opts.Camera {\n\t\tc.rdpecamHandler =",
+    "new": "\tif false && c.opts.Camera {\n\t\tc.rdpecamHandler ="
+  },
+  {
+    "name": "Create no device redirector",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tif c.redirectsDevices() {\n\t\tc.setupDeviceRedirection()\n\t}",
+    "new": "\tif false && c.redirectsDevices() {\n\t\tc.setupDeviceRedirection()\n\t}"
+  },
+  {
+    "name": "Register no rdpdr handler",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tc.addRedirectedDevices(rdpdrLog)\n\tc.registerChannelHandler(\"rdpdr\", func(_ uint16, data []byte) {",
+    "new": "\tc.addRedirectedDevices(rdpdrLog)\n\t_ = (func(_ uint16, data []byte) {"
+  },
+  {
+    "name": "Name the channels after the response only",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tc.channelNames = make([]string, len(channels))\n\tfor i, ch := range channels {\n\t\tc.channelNames[i] = ch.Name\n\t}",
+    "new": "\tc.channelNames = make([]string, len(channels))\n\tfor i := range channels {\n\t\t_ = i\n\t}"
+  },
+  {
+    "name": "Keep the old desktop size",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tc.opts.Width, c.opts.Height = width, height\n\tif err := c.tpktConn.Write(x224.EncodeDataTPDU(mcsData)); err != nil {",
+    "new": "\t_, _ = width, height\n\tif err := c.tpktConn.Write(x224.EncodeDataTPDU(mcsData)); err != nil {"
+  },
+  {
+    "name": "Set up no channels",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tc.mapChannels(core, sec, network, channels)\n\tc.setupChannels()\n",
+    "new": "\tc.mapChannels(core, sec, network, channels)\n"
+  },
+  {
+    "name": "Accept a failed connect result",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
+    "old": "\tif cr.Result != 0 {\n\t\treturn nil, nil, nil, fmt.Errorf(\"server returned result %d\", cr.Result)",
+    "new": "\tif false && cr.Result != 0 {\n\t\treturn nil, nil, nil, fmt.Errorf(\"server returned result %d\", cr.Result)"
+  }
+]
