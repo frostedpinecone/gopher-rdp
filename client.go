@@ -1734,13 +1734,27 @@ func (c *Client) heartbeatLoop() {
 }
 
 // resetForReconnect closes network connections and resets negotiated state,
-// preparing the client for a fresh Connect() call. Callbacks and reusable
-// buffers are preserved.
+// preparing the client for a fresh Connect() call. Callbacks, the
+// auto-reconnect cookie and reusable buffers are preserved.
 func (c *Client) resetForReconnect() {
 	// Mark disconnected first so new Send* calls return ErrNotConnected.
 	c.setState(StateDisconnected)
 	c.closeTransport()
+	c.clearConnection()
+	c.closeHandlers()
+	c.clearHandlers()
+	c.clearDrawing()
 
+	c.receiveLoopDone = nil
+	c.closeMu.Lock()
+	c.closed = false
+	c.done = make(chan struct{})
+	c.closeMu.Unlock()
+}
+
+// clearConnection forgets the connection and what was negotiated on it:
+// the security protocol, channels, server data and the share.
+func (c *Client) clearConnection() {
 	// Take writeMu to wait for any in-flight sendDataPDU/sendChannelData
 	// to finish, then zero the fields they read.
 	c.writeMu.Lock()
@@ -1761,33 +1775,51 @@ func (c *Client) resetForReconnect() {
 	c.channelIDs = nil
 	c.channelNames = nil
 	c.channelHandlers = nil
-	c.dvc = nil
-	if c.egfxHandler != nil {
-		c.egfxHandler.Close()
-	}
-	c.egfxHandler = nil
-	c.clipHandler = nil
-	c.dispHandler = nil
-	c.rdpsndHandler = nil
-	c.audinHandler = nil
-	if c.rdpecamHandler != nil {
-		c.rdpecamHandler.Stop()
-	}
-	c.rdpecamHandler = nil
-	if c.rdpdrHandler != nil {
-		c.rdpdrHandler.Close()
-	}
-	c.rdpdrHandler = nil
 	c.vcReassembly = nil
 	c.vcReassemblyTotal = 0
 	c.takePendingResize()
 	c.pendingMonitors = nil
 	c.serverCore = nil
 	c.serverSec = nil
-	c.crypto = nil
 	c.shareID.Store(0)
 	c.serverCaps = 0
+}
 
+// closeHandlers stops the channel handlers that hold goroutines, files
+// or devices: the graphics pipeline, the camera, USB and device
+// redirection.
+func (c *Client) closeHandlers() {
+	if c.egfxHandler != nil {
+		c.egfxHandler.Close()
+	}
+	if c.rdpecamHandler != nil {
+		c.rdpecamHandler.Stop()
+	}
+	if c.urbdrcHandler != nil {
+		c.urbdrcHandler.Close()
+	}
+	if c.rdpdrHandler != nil {
+		c.rdpdrHandler.Close()
+	}
+}
+
+// clearHandlers drops every channel handler; the next connection
+// creates its own.
+func (c *Client) clearHandlers() {
+	c.dvc = nil
+	c.egfxHandler = nil
+	c.clipHandler = nil
+	c.dispHandler = nil
+	c.rdpsndHandler = nil
+	c.audinHandler = nil
+	c.rdpecamHandler = nil
+	c.rdpdrHandler = nil
+	c.urbdrcHandler = nil
+}
+
+// clearDrawing resets the decoders, caches and screen that the server
+// fills during a session.
+func (c *Client) clearDrawing() {
 	c.fragBuf = c.fragBuf[:0]
 	c.fragCode = 0
 	c.mppcDecomp = mppc.Decompressor{}
@@ -1798,13 +1830,6 @@ func (c *Client) resetForReconnect() {
 	c.bitmapCache.Reset()
 	c.brushCache.Reset()
 	c.scrBltBuf = nil
-
-	c.receiveLoopDone = nil
-
-	c.closeMu.Lock()
-	c.closed = false
-	c.done = make(chan struct{})
-	c.closeMu.Unlock()
 }
 
 // reconnectLoop attempts to re-establish the connection with retries.
@@ -3892,19 +3917,7 @@ func (c *Client) Close() error {
 
 	c.setState(StateDisconnected)
 	c.closeTransport()
-
-	if c.egfxHandler != nil {
-		c.egfxHandler.Close()
-	}
-	if c.rdpecamHandler != nil {
-		c.rdpecamHandler.Stop()
-	}
-	if c.urbdrcHandler != nil {
-		c.urbdrcHandler.Close()
-	}
-	if c.rdpdrHandler != nil {
-		c.rdpdrHandler.Close()
-	}
+	c.closeHandlers()
 
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "connection closed")
 	return nil

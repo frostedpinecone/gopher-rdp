@@ -154,6 +154,10 @@
   instead of being read as plain data, and a fragmented fast-path update
   whose last fragment passes 64 MiB is dropped. Connection finalization
   no longer reads an error code from such a PDU and fails on it.
+- A reconnect now closes the redirected USB devices and stops the USB
+  hotplug monitor before the new connection opens them again, as closing
+  the client already did. Before, the previous connection's USB handler
+  kept them open.
 - A license request now gives the client's own name, `gopher-rdp`, as
   its machine name, the same name the client gives at connection, instead
   of the first 15 bytes of the server's host name.

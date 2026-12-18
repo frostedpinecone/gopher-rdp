@@ -233,6 +233,10 @@ The repository includes targeted mutation cases.
   check the order in which [the client](../client_finalization_test.go)
   sends its finalization PDUs and reads the server's, the limit on PDUs
   read per step, channel data and Set Error Info during finalization.
+- [Reset cases](../scripts/mutants/client-reset-tests.json) check that a
+  reconnect [clears every session value](../client_reset_test.go), keeps
+  the auto-reconnect cookie, and closes the handlers that hold devices,
+  files or goroutines, as `Close` does.
 - [Licensing cases](../scripts/mutants/client-licensing-tests.json) check
   the MS-RDPELE handshake against [a license server](../client_licensing_test.go)
   with an RSA key: the encrypted pre-master secret, the challenge
