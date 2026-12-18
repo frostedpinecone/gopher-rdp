@@ -494,6 +494,10 @@ func appendUTF16Field(dst []byte, s string, size int) []byte {
 	return append(dst, make([]byte, end-len(dst))...)
 }
 
+// DefaultClientName is the name the client gives itself in its core
+// data and licensing requests.
+const DefaultClientName = "gopher-rdp"
+
 // DefaultClientCoreData returns a ClientCoreData with sensible RDP defaults.
 func DefaultClientCoreData(width, height, depth uint16, selectedProtocol uint32) *ClientCoreData {
 	highColor, postBeta2, supportedDepths := mapColorDepth(depth)
@@ -512,7 +516,7 @@ func DefaultClientCoreData(width, height, depth uint16, selectedProtocol uint32)
 		SASSequence:            SASSequenceRDP,
 		KeyboardLayout:         0x00000409, // US English
 		ClientBuild:            2600,
-		ClientName:             "gopher-rdp",
+		ClientName:             DefaultClientName,
 		KeyboardType:           KeyboardEnhanced,
 		KeyboardSubType:        0,
 		KeyboardFunctionKey:    12,

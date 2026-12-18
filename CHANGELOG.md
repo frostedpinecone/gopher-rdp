@@ -153,6 +153,9 @@
   Slow-path PDUs that use unsupported bulk compression are dropped
   instead of being read as plain data, and a fragmented fast-path update
   whose last fragment passes 64 MiB is dropped.
+- A license request now gives the client's own name, `gopher-rdp`, as
+  its machine name, the same name the client gives at connection, instead
+  of the first 15 bytes of the server's host name.
 
 ## Inherited upstream history
 

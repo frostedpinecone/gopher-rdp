@@ -229,6 +229,10 @@ The repository includes targeted mutation cases.
   each dynamic channel. [The tests](../client_channels_test.go) run
   `mcsConnect` against a scripted Connect Response and open channels
   with real Create Requests.
+- [Licensing cases](../scripts/mutants/client-licensing-tests.json) check
+  the MS-RDPELE handshake against [a license server](../client_licensing_test.go)
+  with an RSA key: the encrypted pre-master secret, the challenge
+  response, and how each stage ends on an alert or an unexpected message.
 - [Packet framing cases](../scripts/mutants/framing-tests.json) check dynamic
   channel fragments, monitor layouts, fast-path updates, TPKT writes and
   X.224 negotiation with in-memory transports.

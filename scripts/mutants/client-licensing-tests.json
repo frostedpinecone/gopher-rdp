@@ -1,0 +1,202 @@
+[
+  {
+    "name": "Stop after the license request",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\tkeys, err := c.requestLicense(body)\n\tif err != nil {\n\t\treturn err\n\t}",
+    "new": "\tkeys, err := c.requestLicense(body)\n\tif err != nil || true {\n\t\treturn err\n\t}"
+  },
+  {
+    "name": "Treat a valid client at the start as a request",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\tbody, done, err := c.nextLicensingPDU(\"at the start\", lic.LicenseRequest)\n\tif done || err != nil {",
+    "new": "\tbody, done, err := c.nextLicensingPDU(\"at the start\", lic.LicenseRequest)\n\tif false && done || err != nil {"
+  },
+  {
+    "name": "Treat a valid client after the request as a challenge",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\tbody, done, err = c.nextLicensingPDU(\"after the new license request\", lic.PlatformChallenge)\n\tif done || err != nil {",
+    "new": "\tbody, done, err = c.nextLicensingPDU(\"after the new license request\", lic.PlatformChallenge)\n\tif false && done || err != nil {"
+  },
+  {
+    "name": "Skip the challenge response",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\tif err := c.answerPlatformChallenge(keys, body); err != nil {\n\t\treturn err\n\t}",
+    "new": "\tif err := error(nil); err != nil {\n\t\treturn err\n\t}\n\t_ = keys"
+  },
+  {
+    "name": "Accept a challenge as the first message",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "c.nextLicensingPDU(\"at the start\", lic.LicenseRequest)",
+    "new": "c.nextLicensingPDU(\"at the start\", lic.LicenseRequest, lic.PlatformChallenge)"
+  },
+  {
+    "name": "Refuse an upgraded license",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "lic.NewLicense, lic.UpgradeLicense)",
+    "new": "lic.NewLicense)"
+  },
+  {
+    "name": "Refuse a new license",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\"after the challenge response\", lic.NewLicense, lic.UpgradeLicense)",
+    "new": "\"after the challenge response\", lic.UpgradeLicense)"
+  },
+  {
+    "name": "Accept any final message",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\t_, done, err = c.nextLicensingPDU(\"after the challenge response\", lic.NewLicense, lic.UpgradeLicense)\n\tif done || err != nil {\n\t\treturn err\n\t}",
+    "new": "\t_, done, err = c.nextLicensingPDU(\"after the challenge response\", lic.NewLicense, lic.UpgradeLicense)\n\tif done {\n\t\treturn err\n\t}"
+  },
+  {
+    "name": "Accept unexpected message types",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\tif preamble.MsgType != lic.ErrorAlert {\n\t\treturn nil, false, fmt.Errorf(\"%w: unexpected licensing message type",
+    "new": "\tif false && preamble.MsgType != lic.ErrorAlert {\n\t\treturn nil, false, fmt.Errorf(\"%w: unexpected licensing message type"
+  },
+  {
+    "name": "Accept a short error alert",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\talert, err := lic.DecodeErrorAlert(body)\n\tif err != nil {",
+    "new": "\talert, err := lic.DecodeErrorAlert(body)\n\tif alert == nil {\n\t\talert = &lic.ErrorAlertData{ErrorCode: lic.StatusValidClient}\n\t}\n\tif false && err != nil {"
+  },
+  {
+    "name": "Accept every error alert",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\tif alert.ErrorCode != lic.StatusValidClient {",
+    "new": "\tif false && alert.ErrorCode != lic.StatusValidClient {"
+  },
+  {
+    "name": "Fail on a valid client",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\treturn nil, true, nil\n}",
+    "new": "\treturn nil, true, ErrLicensingFailed\n}"
+  },
+  {
+    "name": "Use the server's random as the client's",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\treturn lic.DeriveLicenseKeys(preMasterSecret, clientRandom, request.ServerRandom), nil",
+    "new": "\treturn lic.DeriveLicenseKeys(preMasterSecret, request.ServerRandom, request.ServerRandom), nil"
+  },
+  {
+    "name": "Send the pre-master secret unencrypted",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\tencrypted := sec.RSAEncrypt(preMasterSecret, &serverCert.PublicKey)\n",
+    "new": "\tencrypted := slices.Clone(preMasterSecret)\n\t_ = serverCert\n"
+  },
+  {
+    "name": "Name the client after the server",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "c.opts.Username, mcs.DefaultClientName)",
+    "new": "c.opts.Username, c.opts.Host)"
+  },
+  {
+    "name": "Send no user name",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "lic.EncodeNewLicenseRequest(clientRandom, encrypted, c.opts.Username, mcs.DefaultClientName)",
+    "new": "lic.EncodeNewLicenseRequest(clientRandom, encrypted, \"\", mcs.DefaultClientName)"
+  },
+  {
+    "name": "Leave the client random empty",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\t_, _ = rand.Read(clientRandom)\n\t_, _ = rand.Read(preMasterSecret)\n",
+    "new": "\t_, _ = rand.Read(preMasterSecret)\n"
+  },
+  {
+    "name": "Leave the pre-master secret empty",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\t_, _ = rand.Read(clientRandom)\n\t_, _ = rand.Read(preMasterSecret)\n",
+    "new": "\t_, _ = rand.Read(clientRandom)\n"
+  },
+  {
+    "name": "Answer the challenge undecrypted",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\tchallenge := keys.Decrypt(pc.EncryptedChallenge.Data)\n",
+    "new": "\tchallenge := slices.Clone(pc.EncryptedChallenge.Data)\n"
+  },
+  {
+    "name": "Fail on a wrong challenge MAC",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\t\tc.logLic.LogAttrs(context.Background(), slog.LevelWarn, \"platform challenge MAC mismatch (continuing)\")\n",
+    "new": "\t\treturn ErrLicensingFailed\n"
+  },
+  {
+    "name": "Never warn about a wrong MAC",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\tif !bytes.Equal(pc.MACData, keys.MAC(challenge)) {",
+    "new": "\tif false && !bytes.Equal(pc.MACData, keys.MAC(challenge)) {"
+  },
+  {
+    "name": "Use another platform ID",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\thwid := binary.LittleEndian.AppendUint32(make([]byte, 0, 20), lic.ClientPlatformID)",
+    "new": "\thwid := binary.LittleEndian.AppendUint32(make([]byte, 0, 20), lic.ClientPlatformID+1)"
+  },
+  {
+    "name": "Send a short hardware ID",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\thwid = append(hwid, make([]byte, 16)...)\n",
+    "new": "\thwid = append(hwid, make([]byte, 12)...)\n"
+  },
+  {
+    "name": "MAC only the challenge",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "\t\tkeys.MAC(slices.Concat(challenge, hwid)))",
+    "new": "\t\tkeys.MAC(challenge))"
+  },
+  {
+    "name": "Send the hardware ID unencrypted",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "keys.Encrypt(challenge), keys.Encrypt(hwid),",
+    "new": "keys.Encrypt(challenge), hwid,"
+  }
+]

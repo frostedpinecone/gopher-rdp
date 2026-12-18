@@ -12,6 +12,7 @@
 package rdp
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -1241,178 +1242,120 @@ func (c *Client) sendLicensingPDU(data []byte) error {
 	return c.writeMCSData(c.ioChannelID, payload)
 }
 
-// handleLicensing reads and processes the server licensing exchange.
-// With TLS connections, the server typically sends a STATUS_VALID_CLIENT
-// error alert, indicating no license is required. When a LICENSE_REQUEST
-// is received, the full MS-RDPELE handshake is performed.
+// handleLicensing runs the licensing exchange (MS-RDPELE). Over TLS the
+// server usually ends it at once with a STATUS_VALID_CLIENT error alert,
+// meaning that no license is needed. A LICENSE_REQUEST starts the full
+// handshake: the client asks for a new license, answers the server's
+// platform challenge and receives the license.
 func (c *Client) handleLicensing() error {
 	c.logLic.LogAttrs(context.Background(), slog.LevelDebug, "waiting for licensing PDU")
+	body, done, err := c.nextLicensingPDU("at the start", lic.LicenseRequest)
+	if done || err != nil {
+		return err
+	}
+	keys, err := c.requestLicense(body)
+	if err != nil {
+		return err
+	}
+	body, done, err = c.nextLicensingPDU("after the new license request", lic.PlatformChallenge)
+	if done || err != nil {
+		return err
+	}
+	if err := c.answerPlatformChallenge(keys, body); err != nil {
+		return err
+	}
+	_, done, err = c.nextLicensingPDU("after the challenge response", lic.NewLicense, lic.UpgradeLicense)
+	if done || err != nil {
+		return err
+	}
+	c.logLic.LogAttrs(context.Background(), slog.LevelDebug, "licensing complete")
+	return nil
+}
 
-	// Step 1: Read first PDU
+// nextLicensingPDU reads the next licensing message and returns its body
+// when it has one of the wanted types. An error alert with
+// STATUS_VALID_CLIENT ends the exchange with done set; any other alert
+// or message type fails it. stage names the step in errors and logs.
+func (c *Client) nextLicensingPDU(stage string, want ...byte) (body []byte, done bool, err error) {
 	preamble, body, err := c.readLicensingPDU()
 	if err != nil {
-		return err
+		return nil, false, err
 	}
-
-	// Fast path: STATUS_VALID_CLIENT (common TLS case)
-	if preamble.MsgType == lic.ErrorAlert {
-		ea, err := lic.DecodeErrorAlert(body)
-		if err != nil {
-			return fmt.Errorf("%w: %w", ErrLicensingFailed, err)
-		}
-		if ea.ErrorCode == lic.StatusValidClient {
-			c.logLic.LogAttrs(context.Background(), slog.LevelDebug, "licensing: STATUS_VALID_CLIENT (no license required)")
-			return nil
-		}
-		return fmt.Errorf("%w: server error alert: code=0x%08X transition=0x%08X",
-			ErrLicensingFailed, ea.ErrorCode, ea.StateTransition)
+	if slices.Contains(want, preamble.MsgType) {
+		return body, false, nil
 	}
-
-	if preamble.MsgType != lic.LicenseRequest {
-		return fmt.Errorf("%w: unexpected licensing message type 0x%02X",
-			ErrLicensingFailed, preamble.MsgType)
+	if preamble.MsgType != lic.ErrorAlert {
+		return nil, false, fmt.Errorf("%w: unexpected licensing message type 0x%02X %s",
+			ErrLicensingFailed, preamble.MsgType, stage)
 	}
-
-	// Step 2: Parse LICENSE_REQUEST
-	c.logLic.LogAttrs(context.Background(), slog.LevelDebug, "received LICENSE_REQUEST, starting handshake")
-	lr, err := lic.DecodeLicenseRequest(body)
+	alert, err := lic.DecodeErrorAlert(body)
 	if err != nil {
-		c.logLic.LogAttrs(context.Background(), slog.LevelError, "failed to parse license request", slog.String("error", err.Error()), slog.Int("bodyLen", len(body)))
-		return fmt.Errorf("%w: parsing license request: %w", ErrLicensingFailed, err)
+		return nil, false, fmt.Errorf("%w: %w", ErrLicensingFailed, err)
 	}
-	c.logLic.LogAttrs(context.Background(), slog.LevelDebug, "parsed LICENSE_REQUEST",
-		slog.Int("serverCertLen", len(lr.ServerCert)),
-		slog.Int("scopeCount", len(lr.ScopeList)))
+	if alert.ErrorCode != lic.StatusValidClient {
+		return nil, false, fmt.Errorf("%w: server error alert %s: code=0x%08X transition=0x%08X",
+			ErrLicensingFailed, stage, alert.ErrorCode, alert.StateTransition)
+	}
+	c.logLic.LogAttrs(context.Background(), slog.LevelDebug, "licensing: STATUS_VALID_CLIENT (no license required)",
+		slog.String("stage", stage))
+	return nil, true, nil
+}
 
-	// Extract server RSA public key from the certificate blob
-	serverCert, err := sec.DecodeServerCertificate(lr.ServerCert)
+// requestLicense answers a LICENSE_REQUEST with a NEW_LICENSE_REQUEST.
+// Its pre-master secret is encrypted with the license server's public
+// key, and both sides derive the returned licensing keys from it.
+func (c *Client) requestLicense(body []byte) (*lic.LicenseCrypto, error) {
+	request, err := lic.DecodeLicenseRequest(body)
 	if err != nil {
-		c.logLic.LogAttrs(context.Background(), slog.LevelError, "failed to decode license server cert", slog.String("error", err.Error()), slog.Int("certLen", len(lr.ServerCert)))
-		return fmt.Errorf("%w: decoding license server cert: %w", ErrLicensingFailed, err)
+		return nil, fmt.Errorf("%w: parsing license request of %d bytes: %w", ErrLicensingFailed, len(body), err)
 	}
-
-	// Step 3: Generate client random and pre-master secret
+	c.logLic.LogAttrs(context.Background(), slog.LevelDebug, "received LICENSE_REQUEST",
+		slog.Int("serverCertLen", len(request.ServerCert)),
+		slog.Int("scopeCount", len(request.ScopeList)))
+	serverCert, err := sec.DecodeServerCertificate(request.ServerCert)
+	if err != nil {
+		return nil, fmt.Errorf("%w: decoding license server certificate of %d bytes: %w",
+			ErrLicensingFailed, len(request.ServerCert), err)
+	}
 	clientRandom := make([]byte, 32)
-	if _, err := rand.Read(clientRandom); err != nil {
-		return fmt.Errorf("%w: generating client random: %w", ErrLicensingFailed, err)
-	}
 	preMasterSecret := make([]byte, 48)
-	if _, err := rand.Read(preMasterSecret); err != nil {
-		return fmt.Errorf("%w: generating pre-master secret: %w", ErrLicensingFailed, err)
-	}
-
-	// Step 4: Derive licensing keys
-	licCrypto := lic.DeriveLicenseKeys(preMasterSecret, clientRandom, lr.ServerRandom)
-
-	// Step 5: RSA-encrypt pre-master secret
-	encryptedPreMaster := sec.RSAEncrypt(preMasterSecret, &serverCert.PublicKey)
-
-	// Step 6: Build & send NEW_LICENSE_REQUEST
-	hostname := c.opts.Host
-	if len(hostname) > 15 {
-		hostname = hostname[:15]
-	}
-	newLicReq := lic.EncodeNewLicenseRequest(clientRandom, encryptedPreMaster, c.opts.Username, hostname)
-	if err := c.sendLicensingPDU(newLicReq); err != nil {
-		return fmt.Errorf("%w: sending new license request: %w", ErrLicensingFailed, err)
+	// crypto/rand.Read never returns an error: it crashes the program
+	// instead.
+	_, _ = rand.Read(clientRandom)
+	_, _ = rand.Read(preMasterSecret)
+	encrypted := sec.RSAEncrypt(preMasterSecret, &serverCert.PublicKey)
+	newLicense := lic.EncodeNewLicenseRequest(clientRandom, encrypted, c.opts.Username, mcs.DefaultClientName)
+	if err := c.sendLicensingPDU(newLicense); err != nil {
+		return nil, fmt.Errorf("%w: sending new license request: %w", ErrLicensingFailed, err)
 	}
 	c.logLic.LogAttrs(context.Background(), slog.LevelDebug, "sent NEW_LICENSE_REQUEST")
+	return lic.DeriveLicenseKeys(preMasterSecret, clientRandom, request.ServerRandom), nil
+}
 
-	// Step 7: Read PLATFORM_CHALLENGE
-	preamble, body, err = c.readLicensingPDU()
-	if err != nil {
-		return err
-	}
-
-	// Handle error alert at this stage
-	if preamble.MsgType == lic.ErrorAlert {
-		ea, err := lic.DecodeErrorAlert(body)
-		if err != nil {
-			return fmt.Errorf("%w: %w", ErrLicensingFailed, err)
-		}
-		if ea.ErrorCode == lic.StatusValidClient {
-			c.logLic.LogAttrs(context.Background(), slog.LevelDebug, "licensing: STATUS_VALID_CLIENT after new license request")
-			return nil
-		}
-		return fmt.Errorf("%w: server error alert after new license request: code=0x%08X",
-			ErrLicensingFailed, ea.ErrorCode)
-	}
-
-	if preamble.MsgType != lic.PlatformChallenge {
-		return fmt.Errorf("%w: expected PLATFORM_CHALLENGE, got 0x%02X",
-			ErrLicensingFailed, preamble.MsgType)
-	}
-
+// answerPlatformChallenge decrypts the server's platform challenge and
+// returns it with the client's hardware ID, both encrypted, and a MAC
+// over the two. A wrong MAC on the challenge is only logged, because
+// some servers send non-conforming ones.
+func (c *Client) answerPlatformChallenge(keys *lic.LicenseCrypto, body []byte) error {
 	pc, err := lic.DecodePlatformChallenge(body)
 	if err != nil {
 		return fmt.Errorf("%w: parsing platform challenge: %w", ErrLicensingFailed, err)
 	}
-
-	// Decrypt the challenge
-	decryptedChallenge := licCrypto.Decrypt(pc.EncryptedChallenge.Data)
-
-	// Verify MAC (warn on mismatch, don't fail — some servers produce non-conforming MACs)
-	expectedMAC := licCrypto.MAC(decryptedChallenge)
-	macMatch := true
-	for i := 0; i < 16 && i < len(pc.MACData) && i < len(expectedMAC); i++ {
-		if pc.MACData[i] != expectedMAC[i] {
-			macMatch = false
-			break
-		}
-	}
-	if !macMatch {
+	challenge := keys.Decrypt(pc.EncryptedChallenge.Data)
+	if !bytes.Equal(pc.MACData, keys.MAC(challenge)) {
 		c.logLic.LogAttrs(context.Background(), slog.LevelWarn, "platform challenge MAC mismatch (continuing)")
 	}
-
-	// Step 8: Build challenge response
-	// HWID: PlatformId(u32) + Data1(u32) + Data2(u32) + Data3(u32) + Data4(u32) = 20 bytes
-	var hwid [20]byte
-	binary.LittleEndian.PutUint32(hwid[0:4], lic.ClientPlatformID)
-	// Data1-4 are zero (anonymous client)
-
-	// MAC is computed over (decryptedChallenge + HWID)
-	macInput := make([]byte, len(decryptedChallenge)+20)
-	copy(macInput, decryptedChallenge)
-	copy(macInput[len(decryptedChallenge):], hwid[:])
-	responseMAC := licCrypto.MAC(macInput)
-
-	// Encrypt challenge response and HWID
-	encryptedResponse := licCrypto.Encrypt(decryptedChallenge)
-	encryptedHWID := licCrypto.Encrypt(hwid[:])
-
-	// Step 9: Send PLATFORM_CHALLENGE_RESPONSE
-	challengeResp := lic.EncodePlatformChallengeResponse(encryptedResponse, encryptedHWID, responseMAC)
-	if err := c.sendLicensingPDU(challengeResp); err != nil {
+	// The hardware ID is the platform ID followed by four zero words,
+	// which identify an anonymous client.
+	hwid := binary.LittleEndian.AppendUint32(make([]byte, 0, 20), lic.ClientPlatformID)
+	hwid = append(hwid, make([]byte, 16)...)
+	response := lic.EncodePlatformChallengeResponse(keys.Encrypt(challenge), keys.Encrypt(hwid),
+		keys.MAC(slices.Concat(challenge, hwid)))
+	if err := c.sendLicensingPDU(response); err != nil {
 		return fmt.Errorf("%w: sending platform challenge response: %w", ErrLicensingFailed, err)
 	}
 	c.logLic.LogAttrs(context.Background(), slog.LevelDebug, "sent PLATFORM_CHALLENGE_RESPONSE")
-
-	// Step 10: Read final PDU
-	preamble, body, err = c.readLicensingPDU()
-	if err != nil {
-		return err
-	}
-
-	switch preamble.MsgType {
-	case lic.NewLicense, lic.UpgradeLicense:
-		c.logLic.LogAttrs(context.Background(), slog.LevelDebug, "licensing complete",
-			util.Hex2("msgType", preamble.MsgType))
-		return nil
-	case lic.ErrorAlert:
-		ea, err := lic.DecodeErrorAlert(body)
-		if err != nil {
-			return fmt.Errorf("%w: %w", ErrLicensingFailed, err)
-		}
-		if ea.ErrorCode == lic.StatusValidClient {
-			c.logLic.LogAttrs(context.Background(), slog.LevelDebug, "licensing: STATUS_VALID_CLIENT")
-			return nil
-		}
-		return fmt.Errorf("%w: licensing failed: error code=0x%08X transition=0x%08X",
-			ErrLicensingFailed, ea.ErrorCode, ea.StateTransition)
-	default:
-		return fmt.Errorf("%w: unexpected final licensing message type 0x%02X",
-			ErrLicensingFailed, preamble.MsgType)
-	}
+	return nil
 }
 
 // handleCapabilitiesExchange reads the server's Demand Active PDU and
