@@ -73,7 +73,7 @@ It illustrates the lifecycle with a placeholder host and no credentials.
 | Render updates | `OnBeginPaint` and `OnEndPaint` delimit batches. Inspect `BitmapUpdate.TopDown`, `IsCompressed` and `BitsPerPixel` before interpreting `Data`. |
 | Render strided graphics | `OnStridedBitmap` borrows surface memory until the callback returns. Respect the byte stride. Keep `OnBitmap` for other paths. |
 | Show the pointer | `OnPointer` reports hidden, default, shape or cached cursor updates. A new shape carries top-down RGBA pixels and a hotspot. |
-| Send input | Use `SendKeyboard`, `SendKeyboardExtended`, `SendUnicode`, `SendMouse` or `SendMouseWheel` and handle their errors. |
+| Send input | Use `SendKeyboard`, `SendKeyboardExtended`, `SendUnicode`, `SendMouse` or `SendMouseWheel` and handle their errors. `SendKeyboard` always clears the extended-key flag, so send arrows, navigation keys, right-hand Ctrl and Alt, numpad Enter and divide, Print Screen, the Windows keys and the context menu key with `SendKeyboardExtended`. |
 | Change display layout | `Resize` or `ResizeMulti` requests the change. Observe `OnResize`. Use `RefreshRect` to request a redraw. |
 | Play or capture sound | Handle `OnAudioData` and `OnAudioClose`. For input, use `OnAudioInputOpen`, `AudioInputFormat`, `SendAudioInput` and `OnAudioInputClose`. |
 | Handle a dynamic channel | Register `OnDynChannel` before connecting. |

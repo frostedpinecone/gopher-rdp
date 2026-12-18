@@ -26,7 +26,10 @@ callbacks and translates local input into client calls.
 
 1. [The command](../client/main.go) loads one profile, applies command-line
    options and selects a viewer. A library caller can start at `NewClient`.
-2. GUI and headless clients establish the RDP connection directly. The
+2. GUI and headless clients establish the RDP connection directly. A
+   single-window GUI client without a host or password first opens the
+   [connection form](../display/gui/launcher.go) and connects when the
+   user submits it; the session then takes over the same window. The
    [web handler](../display/web/web.go) first serves the embedded page.
    The browser supplies the viewport size when it opens a WebSocket.
 3. `Connect` establishes TCP, negotiates the transport and security path,

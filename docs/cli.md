@@ -37,7 +37,7 @@ for full commands.
 | `-no-dpr` | false | Use logical dimensions for a single display |
 | `-interpolate` | false | Request bilinear interpolation when scaling |
 | `-keyboard` | scancode | Select `scancode` (remote layout) or `unicode` (local layout) |
-| `-gui [WxH]` | none | Graphical desktop viewer (default 1600x900) |
+| `-gui [WxH]` | none | Graphical desktop viewer (default 1600x900). Without a host or password it opens the [connection form](gui-viewer.md#connection-form) |
 | `-web [port]` | off | Web viewer (bare flag selects 8080) |
 
 ## Session

@@ -59,6 +59,8 @@ adds the desktop viewer.
 
 - Single and multiple monitors, dynamic resizing, DPI scaling and keyboard
   input by scancode or Unicode.
+- A connection form in the desktop viewer for the computer and sign-in
+  details that flags and the profile leave out.
 - RDP graphics pipeline, legacy drawing orders and browser H.264 pass-through.
 - Clipboard, audio playback and optional browser microphone and camera input.
 - Directory, printer, serial, parallel, smartcard and Linux USB redirection.

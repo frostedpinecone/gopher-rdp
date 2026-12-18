@@ -8,7 +8,7 @@ are separate steps.
 
 | Symptom | Likely cause | What to check |
 | --- | --- | --- |
-| `Error: -host is required` | No host was selected | Pass an explicit `-config` path. The tracked sample is commented out. |
+| `Error: -host is required` | No host was selected | Pass an explicit `-config` path, or add `-gui` to type the computer into the [connection form](gui-viewer.md#connection-form). The tracked sample is commented out. |
 | `config file error` | Unreadable file or invalid entry | Check the path, file permissions and [syntax](configuration.md#syntax). |
 | `-gui requires a build with GUI support` | The selected binary lacks the GUI build tag | Use the [desktop build](../REQUIREMENTS.md) and launch `gopher-rdp`. |
 | `-display requires -web or -gui mode` | Multiple displays were requested in headless mode | Pick a viewer and check the zero-based primary index. |
@@ -23,6 +23,8 @@ are separate steps.
 | Browser opens but never shows a desktop | Check the terminal for a connection failure. The first browser connection starts RDP. After correcting the profile, restart the client. |
 | `connection failed` | Confirm the configured host and RDP port with the server administrator. The local browser port is separate. |
 | `authentication failed` | Check account, domain, server sign-in policy and the private profile before retrying. Repeated failures can lock an account. |
+| `ntlm seal: MAC verification failed` | The server is probably built on FreeRDP's server library, such as KDE's KRDP. See [server compatibility](compatibility.md#servers). |
+| The Windows key or another shortcut also acts on the local desktop | On KDE Plasma, add the [window rule](gui-viewer.md#input-and-audio) that leaves Plasma's global shortcuts to the viewer. |
 | Wrong symbols when typing | Compare remote and local keyboard layouts. Try `-keyboard unicode` for typed text. |
 | Oversized desktop | Compare browser or OS scale with the requested size. Try `-no-dpr` in single-display mode. |
 | Rendering fails after connection | Try `-no-avc`, then test `-no-gfx` separately to isolate the graphics path. |

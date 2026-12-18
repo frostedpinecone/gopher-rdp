@@ -36,6 +36,13 @@ The [capture implementation](../display/web/index.html) requests AVC in
 Annex B format. Support for decoding remote graphics does not imply
 support for encoding camera input.
 
+## Servers
+
+Servers built on FreeRDP's server library, such as KDE's KRDP and
+`freerdp-shadow-cli3`, refuse gopher-rdp's NLA sign-in: the client reports
+`ntlm seal: MAC verification failed` even with the correct password.
+A Windows 11 server accepted the same client's NLA sign-in.
+
 ## What has been tested
 
 Build checks cover Linux and Windows amd64 web and GUI clients, plus the

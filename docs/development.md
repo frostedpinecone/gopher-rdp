@@ -73,8 +73,8 @@ go test -race -count=1 ./... && \
 echo OK;
 ```
 
-Run the tagged client and viewer tests in a graphical session. On a
-headless machine, use a dedicated virtual display.
+Run the tagged client and viewer tests. They need no display; the window
+tests below open windows and start their own Xvfb.
 
 ```bash
 go test -count=1 -tags gui ./client ./display/gui && \
