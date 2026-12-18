@@ -6,8 +6,8 @@
 # Summary:       Run the desktop viewer's window tests on a private Xvfb display.
 #
 # Description:
-#   Runs TestChildWindow and the connection form tests in ./display/gui with the gui build
-#   tag under xvfb-run. The tests open a child viewer window and the connection form on that
+#   Runs the window tests (Test...Window) in ./display/gui with the gui build tag under
+#   xvfb-run. They open a child viewer, a session viewer and the connection form on that
 #   private X display, draw into them, and send key, mouse and resize events with xdotool.
 #   The form test's connection attempts go to a stand-in that never opens a network
 #   connection. The desktop's DISPLAY, WAYLAND_DISPLAY and session bus are removed from
@@ -24,10 +24,9 @@ usage() {
 	cat <<'EOF'
 Usage: scripts/gui-window-test.sh [go test flags...]
 
-Run the desktop viewer's window tests (TestChildWindow,
-TestConnectFormWindow and TestConnectFormSuccessWindow in ./display/gui)
-on a private Xvfb display. Extra flags, such as -v or -race, go to
-go test.
+Run the desktop viewer's window tests (the Test...Window tests in
+./display/gui) on a private Xvfb display. Extra flags, such as -v or
+-race, go to go test.
 
 Requires: go, xvfb-run (Xvfb, xauth), xdotool, import (ImageMagick).
 EOF
@@ -63,4 +62,4 @@ exec env -u DISPLAY -u WAYLAND_DISPLAY \
 	GOPHER_RDP_WINDOW_TEST=1 \
 	DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null \
 	xvfb-run --auto-display --server-args='-screen 0 1280x800x24' \
-	go test -count=1 -tags gui -run '^Test(ChildWindow|ConnectForm(Success)?Window)$' "$@" ./display/gui
+	go test -count=1 -tags gui -run '^Test[A-Za-z]*Window$' "$@" ./display/gui

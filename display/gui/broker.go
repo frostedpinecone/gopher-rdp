@@ -14,6 +14,7 @@ import (
 	rdp "github.com/frostedpinecone/gopher-rdp"
 	"github.com/frostedpinecone/gopher-rdp/display"
 	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
+	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
 )
 
@@ -257,9 +258,7 @@ func (s *brokerState) runInputReader(idx int) {
 			if len(payload) < 4 {
 				continue
 			}
-			scancode, flags := DecodeKeyboard(payload)
-			pressed := flags&0x8000 == 0
-			if err := s.client.SendKeyboard(scancode, pressed); err != nil {
+			if err := forwardKeyboard(s.client, payload); err != nil {
 				s.log.Debug("SendKeyboard error", "error", err)
 			}
 		case MsgMouse:
@@ -613,4 +612,12 @@ func clipBitmapToMonitor(rect bitmapRect, mon MonitorInfo) (bitmapRect, bool) {
 		Height: ih,
 		Data:   dataCopy,
 	}, true
+}
+
+// forwardKeyboard sends a child window's MsgKeyboard payload to the
+// server, keeping its release and extended-key flags.
+func forwardKeyboard(k keyboardSender, payload []byte) error {
+	scancode, flags := DecodeKeyboard(payload)
+	return k.SendKeyboardExtended(scancode, flags&pdu.KbdFlagsRelease == 0,
+		flags&pdu.KbdFlagsExtended != 0)
 }

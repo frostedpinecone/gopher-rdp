@@ -82,6 +82,11 @@
   no host or password, the window asks for the computer, user name,
   password and domain, shows connection errors and turns into the
   session once connected.
+- The desktop viewers now send the extended-key flag. Without it the
+  Windows keys did nothing on a Windows server, and arrows, Home, End,
+  Page Up, Page Down, Insert, Delete, right Ctrl, right Alt (AltGr),
+  numpad Enter, numpad divide, Print Screen and the context menu key
+  arrived as other keys, such as their numeric-keypad twins.
 
 ## Inherited upstream history
 

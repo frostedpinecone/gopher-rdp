@@ -73,6 +73,9 @@ func TestMain(m *testing.M) {
 	case "succeed":
 		os.Exit(runFormChild(true))
 	}
+	if os.Getenv(windowSessionEnv) == "1" {
+		os.Exit(runSessionChild())
+	}
 	m.Run()
 }
 

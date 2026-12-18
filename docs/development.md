@@ -81,11 +81,12 @@ go test -count=1 -tags gui ./client ./display/gui && \
 echo OK;
 ```
 
-The window tests open a child viewer window and the connection form on
-a private Xvfb display, draw into them and send key, mouse and resize
-events with xdotool. A plain `go test` skips them. Run them with the
-[window test script](../scripts/gui-window-test.sh), which needs Xvfb,
-xdotool and ImageMagick. Extra arguments such as `-v` go to `go test`.
+The window tests open a child viewer window, a session viewer and the
+connection form on a private Xvfb display, draw into them and send key,
+mouse and resize events with xdotool. A plain `go test` skips them. Run
+them with the [window test script](../scripts/gui-window-test.sh), which
+needs Xvfb, xdotool and ImageMagick. Extra arguments such as `-v` go to
+`go test`.
 
 ```bash
 scripts/gui-window-test.sh && \
@@ -162,8 +163,9 @@ The repository includes targeted mutation cases.
   placement and clipping, key and mouse flags, resize requests and
   disconnects in a child viewer window, and typing over selections,
   clicks and double clicks, Ctrl+A, Shift+Tab, retries, the success
-  notice and Escape in the connection form. Run the window test script
-  with `-race` in place of `go test` for these.
+  notice and Escape in the connection form, and the extended-key flag
+  both desktop viewers send. Run the window test script with `-race` in
+  place of `go test` for these.
 - [MCS cases](../scripts/mutants/mcs-tests.json) check BER and GCC lengths,
   UTF-16 fields, monitor coordinates, channel IDs and packet framing.
   An in-memory connection captures plain and encrypted writes.

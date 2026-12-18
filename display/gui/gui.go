@@ -30,6 +30,12 @@ type keyEntry struct {
 	extended bool
 }
 
+// keyboardSender sends scancode events to the server. *rdp.Client
+// implements it; the window tests record the events instead.
+type keyboardSender interface {
+	SendKeyboardExtended(scancode uint16, pressed, extended bool) error
+}
+
 // Ebiten key → RDP scancode mapping
 var keyMap = map[ebiten.Key]keyEntry{
 	ebiten.KeyEscape:       {0x01, false},
@@ -193,6 +199,7 @@ func DPR() float64 {
 // game implements ebiten.Game for the RDP viewer.
 type game struct {
 	client       *rdp.Client
+	keys         keyboardSender // the client, or a recorder in tests
 	log          *slog.Logger
 	keyboardMode rdp.KeyboardMode
 	screen       *ebiten.Image
@@ -258,6 +265,7 @@ func newGame(client *rdp.Client, opts *rdp.Options, width, height int) *game {
 	screen.Fill(color.NRGBA{0, 0, 0, 0xFF}) // opaque black — prevents desktop bleed-through
 	g := &game{
 		client:       client,
+		keys:         client,
 		log:          logger,
 		keyboardMode: opts.KeyboardMode,
 		screen:       screen,
@@ -662,13 +670,13 @@ func (g *game) Update() error {
 		dur := inpututil.KeyPressDuration(key)
 		if dur == 1 || (dur > repeatDelay && (dur-repeatDelay)%repeatInterval == 0) {
 			sc := entry.scancode
-			if err := g.client.SendKeyboard(sc, true); err != nil {
+			if err := g.keys.SendKeyboardExtended(sc, true, entry.extended); err != nil {
 				g.log.LogAttrs(context.Background(), slog.LevelDebug, "SendKeyboard press error", slog.Any("error", err))
 			}
 		}
 		if inpututil.IsKeyJustReleased(key) {
 			sc := entry.scancode
-			if err := g.client.SendKeyboard(sc, false); err != nil {
+			if err := g.keys.SendKeyboardExtended(sc, false, entry.extended); err != nil {
 				g.log.LogAttrs(context.Background(), slog.LevelDebug, "SendKeyboard release error", slog.Any("error", err))
 			}
 		}

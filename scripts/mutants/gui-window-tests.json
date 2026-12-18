@@ -214,5 +214,37 @@
     "run": "^TestConnectFormSuccessWindow$",
     "old": "ebiten.SetWindowTitle(\"gopher-rdp\")",
     "new": "ebiten.SetWindowTitle(formTitleBar)"
+  },
+  {
+    "name": "Send pressed keys without the extended flag",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionWindow$",
+    "old": "SendKeyboardExtended(sc, true, entry.extended)",
+    "new": "SendKeyboardExtended(sc, true, false)"
+  },
+  {
+    "name": "Send released keys without the extended flag",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionWindow$",
+    "old": "SendKeyboardExtended(sc, false, entry.extended)",
+    "new": "SendKeyboardExtended(sc, false, false)"
+  },
+  {
+    "name": "Drop the extended flag in the broker",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestForwardKeyboard$",
+    "old": "flags&pdu.KbdFlagsExtended != 0)",
+    "new": "false && flags&pdu.KbdFlagsExtended != 0)"
+  },
+  {
+    "name": "Forward every child key as a press",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestForwardKeyboard$",
+    "old": "flags&pdu.KbdFlagsRelease == 0",
+    "new": "flags&0 == 0"
   }
 ]
