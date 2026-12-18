@@ -61,15 +61,13 @@ const (
 	bitmapCodecsSize         = 118 // 4 hdr + 1 count + NSCodec(22) + RemoteFX(68) + RemoteFX Image(23)
 	frameAcknowledgeSize     = 8   // 4 + 4 maxUnacknowledgedFrameCount
 
-	// Base caps: always sent (15 core caps including sound)
+	// capsCountBase includes every unconditional set, including sound.
 	capsCountBase = 15
 	baseCapsSize  = generalSize + bitmapSize + orderSize + bitmapCacheV2Size +
 		pointerSize + inputSize + brushSize + glyphCacheSize +
 		virtualChannelSize + soundSize +
 		controlSize + activationSize + shareSize + colorCacheSize +
 		fontSize
-
-	// Individual conditional cap sizes are used directly in BuildConfirmCapabilities.
 )
 
 // CapabilitySet is a raw capability set with its type and payload.
@@ -84,8 +82,7 @@ func putCapHeader(buf []byte, off int, capType, totalLen uint16) {
 	binary.LittleEndian.PutUint16(buf[off+2:], totalLen)
 }
 
-// --- put functions: write directly into buf at offset, zero bytes assumed ---
-
+// putGeneral writes the client platform and general protocol flags.
 func putGeneral(buf []byte, off int) {
 	putCapHeader(buf, off, TypeGeneral, generalSize)
 	binary.LittleEndian.PutUint16(buf[off+4:], 1)       // osMajorType = OSMAJORTYPE_WINDOWS
@@ -95,6 +92,7 @@ func putGeneral(buf []byte, off int) {
 	// refreshRectSupport=0, suppressOutputSupport=0 (MS-RDPBCGR 2.2.7.1.1)
 }
 
+// putBitmap writes the desktop size, depth and compression flags.
 func putBitmap(buf []byte, off int, width, height, depth uint16) {
 	putCapHeader(buf, off, TypeBitmap, bitmapSize)
 	binary.LittleEndian.PutUint16(buf[off+4:], depth)   // preferredBitsPerPixel
@@ -109,6 +107,7 @@ func putBitmap(buf []byte, off int, width, height, depth uint16) {
 	// drawingFlags=0 (MS-RDPBCGR 2.2.7.1.2)
 }
 
+// putOrder lists the drawing orders the client can process.
 func putOrder(buf []byte, off int) {
 	putCapHeader(buf, off, TypeOrder, orderSize)
 	binary.LittleEndian.PutUint16(buf[off+24:], 1)      // desktopSaveXGranularity
@@ -144,6 +143,7 @@ func putOrder(buf []byte, off int) {
 	binary.LittleEndian.PutUint16(buf[off+84:], 1252) // textANSICodePage
 }
 
+// putBitmapCacheV2 advertises three nonpersistent cell caches.
 func putBitmapCacheV2(buf []byte, off int) {
 	putCapHeader(buf, off, TypeBitmapCacheV2, bitmapCacheV2Size)
 	// cacheFlags(2) = 0 (no persist, MS-RDPBCGR 2.2.7.1.4.2)
@@ -158,6 +158,7 @@ func putBitmapCacheV2(buf []byte, off int) {
 	// Caches 3-4: unused (0, already zeroed)
 }
 
+// putPointer sets the color and monochrome pointer cache sizes.
 func putPointer(buf []byte, off int) {
 	putCapHeader(buf, off, TypePointer, pointerSize)
 	binary.LittleEndian.PutUint16(buf[off+4:], 1)  // colorPointerFlag
@@ -165,6 +166,7 @@ func putPointer(buf []byte, off int) {
 	binary.LittleEndian.PutUint16(buf[off+8:], 20) // pointerCacheSize
 }
 
+// putInput advertises scan codes and the keyboard layout.
 func putInput(buf []byte, off int) {
 	putCapHeader(buf, off, TypeInput, inputSize)
 	binary.LittleEndian.PutUint16(buf[off+4:], 0x0001)     // inputFlags = INPUT_FLAG_SCANCODES
@@ -173,11 +175,13 @@ func putInput(buf []byte, off int) {
 	binary.LittleEndian.PutUint32(buf[off+20:], 12)        // keyboardFunctionKey
 }
 
+// putBrush advertises 8×8 color brushes.
 func putBrush(buf []byte, off int) {
 	putCapHeader(buf, off, TypeBrush, brushSize)
 	binary.LittleEndian.PutUint32(buf[off+4:], 1) // BRUSH_COLOR_8x8
 }
 
+// putGlyphCache writes the glyph and fragment cache limits.
 func putGlyphCache(buf []byte, off int) {
 	putCapHeader(buf, off, TypeGlyphCache, glyphCacheSize)
 	// 10 glyph caches: each is 4 bytes (numEntries u16 + maxCellSize u16)
@@ -209,6 +213,7 @@ func putGlyphCache(buf []byte, off int) {
 	binary.LittleEndian.PutUint16(buf[p:], 0x0002)
 }
 
+// putOffscreenBitmapCache disables offscreen bitmap storage.
 func putOffscreenBitmapCache(buf []byte, off int) {
 	putCapHeader(buf, off, TypeOffscreenBitmapCache, offscreenBitmapCacheSize)
 	binary.LittleEndian.PutUint32(buf[off+4:], 0)     // offscreenSupportLevel = FALSE (not implemented)
@@ -216,11 +221,13 @@ func putOffscreenBitmapCache(buf []byte, off int) {
 	binary.LittleEndian.PutUint16(buf[off+10:], 2000) // offscreenCacheEntries
 }
 
+// putVirtualChannel advertises client-to-server compression.
 func putVirtualChannel(buf []byte, off int) {
 	putCapHeader(buf, off, TypeVirtualChannel, virtualChannelSize)
 	binary.LittleEndian.PutUint32(buf[off+4:], 1) // flags = VCCAPS_COMPR_CS_8K
 }
 
+// putSound enables system beeps when audio is available.
 func putSound(buf []byte, off int, beeps bool) {
 	putCapHeader(buf, off, TypeSound, soundSize)
 	if beeps {
@@ -228,6 +235,7 @@ func putSound(buf []byte, off int, beeps bool) {
 	}
 }
 
+// putControl declines control and detach requests.
 func putControl(buf []byte, off int) {
 	putCapHeader(buf, off, TypeControl, controlSize)
 	// controlFlags(2)=0, remoteDetachFlag(2)=0, controlInterest(2)=2, detachInterest(2)=2
@@ -235,41 +243,49 @@ func putControl(buf []byte, off int) {
 	binary.LittleEndian.PutUint16(buf[off+10:], 2) // detachInterest = CONTROLPRIORITY_NEVER
 }
 
+// putActivation leaves the activation key flags unset.
 func putActivation(buf []byte, off int) {
 	putCapHeader(buf, off, TypeActivation, activationSize)
 	// helpKeyFlag(2)=0, helpKeyIndexFlag(2)=0, helpExtendedKeyFlag(2)=0, windowManagerKeyFlag(2)=0
 }
 
+// putShare sends a zero node ID.
 func putShare(buf []byte, off int) {
 	putCapHeader(buf, off, TypeShare, shareSize)
 	// nodeId(2)=0, pad2octets(2)=0
 }
 
+// putColorCache advertises space for six color tables.
 func putColorCache(buf []byte, off int) {
 	putCapHeader(buf, off, TypeColorCache, colorCacheSize)
 	binary.LittleEndian.PutUint16(buf[off+4:], 6) // colorTableCacheSize
 }
 
+// putFont advertises font list support.
 func putFont(buf []byte, off int) {
 	putCapHeader(buf, off, TypeFont, fontSize)
 	binary.LittleEndian.PutUint16(buf[off+4:], 0x0001) // fontSupportFlags = FONTSUPPORT_FONTLIST
 }
 
+// putMultifragUpdate sets the maximum reassembled request size.
 func putMultifragUpdate(buf []byte, off int) {
 	putCapHeader(buf, off, TypeMultifragUpdate, multifragUpdateSize)
 	binary.LittleEndian.PutUint32(buf[off+4:], 0x300000) // MaxRequestSize = 3 MB
 }
 
+// putLargePointer advertises support for 96×96 pointers.
 func putLargePointer(buf []byte, off int) {
 	putCapHeader(buf, off, TypeLargePointer, largePointerSize)
 	binary.LittleEndian.PutUint16(buf[off+4:], 0x0001) // LARGE_POINTER_FLAG_96x96
 }
 
+// putCompDesk advertises desktop composition support.
 func putCompDesk(buf []byte, off int) {
 	putCapHeader(buf, off, TypeCompDesk, compDeskSize)
 	binary.LittleEndian.PutUint16(buf[off+4:], 0x0001) // COMPDESK_SUPPORTED
 }
 
+// putSurfaceCommands lists supported surface drawing operations.
 func putSurfaceCommands(buf []byte, off int) {
 	putCapHeader(buf, off, TypeSurfaceCommands, surfaceCommandsSize)
 	// cmdFlags: SETSURFACEBITS(0x02) | FRAMEMARKER(0x10) | STREAMSURFACEBITS(0x40)
@@ -277,6 +293,7 @@ func putSurfaceCommands(buf []byte, off int) {
 	// reserved(4) = 0 (already zero)
 }
 
+// putBitmapCodecs writes the NSCodec and RemoteFX descriptors.
 func putBitmapCodecs(buf []byte, off int) {
 	putCapHeader(buf, off, TypeBitmapCodecs, bitmapCodecsSize)
 	p := off + 4
@@ -340,6 +357,7 @@ func putBitmapCodecs(buf []byte, off int) {
 	// 4 bytes of zero properties (already zeroed)
 }
 
+// putFrameAcknowledge limits outstanding frames to 32.
 func putFrameAcknowledge(buf []byte, off int) {
 	putCapHeader(buf, off, TypeFrameAcknowledge, frameAcknowledgeSize)
 	binary.LittleEndian.PutUint32(buf[off+4:], 32) // maxUnacknowledgedFrameCount
@@ -403,14 +421,14 @@ func EncodeGlyphCache() []byte {
 	return buf
 }
 
-// EncodeOffscreenBitmapCache returns the Offscreen Bitmap Cache capability set (type 0x001E).
+// EncodeOffscreenBitmapCache returns the offscreen cache set (type 0x0012).
 func EncodeOffscreenBitmapCache() []byte {
 	buf := make([]byte, offscreenBitmapCacheSize)
 	putOffscreenBitmapCache(buf, 0)
 	return buf
 }
 
-// EncodeVirtualChannel returns the Virtual Channel capability set (type 0x0014).
+// EncodeVirtualChannel returns the virtual channel set (type 0x0014).
 func EncodeVirtualChannel() []byte {
 	buf := make([]byte, virtualChannelSize)
 	putVirtualChannel(buf, 0)
@@ -436,59 +454,10 @@ func serverHasCap(serverCaps uint32, capType uint16) bool {
 	return capType < 32 && serverCaps&(1<<capType) != 0
 }
 
-// BuildConfirmCapabilities builds the combined capability set data for a
-// Confirm Active PDU. Single allocation for all capability sets.
-// serverCaps is a bitfield of cap types the server advertised in Demand Active;
-// conditional caps (MultifragUpdate, LargePointer, CompDesk, OffscreenBitmapCache,
-// and GFX caps) are only included when the server also advertises them.
-func BuildConfirmCapabilities(width, height, depth uint16, gfx bool, serverCaps uint32, soundBeeps bool) ([]byte, uint16) {
-	size := baseCapsSize
-	count := uint16(capsCountBase)
-
-	// Conditional caps: echo only if server advertised them
-	hasMultifrag := serverHasCap(serverCaps, TypeMultifragUpdate)
-	hasLargePtr := serverHasCap(serverCaps, TypeLargePointer)
-	hasCompDesk := serverHasCap(serverCaps, TypeCompDesk)
-	hasOffscreen := serverHasCap(serverCaps, TypeOffscreenBitmapCache)
-
-	if hasMultifrag {
-		size += multifragUpdateSize
-		count++
-	}
-	if hasLargePtr {
-		size += largePointerSize
-		count++
-	}
-	if hasCompDesk {
-		size += compDeskSize
-		count++
-	}
-	if hasOffscreen {
-		size += offscreenBitmapCacheSize
-		count++
-	}
-
-	// GFX caps: only if gfx=true AND server advertised each one
-	hasSurfCmd := gfx && serverHasCap(serverCaps, TypeSurfaceCommands)
-	hasCodecs := gfx && serverHasCap(serverCaps, TypeBitmapCodecs)
-	hasFrameAck := gfx && serverHasCap(serverCaps, TypeFrameAcknowledge)
-	if hasSurfCmd {
-		size += surfaceCommandsSize
-		count++
-	}
-	if hasCodecs {
-		size += bitmapCodecsSize
-		count++
-	}
-	if hasFrameAck {
-		size += frameAcknowledgeSize
-		count++
-	}
-
-	buf := make([]byte, size)
+// putBaseCapabilities writes the sets sent on every activation.
+// The caller supplies a zeroed buffer of at least baseCapsSize bytes.
+func putBaseCapabilities(buf []byte, width, height, depth uint16, soundBeeps bool) {
 	off := 0
-
-	// 15 base caps (always sent)
 	putGeneral(buf, off)
 	off += generalSize
 	putBitmap(buf, off, width, height, depth)
@@ -518,37 +487,42 @@ func BuildConfirmCapabilities(width, height, depth uint16, gfx bool, serverCaps 
 	putColorCache(buf, off)
 	off += colorCacheSize
 	putFont(buf, off)
-	off += fontSize
+}
 
-	// Conditional caps
-	if hasMultifrag {
-		putMultifragUpdate(buf, off)
-		off += multifragUpdateSize
-	}
-	if hasLargePtr {
-		putLargePointer(buf, off)
-		off += largePointerSize
-	}
-	if hasCompDesk {
-		putCompDesk(buf, off)
-		off += compDeskSize
-	}
-	if hasOffscreen {
-		putOffscreenBitmapCache(buf, off)
-		off += offscreenBitmapCacheSize
+// BuildConfirmCapabilities encodes the Confirm Active sets in one buffer.
+// Optional sets require a matching bit in serverCaps from Demand Active.
+// Graphics pipeline sets also require gfx to be enabled locally.
+func BuildConfirmCapabilities(width, height, depth uint16, gfx bool, serverCaps uint32, soundBeeps bool) ([]byte, uint16) {
+	optional := [...]struct {
+		enabled bool
+		size    int
+		put     func([]byte, int)
+	}{
+		{serverHasCap(serverCaps, TypeMultifragUpdate), multifragUpdateSize, putMultifragUpdate},
+		{serverHasCap(serverCaps, TypeLargePointer), largePointerSize, putLargePointer},
+		{serverHasCap(serverCaps, TypeCompDesk), compDeskSize, putCompDesk},
+		{serverHasCap(serverCaps, TypeOffscreenBitmapCache), offscreenBitmapCacheSize, putOffscreenBitmapCache},
+		{gfx && serverHasCap(serverCaps, TypeSurfaceCommands), surfaceCommandsSize, putSurfaceCommands},
+		{gfx && serverHasCap(serverCaps, TypeBitmapCodecs), bitmapCodecsSize, putBitmapCodecs},
+		{gfx && serverHasCap(serverCaps, TypeFrameAcknowledge), frameAcknowledgeSize, putFrameAcknowledge},
 	}
 
-	// GFX caps
-	if hasSurfCmd {
-		putSurfaceCommands(buf, off)
-		off += surfaceCommandsSize
+	size, count := baseCapsSize, uint16(capsCountBase)
+	for _, set := range optional {
+		if set.enabled {
+			size += set.size
+			count++
+		}
 	}
-	if hasCodecs {
-		putBitmapCodecs(buf, off)
-		off += bitmapCodecsSize
-	}
-	if hasFrameAck {
-		putFrameAcknowledge(buf, off)
+
+	buf := make([]byte, size)
+	putBaseCapabilities(buf, width, height, depth, soundBeeps)
+	off := baseCapsSize
+	for _, set := range optional {
+		if set.enabled {
+			set.put(buf, off)
+			off += set.size
+		}
 	}
 	return buf, count
 }

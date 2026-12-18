@@ -104,6 +104,9 @@ server free of output assertions so the test runner only compiles them.
 
 The repository includes targeted mutation cases.
 
+- [Activation cases](../scripts/mutants/activation-tests.json) check the
+  negotiated capabilities, packet lengths and redirection fields. An
+  in-memory connection captures the client's Confirm Active response.
 - [Audio cases](../scripts/mutants/audio-tests.json) check ADPCM block sizes,
   split microphone samples, format changes during sends and stereo playback.
 - [Client and protocol cases](../scripts/mutants/client-protocol-tests.json)

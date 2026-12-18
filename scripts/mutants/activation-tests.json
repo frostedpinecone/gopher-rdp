@@ -1,0 +1,146 @@
+[
+  {
+    "name": "Count the capability prefix twice",
+    "file": "protocol/pdu/pdu.go",
+    "package": "./protocol/pdu",
+    "run": "^TestDecodeDemandActive$",
+    "old": "end := start + int(da.CombinedCapsLen)",
+    "new": "end := start + 4 + int(da.CombinedCapsLen)"
+  },
+  {
+    "name": "Accept a combined length shorter than the count and padding",
+    "file": "protocol/pdu/pdu.go",
+    "package": "./protocol/pdu",
+    "run": "^TestDecodeDemandActiveTruncated$",
+    "old": "da.CombinedCapsLen < 4",
+    "new": "da.CombinedCapsLen < 3"
+  },
+  {
+    "name": "Require a session ID even when omitted",
+    "file": "protocol/pdu/pdu.go",
+    "package": "./protocol/pdu",
+    "run": "^TestDecodeDemandActiveTruncated$",
+    "old": "end > len(data)",
+    "new": "end+4 > len(data)"
+  },
+  {
+    "name": "Silently shorten the capability block",
+    "file": "protocol/pdu/pdu.go",
+    "package": "./protocol/pdu",
+    "run": "^TestDecodeDemandActiveTruncated$",
+    "old": "if da.CombinedCapsLen < 4 || end > len(data) {",
+    "new": "if len(data) >= start+4 { end = min(end, len(data)) }\n\tif da.CombinedCapsLen < 4 || end > len(data) {"
+  },
+  {
+    "name": "Check each field but ignore the complete packet length",
+    "file": "protocol/pdu/pdu.go",
+    "package": "./protocol/pdu",
+    "run": "^TestConfirmActiveLengths$",
+    "old": "if fixedSize+sdLen+capsLen > math.MaxUint16 {",
+    "new": "if false && fixedSize+sdLen+capsLen > math.MaxUint16 {"
+  },
+  {
+    "name": "Reject the largest legal Confirm Active PDU",
+    "file": "protocol/pdu/pdu.go",
+    "package": "./protocol/pdu",
+    "run": "^TestConfirmActiveLengths$",
+    "old": "if fixedSize+sdLen+capsLen > math.MaxUint16 {",
+    "new": "if fixedSize+sdLen+capsLen >= math.MaxUint16 {"
+  },
+  {
+    "name": "Omit the capability count and padding from the combined length",
+    "file": "protocol/pdu/pdu.go",
+    "package": "./protocol/pdu",
+    "run": "^TestConfirmActiveLengths$",
+    "old": "buf = le.AppendUint16(buf, 4+uint16(capsLen))",
+    "new": "buf = le.AppendUint16(buf, uint16(capsLen))"
+  },
+  {
+    "name": "Drop the session ID after the capability sets",
+    "file": "protocol/pdu/pdu.go",
+    "package": "./protocol/pdu",
+    "run": "^FuzzActiveCapabilities$",
+    "old": "da.SessionID = le.Uint32(data[end:])",
+    "new": "da.SessionID = 0"
+  },
+  {
+    "name": "Borrow binary fields from the receive buffer",
+    "file": "protocol/pdu/redirect.go",
+    "package": "./protocol/pdu",
+    "run": "^TestDecodeRedirectPDU_Enhanced$",
+    "old": "*field.blob = bytes.Clone(data[:size])",
+    "new": "_ = bytes.Clone\n\t\t\t*field.blob = data[:size]"
+  },
+  {
+    "name": "Keep a target when the server cancels redirection",
+    "file": "protocol/pdu/redirect.go",
+    "package": "./protocol/pdu",
+    "run": "^TestDecodeRedirectPDU_NoRedirect$",
+    "old": "if ri.Flags&LBNoRedirect != 0 {",
+    "new": "if false && ri.Flags&LBNoRedirect != 0 {"
+  },
+  {
+    "name": "Silently accept an incomplete field length",
+    "file": "protocol/pdu/redirect.go",
+    "package": "./protocol/pdu",
+    "run": "^TestDecodeRedirectPDU_Truncated$",
+    "old": "return fmt.Errorf(\"%s: truncated at length\", field.name)",
+    "new": "return nil"
+  },
+  {
+    "name": "Silently accept truncated field data",
+    "file": "protocol/pdu/redirect.go",
+    "package": "./protocol/pdu",
+    "run": "^TestDecodeRedirectPDU_Truncated$",
+    "old": "return fmt.Errorf(\"%s: truncated at data (need %d, have %d)\", field.name, size, len(data))",
+    "new": "return nil"
+  },
+  {
+    "name": "Drop redirection text while keeping the routing token",
+    "file": "protocol/pdu/redirect.go",
+    "package": "./protocol/pdu",
+    "run": "^FuzzRedirectFields$",
+    "old": "*field.text = decodeUTF16(data[:size])",
+    "new": "*field.text = \"\""
+  },
+  {
+    "name": "Use the wrong server bit for large pointers",
+    "file": "protocol/caps/caps.go",
+    "package": "./protocol/caps",
+    "run": "^TestSingleCapability$",
+    "old": "serverHasCap(serverCaps, TypeLargePointer)",
+    "new": "serverHasCap(serverCaps, TypeCompDesk)"
+  },
+  {
+    "name": "Keep stale capability flags between activations",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCapabilitiesExchange$",
+    "old": "c.serverCaps = 0\n\tfor _, set := range sets {",
+    "new": "for _, set := range sets {"
+  },
+  {
+    "name": "Ignore 16-bit bitmap depth",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCapabilitiesExchange$",
+    "old": "case 8, 15, 16, 24, 32:\n\t\t\t\tc.serverBpp = bpp",
+    "new": "case 8, 15, 24, 32:\n\t\t\t\tc.serverBpp = bpp"
+  },
+  {
+    "name": "Use a previous share ID in the reply",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCapabilitiesExchange$",
+    "old": "c.shareID.Store(da.ShareID)",
+    "new": "c.shareID.Store(0x12345678)"
+  },
+  {
+    "name": "Lose the capability exchange error on a truncated offer",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCapabilitiesExchange$",
+    "old": "da, err := pdu.DecodeDemandActive(c.logPdu, rest)\n\tif err != nil {\n\t\treturn fmt.Errorf(\"%w: %w\", ErrCapabilitiesFailed, err)",
+    "new": "da, err := pdu.DecodeDemandActive(c.logPdu, rest)\n\tif err != nil {\n\t\treturn fmt.Errorf(\"%w: %w\", ErrDisconnected, err)"
+  }
+]

@@ -1,11 +1,14 @@
 package pdu
 
 import (
+	"bytes"
 	"encoding/binary"
 	"log/slog"
+	"slices"
 	"testing"
 )
 
+// TestDecodeShareControlHeader checks type, source and payload offset.
 func TestDecodeShareControlHeader(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -71,23 +74,16 @@ func TestDecodeShareControlHeader(t *testing.T) {
 	}
 }
 
+// TestDecodeDemandActive keeps the session ID outside the capabilities.
 func TestDecodeDemandActive(t *testing.T) {
-	// Build a Demand Active payload:
-	// shareID(4) + srcDescLen(2) + combinedCapsLen(2) + srcDesc(4) + numCaps(2) + pad(2) + caps(8) + sessionID(4)
-	srcDesc := []byte("RDP\x00")
-	fakeCap := make([]byte, 8)
-	binary.LittleEndian.PutUint16(fakeCap[0:2], 0x0001)
-	binary.LittleEndian.PutUint16(fakeCap[2:4], 8)
-
-	payload := make([]byte, 0, 28)
-	payload = appendU32(payload, 0xDEADBEEF) // shareID
-	payload = appendU16(payload, uint16(len(srcDesc)))
-	payload = appendU16(payload, uint16(len(fakeCap)))
-	payload = append(payload, srcDesc...)
-	payload = appendU16(payload, 1) // numberCapabilities
-	payload = appendU16(payload, 0) // pad
-	payload = append(payload, fakeCap...)
-	payload = appendU32(payload, 0x12345678) // sessionID
+	payload := []byte{
+		0xef, 0xbe, 0xad, 0xde, // Share ID.
+		4, 0, 12, 0, // Descriptor size, combined capabilities size.
+		'R', 'D', 'P', 0,
+		1, 0, 0, 0, // Count and padding.
+		9, 0, 8, 0, 0xea, 3, 0, 0, // Share capability.
+		0x78, 0x56, 0x34, 0x12, // Session ID.
+	}
 
 	da, err := DecodeDemandActive(slog.Default(), payload)
 	if err != nil {
@@ -102,21 +98,37 @@ func TestDecodeDemandActive(t *testing.T) {
 	if da.NumberCapabilities != 1 {
 		t.Errorf("numberCapabilities = %d, want 1", da.NumberCapabilities)
 	}
-	if len(da.CapabilitySets) != 8 {
-		t.Errorf("capabilitySets len = %d, want 8", len(da.CapabilitySets))
+	if !bytes.Equal(da.CapabilitySets, payload[16:24]) {
+		t.Errorf("capabilitySets = %x, want %x", da.CapabilitySets, payload[16:24])
 	}
 	if da.SessionID != 0x12345678 {
 		t.Errorf("sessionID = 0x%08X, want 0x12345678", da.SessionID)
 	}
 }
 
+// TestDecodeDemandActiveTruncated checks the combined length boundaries.
 func TestDecodeDemandActiveTruncated(t *testing.T) {
-	_, err := DecodeDemandActive(slog.Default(), []byte{0x01, 0x02, 0x03})
-	if err == nil {
-		t.Fatal("expected error for truncated data")
+	// An empty capability list needs just the count and padding.
+	payload := []byte{1, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0}
+	da, err := DecodeDemandActive(slog.Default(), payload)
+	if err != nil || da.ShareID != 1 || da.SessionID != 0 || len(da.CapabilitySets) != 0 {
+		t.Fatalf("empty capability list without session ID = %+v, %v", da, err)
+	}
+
+	for n := range len(payload) {
+		if _, err := DecodeDemandActive(slog.Default(), payload[:n]); err == nil {
+			t.Errorf("accepted a %d-byte payload", n)
+		}
+	}
+	for _, size := range []byte{3, 5} {
+		payload[6] = size
+		if _, err := DecodeDemandActive(slog.Default(), payload); err == nil {
+			t.Errorf("accepted combined length %d with four bytes available", size)
+		}
 	}
 }
 
+// TestEncodeConfirmActive checks both headers and the capability count.
 func TestEncodeConfirmActive(t *testing.T) {
 	srcDesc := []byte("MSTSC\x00")
 	caps := make([]byte, 16)
@@ -180,6 +192,62 @@ func TestEncodeConfirmActive(t *testing.T) {
 	if numCaps != 1 {
 		t.Errorf("numberCapabilities = %d, want 1", numCaps)
 	}
+}
+
+// TestConfirmActiveLengths checks the shared budget for both fields.
+func TestConfirmActiveLengths(t *testing.T) {
+	const budget = 65535 - 20
+	for _, sdLen := range []int{0, 6, budget} {
+		ca := &ConfirmActive{
+			SourceDescriptor: bytes.Repeat([]byte{0x41}, sdLen),
+			CapabilitySets:   bytes.Repeat([]byte{0x42}, budget-sdLen),
+		}
+		data := EncodeConfirmActive(ca, 1005)
+		if len(data) != 65535 || binary.LittleEndian.Uint16(data) != 65535 {
+			t.Fatalf("descriptor %d: maximum PDU length = %d", sdLen, len(data))
+		}
+		if n := int(binary.LittleEndian.Uint16(data[12:])); n != sdLen {
+			t.Errorf("descriptor length = %d, want %d", n, sdLen)
+		}
+		if n := int(binary.LittleEndian.Uint16(data[14:])); n != 4+len(ca.CapabilitySets) {
+			t.Errorf("combined length = %d, want %d", n, 4+len(ca.CapabilitySets))
+		}
+		if !bytes.Equal(data[16:16+sdLen], ca.SourceDescriptor) || !bytes.Equal(data[20+sdLen:], ca.CapabilitySets) {
+			t.Errorf("descriptor %d: incorrect payload", sdLen)
+		}
+		ca.CapabilitySets = append(ca.CapabilitySets, 0x43)
+		if data := EncodeConfirmActive(ca, 1005); data != nil {
+			t.Errorf("descriptor %d: encoded oversized PDU of %d bytes", sdLen, len(data))
+		}
+	}
+}
+
+// FuzzActiveCapabilities checks the common fields of both Active PDUs.
+func FuzzActiveCapabilities(f *testing.F) {
+	f.Add([]byte("RDP"), []byte{9, 0, 8, 0, 0xea, 3, 0, 0}, uint32(42))
+	f.Add([]byte{}, []byte{}, uint32(0))
+	f.Fuzz(func(t *testing.T, descriptor, sets []byte, sessionID uint32) {
+		if len(descriptor) > 65515 || len(sets) > 65515-len(descriptor) {
+			return
+		}
+		confirm := EncodeConfirmActive(&ConfirmActive{
+			ShareID: 123, SourceDescriptor: descriptor, CapabilitySets: sets,
+		}, 1005)
+		if len(confirm) != 20+len(descriptor)+len(sets) {
+			t.Fatalf("unexpected Confirm Active length %d", len(confirm))
+		}
+		// Demand Active omits originatorId and adds a session ID.
+		payload := slices.Concat(confirm[6:10], confirm[12:])
+		payload = binary.LittleEndian.AppendUint32(payload, sessionID)
+		da, err := DecodeDemandActive(slog.Default(), payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if da.ShareID != 123 || da.SessionID != sessionID ||
+			!bytes.Equal(da.SourceDescriptor, descriptor) || !bytes.Equal(da.CapabilitySets, sets) {
+			t.Error("active PDU fields changed in transit")
+		}
+	})
 }
 
 // TestShareLengths checks the largest complete PDU and one extra byte.
@@ -251,6 +319,7 @@ func TestEncodeShareDataPDU(t *testing.T) {
 	}
 }
 
+// TestDecodeShareDataHeader checks the share, stream and type IDs.
 func TestDecodeShareDataHeader(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -312,6 +381,7 @@ func TestDecodeShareDataHeader(t *testing.T) {
 	}
 }
 
+// TestEncodeSynchronize checks the message type and target user.
 func TestEncodeSynchronize(t *testing.T) {
 	data := EncodeSynchronize(1003)
 	if len(data) != 4 {
@@ -327,6 +397,7 @@ func TestEncodeSynchronize(t *testing.T) {
 	}
 }
 
+// TestEncodeControl checks control actions and reserved fields.
 func TestEncodeControl(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -358,6 +429,7 @@ func TestEncodeControl(t *testing.T) {
 	}
 }
 
+// TestEncodeFontList checks the empty font list and its flags.
 func TestEncodeFontList(t *testing.T) {
 	data := EncodeFontList()
 	if len(data) != 8 {
@@ -381,6 +453,7 @@ func TestEncodeFontList(t *testing.T) {
 	}
 }
 
+// TestDecodeBitmapUpdateData checks slow-path rectangles and short data.
 func TestDecodeBitmapUpdateData(t *testing.T) {
 	// buildRect builds a TS_BITMAP_DATA entry with given fields and bitmap payload.
 	buildRect := func(destLeft, destTop, destRight, destBottom, width, height, bpp, flags uint16, bmpData []byte) []byte {
@@ -408,10 +481,7 @@ func TestDecodeBitmapUpdateData(t *testing.T) {
 			name: "OneRectangle",
 			data: func() []byte {
 				rect := buildRect(0, 0, 63, 63, 64, 64, 16, BitmapCompression, []byte{0xAA, 0xBB})
-				hdr := make([]byte, 4)
-				binary.LittleEndian.PutUint16(hdr[0:2], UpdateBitmap)
-				binary.LittleEndian.PutUint16(hdr[2:4], 1) // numRects
-				return append(hdr, rect...)
+				return slices.Concat([]byte{1, 0, 1, 0}, rect)
 			}(),
 			wantRects: 1,
 		},
@@ -420,11 +490,7 @@ func TestDecodeBitmapUpdateData(t *testing.T) {
 			data: func() []byte {
 				r1 := buildRect(0, 0, 31, 31, 32, 32, 16, 0, []byte{0x01, 0x02, 0x03})
 				r2 := buildRect(32, 0, 63, 31, 32, 32, 24, BitmapCompression, []byte{0x04, 0x05})
-				hdr := make([]byte, 4)
-				binary.LittleEndian.PutUint16(hdr[0:2], UpdateBitmap)
-				binary.LittleEndian.PutUint16(hdr[2:4], 2)
-				out := append(hdr, r1...)
-				return append(out, r2...)
+				return slices.Concat([]byte{1, 0, 2, 0}, r1, r2)
 			}(),
 			wantRects: 2,
 		},
@@ -437,14 +503,11 @@ func TestDecodeBitmapUpdateData(t *testing.T) {
 			name: "TruncatedBitmapData",
 			data: func() []byte {
 				// Claim 10 bytes of bitmap data but only provide 2
-				hdr := make([]byte, 4)
-				binary.LittleEndian.PutUint16(hdr[0:2], UpdateBitmap)
-				binary.LittleEndian.PutUint16(hdr[2:4], 1)
 				rect := make([]byte, 18+2)                     // header + only 2 bytes of data
 				binary.LittleEndian.PutUint16(rect[16:18], 10) // claim 10 bytes
 				rect[18] = 0xFF
 				rect[19] = 0xFE
-				return append(hdr, rect...)
+				return slices.Concat([]byte{1, 0, 1, 0}, rect)
 			}(),
 			wantErr: true,
 		},
@@ -471,10 +534,7 @@ func TestDecodeBitmapUpdateData(t *testing.T) {
 	// Verify first rectangle fields from "OneRectangle" case
 	t.Run("OneRectangleFields", func(t *testing.T) {
 		rect := buildRect(10, 20, 73, 83, 64, 64, 16, BitmapCompression, []byte{0xDE, 0xAD})
-		hdr := make([]byte, 4)
-		binary.LittleEndian.PutUint16(hdr[0:2], UpdateBitmap)
-		binary.LittleEndian.PutUint16(hdr[2:4], 1)
-		data := append(hdr, rect...)
+		data := slices.Concat([]byte{1, 0, 1, 0}, rect)
 
 		rects, err := DecodeBitmapUpdateData(data)
 		if err != nil {
@@ -511,6 +571,7 @@ func TestDecodeBitmapUpdateData(t *testing.T) {
 	})
 }
 
+// TestDecodeFastPathBitmapUpdate checks fast-path rectangle framing.
 func TestDecodeFastPathBitmapUpdate(t *testing.T) {
 	buildRect := func(destLeft, destTop, destRight, destBottom, width, height, bpp, flags uint16, bmpData []byte) []byte {
 		buf := make([]byte, 18+len(bmpData))
@@ -532,8 +593,8 @@ func TestDecodeFastPathBitmapUpdate(t *testing.T) {
 		// Fast-path bitmapUpdateData is a TS_UPDATE_BITMAP_DATA:
 		// updateType(u16) + numRects(u16) + rect data
 		var data []byte
-		data = appendU16(nil, 0x0001) // updateType = UPDATETYPE_BITMAP
-		data = appendU16(data, 1)     // numRects
+		data = binary.LittleEndian.AppendUint16(nil, 0x0001) // updateType = UPDATETYPE_BITMAP
+		data = binary.LittleEndian.AppendUint16(data, 1)     // numRects
 		data = append(data, rect...)
 
 		rects, err := DecodeFastPathBitmapUpdate(data)
@@ -566,8 +627,8 @@ func TestDecodeFastPathBitmapUpdate(t *testing.T) {
 		r1 := buildRect(0, 0, 31, 31, 32, 32, 16, 0, []byte{0x01, 0x02})
 		r2 := buildRect(32, 0, 63, 31, 32, 32, 24, BitmapCompression, []byte{0x03})
 		var data []byte
-		data = appendU16(nil, 0x0001) // updateType
-		data = appendU16(data, 2)
+		data = binary.LittleEndian.AppendUint16(nil, 0x0001) // updateType
+		data = binary.LittleEndian.AppendUint16(data, 2)
 		data = append(data, r1...)
 		data = append(data, r2...)
 
@@ -593,8 +654,8 @@ func TestDecodeFastPathBitmapUpdate(t *testing.T) {
 	t.Run("TruncatedRect", func(t *testing.T) {
 		// updateType + numRects=1 but no rect data
 		var data []byte
-		data = appendU16(nil, 0x0001) // updateType
-		data = appendU16(data, 1)     // numRects
+		data = binary.LittleEndian.AppendUint16(nil, 0x0001) // updateType
+		data = binary.LittleEndian.AppendUint16(data, 1)     // numRects
 		_, err := DecodeFastPathBitmapUpdate(data)
 		if err == nil {
 			t.Fatal("expected error for truncated rect data")
@@ -602,6 +663,7 @@ func TestDecodeFastPathBitmapUpdate(t *testing.T) {
 	})
 }
 
+// TestEncodeInputPDU checks event count, padding and data.
 func TestEncodeInputPDU(t *testing.T) {
 	events := []byte{0x01, 0x02, 0x03, 0x04}
 	data := EncodeInputPDU(events, 2)
@@ -622,6 +684,7 @@ func TestEncodeInputPDU(t *testing.T) {
 	}
 }
 
+// TestEncodeScancodeEvent checks scan code and keyboard flags.
 func TestEncodeScancodeEvent(t *testing.T) {
 	data := EncodeScancodeEvent(0x1E, KbdFlagsRelease|KbdFlagsExtended)
 
@@ -651,6 +714,7 @@ func TestEncodeScancodeEvent(t *testing.T) {
 	}
 }
 
+// TestEncodeMouseEvent checks mouse flags and pointer coordinates.
 func TestEncodeMouseEvent(t *testing.T) {
 	data := EncodeMouseEvent(PtrFlagsMove|PtrFlagsButton1|PtrFlagsDown, 320, 240)
 
@@ -680,23 +744,11 @@ func TestEncodeMouseEvent(t *testing.T) {
 	}
 }
 
-// Helper: build 6-byte data from three little-endian uint16 values
+// leU16 builds a Share Control Header from three little-endian fields.
 func leU16(a, b, c uint16) []byte {
 	buf := make([]byte, 6)
 	binary.LittleEndian.PutUint16(buf[0:2], a)
 	binary.LittleEndian.PutUint16(buf[2:4], b)
 	binary.LittleEndian.PutUint16(buf[4:6], c)
 	return buf
-}
-
-func appendU16(b []byte, v uint16) []byte {
-	var buf [2]byte
-	binary.LittleEndian.PutUint16(buf[:], v)
-	return append(b, buf[:]...)
-}
-
-func appendU32(b []byte, v uint32) []byte {
-	var buf [4]byte
-	binary.LittleEndian.PutUint32(buf[:], v)
-	return append(b, buf[:]...)
 }

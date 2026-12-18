@@ -17,6 +17,7 @@ import (
 // packetCapture records complete writes without opening a connection.
 type packetCapture struct {
 	net.Conn
+	input   bytes.Reader
 	packets [][]byte
 }
 
@@ -26,8 +27,8 @@ func (c *packetCapture) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-// Read ends the handshake after the captured request.
-func (*packetCapture) Read([]byte) (int, error) { return 0, io.EOF }
+// Read supplies scripted server packets and returns EOF when exhausted.
+func (c *packetCapture) Read(buf []byte) (int, error) { return c.input.Read(buf) }
 
 // captureClient uses distinct user, I/O channel and share IDs.
 func captureClient() (*Client, *packetCapture) {
@@ -39,6 +40,50 @@ func captureClient() (*Client, *packetCapture) {
 	}
 	c.shareID.Store(0x12345678)
 	return c, conn
+}
+
+// TestCapabilitiesExchange checks the offer and reply across reactivation.
+func TestCapabilitiesExchange(t *testing.T) {
+	c, conn := captureClient()
+	c.logPdu = discardLogger
+	c.serverCaps = 1 << 26 // Multifrag Update from the previous activation.
+	c.serverBpp = 32
+	offer := []byte{
+		3, 0, 0, 74, 2, 0xf0, 0x80,
+		0x68, 0, 1, 3, 0xeb, 0x70, 60,
+		60, 0, 0x11, 0, 0xea, 3, 1, 2, 3, 4,
+		4, 0, 38, 0, 'R', 'D', 'P', 0, 2, 0, 0, 0,
+		2, 0, 28, 0, 16, 0, 1, 0, 1, 0, 1, 0, // Bitmap, 16 bpp.
+		0, 4, 0, 3, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0,
+		0x1b, 0, 6, 0, 1, 0, // Large Pointer.
+		5, 6, 7, 8, // Session ID.
+	}
+	conn.input.Reset(offer)
+	if err := c.handleCapabilitiesExchange(); err != nil {
+		t.Fatal(err)
+	}
+	if c.serverCaps != 1<<2|1<<27 || c.serverBpp != 16 {
+		t.Errorf("negotiated mask %#x and depth %d", c.serverCaps, c.serverBpp)
+	}
+	wantHeader := []byte{
+		0xb2, 1, 0x13, 0, 0xee, 3, 1, 2, 3, 4, 0xea, 3,
+		6, 0, 0x9c, 1, 'M', 'S', 'T', 'S', 'C', 0, 16, 0, 0, 0,
+	}
+	if len(conn.packets) != 1 || len(conn.packets[0]) != 449 {
+		t.Fatalf("unexpected Confirm Active response %x", conn.packets)
+	}
+	reply := conn.packets[0][15:] // Skip TPKT, X.224 and MCS headers.
+	if !bytes.HasPrefix(reply, wantHeader) || !bytes.HasSuffix(reply, []byte{0x1b, 0, 6, 0, 1, 0}) {
+		t.Errorf("unexpected Confirm Active header %x or last set %x", reply[:26], reply[len(reply)-6:])
+	}
+
+	offer[20] = 9  // Different share ID.
+	offer[26] = 43 // Only 42 bytes remain for the declared capability block.
+	conn.input.Reset(offer)
+	err := c.handleCapabilitiesExchange()
+	if !errors.Is(err, ErrCapabilitiesFailed) || len(conn.packets) != 1 || c.shareID.Load() != 0x04030201 {
+		t.Errorf("invalid offer: %v, %d writes, share %#x", err, len(conn.packets), c.shareID.Load())
+	}
 }
 
 // TestSharePacket checks framing, buffer reuse and failed sends.

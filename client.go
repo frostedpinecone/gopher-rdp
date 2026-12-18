@@ -1914,9 +1914,7 @@ func (c *Client) handleLicensing() error {
 
 // handleCapabilitiesExchange reads the server's Demand Active PDU and
 // responds with a Confirm Active PDU containing our capability sets.
-// With TLS, the MCS user data starts directly with the Share Control Header.
-// With Standard RDP Security, the security header is stripped and data decrypted
-// by readDecryptedPDU.
+// readDecryptedPDU handles the security header for Standard RDP Security.
 func (c *Client) handleCapabilitiesExchange() error {
 	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "waiting for Demand Active PDU")
 
@@ -1945,54 +1943,70 @@ func (c *Client) handleCapabilitiesExchange() error {
 		return fmt.Errorf("%w: %w", ErrCapabilitiesFailed, err)
 	}
 
-	c.shareID.Store(da.ShareID)
-	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "Demand Active", util.Hex8("shareID", da.ShareID), slog.Int("serverCaps", int(da.NumberCapabilities)))
-
-	// Parse server capabilities and build a bitfield for conditional cap echo.
-	c.serverCaps = 0
-	if serverCaps, err := caps.DecodeCapabilitySets(c.logPdu, da.CapabilitySets, da.NumberCapabilities); err == nil {
-		for _, sc := range serverCaps {
-			if sc.Type < 32 {
-				c.serverCaps |= 1 << sc.Type
-			}
-			c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "server capability", util.Hex4("type", sc.Type), slog.Int("payloadLen", len(sc.Payload)))
-			switch sc.Type {
-			case caps.TypeBitmap:
-				// MS-RDPBCGR 2.2.7.1.2: preferredBitsPerPixel at offset 0
-				if len(sc.Payload) >= 2 {
-					bpp := int(binary.LittleEndian.Uint16(sc.Payload[0:2]))
-					if bpp == 8 || bpp == 15 || bpp == 16 || bpp == 24 || bpp == 32 {
-						c.serverBpp = bpp
-					}
-					c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "server bitmap depth", slog.Int("bpp", bpp))
-				}
-			case caps.TypeSurfaceCommands:
-				if len(sc.Payload) >= 4 {
-					flags := binary.LittleEndian.Uint32(sc.Payload[0:4])
-					c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "surface command flags", util.Hex8("cmdFlags", flags))
-				}
-			case caps.TypeBitmapCodecs:
-				if len(sc.Payload) >= 1 {
-					count := sc.Payload[0]
-					c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "bitmap codecs", slog.Int("count", int(count)))
-					p := 1
-					for i := byte(0); i < count && p+19 <= len(sc.Payload); i++ {
-						guid := sc.Payload[p : p+16]
-						codecID := sc.Payload[p+16]
-						propLen := int(binary.LittleEndian.Uint16(sc.Payload[p+17 : p+19]))
-						c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "bitmap codec", slog.Int("index", int(i)), util.Bytes("guid", guid), slog.Int("codecID", int(codecID)), slog.Int("propLen", propLen))
-						p += 19 + propLen
-					}
-				}
-			}
-		}
+	sets, err := caps.DecodeCapabilitySets(c.logPdu, da.CapabilitySets, da.NumberCapabilities)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrCapabilitiesFailed, err)
 	}
 
+	c.shareID.Store(da.ShareID)
+	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "Demand Active", util.Hex8("shareID", da.ShareID), slog.Int("serverCaps", int(da.NumberCapabilities)))
+	c.serverCaps = 0
+	for _, set := range sets {
+		c.applyServerCapability(set)
+	}
 	return c.sendConfirmActive()
 }
 
-// sendConfirmActive builds and sends the Confirm Active PDU with our capability sets.
-// Called during initial connection (single-threaded) and reactivation (from receiveLoop).
+// applyServerCapability records the server's offer for Confirm Active
+// and updates the color depth used to decode incoming bitmaps.
+func (c *Client) applyServerCapability(set caps.CapabilitySet) {
+	if set.Type < 32 {
+		c.serverCaps |= 1 << set.Type
+	}
+	payload := set.Payload
+	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "server capability", util.Hex4("type", set.Type), slog.Int("payloadLen", len(payload)))
+	switch set.Type {
+	case caps.TypeBitmap:
+		if len(payload) >= 2 {
+			bpp := int(binary.LittleEndian.Uint16(payload))
+			switch bpp {
+			case 8, 15, 16, 24, 32:
+				c.serverBpp = bpp
+			}
+			c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "server bitmap depth", slog.Int("bpp", bpp))
+		}
+	case caps.TypeSurfaceCommands:
+		if len(payload) >= 4 {
+			flags := binary.LittleEndian.Uint32(payload)
+			c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "surface command flags", util.Hex8("cmdFlags", flags))
+		}
+	case caps.TypeBitmapCodecs:
+		c.logBitmapCodecs(payload)
+	}
+}
+
+// logBitmapCodecs walks the variable-length codec descriptors.
+func (c *Client) logBitmapCodecs(payload []byte) {
+	if len(payload) == 0 {
+		return
+	}
+	count := int(payload[0])
+	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "bitmap codecs", slog.Int("count", count))
+	payload = payload[1:]
+	for i := 0; i < count && len(payload) >= 19; i++ {
+		propLen := int(binary.LittleEndian.Uint16(payload[17:]))
+		c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "bitmap codec",
+			slog.Int("index", i), util.Bytes("guid", payload[:16]),
+			slog.Int("codecID", int(payload[16])), slog.Int("propLen", propLen))
+		if propLen > len(payload)-19 {
+			return
+		}
+		payload = payload[19+propLen:]
+	}
+}
+
+// sendConfirmActive sends client capabilities during initial setup
+// and reactivation from the receive loop.
 func (c *Client) sendConfirmActive() error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
@@ -2008,6 +2022,9 @@ func (c *Client) sendConfirmActive() error {
 	}
 
 	pduData := pdu.EncodeConfirmActive(ca, c.userChannelID)
+	if pduData == nil {
+		return fmt.Errorf("%w: Confirm Active PDU too large", ErrCapabilitiesFailed)
+	}
 
 	// Encrypt if using Standard RDP Security
 	if c.crypto != nil {

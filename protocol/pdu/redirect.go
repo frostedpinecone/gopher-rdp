@@ -1,8 +1,9 @@
-// Server Redirection PDU decoding (MS-RDPBCGR 2.2.13.1).
 package pdu
 
 import (
+	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"unicode/utf16"
 )
@@ -44,128 +45,72 @@ type RedirectInfo struct {
 	LoadBalanceInfo []byte // load balancer routing token
 }
 
-// DecodeRedirectPDU parses a Server Redirection PDU payload.
-// enhanced indicates whether this is a Standard (type 4) or Enhanced (type 10) redirect.
-// data starts after the Share Control Header.
+// DecodeRedirectPDU parses the bytes after the Share Control Header.
+// Set enhanced for type 10, which carries an extra session header.
 func DecodeRedirectPDU(data []byte, enhanced bool) (*RedirectInfo, error) {
-	off := 0
-
-	// 2 bytes padding
-	if off+2 > len(data) {
-		return nil, fmt.Errorf("redirect PDU too short for padding")
+	if len(data) < 2 {
+		return nil, errors.New("redirect PDU too short for padding")
 	}
-	off += 2
+	data = data[2:]
 
 	ri := &RedirectInfo{}
-
 	if enhanced {
-		// Enhanced: redirectIdentifier(u16) + totalLength(u16) + sessionID(u32)
-		if off+8 > len(data) {
-			return nil, fmt.Errorf("redirect PDU too short for enhanced header")
+		if len(data) < 8 {
+			return nil, errors.New("redirect PDU too short for enhanced header")
 		}
-		off += 2 // redirectIdentifier (0x0400)
-		off += 2 // totalLength
-		ri.SessionID = binary.LittleEndian.Uint32(data[off : off+4])
-		off += 4
+		// The identifier and total length precede the session ID.
+		ri.SessionID = binary.LittleEndian.Uint32(data[4:])
+		data = data[8:]
 	}
-
-	// redirFlags(u32)
-	if off+4 > len(data) {
-		return nil, fmt.Errorf("redirect PDU too short for flags")
+	if len(data) < 4 {
+		return nil, errors.New("redirect PDU too short for flags")
 	}
-	ri.Flags = binary.LittleEndian.Uint32(data[off : off+4])
-	off += 4
-
-	if ri.Flags&LBTargetNetAddress != 0 {
-		s, n, err := readRedirectUTF16(data, off)
-		if err != nil {
-			return nil, fmt.Errorf("TargetNetAddress: %w", err)
-		}
-		ri.Server = s
-		off += n
+	ri.Flags = binary.LittleEndian.Uint32(data)
+	if err := ri.decodeFields(data[4:]); err != nil {
+		return nil, err
 	}
-
-	if ri.Flags&LBLoadBalanceInfo != 0 {
-		b, n, err := readRedirectBlob(data, off)
-		if err != nil {
-			return nil, fmt.Errorf("LoadBalanceInfo: %w", err)
-		}
-		ri.LoadBalanceInfo = b
-		off += n
-	}
-
-	if ri.Flags&LBUsername != 0 {
-		s, n, err := readRedirectUTF16(data, off)
-		if err != nil {
-			return nil, fmt.Errorf("username: %w", err)
-		}
-		ri.Username = s
-		off += n
-	}
-
-	if ri.Flags&LBDomain != 0 {
-		s, n, err := readRedirectUTF16(data, off)
-		if err != nil {
-			return nil, fmt.Errorf("domain: %w", err)
-		}
-		ri.Domain = s
-		off += n
-	}
-
-	if ri.Flags&LBPassword != 0 {
-		b, n, err := readRedirectBlob(data, off)
-		if err != nil {
-			return nil, fmt.Errorf("password: %w", err)
-		}
-		ri.Password = b
-		off += n
-	}
-
-	if ri.Flags&LBTargetFQDN != 0 {
-		s, _, err := readRedirectUTF16(data, off)
-		if err != nil {
-			return nil, fmt.Errorf("TargetFQDN: %w", err)
-		}
-		// FQDN overrides NetAddress
-		ri.Server = s
-	}
-
 	if ri.Flags&LBNoRedirect != 0 {
 		ri.Server = ""
 	}
-
 	return ri, nil
 }
 
-// readRedirectBlob reads a length(u32)-prefixed opaque blob.
-// Returns the data and total bytes consumed (4 + length).
-func readRedirectBlob(data []byte, off int) ([]byte, int, error) {
-	if off+4 > len(data) {
-		return nil, 0, fmt.Errorf("truncated at length")
+// decodeFields reads length-prefixed fields in wire order. The FQDN,
+// when present, replaces the earlier network address.
+func (ri *RedirectInfo) decodeFields(data []byte) error {
+	fields := [...]struct {
+		flag uint32
+		name string
+		text *string
+		blob *[]byte
+	}{
+		{LBTargetNetAddress, "TargetNetAddress", &ri.Server, nil},
+		{LBLoadBalanceInfo, "LoadBalanceInfo", nil, &ri.LoadBalanceInfo},
+		{LBUsername, "username", &ri.Username, nil},
+		{LBDomain, "domain", &ri.Domain, nil},
+		{LBPassword, "password", nil, &ri.Password},
+		{LBTargetFQDN, "TargetFQDN", &ri.Server, nil},
 	}
-	blobLen := binary.LittleEndian.Uint32(data[off : off+4])
-	off2 := off + 4
-	if off2+int(blobLen) > len(data) {
-		return nil, 0, fmt.Errorf("truncated at data (need %d, have %d)", blobLen, len(data)-off2)
+	for _, field := range fields {
+		if ri.Flags&field.flag == 0 {
+			continue
+		}
+		if len(data) < 4 {
+			return fmt.Errorf("%s: truncated at length", field.name)
+		}
+		size := binary.LittleEndian.Uint32(data)
+		data = data[4:]
+		if uint64(size) > uint64(len(data)) {
+			return fmt.Errorf("%s: truncated at data (need %d, have %d)", field.name, size, len(data))
+		}
+		if field.text != nil {
+			*field.text = decodeUTF16(data[:size])
+		} else {
+			*field.blob = bytes.Clone(data[:size])
+		}
+		data = data[size:]
 	}
-	b := make([]byte, blobLen)
-	copy(b, data[off2:off2+int(blobLen)])
-	return b, 4 + int(blobLen), nil
-}
-
-// readRedirectUTF16 reads a length(u32)-prefixed null-terminated UTF-16LE string.
-// Returns the Go string and total bytes consumed (4 + length).
-func readRedirectUTF16(data []byte, off int) (string, int, error) {
-	if off+4 > len(data) {
-		return "", 0, fmt.Errorf("truncated at length")
-	}
-	strLen := binary.LittleEndian.Uint32(data[off : off+4])
-	off2 := off + 4
-	if off2+int(strLen) > len(data) {
-		return "", 0, fmt.Errorf("truncated at data (need %d, have %d)", strLen, len(data)-off2)
-	}
-	s := decodeUTF16(data[off2 : off2+int(strLen)])
-	return s, 4 + int(strLen), nil
+	return nil
 }
 
 // decodeUTF16 converts a null-terminated UTF-16LE byte slice to a Go string.

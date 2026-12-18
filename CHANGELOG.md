@@ -55,6 +55,11 @@
 - Checked BER field sizes, server channel lists and multi-monitor desktop
   dimensions during connection setup. Fixed-width client names now keep
   complete UTF-16 characters and reserve space for the terminator.
+- Fixed Demand Active decoding so the session ID stays separate from
+  capability data. The client rejects incomplete capability blocks and
+  Confirm Active packets larger than 65,535 bytes.
+- Checked redirection field lengths before slicing the packet on 32-bit
+  systems.
 
 ## Inherited upstream history
 

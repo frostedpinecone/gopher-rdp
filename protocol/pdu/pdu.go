@@ -1,9 +1,10 @@
-// Package pdu implements RDP Share Control PDU framing (MS-RDPBCGR section 2.2.8.1).
+// Package pdu implements RDP Share Control framing (MS-RDPBCGR 2.2.8.1).
 package pdu
 
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"log/slog"
 	"math"
 	"slices"
@@ -36,65 +37,44 @@ const (
 	PDUType2FrameAcknowledge    uint8 = 56 // 0x38
 )
 
-// ErrorInfoName returns a human-readable name for an error info code.
-func ErrorInfoName(code uint32) string {
-	switch code {
-	case 0x00000000:
-		return "ERRINFO_NONE"
-	case 0x00000001:
-		return "ERRINFO_RPC_INITIATED_DISCONNECT"
-	case 0x00000002:
-		return "ERRINFO_RPC_INITIATED_LOGOFF"
-	case 0x00000003:
-		return "ERRINFO_IDLE_TIMEOUT"
-	case 0x00000004:
-		return "ERRINFO_LOGON_TIMER_EXPIRED"
-	case 0x00000005:
-		return "ERRINFO_DISCONNECTED_BY_OTHER_CONNECTION"
-	case 0x00000006:
-		return "ERRINFO_OUT_OF_MEMORY"
-	case 0x00000007:
-		return "ERRINFO_SERVER_DENIED_CONNECTION"
-	case 0x00000009:
-		return "ERRINFO_SERVER_INSUFFICIENT_PRIVILEGES"
-	case 0x0000000A:
-		return "ERRINFO_SERVER_FRESH_CREDENTIALS_REQUIRED"
-	case 0x0000000B:
-		return "ERRINFO_RPC_INITIATED_DISCONNECT_BY_USER"
-	case 0x0000000C:
-		return "ERRINFO_LOGOFF_BY_USER"
-	case 0x0000000F:
-		return "ERRINFO_CLOSE_STACK_ON_DRIVER_NOT_READY"
-	case 0x00000010:
-		return "ERRINFO_SERVER_DWM_CRASH"
-	case 0x00000011:
-		return "ERRINFO_CLOSE_STACK_ON_DRIVER_FAILURE"
-	case 0x00000012:
-		return "ERRINFO_CLOSE_STACK_ON_DRIVER_IFACE_FAILURE"
-	case 0x000010C9:
-		return "ERRINFO_UNKNOWNPDUTYPE2"
-	case 0x000010CA:
-		return "ERRINFO_UNKNOWNPDUTYPE"
-	case 0x000010CB:
-		return "ERRINFO_DATAPDUSEQUENCE"
-	case 0x000010E5:
-		return "ERRINFO_CONFIRMACTIVEPDUTOOSHORT"
-	case 0x0000112C:
-		return "ERRINFO_BAD_FRAME_ACK_DATA"
-	case 0x00001133:
-		return "ERRINFO_VCDECODINGERROR"
-	case 0x00001191:
-		return "ERRINFO_UPDATESESSIONKEYFAILED"
-	case 0x00001192:
-		return "ERRINFO_DECRYPTFAILED"
-	case 0x00001193:
-		return "ERRINFO_ENCRYPTFAILED"
-	default:
-		return "ERRINFO_UNKNOWN"
-	}
+// errorInfoNames maps known disconnect codes to their diagnostic names.
+var errorInfoNames = map[uint32]string{
+	0x00000000: "ERRINFO_NONE",
+	0x00000001: "ERRINFO_RPC_INITIATED_DISCONNECT",
+	0x00000002: "ERRINFO_RPC_INITIATED_LOGOFF",
+	0x00000003: "ERRINFO_IDLE_TIMEOUT",
+	0x00000004: "ERRINFO_LOGON_TIMER_EXPIRED",
+	0x00000005: "ERRINFO_DISCONNECTED_BY_OTHER_CONNECTION",
+	0x00000006: "ERRINFO_OUT_OF_MEMORY",
+	0x00000007: "ERRINFO_SERVER_DENIED_CONNECTION",
+	0x00000009: "ERRINFO_SERVER_INSUFFICIENT_PRIVILEGES",
+	0x0000000A: "ERRINFO_SERVER_FRESH_CREDENTIALS_REQUIRED",
+	0x0000000B: "ERRINFO_RPC_INITIATED_DISCONNECT_BY_USER",
+	0x0000000C: "ERRINFO_LOGOFF_BY_USER",
+	0x0000000F: "ERRINFO_CLOSE_STACK_ON_DRIVER_NOT_READY",
+	0x00000010: "ERRINFO_SERVER_DWM_CRASH",
+	0x00000011: "ERRINFO_CLOSE_STACK_ON_DRIVER_FAILURE",
+	0x00000012: "ERRINFO_CLOSE_STACK_ON_DRIVER_IFACE_FAILURE",
+	0x000010C9: "ERRINFO_UNKNOWNPDUTYPE2",
+	0x000010CA: "ERRINFO_UNKNOWNPDUTYPE",
+	0x000010CB: "ERRINFO_DATAPDUSEQUENCE",
+	0x000010E5: "ERRINFO_CONFIRMACTIVEPDUTOOSHORT",
+	0x0000112C: "ERRINFO_BAD_FRAME_ACK_DATA",
+	0x00001133: "ERRINFO_VCDECODINGERROR",
+	0x00001191: "ERRINFO_UPDATESESSIONKEYFAILED",
+	0x00001192: "ERRINFO_DECRYPTFAILED",
+	0x00001193: "ERRINFO_ENCRYPTFAILED",
 }
 
-// Stream priority
+// ErrorInfoName returns the diagnostic name for an error info code.
+func ErrorInfoName(code uint32) string {
+	if name, ok := errorInfoNames[code]; ok {
+		return name
+	}
+	return "ERRINFO_UNKNOWN"
+}
+
+// StreamLow selects the low-priority stream for Share Data PDUs.
 const StreamLow uint8 = 1
 
 // Update types (updateType field in TS_UPDATE_PDU)
@@ -153,7 +133,7 @@ const (
 	ControlCooperate      uint16 = 0x0004
 )
 
-// ShareControlHeader is the 6-byte header present at the start of every Share Control PDU.
+// ShareControlHeader starts each Share Control PDU with six bytes.
 type ShareControlHeader struct {
 	TotalLength uint16 // total PDU size including this header
 	PDUType     uint16 // low 4 bits = type, bits 4-15 = version (0x0010)
@@ -199,55 +179,33 @@ func DecodeShareControlHeader(log *slog.Logger, data []byte) (ShareControlHeader
 	return hdr, data[6:], nil
 }
 
-// DecodeDemandActive parses a Demand Active PDU from data that starts
-// immediately after the Share Control Header.
+// DecodeDemandActive parses the payload after the Share Control Header.
+// It also accepts servers that omit the trailing session ID.
 func DecodeDemandActive(log *slog.Logger, data []byte) (*DemandActive, error) {
-	// Minimum: shareID(4) + sourceDescLen(2) + combinedCapsLen(2) + sourceDesc(>=0)
-	//          + numCaps(2) + pad(2) + sessionID(4) = 16 bytes minimum with 0-len sourceDesc
-	if len(data) < 12 {
+	if len(data) < 8 {
 		return nil, errShortDemand
 	}
 
-	da := &DemandActive{}
-	off := 0
-
-	da.ShareID = binary.LittleEndian.Uint32(data[off : off+4])
-	off += 4
-	da.SourceDescriptorLen = binary.LittleEndian.Uint16(data[off : off+2])
-	off += 2
-	da.CombinedCapsLen = binary.LittleEndian.Uint16(data[off : off+2])
-	off += 2
-
-	sdLen := int(da.SourceDescriptorLen)
-	if off+sdLen > len(data) {
+	le := binary.LittleEndian
+	da := &DemandActive{
+		ShareID:             le.Uint32(data),
+		SourceDescriptorLen: le.Uint16(data[4:]),
+		CombinedCapsLen:     le.Uint16(data[6:]),
+	}
+	// The combined length includes the count and padding (MS-RDPBCGR 2.2.1.13.1.1).
+	start := 8 + int(da.SourceDescriptorLen)
+	end := start + int(da.CombinedCapsLen)
+	if da.CombinedCapsLen < 4 || end > len(data) {
 		return nil, errShortDemand
 	}
-	da.SourceDescriptor = data[off : off+sdLen]
-	off += sdLen
-
-	// numberCapabilities(2) + pad(2)
-	if off+4 > len(data) {
-		return nil, errShortDemand
+	da.SourceDescriptor = data[8:start]
+	da.NumberCapabilities = le.Uint16(data[start:])
+	da.Pad2Octets = le.Uint16(data[start+2:])
+	if start+4 < end {
+		da.CapabilitySets = data[start+4 : end]
 	}
-	da.NumberCapabilities = binary.LittleEndian.Uint16(data[off : off+2])
-	off += 2
-	da.Pad2Octets = binary.LittleEndian.Uint16(data[off : off+2])
-	off += 2
-
-	capsLen := int(da.CombinedCapsLen)
-	if off+capsLen > len(data) {
-		// Use remaining data as capability sets
-		capsLen = len(data) - off
-	}
-
-	if capsLen > 0 {
-		da.CapabilitySets = data[off : off+capsLen]
-		off += capsLen
-	}
-
-	// SessionID (4 bytes) — may not be present (optional per spec)
-	if off+4 <= len(data) {
-		da.SessionID = binary.LittleEndian.Uint32(data[off : off+4])
+	if len(data)-end >= 4 {
+		da.SessionID = le.Uint32(data[end:])
 	}
 
 	log.LogAttrs(context.Background(), slog.LevelDebug, "demand active", util.Hex8("shareID", da.ShareID), slog.Int("numCaps", int(da.NumberCapabilities)), slog.Int("capsLen", int(da.CombinedCapsLen)))
@@ -255,44 +213,33 @@ func DecodeDemandActive(log *slog.Logger, data []byte) (*DemandActive, error) {
 }
 
 // EncodeConfirmActive builds a complete Confirm Active PDU including
-// the Share Control Header. Single allocation.
+// the Share Control Header. It returns nil for lengths above 65535.
 func EncodeConfirmActive(ca *ConfirmActive, pduSource uint16) []byte {
-	sdLen := len(ca.SourceDescriptor)
-	capsLen := len(ca.CapabilitySets)
+	// The fixed fields include the share header (6), the active header
+	// (10), and the capability count and padding (4).
+	const fixedSize = 6 + 10 + 4
+	sdLen, capsLen := len(ca.SourceDescriptor), len(ca.CapabilitySets)
+	// Bound both fields before adding their lengths on 32-bit hosts.
+	if sdLen > math.MaxUint16 || capsLen > math.MaxUint16 {
+		return nil
+	}
+	if fixedSize+sdLen+capsLen > math.MaxUint16 {
+		return nil
+	}
 
-	// Share Control Header (6) + shareID(4) + originatorId(2) + sourceDescLen(2)
-	// + combinedCapsLen(2) + sourceDesc + numCaps(2) + pad(2) + capsSets
-	totalLen := 6 + 4 + 2 + 2 + 2 + sdLen + 2 + 2 + capsLen
-
-	buf := make([]byte, totalLen)
-	off := 0
-
-	// Share Control Header
-	binary.LittleEndian.PutUint16(buf[off:], uint16(totalLen))
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], TypeConfirmActive)
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], pduSource)
-	off += 2
-
-	// Confirm Active body (MS-RDPBCGR 2.2.1.13.2.1)
-	binary.LittleEndian.PutUint32(buf[off:], ca.ShareID)
-	off += 4
-	binary.LittleEndian.PutUint16(buf[off:], 0x03EA) // originatorId: server channel ID
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], uint16(sdLen))
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], uint16(4+capsLen)) // numCaps(2) + pad(2) + capsSets
-	off += 2
-	copy(buf[off:], ca.SourceDescriptor)
-	off += sdLen
-	binary.LittleEndian.PutUint16(buf[off:], ca.NumberCapabilities)
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], ca.Pad2Octets)
-	off += 2
-	copy(buf[off:], ca.CapabilitySets)
-
-	return buf
+	le := binary.LittleEndian
+	buf := make([]byte, 0, fixedSize+sdLen+capsLen)
+	buf = le.AppendUint16(buf, fixedSize+uint16(sdLen)+uint16(capsLen))
+	buf = le.AppendUint16(buf, TypeConfirmActive)
+	buf = le.AppendUint16(buf, pduSource)
+	buf = le.AppendUint32(buf, ca.ShareID)
+	buf = le.AppendUint16(buf, 0x03EA) // Server channel ID.
+	buf = le.AppendUint16(buf, uint16(sdLen))
+	buf = le.AppendUint16(buf, 4+uint16(capsLen))
+	buf = append(buf, ca.SourceDescriptor...)
+	buf = le.AppendUint16(buf, ca.NumberCapabilities)
+	buf = le.AppendUint16(buf, ca.Pad2Octets)
+	return append(buf, ca.CapabilitySets...)
 }
 
 // ShareDataHeader is the 12-byte header within a TypeData Share Control PDU.
@@ -404,7 +351,7 @@ func DecodeBitmapUpdateData(data []byte) ([]BitmapData, error) {
 
 // DecodeFastPathBitmapUpdate parses a fast-path bitmap update payload:
 // updateType(u16) + numberRectangles(u16) + array of TS_BITMAP_DATA.
-// The fast-path bitmapUpdateData is a TS_UPDATE_BITMAP_DATA (same as slow-path).
+// Both paths use TS_UPDATE_BITMAP_DATA.
 // Data slices reference the input buffer (no copy).
 func DecodeFastPathBitmapUpdate(data []byte) ([]BitmapData, error) {
 	if len(data) < 4 {
@@ -505,7 +452,7 @@ func AppendMouseEvent(dst []byte, flags, x, y uint16) []byte {
 	return append(dst, buf[:]...)
 }
 
-// EncodeInputPDU builds an Input PDU payload: numEvents(u16) + pad(u16) + events.
+// EncodeInputPDU writes the event count, two padding bytes and events.
 func EncodeInputPDU(events []byte, numEvents uint16) []byte {
 	buf := make([]byte, 0, InputPDUHeaderSize+len(events))
 	buf = AppendInputPDUHeader(buf, numEvents)
@@ -533,7 +480,7 @@ func AppendMouseXEvent(dst []byte, flags, x, y uint16) []byte {
 	return append(dst, buf[:]...)
 }
 
-// EncodeMouseXEvent builds a 12-byte TS_INPUT_EVENT for an extended mouse event.
+// EncodeMouseXEvent builds a 12-byte extended mouse event.
 func EncodeMouseXEvent(flags, x, y uint16) []byte {
 	return AppendMouseXEvent(make([]byte, 0, MouseXEventSize), flags, x, y)
 }
@@ -551,9 +498,8 @@ func EncodeRefreshRect(left, top, right, bottom uint16) []byte {
 	return buf
 }
 
-// EncodeSuppressOutput builds a Suppress Output PDU payload (MS-RDPBCGR 2.2.11.3.1):
-// allowDisplayUpdates(1) + pad3Octets(3) [+ desktopRect(8) if allow].
-// When allow is true, the full desktop rect is included to request a complete repaint.
+// EncodeSuppressOutput builds a Suppress Output PDU (MS-RDPBCGR 2.2.11.3.1).
+// When allow is true, the desktop rectangle requests a full repaint.
 func EncodeSuppressOutput(allow bool, left, top, right, bottom uint16) []byte {
 	if !allow {
 		buf := make([]byte, 4)
@@ -571,12 +517,8 @@ func EncodeSuppressOutput(allow bool, left, top, right, bottom uint16) []byte {
 
 // Sentinel errors (unexported, tested via the public API).
 var (
-	errShortHeader       = shortErr("share control header too short")
-	errShortDemand       = shortErr("demand active PDU too short")
-	errShortShareData    = shortErr("share data header too short")
-	errShortBitmapUpdate = shortErr("bitmap update data too short")
+	errShortHeader       = errors.New("share control header too short")
+	errShortDemand       = errors.New("demand active PDU too short")
+	errShortShareData    = errors.New("share data header too short")
+	errShortBitmapUpdate = errors.New("bitmap update data too short")
 )
-
-type shortErr string
-
-func (e shortErr) Error() string { return string(e) }

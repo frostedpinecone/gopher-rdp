@@ -1,11 +1,13 @@
 package caps
 
 import (
+	"bytes"
 	"encoding/binary"
 	"log/slog"
 	"testing"
 )
 
+// TestEncodeCapSetHeader checks each standalone set type and size.
 func TestEncodeCapSetHeader(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -46,6 +48,7 @@ func TestEncodeCapSetHeader(t *testing.T) {
 	}
 }
 
+// TestEncodeGeneralExtraFlags checks the general feature mask.
 func TestEncodeGeneralExtraFlags(t *testing.T) {
 	data := EncodeGeneral()
 	// extraFlags is at payload offset 10 (header=4, so byte offset 14)
@@ -55,6 +58,7 @@ func TestEncodeGeneralExtraFlags(t *testing.T) {
 	}
 }
 
+// TestEncodeBitmapFields checks dimensions, depth and drawing flags.
 func TestEncodeBitmapFields(t *testing.T) {
 	data := EncodeBitmap(1920, 1080, 32)
 	// preferredBitsPerPixel at payload[0] = data[4]
@@ -86,6 +90,7 @@ func TestEncodeBitmapFields(t *testing.T) {
 	}
 }
 
+// TestEncodeOrderFlags checks drawing order negotiation flags.
 func TestEncodeOrderFlags(t *testing.T) {
 	data := EncodeOrder()
 	// orderFlags at payload[30] = data[34]
@@ -95,6 +100,7 @@ func TestEncodeOrderFlags(t *testing.T) {
 	}
 }
 
+// TestEncodeOrderGlyphSupport checks the advertised drawing orders.
 func TestEncodeOrderGlyphSupport(t *testing.T) {
 	data := EncodeOrder()
 	// orderSupport[32] starts at payload offset 32 = data[36]
@@ -116,6 +122,7 @@ func TestEncodeOrderGlyphSupport(t *testing.T) {
 	}
 }
 
+// TestEncodeBrushColorSupport checks the color brush level.
 func TestEncodeBrushColorSupport(t *testing.T) {
 	data := EncodeBrush()
 	brushSupport := binary.LittleEndian.Uint32(data[4:8])
@@ -124,6 +131,7 @@ func TestEncodeBrushColorSupport(t *testing.T) {
 	}
 }
 
+// TestEncodeGlyphCacheConfig checks cell sizes and fragment storage.
 func TestEncodeGlyphCacheConfig(t *testing.T) {
 	data := EncodeGlyphCache()
 	// 10 caches starting at payload offset 0 = data[4]
@@ -152,6 +160,7 @@ func TestEncodeGlyphCacheConfig(t *testing.T) {
 	}
 }
 
+// TestEncodePointerFields checks color support and both cache sizes.
 func TestEncodePointerFields(t *testing.T) {
 	data := EncodePointer()
 	colorFlag := binary.LittleEndian.Uint16(data[4:6])
@@ -168,6 +177,7 @@ func TestEncodePointerFields(t *testing.T) {
 	}
 }
 
+// TestEncodeInputFlags checks keyboard type, layout and scan codes.
 func TestEncodeInputFlags(t *testing.T) {
 	data := EncodeInput()
 	flags := binary.LittleEndian.Uint16(data[4:6])
@@ -188,6 +198,7 @@ func TestEncodeInputFlags(t *testing.T) {
 	}
 }
 
+// TestEncodeSoundFlags checks system beep support.
 func TestEncodeSoundFlags(t *testing.T) {
 	data := EncodeSound()
 	flags := binary.LittleEndian.Uint16(data[4:6])
@@ -196,6 +207,7 @@ func TestEncodeSoundFlags(t *testing.T) {
 	}
 }
 
+// TestEncodeVirtualChannelFlags checks the compression mode.
 func TestEncodeVirtualChannelFlags(t *testing.T) {
 	data := EncodeVirtualChannel()
 	flags := binary.LittleEndian.Uint32(data[4:8])
@@ -204,6 +216,7 @@ func TestEncodeVirtualChannelFlags(t *testing.T) {
 	}
 }
 
+// TestBuildConfirmCapabilities checks all 22 sets together.
 func TestBuildConfirmCapabilities(t *testing.T) {
 	// Server advertises all cap types — all conditional caps should be echoed.
 	var allCaps uint32 = 0xFFFFFFFF
@@ -242,6 +255,7 @@ func TestBuildConfirmCapabilities(t *testing.T) {
 	}
 }
 
+// TestBuildConfirmCapabilitiesNoGFX excludes graphics pipeline sets.
 func TestBuildConfirmCapabilitiesNoGFX(t *testing.T) {
 	// Server advertises all caps, but gfx=false — GFX caps should be absent.
 	var allCaps uint32 = 0xFFFFFFFF
@@ -267,6 +281,7 @@ func TestBuildConfirmCapabilitiesNoGFX(t *testing.T) {
 	}
 }
 
+// TestBuildConfirmCapabilitiesConditional checks a base-only offer.
 func TestBuildConfirmCapabilitiesConditional(t *testing.T) {
 	// Server doesn't advertise any conditional caps — 15 base caps only.
 	data, count := BuildConfirmCapabilities(1024, 768, 24, true, 0, true)
@@ -290,6 +305,32 @@ func TestBuildConfirmCapabilitiesConditional(t *testing.T) {
 	}
 }
 
+// TestSingleCapability checks each optional server bit in isolation.
+func TestSingleCapability(t *testing.T) {
+	base, count := BuildConfirmCapabilities(800, 600, 16, true, 0, false)
+	if count != 15 || len(base) != 402 {
+		t.Fatalf("base has %d sets in %d bytes", count, len(base))
+	}
+	for _, tc := range []struct {
+		typ  uint16
+		size int
+	}{
+		{0x1a, 8}, {0x1b, 6}, {0x19, 6}, {0x12, 12},
+		{0x1c, 12}, {0x1d, 118}, {0x1e, 8},
+	} {
+		data, n := BuildConfirmCapabilities(800, 600, 16, true, 1<<tc.typ, false)
+		if n != 16 || len(data) != len(base)+tc.size || !bytes.HasPrefix(data, base) {
+			t.Errorf("type %#x: got %d sets in %d bytes, want base plus %d bytes", tc.typ, n, len(data), tc.size)
+			continue
+		}
+		extra := data[len(base):]
+		if binary.LittleEndian.Uint16(extra) != tc.typ || int(binary.LittleEndian.Uint16(extra[2:])) != tc.size {
+			t.Errorf("type %#x: unexpected capability header %x", tc.typ, extra[:4])
+		}
+	}
+}
+
+// TestDecodeCapabilitySetsRoundTrip checks byte-for-byte reconstruction.
 func TestDecodeCapabilitySetsRoundTrip(t *testing.T) {
 	data, count := BuildConfirmCapabilities(800, 600, 16, true, 0xFFFFFFFF, true)
 	sets, err := DecodeCapabilitySets(slog.Default(), data, count)
@@ -317,6 +358,7 @@ func TestDecodeCapabilitySetsRoundTrip(t *testing.T) {
 	}
 }
 
+// TestEncodeBitmapCodecsFields checks codec IDs and properties.
 func TestEncodeBitmapCodecsFields(t *testing.T) {
 	data := EncodeBitmapCodecs()
 	if len(data) != 118 {
@@ -422,6 +464,7 @@ func TestEncodeBitmapCodecsFields(t *testing.T) {
 	}
 }
 
+// TestDecodeCapabilitySetsPartial ignores a truncated first set.
 func TestDecodeCapabilitySetsPartial(t *testing.T) {
 	// Truncated data — should parse what it can
 	data, _ := BuildConfirmCapabilities(1024, 768, 24, true, 0xFFFFFFFF, true)
