@@ -68,6 +68,12 @@ pass-through independently.
 - [Bitmap decoding](../protocol/rle/) handles interleaved RLE for 8-, 15-,
   16- and 24-bit updates. The 32-bit planar decoder supports RGB and YCoCg
   and preserves the row order supplied by each graphics path.
+- [Bitmap updates](../client.go) deliver bottom-up rows. Uncompressed rows
+  are packed or padded to a multiple of four bytes; a rectangle whose
+  length fits neither is dropped. A destination smaller than its bitmap
+  shows the bitmap's top-left part, as FreeRDP's client does. The
+  [framebuffer](../framebuffer.go) keeps each pixel in place when a
+  rectangle extends past the screen's edge.
 - [Drawing orders](../protocol/orders/) include DstBlt, PatBlt, ScrBlt,
   MemBlt, Mem3Blt, SaveBitmap, OpaqueRect, LineTo, Polyline, PolygonSC,
   PolygonCB, EllipseSC, EllipseCB, GlyphIndex, FastIndex and FastGlyph.

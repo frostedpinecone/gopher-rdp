@@ -127,6 +127,11 @@
   shifted or stale pixels. Updates sent to the viewer, including 8-bit
   bitmaps at the edge, now cover only visible pixels. Solid brush fills
   are faster.
+- Uncompressed bitmap updates are no longer drawn upside down. Rows padded
+  to four bytes now decode correctly, a bitmap larger than its destination
+  shows its top-left part, and a rectangle whose length fits neither row
+  layout is dropped. Framebuffer reads and writes keep each pixel in
+  place when a rectangle extends past the screen's edge.
 
 ## Inherited upstream history
 

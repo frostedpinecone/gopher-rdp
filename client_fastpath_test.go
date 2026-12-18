@@ -4,38 +4,35 @@ import (
 	"bytes"
 	"encoding/binary"
 	"log/slog"
+	"slices"
 	"testing"
 
 	"github.com/frostedpinecone/gopher-rdp/protocol/fastpath"
 )
 
+// discardLogger drops every record.
 var discardLogger = slog.New(slog.DiscardHandler)
 
-func TestHandleFastPathPDU_MPPCWrap(t *testing.T) {
+// TestHandleFastPathPDU_MPPCWrap feeds an MPPC match that crosses the
+// history boundary; the client must return without panicking.
+func TestHandleFastPathPDU_MPPCWrap(_ *testing.T) {
 	c := &Client{logFp: discardLogger}
 	// Three compressed bytes whose match source crosses the history boundary.
 	// The decoder must return normally, including when reached from the client.
 	c.handleFastPathPDU(0, []byte{0x83, 0x21, 3, 0, 0xff, 0xff, 0x30})
 }
 
-// buildUpdate builds a single TS_FP_UPDATE entry (same logic as fastpath_test.go).
-func buildUpdate(code, frag, compression byte, updateData []byte) []byte {
-	hdr := code&0x0F | (frag&0x03)<<4 | (compression&0x03)<<6
-	var buf []byte
-	buf = append(buf, hdr)
-	if compression == 0x2 {
-		buf = append(buf, 0x00)
-	}
-	var sizeBuf [2]byte
-	binary.LittleEndian.PutUint16(sizeBuf[:], uint16(len(updateData)))
-	buf = append(buf, sizeBuf[:]...)
-	buf = append(buf, updateData...)
-	return buf
+// buildUpdate builds one uncompressed TS_FP_UPDATE fragment of a
+// bitmap update.
+func buildUpdate(frag byte, updateData []byte) []byte {
+	buf := []byte{fastpath.UpdateBitmap&0x0F | (frag&0x03)<<4}
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(len(updateData)))
+	return append(buf, updateData...)
 }
 
 // buildBitmapPayload builds a minimal fast-path bitmap update payload:
-// updateType(u16) + numRects(u16) + one TS_BITMAP_DATA with the given pixel data.
-// Uses 16bpp and computes width from len(pixels) so dimensions match the data.
+// updateType(u16), numRects(u16) and one TS_BITMAP_DATA holding the
+// pixels. It uses 16 bpp and one row, so the width follows the data.
 func buildBitmapPayload(pixels []byte) []byte {
 	// updateType = UPDATETYPE_BITMAP (0x0001)
 	var typeBuf [2]byte
@@ -68,10 +65,11 @@ func buildBitmapPayload(pixels []byte) []byte {
 	return payload
 }
 
+// TestHandleFastPathPDU_SingleUpdate delivers an unfragmented update.
 func TestHandleFastPathPDU_SingleUpdate(t *testing.T) {
 	pixels := []byte{0xAA, 0xBB}
 	bmpPayload := buildBitmapPayload(pixels)
-	data := buildUpdate(fastpath.UpdateBitmap, fastpath.FragSingle, 0, bmpPayload)
+	data := buildUpdate(fastpath.FragSingle, bmpPayload)
 
 	var got []BitmapUpdate
 	c := &Client{
@@ -92,14 +90,13 @@ func TestHandleFastPathPDU_SingleUpdate(t *testing.T) {
 	}
 }
 
+// TestHandleFastPathPDU_FragFirstLast joins an update split in two.
 func TestHandleFastPathPDU_FragFirstLast(t *testing.T) {
 	pixels := []byte{0x01, 0x02, 0x03, 0x04}
 	bmpPayload := buildBitmapPayload(pixels)
 	mid := len(bmpPayload) / 2
 
-	var data []byte
-	data = append(data, buildUpdate(fastpath.UpdateBitmap, fastpath.FragFirst, 0, bmpPayload[:mid])...)
-	data = append(data, buildUpdate(fastpath.UpdateBitmap, fastpath.FragLast, 0, bmpPayload[mid:])...)
+	data := slices.Concat(buildUpdate(fastpath.FragFirst, bmpPayload[:mid]), buildUpdate(fastpath.FragLast, bmpPayload[mid:]))
 
 	var got []BitmapUpdate
 	c := &Client{
@@ -120,15 +117,17 @@ func TestHandleFastPathPDU_FragFirstLast(t *testing.T) {
 	}
 }
 
+// TestHandleFastPathPDU_FragFirstNextLast joins an update split in
+// three.
 func TestHandleFastPathPDU_FragFirstNextLast(t *testing.T) {
 	pixels := []byte{0x10, 0x20, 0x30, 0x40, 0x50, 0x60}
 	bmpPayload := buildBitmapPayload(pixels)
 	third := len(bmpPayload) / 3
 
-	var data []byte
-	data = append(data, buildUpdate(fastpath.UpdateBitmap, fastpath.FragFirst, 0, bmpPayload[:third])...)
-	data = append(data, buildUpdate(fastpath.UpdateBitmap, fastpath.FragNext, 0, bmpPayload[third:2*third])...)
-	data = append(data, buildUpdate(fastpath.UpdateBitmap, fastpath.FragLast, 0, bmpPayload[2*third:])...)
+	data := slices.Concat(
+		buildUpdate(fastpath.FragFirst, bmpPayload[:third]),
+		buildUpdate(fastpath.FragNext, bmpPayload[third:2*third]),
+		buildUpdate(fastpath.FragLast, bmpPayload[2*third:]))
 
 	var got []BitmapUpdate
 	c := &Client{
@@ -149,6 +148,8 @@ func TestHandleFastPathPDU_FragFirstNextLast(t *testing.T) {
 	}
 }
 
+// TestHandleFastPathPDU_OrphanFragments drops middle and last
+// fragments that arrive without a first fragment.
 func TestHandleFastPathPDU_OrphanFragments(t *testing.T) {
 	bmpPayload := buildBitmapPayload([]byte{0xFF})
 
@@ -161,7 +162,7 @@ func TestHandleFastPathPDU_OrphanFragments(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			data := buildUpdate(fastpath.UpdateBitmap, tt.frag, 0, bmpPayload)
+			data := buildUpdate(tt.frag, bmpPayload)
 			called := false
 			c := &Client{
 				log:      discardLogger,
@@ -169,7 +170,7 @@ func TestHandleFastPathPDU_OrphanFragments(t *testing.T) {
 				logSec:   discardLogger,
 				logPdu:   discardLogger,
 				done:     make(chan struct{}),
-				onBitmap: func(u *BitmapUpdate) { called = true },
+				onBitmap: func(*BitmapUpdate) { called = true },
 			}
 			c.handleFastPathPDU(0, data)
 			if called {
@@ -179,6 +180,8 @@ func TestHandleFastPathPDU_OrphanFragments(t *testing.T) {
 	}
 }
 
+// TestHandleFastPathPDU_BufferReuse checks that reassembling a second
+// update leaves the first update's delivered data intact.
 func TestHandleFastPathPDU_BufferReuse(t *testing.T) {
 	// First fragmented sequence
 	pixels1 := []byte{0xAA, 0xBB}
@@ -208,15 +211,11 @@ func TestHandleFastPathPDU_BufferReuse(t *testing.T) {
 	}
 
 	// Deliver first sequence
-	var data1 []byte
-	data1 = append(data1, buildUpdate(fastpath.UpdateBitmap, fastpath.FragFirst, 0, bmp1[:mid1])...)
-	data1 = append(data1, buildUpdate(fastpath.UpdateBitmap, fastpath.FragLast, 0, bmp1[mid1:])...)
+	data1 := slices.Concat(buildUpdate(fastpath.FragFirst, bmp1[:mid1]), buildUpdate(fastpath.FragLast, bmp1[mid1:]))
 	c.handleFastPathPDU(0, data1)
 
 	// Deliver second sequence (reuses fragBuf backing array)
-	var data2 []byte
-	data2 = append(data2, buildUpdate(fastpath.UpdateBitmap, fastpath.FragFirst, 0, bmp2[:mid2])...)
-	data2 = append(data2, buildUpdate(fastpath.UpdateBitmap, fastpath.FragLast, 0, bmp2[mid2:])...)
+	data2 := slices.Concat(buildUpdate(fastpath.FragFirst, bmp2[:mid2]), buildUpdate(fastpath.FragLast, bmp2[mid2:]))
 	c.handleFastPathPDU(0, data2)
 
 	if len(got) != 2 {

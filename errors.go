@@ -24,3 +24,7 @@ var (
 	ErrDriveNameRequired      = errors.New("drive name is required")
 	ErrServerRedirect         = errors.New("server redirection")
 )
+
+// errBitmapFormat reports an uncompressed bitmap whose depth or length
+// does not describe complete rows.
+var errBitmapFormat = errors.New("unsupported bitmap layout")

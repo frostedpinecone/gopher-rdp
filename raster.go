@@ -52,8 +52,7 @@ func clipSpan(pos, paired, size *int, lo, hi int) {
 func (c *Client) clipBlt(r *bltRect, srcW, srcH int) bool {
 	clipSpan(&r.srcX, &r.dstX, &r.w, 0, srcW)
 	clipSpan(&r.srcY, &r.dstY, &r.h, 0, srcH)
-	clipSpan(&r.dstX, &r.srcX, &r.w, 0, c.framebuf.Width)
-	clipSpan(&r.dstY, &r.srcY, &r.h, 0, c.framebuf.Height)
+	c.framebuf.clip(r)
 	if c.clipActive {
 		clipSpan(&r.dstX, &r.srcX, &r.w, c.clipLeft, c.clipRight+1)
 		clipSpan(&r.dstY, &r.srcY, &r.h, c.clipTop, c.clipBottom+1)
@@ -65,11 +64,6 @@ func (c *Client) clipBlt(r *bltRect, srcW, srcH int) bool {
 type rasterImage struct {
 	pix           []byte
 	width, height int
-}
-
-// frameImage returns the framebuffer as a rasterImage.
-func (c *Client) frameImage() rasterImage {
-	return rasterImage{c.framebuf.Pixels, c.framebuf.Width, c.framebuf.Height}
 }
 
 // row returns n pixels of top-down row y, starting at column x.
@@ -178,7 +172,7 @@ func (c *Client) blit(r *bltRect, rop byte, p *pattern, src *rasterImage) {
 		solid := solidPattern([3]byte{rop, rop, rop})
 		p, rop = &solid, ropPatCopy
 	}
-	frame := c.frameImage()
+	frame := c.framebuf.image()
 	stride := r.w * 4
 	c.glyphRenderBuf = slices.Grow(c.glyphRenderBuf[:0], stride*r.h)[:stride*r.h]
 	for i := range r.h {
@@ -227,7 +221,7 @@ func (c *Client) drawTile(pixels []byte, x, y, w, h int, text bool) {
 	if !c.clipBlt(&r, w, h) {
 		return
 	}
-	tile, frame := rasterImage{pixels, w, h}, c.frameImage()
+	tile, frame := rasterImage{pixels, w, h}, c.framebuf.image()
 	for i := range r.h {
 		src := tile.row(r.srcX, r.srcY+i, r.w)
 		dst := frame.row(r.dstX, r.dstY+i, r.w)
@@ -258,12 +252,12 @@ func (c *Client) emitPixels(x, y, w, h int, pixels []byte) {
 // emitDirtyRect sends the framebuffer's pixels in a rectangle, clipped
 // to the screen, to the display.
 func (c *Client) emitDirtyRect(x, y, w, h int) {
-	x, y, w, h = c.framebuf.clipRect(x, y, w, h)
-	if w <= 0 || h <= 0 {
+	r := bltRect{dstX: x, dstY: y, w: w, h: h}
+	if !c.framebuf.clip(&r) {
 		return
 	}
-	need := w * h * 4
+	need := r.w * r.h * 4
 	c.scrBltBuf = slices.Grow(c.scrBltBuf[:0], need)[:need]
-	c.framebuf.ReadRect(c.scrBltBuf, x, y, w, h)
-	c.emitPixels(x, y, w, h, c.scrBltBuf)
+	c.framebuf.ReadRect(c.scrBltBuf, r.dstX, r.dstY, r.w, r.h)
+	c.emitPixels(r.dstX, r.dstY, r.w, r.h, c.scrBltBuf)
 }

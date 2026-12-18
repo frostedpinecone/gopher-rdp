@@ -208,6 +208,11 @@ The repository includes targeted mutation cases.
   and the order's bounds, and the brush rows, colors and origins it uses.
   [FuzzBlit](../client_draw_fuzz_test.go) compares six orders with a
   per-pixel model of the framebuffer.
+- [Bitmap update cases](../scripts/mutants/client-bitmap-tests.json) check
+  uncompressed row order and padding, cropping, color depth conversion,
+  and framebuffer reads and writes across every edge of the screen.
+  [FuzzBitmapRects](../client_bitmap_fuzz_test.go) checks that a bitmap
+  changes nothing outside its destination.
 - [Packet framing cases](../scripts/mutants/framing-tests.json) check dynamic
   channel fragments, monitor layouts, fast-path updates, TPKT writes and
   X.224 negotiation with in-memory transports.

@@ -57,11 +57,11 @@
   },
   {
     "name": "Allow destinations above the screen",
-    "file": "raster.go",
+    "file": "framebuffer.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
-    "old": "clipSpan(&r.dstY, &r.srcY, &r.h, 0, c.framebuf.Height)",
-    "new": "clipSpan(&r.dstY, &r.srcY, &r.h, -999, c.framebuf.Height)"
+    "old": "clipSpan(&r.dstY, &r.srcY, &r.h, 0, fb.Height)",
+    "new": "clipSpan(&r.dstY, &r.srcY, &r.h, -999, fb.Height)"
   },
   {
     "name": "Treat the right bound as exclusive",
@@ -324,16 +324,16 @@
     "file": "raster.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
-    "old": "x, y, w, h = c.framebuf.clipRect(x, y, w, h)",
-    "new": "_, _, _, _ = c.framebuf.clipRect(x, y, w, h)"
+    "old": "if !c.framebuf.clip(&r) {",
+    "new": "if r.w <= 0 || r.h <= 0 {"
   },
   {
     "name": "Send empty dirty rectangles",
     "file": "raster.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
-    "old": "if w <= 0 || h <= 0 {\n\t\treturn\n\t}\n\tneed := w * h * 4",
-    "new": "if w < 0 || h < 0 {\n\t\treturn\n\t}\n\tneed := w * h * 4"
+    "old": "if !c.framebuf.clip(&r) {",
+    "new": "if !c.framebuf.clip(&r) && r.w < 0 {"
   },
   {
     "name": "Draw without a framebuffer",
@@ -452,7 +452,7 @@
     "file": "client.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
-    "old": "c.emitDirtyRect(int(r.DestLeft), int(r.DestTop), cx, cy)",
-    "new": "c.emitPixels(int(r.DestLeft), int(r.DestTop), cx, cy, c.framebuf.Pixels[:cx*cy*4])"
+    "old": "c.emitDirtyRect(x, y, cx, cy)",
+    "new": "c.emitPixels(x, y, cx, cy, c.framebuf.Pixels[:cx*cy*4])"
   }
 ]

@@ -3709,9 +3709,9 @@ func (c *Client) handleFastPathBitmap(data []byte) {
 	c.processBitmapRects(rects)
 }
 
-// processBitmapRects decompresses and delivers bitmap rectangles to the callback.
-// Shared by slow-path and fast-path bitmap update handlers.
-// Uses a single stack-allocated BitmapUpdate reused per iteration (callback is synchronous).
+// processBitmapRects draws the rectangles of a slow-path or fast-path
+// bitmap update and sends each to the display. The callback receives
+// one reused BitmapUpdate, since it runs synchronously.
 func (c *Client) processBitmapRects(rects []pdu.BitmapData) {
 	onBitmapFn := c.loadOnBitmap()
 	if onBitmapFn == nil {
@@ -3724,193 +3724,169 @@ func (c *Client) processBitmapRects(rects []pdu.BitmapData) {
 	defer c.endPaint()
 
 	ctx := context.Background()
-	tracing := c.logFp.Enabled(ctx, LevelTrace)
-	var batchStart, t0 time.Time
-	var decompTotal, fbTotal, cbTotal time.Duration
-	if tracing {
-		batchStart = time.Now()
-	}
-
+	trace := bitmapTrace{on: c.logFp.Enabled(ctx, LevelTrace)}
+	start := trace.now()
 	var update BitmapUpdate
 	for i := range rects {
-		r := &rects[i]
-		data := r.Data
-		bpp := int(r.BitsPerPixel)
-		isCompressed := r.Flags&pdu.BitmapCompression != 0
-
-		c.logFp.LogAttrs(ctx, slog.LevelDebug, "bitmap rect",
-			slog.Int("i", i),
-			slog.Int("destL", int(r.DestLeft)), slog.Int("destT", int(r.DestTop)),
-			slog.Int("destR", int(r.DestRight)), slog.Int("destB", int(r.DestBottom)),
-			slog.Int("W", int(r.Width)), slog.Int("H", int(r.Height)),
-			slog.Int("bpp", bpp), slog.Int("flags", int(r.Flags)),
-			slog.Int("dataLen", len(data)))
-
-		if isCompressed {
-			if tracing {
-				t0 = time.Now()
-			}
-			var err error
-			if bpp == 32 {
-				// 32 bpp uses RDP 6.0 Planar Codec — no TS_CD_HEADER.
-				c.decompBuf, err = rle.DecompressPlanar(c.decompBuf, int(r.Width), int(r.Height), data)
-			} else {
-				rleData := data
-				// Strip TS_CD_HEADER (8 bytes) if present and use compressedSize
-				// from the header (MS-RDPBCGR 2.2.9.1.1.3.1.2.2).
-				if r.Flags&pdu.NoBitmapCompressionHdr == 0 && len(data) > 8 {
-					compressedSize := int(binary.LittleEndian.Uint16(data[2:4]))
-					rleData = data[8:]
-					if compressedSize > 0 && compressedSize < len(rleData) {
-						rleData = rleData[:compressedSize]
-					}
-				}
-				c.decompBuf, err = rle.DecompressInto(c.decompBuf, int(r.Width), int(r.Height), bpp, rleData)
-			}
-			if tracing {
-				decompTotal += time.Since(t0)
-			}
-			if err != nil {
-				c.logFp.LogAttrs(ctx, slog.LevelError, "bitmap decompression failed", slog.Any("err", err))
-				continue
-			}
-			data = c.decompBuf
-		} else if bpp == 32 {
-			// Uncompressed 32bpp wire data is top-down BGRX — convert to bottom-up RGBA.
-			w := int(r.Width)
-			h := int(r.Height)
-			need := w * h * 4
-			if cap(c.decompBuf) < need {
-				c.decompBuf = make([]byte, need)
-			} else {
-				c.decompBuf = c.decompBuf[:need]
-			}
-			rowBytes := w * 4
-			for sy := range h {
-				srcOff := sy * rowBytes
-				dstOff := (h - 1 - sy) * rowBytes
-				for px := range w {
-					si := srcOff + px*4
-					di := dstOff + px*4
-					if si+3 < len(data) {
-						c.decompBuf[di] = data[si+2]   // R
-						c.decompBuf[di+1] = data[si+1] // G
-						c.decompBuf[di+2] = data[si]   // B
-						c.decompBuf[di+3] = 0xFF       // A
-					}
-				}
-			}
-			data = c.decompBuf
-		} else {
-			// Uncompressed non-32bpp wire data is top-down — flip to bottom-up.
-			w := int(r.Width)
-			h := int(r.Height)
-			bytesPP := bppToBytes(bpp)
-			if bytesPP > 0 {
-				rowBytes := w * bytesPP
-				need := h * rowBytes
-				if cap(c.decompBuf) < need {
-					c.decompBuf = make([]byte, need)
-				} else {
-					c.decompBuf = c.decompBuf[:need]
-				}
-				for sy := range h {
-					srcOff := sy * rowBytes
-					dstOff := (h - 1 - sy) * rowBytes
-					if srcOff+rowBytes <= len(data) {
-						copy(c.decompBuf[dstOff:dstOff+rowBytes], data[srcOff:srcOff+rowBytes])
-					}
-				}
-				data = c.decompBuf
-			}
-		}
-
-		// Crop bitmap to destination rect (MS-RDPBCGR 2.2.9.1.1.3.1.2.2):
-		// Width/Height are the bitmap data dimensions (stride), while
-		// DestLeft..DestRight / DestTop..DestBottom define the screen area.
-		cx := int(r.DestRight) - int(r.DestLeft) + 1
-		cy := int(r.DestBottom) - int(r.DestTop) + 1
-		bmpW := int(r.Width)
-		bmpH := int(r.Height)
-		if cx > bmpW {
-			cx = bmpW
-		}
-		if cy > bmpH {
-			cy = bmpH
-		}
-		if cx <= 0 || cy <= 0 {
-			continue
-		}
-
-		// Write to framebuffer BEFORE cropping — WriteRectBpp handles bmpW
-		// stride natively, reading only cx pixels per bmpW-wide row.
-		if c.framebuf != nil {
-			if tracing {
-				t0 = time.Now()
-			}
-			c.framebuf.WriteRectBpp(int(r.DestLeft), int(r.DestTop), cx, cy, bpp, bmpW, data)
-			if tracing {
-				fbTotal += time.Since(t0)
-			}
-		}
-
-		// 8bpp data is palette-indexed; read back RGBA from framebuffer
-		// which already did the palette lookup in WriteRectBpp.
-		if bpp == 8 && c.framebuf != nil {
-			if tracing {
-				t0 = time.Now()
-			}
-			c.emitDirtyRect(int(r.DestLeft), int(r.DestTop), cx, cy)
-			if tracing {
-				cbTotal += time.Since(t0)
-			}
-			continue
-		}
-
-		// Crop bitmap for the OnBitmap callback which expects compact rows.
-		if cx < bmpW {
-			bytesPP := bppToBytes(bpp)
-			if bytesPP > 0 {
-				srcStride := bmpW * bytesPP
-				dstStride := cx * bytesPP
-				for row := 1; row < cy; row++ {
-					copy(data[row*dstStride:row*dstStride+dstStride], data[row*srcStride:row*srcStride+dstStride])
-				}
-				data = data[:cy*dstStride]
-			}
-		} else if cy < bmpH {
-			bytesPP := bppToBytes(bpp)
-			if bytesPP > 0 {
-				data = data[:cy*bmpW*bytesPP]
-			}
-		}
-
-		if tracing {
-			t0 = time.Now()
-		}
-		update = BitmapUpdate{
-			X:            int(r.DestLeft),
-			Y:            int(r.DestTop),
-			Width:        cx,
-			Height:       cy,
-			BitsPerPixel: bpp,
-			IsCompressed: false,
-			Data:         data,
-		}
-		onBitmapFn(&update)
-		if tracing {
-			cbTotal += time.Since(t0)
-		}
+		c.drawBitmap(i, &rects[i], &update, onBitmapFn, &trace)
 	}
-
-	if tracing {
+	if trace.on {
 		c.logFp.LogAttrs(ctx, LevelTrace, "bitmap batch",
 			slog.Int("rects", len(rects)),
-			slog.Duration("decompress", decompTotal),
-			slog.Duration("framebuf", fbTotal),
-			slog.Duration("callback", cbTotal),
-			slog.Duration("total", time.Since(batchStart)))
+			slog.Duration("decompress", trace.decompress),
+			slog.Duration("framebuf", trace.framebuf),
+			slog.Duration("callback", trace.callback),
+			slog.Duration("total", time.Since(start)))
 	}
+}
+
+// bitmapTrace adds up where a bitmap batch spends its time while trace
+// logging is enabled.
+type bitmapTrace struct {
+	on                             bool
+	decompress, framebuf, callback time.Duration
+}
+
+// now returns the current time while tracing, or the zero time.
+func (t *bitmapTrace) now() time.Time {
+	if t.on {
+		return time.Now()
+	}
+	return time.Time{}
+}
+
+// add adds the time since start to *d while tracing.
+func (t *bitmapTrace) add(d *time.Duration, start time.Time) {
+	if t.on {
+		*d += time.Since(start)
+	}
+}
+
+// drawBitmap decodes one rectangle and draws the part of its image
+// that the destination covers, starting at the image's top-left pixel
+// (MS-RDPBCGR 2.2.9.1.1.3.1.2.2). 8 bpp pixels reach the display as
+// RGBA from the framebuffer; other depths keep their wire format.
+func (c *Client) drawBitmap(i int, r *pdu.BitmapData, update *BitmapUpdate, onBitmapFn func(*BitmapUpdate), trace *bitmapTrace) {
+	ctx := context.Background()
+	bpp := int(r.BitsPerPixel)
+	c.logFp.LogAttrs(ctx, slog.LevelDebug, "bitmap rect",
+		slog.Int("i", i),
+		slog.Int("destL", int(r.DestLeft)), slog.Int("destT", int(r.DestTop)),
+		slog.Int("destR", int(r.DestRight)), slog.Int("destB", int(r.DestBottom)),
+		slog.Int("W", int(r.Width)), slog.Int("H", int(r.Height)),
+		slog.Int("bpp", bpp), slog.Int("flags", int(r.Flags)),
+		slog.Int("dataLen", len(r.Data)))
+
+	t := trace.now()
+	data, err := c.bitmapPixels(r)
+	trace.add(&trace.decompress, t)
+	if err != nil {
+		c.logFp.LogAttrs(ctx, slog.LevelError, "bitmap decoding failed", slog.Any("err", err))
+		return
+	}
+	w, h := int(r.Width), int(r.Height)
+	cx := min(int(r.DestRight)-int(r.DestLeft)+1, w)
+	cy := min(int(r.DestBottom)-int(r.DestTop)+1, h)
+	if cx <= 0 || cy <= 0 {
+		return
+	}
+	data = cropBitmap(data, w, h, cx, cy, bppToBytes(bpp))
+	x, y := int(r.DestLeft), int(r.DestTop)
+	if c.framebuf != nil {
+		t = trace.now()
+		c.framebuf.WriteRectBpp(x, y, cx, cy, bpp, cx, data)
+		trace.add(&trace.framebuf, t)
+	}
+
+	t = trace.now()
+	if bpp == 8 && c.framebuf != nil {
+		c.emitDirtyRect(x, y, cx, cy)
+	} else {
+		*update = BitmapUpdate{X: x, Y: y, Width: cx, Height: cy, BitsPerPixel: bpp, Data: data}
+		onBitmapFn(update)
+	}
+	trace.add(&trace.callback, t)
+}
+
+// bitmapPixels decodes a rectangle into bottom-up rows of Width pixels,
+// RGBA at 32 bpp and the wire format otherwise. Compressed data is
+// interleaved RLE, or RDP 6.0 planar at 32 bpp.
+func (c *Client) bitmapPixels(r *pdu.BitmapData) ([]byte, error) {
+	w, h, bpp := int(r.Width), int(r.Height), int(r.BitsPerPixel)
+	var pixels []byte
+	var err error
+	switch {
+	case r.Flags&pdu.BitmapCompression == 0:
+		pixels, err = uncompressedRows(c.decompBuf, w, h, bpp, r.Data)
+	case bpp == 32:
+		// Planar data carries no TS_CD_HEADER.
+		pixels, err = rle.DecompressPlanar(c.decompBuf, w, h, r.Data)
+	default:
+		pixels, err = rle.DecompressInto(c.decompBuf, w, h, bpp, interleavedData(r))
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.decompBuf = pixels
+	return pixels, nil
+}
+
+// interleavedData strips the TS_CD_HEADER unless the flags omit it, and
+// keeps no more than the compressed size it declares.
+func interleavedData(r *pdu.BitmapData) []byte {
+	data := r.Data
+	if r.Flags&pdu.NoBitmapCompressionHdr != 0 || len(data) <= 8 {
+		return data
+	}
+	size := int(binary.LittleEndian.Uint16(data[2:4]))
+	data = data[8:]
+	if size > 0 && size < len(data) {
+		data = data[:size]
+	}
+	return data
+}
+
+// uncompressedRows copies uncompressed rows into dst without their
+// padding and converts 32 bpp pixels to RGBA. Rows arrive bottom-up,
+// packed or padded to a multiple of four bytes; any other length is
+// rejected.
+func uncompressedRows(dst []byte, w, h, bpp int, data []byte) ([]byte, error) {
+	size := bppToBytes(bpp)
+	row := w * size
+	if row <= 0 || h <= 0 {
+		return nil, fmt.Errorf("%w: %dx%d at %d bpp", errBitmapFormat, w, h, bpp)
+	}
+	stride := row
+	if len(data) != row*h {
+		stride = (row + 3) &^ 3
+		if len(data) != stride*h {
+			return nil, fmt.Errorf("%w: %d bytes for %dx%d at %d bpp", errBitmapFormat, len(data), w, h, bpp)
+		}
+	}
+	dst = slices.Grow(dst[:0], row*h)[:row*h]
+	for y := range h {
+		out, in := dst[y*row:(y+1)*row], data[y*stride:y*stride+row]
+		if bpp == 32 {
+			bgrxRow(out, in)
+		} else {
+			copy(out, in)
+		}
+	}
+	return dst, nil
+}
+
+// cropBitmap keeps the top-left w×h pixels of a bottom-up image whose
+// rows hold width pixels of size bytes, compacting the rows in place.
+func cropBitmap(data []byte, width, height, w, h, size int) []byte {
+	stride, row := width*size, w*size
+	data = data[(height-h)*stride:]
+	if row == stride {
+		return data[:h*row]
+	}
+	for y := 1; y < h; y++ {
+		copy(data[y*row:(y+1)*row], data[y*stride:y*stride+row])
+	}
+	return data[:h*row]
 }
 
 // State returns the current connection state

@@ -1,0 +1,298 @@
+[
+  {
+    "name": "Write one column past the right edge",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "clipSpan(&r.dstX, &r.srcX, &r.w, 0, fb.Width)",
+    "new": "clipSpan(&r.dstX, &r.srcX, &r.w, 0, fb.Width+1)"
+  },
+  {
+    "name": "Accept a source missing its last pixel",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "len(src.pix) < (h-1)*src.stride+w*src.size",
+    "new": "len(src.pix) < (h-1)*src.stride+w*src.size-src.size"
+  },
+  {
+    "name": "Accept a stride narrower than a row",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "src.stride < w*src.size || ",
+    "new": ""
+  },
+  {
+    "name": "Read bottom-up sources from the top",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "if !src.topDown {",
+    "new": "if src.topDown {"
+  },
+  {
+    "name": "Start bottom-up sources one row low",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "row = h - 1 - row",
+    "new": "row = h - row - 1 + min(row, 1)"
+  },
+  {
+    "name": "Ignore the columns clipped at the left",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "off := row*src.stride + r.srcX*src.size",
+    "new": "off := row*src.stride + 0*r.srcX*src.size"
+  },
+  {
+    "name": "Blend transparent pixels",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "if src[i+3] != 0 {\n\t\t\tcopy(dst[i:i+4], src[i:i+4])",
+    "new": "if src[i+3] != 0 || true {\n\t\t\tcopy(dst[i:i+4], src[i:i+4])"
+  },
+  {
+    "name": "Ignore the padding pixels of a row",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "stride: max(srcW, w) * size",
+    "new": "stride: w * size"
+  },
+  {
+    "name": "Read 24 bpp pixels red first",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "dst[0], dst[1], dst[2], dst[3] = src[i+2], src[i+1], src[i], 0xff",
+    "new": "dst[0], dst[1], dst[2], dst[3] = src[i], src[i+1], src[i+2], 0xff"
+  },
+  {
+    "name": "Read 32 bpp pixels red first",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "dst[i], dst[i+1], dst[i+2], dst[i+3] = src[i+2], src[i+1], src[i], 0xff",
+    "new": "dst[i], dst[i+1], dst[i+2], dst[i+3] = src[i], src[i+1], src[i+2], 0xff"
+  },
+  {
+    "name": "Drop the low green bits of 5-6-5",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "g := (hi&7)<<3 | lo>>5",
+    "new": "g := (hi & 7) << 3"
+  },
+  {
+    "name": "Drop the top red bit of 5-6-5",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "expand5(hi>>3), g<<2|g>>4",
+    "new": "expand5(hi>>3&15), g<<2|g>>4"
+  },
+  {
+    "name": "Drop the top red bit of 5-5-5",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "expand5(hi>>2&31)",
+    "new": "expand5(hi>>2&15)"
+  },
+  {
+    "name": "Drop the high green bits of 5-5-5",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "expand5((hi&3)<<3|lo>>5)",
+    "new": "expand5(lo>>5)"
+  },
+  {
+    "name": "Leave the low bits of five-bit colors empty",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "return v<<3 | v>>2",
+    "new": "return v << 3"
+  },
+  {
+    "name": "Look up the neighboring palette entry",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "c := fb.Palette[index]",
+    "new": "c := fb.Palette[index^1]"
+  },
+  {
+    "name": "Accept a short read buffer",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "len(dst) < w*h*4",
+    "new": "len(dst) < w*h*4-4"
+  },
+  {
+    "name": "Pack read pixels at the left",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "copy(out.row(r.srcX, r.srcY+i, r.w)",
+    "new": "copy(out.row(0, r.srcY+i, r.w)"
+  },
+  {
+    "name": "Report the requested read size",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "return r.w * r.h * 4",
+    "new": "return w * h * 4"
+  },
+  {
+    "name": "Copy sources left of the screen",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "clipSpan(&r.srcX, &r.dstX, &r.w, 0, fb.Width)",
+    "new": "clipSpan(&r.srcX, &r.dstX, &r.w, -999, fb.Width)"
+  },
+  {
+    "name": "Copy sources above the screen",
+    "file": "framebuffer.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "clipSpan(&r.srcY, &r.dstY, &r.h, 0, fb.Height)",
+    "new": "clipSpan(&r.srcY, &r.dstY, &r.h, -999, fb.Height)"
+  },
+  {
+    "name": "Keep 32 bpp pixels blue first",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "\t\tif bpp == 32 {\n\t\t\tbgrxRow(out, in)",
+    "new": "\t\tif false && bpp == 32 {\n\t\t\tbgrxRow(out, in)"
+  },
+  {
+    "name": "Pad rows to eight bytes",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "stride = (row + 3) &^ 3",
+    "new": "stride = (row + 3) &^ 7"
+  },
+  {
+    "name": "Reject packed rows",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "if len(data) != row*h {",
+    "new": "if true {"
+  },
+  {
+    "name": "Accept lengths between packed and padded rows",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "if len(data) != stride*h {",
+    "new": "if len(data) < stride*h-2 {"
+  },
+  {
+    "name": "Accept an unsupported depth",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "if row <= 0 || h <= 0 {",
+    "new": "if h <= 0 {"
+  },
+  {
+    "name": "Strip a header the flags omit",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "if r.Flags&pdu.NoBitmapCompressionHdr != 0 || len(data) <= 8 {",
+    "new": "if len(data) <= 8 {"
+  },
+  {
+    "name": "Decode past the declared compressed size",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "if size > 0 && size < len(data) {",
+    "new": "if size > 0 && size < 0 {"
+  },
+  {
+    "name": "Decode 32 bpp as interleaved RLE",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "case bpp == 32:\n\t\t// Planar",
+    "new": "case bpp == 31:\n\t\t// Planar"
+  },
+  {
+    "name": "Treat compressed data as raw",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "case r.Flags&pdu.BitmapCompression == 0:",
+    "new": "case r.Flags&pdu.NoBitmapCompressionHdr == 0:"
+  },
+  {
+    "name": "Show the bottom of a taller bitmap",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "data = data[(height-h)*stride:]",
+    "new": "data = data[0:]"
+  },
+  {
+    "name": "Keep row padding after cropping",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "copy(data[y*row:(y+1)*row], data[y*stride:y*stride+row])",
+    "new": "copy(data[y*row:(y+1)*row], data[y*row:y*row+row])"
+  },
+  {
+    "name": "Skip compaction of narrower rows",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "if row == stride {",
+    "new": "if row <= stride {"
+  },
+  {
+    "name": "Draw past the bitmap's width",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "cx := min(int(r.DestRight)-int(r.DestLeft)+1, w)",
+    "new": "cx := int(r.DestRight) - int(r.DestLeft) + 1 + 0*w"
+  },
+  {
+    "name": "Send 8 bpp indices to the display",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "if bpp == 8 && c.framebuf != nil {",
+    "new": "if false && bpp == 8 && c.framebuf != nil {"
+  },
+  {
+    "name": "Write cropped rows with the bitmap's stride",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "c.framebuf.WriteRectBpp(x, y, cx, cy, bpp, cx, data)",
+    "new": "c.framebuf.WriteRectBpp(x, y, cx, cy, bpp, w, data)"
+  },
+  {
+    "name": "Place bitmaps at their left edge twice",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
+    "old": "x, y := int(r.DestLeft), int(r.DestTop)",
+    "new": "x, y := int(r.DestLeft), int(r.DestLeft)"
+  }
+]

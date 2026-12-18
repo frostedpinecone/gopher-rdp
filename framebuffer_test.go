@@ -2,9 +2,11 @@ package rdp
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 )
 
+// TestWriteRect reads back a block written inside the framebuffer.
 func TestWriteRect(t *testing.T) {
 	fb := NewFramebuffer(4, 4)
 
@@ -26,6 +28,7 @@ func TestWriteRect(t *testing.T) {
 	}
 }
 
+// TestWriteRect_Clipping writes a block past the bottom-right corner.
 func TestWriteRect_Clipping(t *testing.T) {
 	fb := NewFramebuffer(4, 4)
 
@@ -52,6 +55,7 @@ func TestWriteRect_Clipping(t *testing.T) {
 	}
 }
 
+// TestReadRect checks the byte count of a read inside the framebuffer.
 func TestReadRect(t *testing.T) {
 	fb := NewFramebuffer(4, 4)
 
@@ -68,6 +72,7 @@ func TestReadRect(t *testing.T) {
 	}
 }
 
+// TestCopyRect_NonOverlapping copies a block to a separate place.
 func TestCopyRect_NonOverlapping(t *testing.T) {
 	fb := NewFramebuffer(8, 8)
 
@@ -95,6 +100,7 @@ func TestCopyRect_NonOverlapping(t *testing.T) {
 	}
 }
 
+// TestCopyRect_Overlapping copies a block onto a place it overlaps.
 func TestCopyRect_Overlapping(t *testing.T) {
 	fb := NewFramebuffer(8, 8)
 
@@ -123,6 +129,7 @@ func TestCopyRect_Overlapping(t *testing.T) {
 	}
 }
 
+// TestResize checks the dimensions, stride and buffer after a resize.
 func TestResize(t *testing.T) {
 	fb := NewFramebuffer(4, 4)
 	fb.Resize(8, 6)
@@ -138,6 +145,7 @@ func TestResize(t *testing.T) {
 	}
 }
 
+// TestWriteRectBpp_24bpp converts blue-first pixels to RGBA.
 func TestWriteRectBpp_24bpp(t *testing.T) {
 	fb := NewFramebuffer(4, 4)
 
@@ -155,6 +163,7 @@ func TestWriteRectBpp_24bpp(t *testing.T) {
 	}
 }
 
+// TestWriteRectBpp_16bpp_Strided skips the padding pixels of each row.
 func TestWriteRectBpp_16bpp_Strided(t *testing.T) {
 	// Simulate bitmap with srcW=4 but only cx=2 pixels should be rendered.
 	// 16bpp RGB565: 0xFFFF = white, 0xF800 = red, 0x0000 = black (padding)
@@ -177,14 +186,16 @@ func TestWriteRectBpp_16bpp_Strided(t *testing.T) {
 	// Row 1 (top): two red pixels
 	// White in RGBA: (FF, FF, FF, FF)
 	// Red in RGBA: (FF, 00, 00, FF)
-	wantRow0 := []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}
-	wantRow1 := []byte{0xFF, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0xFF}
-	want := append(wantRow0, wantRow1...)
+	want := []byte{
+		0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, // row 0
+		0xFF, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0xFF, // row 1
+	}
 	if !bytes.Equal(dst, want) {
 		t.Fatalf("strided 16bpp:\ngot  %x\nwant %x", dst, want)
 	}
 }
 
+// TestWriteRectBpp_32bpp_Strided copies RGBA rows with a padding pixel.
 func TestWriteRectBpp_32bpp_Strided(t *testing.T) {
 	// 32bpp with srcW=3 but only w=2 pixels rendered
 	fb := NewFramebuffer(4, 4)
@@ -203,5 +214,167 @@ func TestWriteRectBpp_32bpp_Strided(t *testing.T) {
 	want := []byte{0xAA, 0xBB, 0xCC, 0xFF, 0x11, 0x22, 0x33, 0xFF}
 	if !bytes.Equal(dst, want) {
 		t.Fatalf("strided 32bpp:\ngot  %x\nwant %x", dst, want)
+	}
+}
+
+// edgePositions place a 3×2 rectangle inside a 5×4 framebuffer, across
+// each edge and corner, and entirely outside it.
+var edgePositions = [][2]int{{1, 1}, {-1, 1}, {3, 1}, {1, -1}, {1, 3}, {-2, -1}, {3, 3}, {6, 0}}
+
+// rectRows encodes a 3×2 rectangle row by row, from the bottom row up
+// unless topDown is set. Each row ends with pad bytes of 0xee.
+func rectRows(topDown bool, pad int, pixel func(x, y int) []byte) []byte {
+	data := make([]byte, 0, 64)
+	for i := range 2 {
+		y := 1 - i
+		if topDown {
+			y = i
+		}
+		for x := range 3 {
+			data = append(data, pixel(x, y)...)
+		}
+		data = append(data, bytes.Repeat([]byte{0xee}, pad)...)
+	}
+	return data
+}
+
+// rgbaPixel is the RGBA form of depthPixel's 32 bpp color.
+func rgbaPixel(x, y int) []byte {
+	c := depthPixel(32, x, y).color
+	return []byte{c[0], c[1], c[2], 0xff}
+}
+
+// TestFramebufferWriteEdges writes rectangles across every edge with
+// each helper. Visible pixels keep their place in the rectangle; the
+// rest of the framebuffer is unchanged.
+func TestFramebufferWriteEdges(t *testing.T) {
+	type writer struct {
+		name  string
+		write func(fb *Framebuffer, x, y int)
+		color func(x, y int) (rgb, bool)
+	}
+	rgba := func(x, y int) (rgb, bool) { return depthPixel(32, x, y).color, true }
+	writers := make([]writer, 0, 9)
+	writers = append(writers, []writer{
+		{"WriteRect", func(fb *Framebuffer, x, y int) {
+			fb.WriteRect(x, y, 3, 2, rectRows(false, 0, rgbaPixel))
+		}, rgba},
+		{"WriteRectTopDown", func(fb *Framebuffer, x, y int) {
+			fb.WriteRectTopDown(x, y, 3, 2, rectRows(true, 0, rgbaPixel))
+		}, rgba},
+		{"WriteRectStridedTopDown", func(fb *Framebuffer, x, y int) {
+			fb.WriteRectStridedTopDown(x, y, 3, 2, rectRows(true, 8, rgbaPixel), 20)
+		}, rgba},
+		{"BlendRect", func(fb *Framebuffer, x, y int) {
+			fb.BlendRect(x, y, 3, 2, rectRows(false, 0, func(x, y int) []byte {
+				p := rgbaPixel(x, y)
+				if x == 1 {
+					p[3] = 0
+				}
+				return p
+			}))
+		}, func(x, y int) (rgb, bool) { return depthPixel(32, x, y).color, x != 1 }},
+	}...)
+	for _, bpp := range []int{32, 24, 16, 15, 8} {
+		size := bppToBytes(bpp)
+		writers = append(writers, writer{fmt.Sprintf("WriteRectBpp %d", bpp), func(fb *Framebuffer, x, y int) {
+			for i := range 256 {
+				fb.Palette[i] = paletteColor(i)
+			}
+			// A fourth pixel of padding per row; srcW counts it.
+			// 32 bpp input is already RGBA.
+			fb.WriteRectBpp(x, y, 3, 2, bpp, 4, rectRows(false, size, func(x, y int) []byte {
+				if bpp == 32 {
+					return rgbaPixel(x, y)
+				}
+				return depthPixel(bpp, x, y).wire
+			}))
+		}, func(x, y int) (rgb, bool) { return depthPixel(bpp, x, y).color, true }})
+	}
+	for _, w := range writers {
+		for _, pos := range edgePositions {
+			t.Run(fmt.Sprintf("%s at %v", w.name, pos), func(t *testing.T) {
+				f := newDrawFixture(t, 5, 4)
+				w.write(f.c.framebuf, pos[0], pos[1])
+				f.expect(func(x, y int, old rgb) rgb {
+					if !inRect(x, y, pos[0], pos[1], 3, 2) {
+						return old
+					}
+					if c, ok := w.color(x-pos[0], y-pos[1]); ok {
+						return c
+					}
+					return old
+				})
+			})
+		}
+	}
+}
+
+// TestFramebufferReadEdges reads rectangles across every edge. Visible
+// pixels keep their place in the caller's bottom-up layout, and bytes
+// for the others stay as they were.
+func TestFramebufferReadEdges(t *testing.T) {
+	for _, pos := range edgePositions {
+		f := newDrawFixture(t, 5, 4)
+		dst := bytes.Repeat([]byte{0x5a}, 3*2*4)
+		visible := 0
+		want := rectRows(false, 0, func(x, y int) []byte {
+			sx, sy := pos[0]+x, pos[1]+y
+			if sx < 0 || sy < 0 || sx >= 5 || sy >= 4 {
+				return []byte{0x5a, 0x5a, 0x5a, 0x5a}
+			}
+			visible++
+			c := startColor(sx, sy)
+			return []byte{c[0], c[1], c[2], 0xff}
+		})
+		if n := f.c.framebuf.ReadRect(dst, pos[0], pos[1], 3, 2); n != visible*4 || !bytes.Equal(dst, want) {
+			t.Fatalf("ReadRect at %v = %d bytes %x, want %d bytes %x", pos, n, dst, visible*4, want)
+		}
+	}
+}
+
+// TestCopyRectEdges copies from and to rectangles that cross the left
+// and right edges. Only pixels with a source on the screen change.
+func TestCopyRectEdges(t *testing.T) {
+	for _, tc := range []struct {
+		dstX, dstY, srcX, srcY, w, h int
+		want                         map[[2]int][2]int
+	}{
+		{2, 0, -1, 0, 3, 1, map[[2]int][2]int{{3, 0}: {0, 0}, {4, 0}: {1, 0}}},
+		{4, 1, 0, 1, 3, 2, map[[2]int][2]int{{4, 1}: {0, 1}, {4, 2}: {0, 2}}},
+		{0, 3, 1, 2, 2, 2, map[[2]int][2]int{{0, 3}: {1, 2}, {1, 3}: {2, 2}}},
+		{0, 1, 2, -1, 1, 2, map[[2]int][2]int{{0, 2}: {2, 0}}},
+	} {
+		f := newDrawFixture(t, 5, 4)
+		f.c.framebuf.CopyRect(tc.dstX, tc.dstY, tc.srcX, tc.srcY, tc.w, tc.h, nil)
+		f.expect(func(x, y int, old rgb) rgb {
+			if src, ok := tc.want[[2]int{x, y}]; ok {
+				return startColor(src[0], src[1])
+			}
+			return old
+		})
+	}
+}
+
+// TestFramebufferShortBuffers leaves the framebuffer and the caller's
+// buffer unchanged when either is too short for the rectangle.
+func TestFramebufferShortBuffers(t *testing.T) {
+	full := rectRows(false, 0, rgbaPixel)
+	writes := map[string]func(fb *Framebuffer){
+		"WriteRect":    func(fb *Framebuffer) { fb.WriteRect(1, 1, 3, 2, full[:len(full)-1]) },
+		"WriteRectBpp": func(fb *Framebuffer) { fb.WriteRectBpp(1, 1, 3, 2, 32, 4, full) },
+		"narrow stride": func(fb *Framebuffer) {
+			fb.WriteRectStridedTopDown(1, 1, 3, 2, append(full, 0, 0, 0, 0), 8)
+		},
+	}
+	for name, write := range writes {
+		f := newDrawFixture(t, 5, 4)
+		write(f.c.framebuf)
+		t.Run(name, func(*testing.T) { f.expect(unchanged) })
+	}
+	f := newDrawFixture(t, 5, 4)
+	dst := bytes.Repeat([]byte{0x5a}, 3*2*4-1)
+	if n := f.c.framebuf.ReadRect(dst, 1, 1, 3, 2); n != 0 || bytes.ContainsFunc(dst, func(r rune) bool { return r != 0x5a }) {
+		t.Fatalf("ReadRect into a short buffer = %d, %x", n, dst)
 	}
 }
