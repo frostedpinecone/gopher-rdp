@@ -151,7 +151,7 @@ func RunChild() error {
 	}
 	ebiten.SetWindowTitle(title)
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
-	return ebiten.RunGame(g)
+	return ebiten.RunGameWithOptions(g, windowOptions())
 }
 
 // sendMsg writes a message to the broker via stdout.

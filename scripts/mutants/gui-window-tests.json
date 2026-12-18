@@ -246,5 +246,45 @@
     "run": "^TestForwardKeyboard$",
     "old": "flags&pdu.KbdFlagsRelease == 0",
     "new": "flags&0 == 0"
+  },
+  {
+    "name": "Run windows with Ebitengine's default class",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionWindow$",
+    "old": "return &ebiten.RunGameOptions{X11ClassName: windowClass, X11InstanceName: windowClass}",
+    "new": "return nil"
+  },
+  {
+    "name": "Leave out the class name",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionWindow$",
+    "old": "X11ClassName: windowClass,",
+    "new": "X11ClassName: \"\","
+  },
+  {
+    "name": "Leave out the instance name",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionWindow$",
+    "old": "X11InstanceName: windowClass}",
+    "new": "X11InstanceName: \"\"}"
+  },
+  {
+    "name": "Run the per-monitor window with the default class",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "return ebiten.RunGameWithOptions(g, windowOptions())",
+    "new": "return ebiten.RunGame(g)"
+  },
+  {
+    "name": "Run the form window with the default class",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestConnectFormWindow$",
+    "old": "return ebiten.RunGameWithOptions(g, windowOptions())",
+    "new": "return ebiten.RunGame(g)"
   }
 ]

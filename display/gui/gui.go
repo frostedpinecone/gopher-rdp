@@ -246,10 +246,24 @@ type game struct {
 
 // Run launches the graphical desktop viewer using Ebiten.
 func Run(client *rdp.Client, opts *rdp.Options, width, height int) error {
-	g := newGame(client, opts, width, height)
-	setWindow(width, height, g.noDPR)
-	ebiten.SetWindowTitle("gopher-rdp")
-	return ebiten.RunGame(g)
+	return runWindow(newGame(client, opts, width, height), width, height, opts.NoDPR, "gopher-rdp")
+}
+
+// windowClass names the viewer's windows in the X11 WM_CLASS property, so
+// that window manager rules, such as KWin's, can match gopher-rdp.
+const windowClass = "gopher-rdp"
+
+// windowOptions returns the options every viewer window runs with.
+func windowOptions() *ebiten.RunGameOptions {
+	return &ebiten.RunGameOptions{X11ClassName: windowClass, X11InstanceName: windowClass}
+}
+
+// runWindow sizes and titles the window, then runs g in it until the
+// window closes.
+func runWindow(g ebiten.Game, width, height int, noDPR bool, title string) error {
+	setWindow(width, height, noDPR)
+	ebiten.SetWindowTitle(title)
+	return ebiten.RunGameWithOptions(g, windowOptions())
 }
 
 // newGame returns the viewer for a connected client and registers its

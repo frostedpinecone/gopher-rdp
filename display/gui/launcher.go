@@ -105,9 +105,7 @@ func RunForm(opts *rdp.Options, width, height int, connect ConnectFunc) (*rdp.Cl
 		results: make(chan connectResult, 1),
 		dirty:   true,
 	}
-	setWindow(width, height, opts.NoDPR)
-	ebiten.SetWindowTitle(formTitleBar)
-	err := ebiten.RunGame(l)
+	err := runWindow(l, width, height, opts.NoDPR, formTitleBar)
 	return l.client, err
 }
 

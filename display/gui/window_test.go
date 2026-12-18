@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -434,6 +435,7 @@ func (c *windowChild) run(args ...string) string {
 
 // findWindow waits for the window with a title matching the regular
 // expression that the child process owns, and returns its X window ID.
+// The window must also have the X11 class and instance gopher-rdp.
 func (c *windowChild) findWindow(title string) string {
 	c.t.Helper()
 	pid := strconv.Itoa(c.cmd.Process.Pid)
@@ -445,6 +447,7 @@ func (c *windowChild) findWindow(title string) string {
 		ids := strings.Fields(out)
 		switch {
 		case len(ids) == 1:
+			c.checkClass(pid, ids[0])
 			return ids[0]
 		case len(ids) > 1:
 			c.t.Fatalf("child owns several matching windows: %v", ids)
@@ -452,6 +455,18 @@ func (c *windowChild) findWindow(title string) string {
 			c.t.Fatalf("no child window within %v: %v", msgTimeout, err)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// checkClass fails the test unless the window's X11 class and instance
+// names are both gopher-rdp. xdotool matches one field per search.
+func (c *windowChild) checkClass(pid, window string) {
+	c.t.Helper()
+	for _, field := range []string{"--class", "--classname"} {
+		out, err := c.xdotool("search", "--all", "--pid", pid, field, "^gopher-rdp$")
+		if err != nil || !slices.Contains(strings.Fields(out), window) {
+			c.t.Fatalf("window %s does not match %s gopher-rdp: %v", window, field, err)
+		}
 	}
 }
 

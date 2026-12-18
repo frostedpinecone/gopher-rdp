@@ -9,8 +9,6 @@ import (
 	"testing"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
-
-	"github.com/hajimehoshi/ebiten/v2"
 )
 
 // Session window test settings.
@@ -113,9 +111,7 @@ func runSessionChild() int {
 	}
 	g := newGame(client, opts, sessionTestW, sessionTestH)
 	g.keys = stdoutKeys{}
-	setWindow(sessionTestW, sessionTestH, true)
-	ebiten.SetWindowTitle("gopher-rdp")
-	if err := ebiten.RunGame(&readyGame{game: g}); err != nil {
+	if err := runWindow(&readyGame{game: g}, sessionTestW, sessionTestH, true, "gopher-rdp"); err != nil {
 		fmt.Fprintln(os.Stderr, "session viewer:", err)
 		return 1
 	}

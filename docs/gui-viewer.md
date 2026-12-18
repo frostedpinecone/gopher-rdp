@@ -68,6 +68,13 @@ Use `-keyboard unicode` when the local layout should determine typed
 characters. Use `-audio-out` for playback. The CLI rejects `-audio-in`
 with `-gui`. Use the [web viewer](web-viewer.md) for a microphone or camera.
 
+The viewer's windows have the X11 window class `gopher-rdp`. On KDE
+Plasma, Plasma's global shortcuts, such as the Windows key opening the
+application launcher, also act while the viewer has the focus. To leave
+them to the remote desktop, add a rule in System Settings → Window
+Management → Window Rules that matches the window class `gopher-rdp` and
+sets **Ignore global shortcuts** to **Force** and **Yes**.
+
 ## Resources
 
 - [Desktop implementation](../display/gui/)

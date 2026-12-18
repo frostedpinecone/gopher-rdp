@@ -87,6 +87,8 @@
   Page Up, Page Down, Insert, Delete, right Ctrl, right Alt (AltGr),
   numpad Enter, numpad divide, Print Screen and the context menu key
   arrived as other keys, such as their numeric-keypad twins.
+- The desktop viewer's windows have the X11 window class `gopher-rdp`, so
+  window manager rules, such as KWin's, can match them.
 
 ## Inherited upstream history
 
