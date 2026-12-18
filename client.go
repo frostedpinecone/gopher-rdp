@@ -20,7 +20,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -701,12 +703,57 @@ func (c *Client) credentialsSpent(err error) bool {
 	return c.opts.SingleAuthAttempt && errors.Is(err, nla.ErrCredentialsSent)
 }
 
+// encodeMonitorBlock fits the layout to the 16-bit desktop dimensions.
+// The primary monitor is at the origin, so every valid coordinate is
+// within one desktop span of zero.
+func encodeMonitorBlock(monitors []MonitorConfig) ([]byte, uint16, uint16, error) {
+	defs := make([]mcs.MonitorDef, len(monitors))
+	var left, top, right, bottom int
+	for i, m := range monitors {
+		x, w := m.X, m.Width
+		y, h := m.Y, m.Height
+		if x < -math.MaxUint16 || x > math.MaxUint16 || y < -math.MaxUint16 || y > math.MaxUint16 ||
+			w <= 0 || w > math.MaxUint16 || h <= 0 || h > math.MaxUint16 {
+			return nil, 0, 0, fmt.Errorf("invalid rectangle for monitor %d", i)
+		}
+		defs[i] = mcs.MonitorDef{
+			Left:   int32(x),
+			Top:    int32(y),
+			Right:  int32(x) + int32(w) - 1,
+			Bottom: int32(y) + int32(h) - 1,
+		}
+		if m.Primary {
+			defs[i].Flags = mcs.MonitorPrimary
+		}
+		left, top = min(left, x), min(top, y)
+		right, bottom = max(right, x+w), max(bottom, y+h)
+	}
+	width, height := right-left, bottom-top
+	if width <= 0 || width > math.MaxUint16 || height <= 0 || height > math.MaxUint16 {
+		return nil, 0, 0, fmt.Errorf("invalid desktop size %dx%d", width, height)
+	}
+	block := (&mcs.ClientMonitorData{Monitors: defs}).EncodeBlock()
+	if block == nil {
+		return nil, 0, 0, fmt.Errorf("monitor block too large for %d monitors", len(monitors))
+	}
+	return block, uint16(width), uint16(height), nil
+}
+
 // mcsConnect performs the MCS Connect Initial/Response exchange
 func (c *Client) mcsConnect() error {
 	c.logMcs.LogAttrs(context.Background(), slog.LevelInfo, "MCS Connect Initial")
 
-	// Build GCC client data blocks
-	coreData := mcs.DefaultClientCoreData(c.opts.Width, c.opts.Height, c.opts.Depth, c.selectedProtocol)
+	// Compute the virtual desktop before deriving the core DPI fields.
+	width, height := c.opts.Width, c.opts.Height
+	var monitorBlock []byte
+	if len(c.opts.Monitors) > 1 {
+		var err error
+		monitorBlock, width, height, err = encodeMonitorBlock(c.opts.Monitors)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrMCSConnectFailed, err)
+		}
+	}
+	coreData := mcs.DefaultClientCoreData(width, height, c.opts.Depth, c.selectedProtocol)
 
 	// RDP 10.0+ and monitor layout support are required for the server to
 	// open the RDPEDISP dynamic channel, enabling mid-session resize.
@@ -725,8 +772,8 @@ func (c *Client) mcsConnect() error {
 		}
 		// Compute physical dimensions: width_px * 25.4 / (96 * scaleFactor/100)
 		dpi := float64(96) * float64(c.opts.DesktopScaleFactor) / 100.0
-		coreData.DesktopPhysicalWidth = uint32(float64(c.opts.Width) * 25.4 / dpi)
-		coreData.DesktopPhysicalHeight = uint32(float64(c.opts.Height) * 25.4 / dpi)
+		coreData.DesktopPhysicalWidth = uint32(float64(width) * 25.4 / dpi)
+		coreData.DesktopPhysicalHeight = uint32(float64(height) * 25.4 / dpi)
 	}
 
 	// Per MS-RDPBCGR 2.2.1.3.3: when RDP_NEG_REQ was sent in the X.224 CR,
@@ -774,61 +821,13 @@ func (c *Client) mcsConnect() error {
 		channelDefOpts[i] = ch.Options
 	}
 
-	// TS_UD_CS_MONITOR (0xC005) — multi-monitor topology
-	var monitorBlock []byte
-	if len(c.opts.Monitors) > 1 {
-		n := len(c.opts.Monitors)
-		defs := make([]mcs.MonitorDef, n)
-		var minLeft, minTop int
-		var maxRight, maxBottom int
-		for i, m := range c.opts.Monitors {
-			defs[i] = mcs.MonitorDef{
-				Left:   int32(m.X),
-				Top:    int32(m.Y),
-				Right:  int32(m.X + m.Width - 1),
-				Bottom: int32(m.Y + m.Height - 1),
-			}
-			if m.Primary {
-				defs[i].Flags = mcs.MonitorPrimary
-			}
-			if m.X < minLeft {
-				minLeft = m.X
-			}
-			if m.Y < minTop {
-				minTop = m.Y
-			}
-			if r := m.X + m.Width; r > maxRight {
-				maxRight = r
-			}
-			if b := m.Y + m.Height; b > maxBottom {
-				maxBottom = b
-			}
-		}
-		monitorBlock = (&mcs.ClientMonitorData{Monitors: defs}).EncodeBlock()
-		c.opts.Width = uint16(maxRight - minLeft)
-		c.opts.Height = uint16(maxBottom - minTop)
-		coreData.DesktopWidth = c.opts.Width
-		coreData.DesktopHeight = c.opts.Height
-		// Recompute physical dimensions with updated desktop size.
-		if c.opts.DesktopScaleFactor > 0 {
-			dpi := float64(96) * float64(c.opts.DesktopScaleFactor) / 100.0
-			coreData.DesktopPhysicalWidth = uint32(float64(c.opts.Width) * 25.4 / dpi)
-			coreData.DesktopPhysicalHeight = uint32(float64(c.opts.Height) * 25.4 / dpi)
-		}
-	}
-
-	// Assemble client data
-	var clientData []byte
-	clientData = append(clientData, coreData.EncodeBlock()...)
-	clientData = append(clientData, clusterData.EncodeBlock()...)
-	clientData = append(clientData, secData.EncodeBlock()...)
-	clientData = append(clientData, netData.EncodeBlock()...)
-	if monitorBlock != nil {
-		clientData = append(clientData, monitorBlock...)
-	}
-
-	// Build GCC Conference Create Request
+	// The order of these blocks is part of the conference request.
+	clientData := slices.Concat(coreData.EncodeBlock(), clusterData.EncodeBlock(),
+		secData.EncodeBlock(), netData.EncodeBlock(), monitorBlock)
 	gccRequest := mcs.EncodeGCCConferenceCreateRequest(clientData)
+	if gccRequest == nil {
+		return fmt.Errorf("%w: GCC data too large (%d bytes)", ErrMCSConnectFailed, len(clientData))
+	}
 
 	// Build MCS Connect Initial
 	ci := &mcs.ConnectInitial{
@@ -870,6 +869,10 @@ func (c *Client) mcsConnect() error {
 
 	// Wrap in X.224 Data TPDU and send via TPKT
 	mcsData := ci.Encode()
+	if mcsData == nil {
+		return fmt.Errorf("%w: cannot encode connect initial", ErrMCSConnectFailed)
+	}
+	c.opts.Width, c.opts.Height = width, height
 	fullPkt := x224.EncodeDataTPDU(mcsData)
 	if err := c.tpktConn.Write(fullPkt); err != nil {
 		return fmt.Errorf("%w: failed to send MCS Connect Initial: %w", ErrMCSConnectFailed, err)
@@ -1462,8 +1465,7 @@ func (c *Client) mcsAttachUser() error {
 // mcsJoinChannels joins the user channel, I/O channel, and all virtual channels
 func (c *Client) mcsJoinChannels() error {
 	// Build the list of channels to join
-	channels := []uint16{c.userChannelID, c.ioChannelID}
-	channels = append(channels, c.channelIDs...)
+	channels := slices.Concat([]uint16{c.userChannelID, c.ioChannelID}, c.channelIDs)
 
 	for _, chID := range channels {
 		if err := c.mcsJoinChannel(chID); err != nil {
@@ -1478,6 +1480,9 @@ func (c *Client) mcsJoinChannel(channelID uint16) error {
 	c.logMcs.LogAttrs(context.Background(), slog.LevelDebug, "MCS Channel Join Request", slog.Int("channel", int(channelID)))
 
 	data := mcs.EncodeChannelJoinRequest(c.userChannelID, channelID)
+	if data == nil {
+		return fmt.Errorf("%w: invalid user ID %d", ErrMCSChannelJoinFailed, c.userChannelID)
+	}
 	if err := c.tpktConn.Write(x224.EncodeDataTPDU(data)); err != nil {
 		return fmt.Errorf("%w: failed to send Channel Join Request for %d: %w",
 			ErrMCSChannelJoinFailed, channelID, err)
@@ -1555,8 +1560,7 @@ func (c *Client) securityExchange() error {
 
 	// Build and send Security Exchange PDU
 	exchangeData := sec.EncodeSecurityExchange(encryptedRandom)
-	mcsData := mcs.EncodeSendDataRequest(c.userChannelID, c.ioChannelID, exchangeData)
-	if err := c.tpktConn.Write(x224.EncodeDataTPDU(mcsData)); err != nil {
+	if err := c.writeMCSData(c.ioChannelID, exchangeData); err != nil {
 		return fmt.Errorf("%w: sending security exchange: %w", ErrSecurityExchangeFailed, err)
 	}
 
@@ -1630,8 +1634,7 @@ func (c *Client) sendClientInfo() error {
 		copy(payload[4:], infoData)
 	}
 
-	mcsData := mcs.EncodeSendDataRequest(c.userChannelID, c.ioChannelID, payload)
-	if err := c.tpktConn.Write(x224.EncodeDataTPDU(mcsData)); err != nil {
+	if err := c.writeMCSData(c.ioChannelID, payload); err != nil {
 		return fmt.Errorf("sending client info: %w", err)
 	}
 
@@ -1732,8 +1735,7 @@ func (c *Client) sendLicensingPDU(data []byte) error {
 	copy(payload, secHdr)
 	copy(payload[len(secHdr):], data)
 
-	mcsData := mcs.EncodeSendDataRequest(c.userChannelID, c.ioChannelID, payload)
-	return c.tpktConn.Write(x224.EncodeDataTPDU(mcsData))
+	return c.writeMCSData(c.ioChannelID, payload)
 }
 
 // handleLicensing reads and processes the server licensing exchange.
@@ -2013,8 +2015,7 @@ func (c *Client) sendConfirmActive() error {
 	}
 
 	// Wrap: MCS Send Data Request → X.224 DT → TPKT
-	mcsData := mcs.EncodeSendDataRequest(c.userChannelID, c.ioChannelID, pduData)
-	if err := c.tpktConn.Write(x224.EncodeDataTPDU(mcsData)); err != nil {
+	if err := c.writeMCSData(c.ioChannelID, pduData); err != nil {
 		return fmt.Errorf("%w: failed to send Confirm Active: %w", ErrCapabilitiesFailed, err)
 	}
 
@@ -2022,120 +2023,46 @@ func (c *Client) sendConfirmActive() error {
 	return nil
 }
 
-// sendDataPDU wraps a Share Data PDU in MCS Send Data Request → X.224 DT → TPKT
-// and writes it using a single reusable buffer (zero allocations in steady state).
-// If Standard RDP Security is active, the payload is encrypted in-place.
-//
-// Buffer layout (TLS mode):
-//
-//	[TPKT(4)] [X.224 DT(3)] [MCS SDR(7-8)] [ShareControl(6) + ShareData(12)] [payload]
-//
-// Buffer layout (Standard RDP Security):
-//
-//	[TPKT(4)] [X.224 DT(3)] [MCS SDR(7-8)] [SecHdr(4) + MAC(8)] [ShareControl(6) + ShareData(12)] [payload]
+// writeMCSData frames a single payload for a setup or channel write.
+// During the session the caller holds writeMu across all fragments.
+func (c *Client) writeMCSData(channelID uint16, payload []byte) error {
+	data := mcs.EncodeSendDataRequest(c.userChannelID, channelID, payload)
+	if data == nil {
+		return fmt.Errorf("cannot encode MCS request for user %d with %d bytes", c.userChannelID, len(payload))
+	}
+	return c.tpktConn.Write(x224.EncodeDataTPDU(data))
+}
+
+// sendDataPDU assembles a Share Data PDU in the reusable send buffer.
+// Standard RDP Security adds a header and MAC before the encrypted data.
 func (c *Client) sendDataPDU(pduType2 uint8, payload []byte) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 
-	payloadLen := len(payload)
-	shareDataLen := 18 + payloadLen // Share Control (6) + Share Data (12) + payload
-
-	// Compute MCS user data length (what MCS encapsulates)
-	var mcsUserDataLen int
-	var secHdrSize int
+	securitySize := 0
 	if c.crypto != nil {
-		secHdrSize = 12 // sec header (4) + MAC (8)
-		mcsUserDataLen = secHdrSize + shareDataLen
-	} else {
-		mcsUserDataLen = shareDataLen
+		securitySize = 12
 	}
-
-	// MCS PER length encoding size
-	mcsLenSize := 1
-	if mcsUserDataLen >= 0x80 {
-		mcsLenSize = 2
+	size := securitySize + pdu.ShareDataOverhead + len(payload)
+	// Reserve TPKT and X.224, then validate the MCS length before growing
+	// the buffer or advancing the encryption state.
+	header := [15]byte{tpkt.Version, 0, 0, 0, 2, x224.TypeData, 0x80}
+	prefix := mcs.AppendSendDataHeader(header[:7], c.userChannelID, c.ioChannelID, size)
+	if prefix == nil {
+		return fmt.Errorf("cannot encode MCS header for user %d with %d bytes", c.userChannelID, size)
 	}
-	mcsHdrSize := 6 + mcsLenSize // type(1) + initiator(2) + channel(2) + priority(1) + length
-
-	totalLen := 4 + 3 + mcsHdrSize + mcsUserDataLen // TPKT + X.224 + MCS + data
-
-	// Grow sendBuf if needed
-	if cap(c.sendBuf) < totalLen {
-		c.sendBuf = make([]byte, totalLen)
+	c.sendBuf = slices.Grow(c.sendBuf[:0], len(prefix)+size)
+	buf := c.sendBuf[:len(prefix)+securitySize]
+	copy(buf, prefix)
+	buf = pdu.AppendShareDataPDU(buf, c.shareID.Load(), pduType2, c.userChannelID, payload)
+	total := len(buf)
+	if total == 0 || total > tpkt.MaxPacketSize {
+		return fmt.Errorf("invalid share packet size %d", total)
 	}
-	buf := c.sendBuf[:totalLen]
-
-	// TPKT header (4 bytes)
-	buf[0] = tpkt.Version
-	buf[1] = 0
-	binary.BigEndian.PutUint16(buf[2:4], uint16(totalLen))
-
-	// X.224 Data TPDU header (3 bytes)
-	buf[4] = 0x02 // LI
-	buf[5] = 0xF0 // DT TPDU
-	buf[6] = 0x80 // EOT
-
-	// MCS Send Data Request header
-	off := 7
-	buf[off] = mcs.DomainMCSPDUSendDataRequest
-	binary.BigEndian.PutUint16(buf[off+1:off+3], c.userChannelID-1001)
-	binary.BigEndian.PutUint16(buf[off+3:off+5], c.ioChannelID)
-	buf[off+5] = 0x70 // dataPriority=high, segmentation=begin|end
-	off += 6
-	if mcsUserDataLen < 0x80 {
-		buf[off] = byte(mcsUserDataLen)
-		off++
-	} else {
-		buf[off] = byte(0x80 | (mcsUserDataLen >> 8))
-		buf[off+1] = byte(mcsUserDataLen & 0xFF)
-		off += 2
-	}
-
+	binary.BigEndian.PutUint16(buf[2:4], uint16(total))
 	if c.crypto != nil {
-		// Security header + MAC placeholder at off, filled by EncryptInPlace
-		secStart := off
-		off += secHdrSize
-
-		// Share Control Header (6 bytes)
-		binary.LittleEndian.PutUint16(buf[off:off+2], uint16(shareDataLen))
-		binary.LittleEndian.PutUint16(buf[off+2:off+4], pdu.TypeData)
-		binary.LittleEndian.PutUint16(buf[off+4:off+6], c.userChannelID)
-
-		// Share Data Header (12 bytes)
-		binary.LittleEndian.PutUint32(buf[off+6:off+10], c.shareID.Load())
-		buf[off+10] = 0             // pad1
-		buf[off+11] = pdu.StreamLow // streamID
-		binary.LittleEndian.PutUint16(buf[off+12:off+14], uint16(payloadLen))
-		buf[off+14] = pduType2                               // pduType2
-		buf[off+15] = 0                                      // compressedType
-		binary.LittleEndian.PutUint16(buf[off+16:off+18], 0) // compressedLength
-		off += 18
-
-		// Copy payload
-		copy(buf[off:], payload)
-
-		// Encrypt in-place: buf[secStart:] = secHeader(4) + MAC(8) + plaintext
-		c.crypto.EncryptInPlace(buf[secStart:secStart+secHdrSize+shareDataLen], sec.Encrypt)
-	} else {
-		// Share Control Header (6 bytes)
-		binary.LittleEndian.PutUint16(buf[off:off+2], uint16(shareDataLen))
-		binary.LittleEndian.PutUint16(buf[off+2:off+4], pdu.TypeData)
-		binary.LittleEndian.PutUint16(buf[off+4:off+6], c.userChannelID)
-
-		// Share Data Header (12 bytes)
-		binary.LittleEndian.PutUint32(buf[off+6:off+10], c.shareID.Load())
-		buf[off+10] = 0             // pad1
-		buf[off+11] = pdu.StreamLow // streamID
-		binary.LittleEndian.PutUint16(buf[off+12:off+14], uint16(payloadLen))
-		buf[off+14] = pduType2                               // pduType2
-		buf[off+15] = 0                                      // compressedType
-		binary.LittleEndian.PutUint16(buf[off+16:off+18], 0) // compressedLength
-		off += 18
-
-		// Copy payload
-		copy(buf[off:], payload)
+		c.crypto.EncryptInPlace(buf[len(prefix):], sec.Encrypt)
 	}
-
 	return c.tpktConn.WriteDirect(buf)
 }
 
@@ -4763,28 +4690,30 @@ func (c *Client) handleVirtualChannelData(channelID uint16, data []byte) {
 }
 
 // vcChunkSize is the maximum virtual channel chunk size (MS-RDPBCGR 2.2.1.3.2).
-// Data larger than this must be split across multiple CHANNEL_PDU_HEADER packets.
+// Larger messages span multiple CHANNEL_PDU_HEADER packets.
 const vcChunkSize = 1600
 
-// maxFragReassembly is the maximum size of a fast-path fragment reassembly buffer.
-// Prevents unbounded memory growth from a server streaming FragNext without FragLast.
+// maxFragReassembly bounds fast-path data pending a final fragment.
 const maxFragReassembly = 64 * 1024 * 1024 // 64 MB
+
+// staticChannelID looks up an assigned channel or returns zero.
+func (c *Client) staticChannelID(name string) uint16 {
+	for id, assigned := range c.channelMap {
+		if assigned == name {
+			return id
+		}
+	}
+	return 0
+}
 
 // sendChannelData sends data on a named static virtual channel.
 // Prepends CHANNEL_PDU_HEADER and wraps in MCS/X.224/TPKT.
-// Data larger than vcChunkSize is split into multiple chunks per MS-RDPBCGR 2.2.6.1.
+// Hold writeMu across all fragments of a message.
 func (c *Client) sendChannelData(name string, data []byte) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 
-	// Look up channel ID
-	var channelID uint16
-	for id, n := range c.channelMap {
-		if n == name {
-			channelID = id
-			break
-		}
-	}
+	channelID := c.staticChannelID(name)
 	if channelID == 0 {
 		return fmt.Errorf("channel %q not found", name)
 	}
@@ -4795,10 +4724,14 @@ func (c *Client) sendChannelData(name string, data []byte) error {
 	)
 
 	showProto := c.channelOpts[channelID]&mcs.ChannelOptionShowProtocol != 0
-	totalLen := uint32(len(data))
+	size := len(data)
+	if size > min(math.MaxInt, math.MaxUint32) {
+		return fmt.Errorf("channel message too large: %d bytes", size)
+	}
+	totalLen := uint32(size)
 
-	for off := 0; off < len(data); {
-		end := min(off+vcChunkSize, len(data))
+	for off := 0; off < size; {
+		end := off + min(vcChunkSize, size-off)
 		chunk := data[off:end]
 
 		// CHANNEL_PDU_HEADER flags
@@ -4806,7 +4739,7 @@ func (c *Client) sendChannelData(name string, data []byte) error {
 		if off == 0 {
 			flags |= channelFlagFirst
 		}
-		if end == len(data) {
+		if end == size {
 			flags |= channelFlagLast
 		}
 		if showProto {
@@ -4826,8 +4759,7 @@ func (c *Client) sendChannelData(name string, data []byte) error {
 			payload = pdu
 		}
 
-		mcsData := mcs.EncodeSendDataRequest(c.userChannelID, channelID, payload)
-		if err := c.tpktConn.Write(x224.EncodeDataTPDU(mcsData)); err != nil {
+		if err := c.writeMCSData(channelID, payload); err != nil {
 			return err
 		}
 		off = end

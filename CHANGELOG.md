@@ -49,6 +49,12 @@
 - Fixed error handling for short transport writes and incomplete X.224
   negotiation records. Display control now checks the server's monitor
   count before sending a layout.
+- Corrected MCS payload lengths from 16,384 through 32,767 bytes. The
+  client rejects payloads that cannot fit a single MCS packet. Virtual
+  channels continue to split larger messages across packets.
+- Checked BER field sizes, server channel lists and multi-monitor desktop
+  dimensions during connection setup. Fixed-width client names now keep
+  complete UTF-16 characters and reserve space for the terminator.
 
 ## Inherited upstream history
 

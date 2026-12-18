@@ -8,6 +8,7 @@ import (
 	"unicode/utf16"
 )
 
+// TestClientCoreDataEncode checks the fixed core fields.
 func TestClientCoreDataEncode(t *testing.T) {
 	core := DefaultClientCoreData(1024, 768, 24, 1)
 	data := core.Encode()
@@ -56,6 +57,7 @@ func TestClientCoreDataEncode(t *testing.T) {
 	}
 }
 
+// TestClientCoreDataUTF16ClientName checks the name and terminator.
 func TestClientCoreDataUTF16ClientName(t *testing.T) {
 	core := &ClientCoreData{
 		Version:    VersionRDP5,
@@ -82,6 +84,7 @@ func TestClientCoreDataUTF16ClientName(t *testing.T) {
 	}
 }
 
+// TestClientCoreDataEncodeBlock checks the core block header.
 func TestClientCoreDataEncodeBlock(t *testing.T) {
 	core := DefaultClientCoreData(800, 600, 16, 0)
 	block := core.EncodeBlock()
@@ -98,6 +101,7 @@ func TestClientCoreDataEncodeBlock(t *testing.T) {
 	}
 }
 
+// TestClientSecurityDataEncode checks both method masks.
 func TestClientSecurityDataEncode(t *testing.T) {
 	sec := &ClientSecurityData{
 		EncryptionMethods:    0x0000001B,
@@ -120,6 +124,7 @@ func TestClientSecurityDataEncode(t *testing.T) {
 	}
 }
 
+// TestClientSecurityDataEncodeBlock checks the security header.
 func TestClientSecurityDataEncodeBlock(t *testing.T) {
 	sec := &ClientSecurityData{}
 	block := sec.EncodeBlock()
@@ -139,6 +144,7 @@ func TestClientSecurityDataEncodeBlock(t *testing.T) {
 	}
 }
 
+// TestClientNetworkDataEncode checks channel names and options.
 func TestClientNetworkDataEncode(t *testing.T) {
 	net := &ClientNetworkData{
 		Channels: []ChannelDef{
@@ -173,6 +179,7 @@ func TestClientNetworkDataEncode(t *testing.T) {
 	}
 }
 
+// TestClientNetworkDataEncodeBlock checks the network block type.
 func TestClientNetworkDataEncodeBlock(t *testing.T) {
 	net := &ClientNetworkData{
 		Channels: []ChannelDef{
@@ -187,6 +194,7 @@ func TestClientNetworkDataEncodeBlock(t *testing.T) {
 	}
 }
 
+// TestClientNetworkDataEmpty checks a zero channel count.
 func TestClientNetworkDataEmpty(t *testing.T) {
 	net := &ClientNetworkData{}
 	data := net.Encode()
@@ -200,6 +208,7 @@ func TestClientNetworkDataEmpty(t *testing.T) {
 	}
 }
 
+// TestDecodeServerData reads the three standard server blocks.
 func TestDecodeServerData(t *testing.T) {
 	// Build a minimal server data blob with all three blocks
 	var buf bytes.Buffer
@@ -251,6 +260,7 @@ func TestDecodeServerData(t *testing.T) {
 	}
 }
 
+// TestDecodeServerDataMissingNetwork requires network data.
 func TestDecodeServerDataMissingNetwork(t *testing.T) {
 	// Only server core, no network data
 	var buf bytes.Buffer
@@ -264,6 +274,7 @@ func TestDecodeServerDataMissingNetwork(t *testing.T) {
 	}
 }
 
+// TestMapColorDepth checks negotiated color depth fields.
 func TestMapColorDepth(t *testing.T) {
 	tests := []struct {
 		depth    uint16
@@ -286,6 +297,7 @@ func TestMapColorDepth(t *testing.T) {
 	}
 }
 
+// TestClientCoreDataEncodeWithDPI checks all five DPI fields.
 func TestClientCoreDataEncodeWithDPI(t *testing.T) {
 	core := DefaultClientCoreData(1920, 1080, 32, 1)
 	core.Version = VersionRDP10
@@ -297,7 +309,7 @@ func TestClientCoreDataEncodeWithDPI(t *testing.T) {
 	core.EarlyCapabilityFlags |= EarlyCapSupportMonitorLayout
 
 	data := core.Encode()
-	expectedLen := clientCoreFixedSize + clientCoreOptionalDPISize // 216 + 18 = 234
+	expectedLen := 212 + 18
 	if len(data) != expectedLen {
 		t.Fatalf("encoded length = %d, want %d", len(data), expectedLen)
 	}
@@ -308,8 +320,8 @@ func TestClientCoreDataEncodeWithDPI(t *testing.T) {
 		t.Errorf("version = 0x%08X, want 0x%08X", version, VersionRDP10)
 	}
 
-	// DPI fields start at offset 216
-	off := clientCoreFixedSize
+	// The block header is absent from the payload.
+	off := 212
 	physW := binary.LittleEndian.Uint32(data[off:])
 	if physW != 338 {
 		t.Errorf("desktopPhysicalWidth = %d, want 338", physW)
@@ -332,6 +344,7 @@ func TestClientCoreDataEncodeWithDPI(t *testing.T) {
 	}
 }
 
+// TestClientCoreDataEncodeWithoutDPI checks the legacy size.
 func TestClientCoreDataEncodeWithoutDPI(t *testing.T) {
 	// Backward compat: no DPI fields when DesktopScaleFactor is 0
 	core := DefaultClientCoreData(1024, 768, 24, 1)
@@ -341,6 +354,7 @@ func TestClientCoreDataEncodeWithoutDPI(t *testing.T) {
 	}
 }
 
+// TestClientCoreDataDPIBlockLength includes DPI in the header.
 func TestClientCoreDataDPIBlockLength(t *testing.T) {
 	// EncodeBlock should produce correct block header length with DPI
 	core := DefaultClientCoreData(1920, 1080, 32, 1)
@@ -352,14 +366,15 @@ func TestClientCoreDataDPIBlockLength(t *testing.T) {
 	if int(blockLen) != len(block) {
 		t.Errorf("block header length = %d, actual = %d", blockLen, len(block))
 	}
-	expectedLen := 4 + clientCoreFixedSize + clientCoreOptionalDPISize
+	expectedLen := 4 + 212 + 18
 	if len(block) != expectedLen {
 		t.Errorf("block length = %d, want %d", len(block), expectedLen)
 	}
 }
 
+// TestEncodeUTF16LEFixedLen checks padding after the text.
 func TestEncodeUTF16LEFixedLen(t *testing.T) {
-	result := encodeUTF16LEFixedLen("AB", 8)
+	result := appendUTF16Field(nil, "AB", 8)
 	if len(result) != 8 {
 		t.Fatalf("expected 8 bytes, got %d", len(result))
 	}
@@ -378,6 +393,7 @@ func TestEncodeUTF16LEFixedLen(t *testing.T) {
 	}
 }
 
+// TestClientMonitorDataEncodeSingle checks the primary display.
 func TestClientMonitorDataEncodeSingle(t *testing.T) {
 	md := &ClientMonitorData{
 		Monitors: []MonitorDef{
@@ -422,6 +438,7 @@ func TestClientMonitorDataEncodeSingle(t *testing.T) {
 	}
 }
 
+// TestClientMonitorDataEncodeDual checks the secondary display.
 func TestClientMonitorDataEncodeDual(t *testing.T) {
 	md := &ClientMonitorData{
 		Monitors: []MonitorDef{
@@ -457,6 +474,7 @@ func TestClientMonitorDataEncodeDual(t *testing.T) {
 	}
 }
 
+// TestClientMonitorDataEncodeBlock checks the monitor header.
 func TestClientMonitorDataEncodeBlock(t *testing.T) {
 	md := &ClientMonitorData{
 		Monitors: []MonitorDef{
@@ -480,9 +498,10 @@ func TestClientMonitorDataEncodeBlock(t *testing.T) {
 	}
 }
 
+// TestEncodeUTF16LEFixedLenTruncation reserves a terminator.
 func TestEncodeUTF16LEFixedLenTruncation(t *testing.T) {
 	// Size=6 means max 2 chars (3 code units but reserve 1 for null = 2 chars)
-	result := encodeUTF16LEFixedLen("ABCDE", 6)
+	result := appendUTF16Field(nil, "ABCDE", 6)
 	if len(result) != 6 {
 		t.Fatalf("expected 6 bytes, got %d", len(result))
 	}

@@ -12,9 +12,10 @@
 package ber
 
 import (
-	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
+	"strconv"
 )
 
 // Tag classes (bits 7-6 of the tag byte)
@@ -59,6 +60,9 @@ func writeByte(w io.Writer, b byte) error {
 // For tag numbers 0-30, a single byte is written.
 // For tag numbers >= 31, the long form (multi-byte) is used.
 func WriteTag(w io.Writer, class, constructed byte, tag int) error {
+	if tag < 0 {
+		return fmt.Errorf("negative BER tag: %d", tag)
+	}
 	if tag < 31 {
 		return writeByte(w, class|constructed|byte(tag))
 	}
@@ -69,114 +73,71 @@ func WriteTag(w io.Writer, class, constructed byte, tag int) error {
 	return writeTagNumber(w, tag)
 }
 
-// writeTagNumber encodes tag numbers >= 31 using base-128 with continuation bits.
+// writeTagNumber writes a non-negative tag in base 128, most significant
+// digit first. Only the last digit has its continuation bit clear.
 func writeTagNumber(w io.Writer, tag int) error {
-	if tag < 0x80 {
-		return writeByte(w, byte(tag))
+	var buf [(strconv.IntSize + 6) / 7]byte
+	i := len(buf) - 1
+	buf[i] = byte(tag & 0x7f)
+	for tag >>= 7; tag > 0; tag >>= 7 {
+		i--
+		buf[i] = 0x80 | byte(tag&0x7f)
 	}
-	// Collect base-128 digits into a stack array (max 5 bytes for 32-bit tags)
-	var digits [5]byte
-	n := 0
-	for tag > 0 {
-		digits[n] = byte(tag & 0x7F)
-		tag >>= 7
-		n++
-	}
-	// Write in reverse order, setting high bit on all but last
-	for i := n - 1; i >= 0; i-- {
-		b := digits[i]
-		if i > 0 {
-			b |= 0x80 // continuation bit
-		}
-		if err := writeByte(w, b); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err := w.Write(buf[i:])
+	return err
 }
 
-// WriteLength writes a BER length to w.
-// Short form (1 byte) for lengths 0-127.
-// Long form (multi-byte) for lengths >= 128.
+// WriteLength writes a definite BER length using up to four value bytes.
 func WriteLength(w io.Writer, length int) error {
+	if length < 0 || length > min(math.MaxInt, math.MaxUint32) {
+		return fmt.Errorf("unsupported BER length: %d", length)
+	}
 	if length < 0x80 {
 		return writeByte(w, byte(length))
 	}
-	// Long form: encode into stack buffer
-	var buf [5]byte // 1 length-of-length + max 4 length bytes
-	var tmp [4]byte
-	binary.BigEndian.PutUint32(tmp[:], uint32(length))
-	// Find first non-zero byte
-	start := 0
-	for start < 3 && tmp[start] == 0 {
-		start++
+	var buf [5]byte
+	n := byte(0)
+	for length > 0 {
+		n++
+		buf[5-n] = byte(length & 0xff)
+		length >>= 8
 	}
-	numBytes := 4 - start
-	buf[0] = 0x80 | byte(numBytes)
-	copy(buf[1:], tmp[start:])
-	_, err := w.Write(buf[:1+numBytes])
+	buf[4-n] = 0x80 | n
+	_, err := w.Write(buf[4-n:])
 	return err
 }
 
 // WriteInteger writes a BER INTEGER (tag + length + value).
 func WriteInteger(w io.Writer, value int) error {
-	if err := WriteTag(w, ClassUniversal, Primitive, TagInteger); err != nil {
-		return err
-	}
-	data := encodeIntegerValue(value)
-	if err := WriteLength(w, len(data)); err != nil {
-		return err
-	}
-	_, err := w.Write(data)
+	return writeNumber(w, TagInteger, value)
+}
+
+// WriteEnumerated writes a BER ENUMERATED with a signed integer value.
+func WriteEnumerated(w io.Writer, value int) error {
+	return writeNumber(w, TagEnumerated, value)
+}
+
+// writeNumber writes a complete primitive numeric value in one call.
+func writeNumber(w io.Writer, tag byte, value int) error {
+	var buf [2 + strconv.IntSize/8]byte
+	n := putNumber(buf[:], tag, value)
+	_, err := w.Write(buf[:n])
 	return err
 }
 
-// encodeIntegerValue encodes an integer as a minimal big-endian signed byte sequence.
-// Returns a slice of a stack-allocated array.
-func encodeIntegerValue(value int) []byte {
-	if value == 0 {
-		return []byte{0}
+// putNumber writes the shortest signed big-endian value with its tag and
+// length. Stop when the remaining bits fit in one signed byte.
+func putNumber(dst []byte, tag byte, value int) int {
+	n := byte(1)
+	for v := value; v < math.MinInt8 || v > math.MaxInt8; v >>= 8 {
+		n++
 	}
-
-	negative := value < 0
-	var buf [8]byte
-	binary.BigEndian.PutUint64(buf[:], uint64(value))
-
-	// Find first significant byte
-	start := 0
-	if !negative {
-		for start < 7 && buf[start] == 0 {
-			start++
-		}
-		// If high bit is set, prepend a zero byte for positive numbers
-		if buf[start]&0x80 != 0 {
-			if start > 0 {
-				start--
-			} else {
-				// All 8 bytes significant with high bit set — prepend zero.
-				var out [9]byte
-				copy(out[1:], buf[:])
-				return out[:]
-			}
-		}
-	} else {
-		for start < 7 && buf[start] == 0xFF {
-			start++
-		}
-		// If high bit is clear, we need the 0xFF prefix for negative numbers
-		if buf[start]&0x80 == 0 {
-			if start > 0 {
-				start--
-			} else {
-				// All 8 bytes significant with high bit clear — prepend 0xFF.
-				var out [9]byte
-				out[0] = 0xFF
-				copy(out[1:], buf[:])
-				return out[:]
-			}
-		}
+	dst[0], dst[1] = tag, n
+	for i := 1 + int(n); i >= 2; i-- {
+		dst[i] = byte(value & 0xff)
+		value >>= 8
 	}
-	return buf[start:]
+	return 2 + int(n)
 }
 
 // WriteOctetString writes a BER OCTET STRING (tag + length + raw bytes).
@@ -205,19 +166,6 @@ func WriteBoolean(w io.Writer, value bool) error {
 	return writeByte(w, 0x00)
 }
 
-// WriteEnumerated writes a BER ENUMERATED (same encoding as INTEGER, different tag).
-func WriteEnumerated(w io.Writer, value int) error {
-	if err := WriteTag(w, ClassUniversal, Primitive, TagEnumerated); err != nil {
-		return err
-	}
-	data := encodeIntegerValue(value)
-	if err := WriteLength(w, len(data)); err != nil {
-		return err
-	}
-	_, err := w.Write(data)
-	return err
-}
-
 // DomainParameters represents the MCS DomainParameters SEQUENCE.
 type DomainParameters struct {
 	MaxChannelIDs   int
@@ -241,7 +189,7 @@ func WriteDomainParameters(w io.Writer, p DomainParameters) error {
 		p.NumPriorities, p.MinThroughput, p.MaxHeight,
 		p.MaxMCSPDUSize, p.ProtocolVersion,
 	} {
-		n += putIntegerTLV(buf[n:], v)
+		n += putNumber(buf[n:], TagInteger, v)
 	}
 	content := buf[:n]
 
@@ -254,15 +202,6 @@ func WriteDomainParameters(w io.Writer, p DomainParameters) error {
 	}
 	_, err := w.Write(content)
 	return err
-}
-
-// putIntegerTLV writes a complete BER INTEGER TLV into dst and returns bytes written.
-func putIntegerTLV(dst []byte, value int) int {
-	data := encodeIntegerValue(value)
-	dst[0] = ClassUniversal | Primitive | TagInteger // tag
-	dst[1] = byte(len(data))                         // short-form length (always < 128)
-	copy(dst[2:], data)
-	return 2 + len(data)
 }
 
 // ReadTag reads a BER tag from r.
@@ -296,6 +235,9 @@ func readTagNumber(r io.Reader) (int, error) {
 		if _, err := io.ReadFull(r, b[:]); err != nil {
 			return 0, fmt.Errorf("reading tag number: %w", err)
 		}
+		if tag > math.MaxInt>>7 {
+			return 0, fmt.Errorf("BER tag overflows int")
+		}
 		tag = (tag << 7) | int(b[0]&0x7F)
 		if b[0]&0x80 == 0 {
 			break
@@ -326,70 +268,53 @@ func ReadLength(r io.Reader) (int, error) {
 		return 0, fmt.Errorf("reading length bytes: %w", err)
 	}
 
-	length := 0
-	for i := range numBytes {
-		length = (length << 8) | int(buf[i])
+	var length int64
+	for _, b := range buf[:numBytes] {
+		length = length<<8 | int64(b)
 	}
-	return length, nil
+	if length > math.MaxInt {
+		return 0, fmt.Errorf("BER length overflows int: %d", length)
+	}
+	return int(length), nil
 }
 
-// ReadInteger reads a BER INTEGER from r (tag + length + value).
+// ReadInteger reads a BER INTEGER, including its tag and length.
 func ReadInteger(r io.Reader) (int, error) {
-	class, _, tag, err := ReadTag(r)
-	if err != nil {
-		return 0, err
-	}
-	if class != ClassUniversal || tag != TagInteger {
-		return 0, fmt.Errorf("expected INTEGER tag, got class=0x%02X tag=%d", class, tag)
-	}
-
-	length, err := ReadLength(r)
-	if err != nil {
-		return 0, err
-	}
-
-	var buf [8]byte
-	if _, err := io.ReadFull(r, buf[:length]); err != nil {
-		return 0, fmt.Errorf("reading integer value: %w", err)
-	}
-
-	return decodeIntegerValue(buf[:length]), nil
-}
-
-// decodeIntegerValue decodes a big-endian signed integer from BER bytes.
-func decodeIntegerValue(data []byte) int {
-	if len(data) == 0 {
-		return 0
-	}
-	// Sign-extend the first byte
-	result := int(int8(data[0]))
-	for _, b := range data[1:] {
-		result = (result << 8) | int(b)
-	}
-	return result
+	return readNumber(r, TagInteger)
 }
 
 // ReadEnumerated reads a BER ENUMERATED from r.
 func ReadEnumerated(r io.Reader) (int, error) {
-	class, _, tag, err := ReadTag(r)
+	return readNumber(r, TagEnumerated)
+}
+
+// readNumber reads a primitive signed number that fits in an int.
+func readNumber(r io.Reader, want int) (int, error) {
+	class, constructed, tag, err := ReadTag(r)
 	if err != nil {
 		return 0, err
 	}
-	if class != ClassUniversal || tag != TagEnumerated {
-		return 0, fmt.Errorf("expected ENUMERATED tag, got class=0x%02X tag=%d", class, tag)
+	if class != ClassUniversal || constructed || tag != want {
+		return 0, fmt.Errorf("expected primitive universal tag %d, got class=0x%02X constructed=%v tag=%d", want, class, constructed, tag)
 	}
-
 	length, err := ReadLength(r)
 	if err != nil {
 		return 0, err
 	}
-
-	var buf [8]byte
+	var buf [strconv.IntSize / 8]byte
+	if length < 1 || length > len(buf) {
+		return 0, fmt.Errorf("invalid length %d for BER numeric tag %d", length, tag)
+	}
 	if _, err := io.ReadFull(r, buf[:length]); err != nil {
-		return 0, fmt.Errorf("reading enumerated value: %w", err)
+		return 0, fmt.Errorf("reading BER numeric value: %w", err)
 	}
 
-	return decodeIntegerValue(buf[:length]), nil
+	// Sign-extend from the leading bit before shifting in each byte.
+	value := -int(buf[0] >> 7)
+	for _, b := range buf[:length] {
+		value = value<<8 | int(b)
+	}
+	return value, nil
 }
 
 // ReadDomainParameters reads an MCS DomainParameters SEQUENCE from r.
@@ -402,11 +327,12 @@ func ReadDomainParameters(r io.Reader) (DomainParameters, error) {
 		return DomainParameters{}, fmt.Errorf("expected SEQUENCE, got class=0x%02X constructed=%v tag=%d", class, constructed, tag)
 	}
 
-	_, err = ReadLength(r) // consume length; we just read fields sequentially
+	length, err := ReadLength(r)
 	if err != nil {
 		return DomainParameters{}, err
 	}
 
+	seq := &io.LimitedReader{R: r, N: int64(length)}
 	var p DomainParameters
 	fields := [8]*int{
 		&p.MaxChannelIDs, &p.MaxUserIDs, &p.MaxTokenIDs,
@@ -414,11 +340,14 @@ func ReadDomainParameters(r io.Reader) (DomainParameters, error) {
 		&p.MaxMCSPDUSize, &p.ProtocolVersion,
 	}
 	for _, f := range fields {
-		v, err := ReadInteger(r)
+		v, err := ReadInteger(seq)
 		if err != nil {
 			return DomainParameters{}, fmt.Errorf("reading domain parameter: %w", err)
 		}
 		*f = v
+	}
+	if seq.N != 0 {
+		return DomainParameters{}, fmt.Errorf("unexpected %d bytes left in domain parameters", seq.N)
 	}
 	return p, nil
 }

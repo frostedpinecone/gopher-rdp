@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/binary"
 	"log/slog"
+	"math"
+	"slices"
 
 	"github.com/frostedpinecone/gopher-rdp/util"
 )
@@ -303,29 +305,33 @@ type ShareDataHeader struct {
 	CompressedLength   uint16 // compressed payload length (bytes 10-11)
 }
 
-// EncodeShareDataPDU builds a complete Share Control + Share Data PDU in a
-// single allocation: Share Control Header (6) + Share Data Header (12) + payload.
+// ShareDataOverhead includes both Share Control and Share Data headers.
+const ShareDataOverhead = 6 + 12
+
+// EncodeShareDataPDU builds a complete Share Data PDU.
+// It returns nil if the total size cannot fit the 16-bit length.
 func EncodeShareDataPDU(shareID uint32, pduType2 uint8, pduSource uint16, payload []byte) []byte {
-	payloadLen := len(payload)
-	totalLen := 18 + payloadLen
-	buf := make([]byte, totalLen)
+	return AppendShareDataPDU(nil, shareID, pduType2, pduSource, payload)
+}
 
-	// Share Control Header (6 bytes)
-	binary.LittleEndian.PutUint16(buf[0:2], uint16(totalLen))
-	binary.LittleEndian.PutUint16(buf[2:4], TypeData)
-	binary.LittleEndian.PutUint16(buf[4:6], pduSource)
-
-	// Share Data Header (12 bytes)
-	binary.LittleEndian.PutUint32(buf[6:10], shareID)
-	buf[10] = 0         // pad1
-	buf[11] = StreamLow // streamID
-	binary.LittleEndian.PutUint16(buf[12:14], uint16(payloadLen))
-	buf[14] = pduType2                           // pduType2
-	buf[15] = 0                                  // compressedType
-	binary.LittleEndian.PutUint16(buf[16:18], 0) // compressedLength
-
-	copy(buf[18:], payload)
-	return buf
+// AppendShareDataPDU appends both headers and the payload to dst.
+// It returns nil if the total size cannot fit the 16-bit length.
+func AppendShareDataPDU(dst []byte, shareID uint32, pduType2 uint8, pduSource uint16, payload []byte) []byte {
+	size := len(payload)
+	if size > math.MaxUint16-ShareDataOverhead {
+		return nil
+	}
+	length := uint16(size)
+	dst = slices.Grow(dst, ShareDataOverhead+size)
+	le := binary.LittleEndian
+	dst = le.AppendUint16(dst, ShareDataOverhead+length)
+	dst = le.AppendUint16(dst, TypeData)
+	dst = le.AppendUint16(dst, pduSource)
+	dst = le.AppendUint32(dst, shareID)
+	dst = append(dst, 0, StreamLow)
+	dst = le.AppendUint16(dst, length)
+	dst = append(dst, pduType2, 0, 0, 0) // No compression.
+	return append(dst, payload...)
 }
 
 // DecodeShareDataHeader parses a 12-byte Share Data Header from data that

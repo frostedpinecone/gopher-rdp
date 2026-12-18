@@ -114,6 +114,9 @@ The repository includes targeted mutation cases.
 - [Display cases](../scripts/mutants/display-tests.json) cover pixel conversion,
   monitor clipping and WebSocket frames. Clipboard tests on Linux and macOS
   use temporary helper programs and leave the system clipboard untouched.
+- [MCS cases](../scripts/mutants/mcs-tests.json) check BER and GCC lengths,
+  UTF-16 fields, monitor coordinates, channel IDs and packet framing.
+  An in-memory connection captures plain and encrypted writes.
 - [Packet framing cases](../scripts/mutants/framing-tests.json) check dynamic
   channel fragments, monitor layouts, fast-path updates, TPKT writes and
   X.224 negotiation with in-memory transports.

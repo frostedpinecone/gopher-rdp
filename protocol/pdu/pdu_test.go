@@ -182,6 +182,20 @@ func TestEncodeConfirmActive(t *testing.T) {
 	}
 }
 
+// TestShareLengths checks the largest complete PDU and one extra byte.
+func TestShareLengths(t *testing.T) {
+	payload := make([]byte, 65535-18, 65535-18+1)
+	payload[len(payload)-1] = 0x7d
+	data := EncodeShareDataPDU(1, 2, 3, payload)
+	if len(data) != 65535 || data[0] != 0xff || data[1] != 0xff || data[12] != 0xed || data[13] != 0xff || data[65534] != 0x7d {
+		t.Errorf("incorrect maximum share PDU, length %d", len(data))
+	}
+	if data := EncodeShareDataPDU(1, 2, 3, append(payload, 1)); data != nil {
+		t.Errorf("encoded oversized share PDU of %d bytes", len(data))
+	}
+}
+
+// TestEncodeShareDataPDU checks both headers and the payload.
 func TestEncodeShareDataPDU(t *testing.T) {
 	payload := []byte{0xAA, 0xBB, 0xCC}
 	data := EncodeShareDataPDU(0xDEADBEEF, PDUType2Synchronize, 1003, payload)

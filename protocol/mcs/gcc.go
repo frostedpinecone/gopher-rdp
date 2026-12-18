@@ -1,5 +1,5 @@
 // Package mcs implements the Multipoint Communication Service (T.125) protocol
-// and GCC (Generic Conference Control, T.124) conference structures used in RDP.
+// and the GCC (Generic Conference Control, T.124) structures used in RDP.
 //
 // This file contains GCC client and server data block types used within
 // MCS Connect Initial/Response PDUs.
@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log/slog"
+	"math"
 	"unicode/utf16"
 
 	"github.com/frostedpinecone/gopher-rdp/util"
@@ -97,7 +98,7 @@ const (
 	ConnectionTypeAutoDetect uint8 = 0x07
 )
 
-// SAS (Secure Attention Sequence) constant
+// SASSequenceRDP selects the RDP secure attention sequence.
 const SASSequenceRDP uint16 = 0xAA03
 
 // Channel option flags
@@ -123,9 +124,9 @@ const (
 		2 + 2 + 4 + 2 + 2 + 2 + // postBeta2..earlyCapFlags
 		64 + // clientDigProductId
 		1 + 1 + 4 // connectionType, pad, serverSelectedProtocol
-	// = 216 bytes
+	// 212 bytes, plus 4 bytes for the block header.
 
-	// Optional DPI fields after serverSelectedProtocol (RDP 10.0+, MS-RDPBCGR 2.2.1.3.2)
+	// clientCoreOptionalDPISize covers the five RDP 10 display fields.
 	clientCoreOptionalDPISize = 4 + 4 + 2 + 4 + 4 // physW + physH + orientation + desktopScale + deviceScale = 18 bytes
 )
 
@@ -138,7 +139,7 @@ type ClientCoreData struct {
 	SASSequence            uint16
 	KeyboardLayout         uint32
 	ClientBuild            uint32
-	ClientName             string // max 15 chars, encoded as UTF-16LE (32 bytes)
+	ClientName             string // up to 15 UTF-16 code units plus a terminator
 	KeyboardType           uint32
 	KeyboardSubType        uint32
 	KeyboardFunctionKey    uint32
@@ -169,76 +170,37 @@ func (c *ClientCoreData) Encode() []byte {
 	if c.DesktopScaleFactor > 0 {
 		size += clientCoreOptionalDPISize
 	}
-	buf := make([]byte, size)
-	off := 0
+	buf := make([]byte, 0, size)
+	le := binary.LittleEndian
+	buf = le.AppendUint32(buf, c.Version)
+	buf = le.AppendUint16(buf, c.DesktopWidth)
+	buf = le.AppendUint16(buf, c.DesktopHeight)
+	buf = le.AppendUint16(buf, c.ColorDepth)
+	buf = le.AppendUint16(buf, c.SASSequence)
+	buf = le.AppendUint32(buf, c.KeyboardLayout)
+	buf = le.AppendUint32(buf, c.ClientBuild)
+	buf = appendUTF16Field(buf, c.ClientName, 32)
+	buf = le.AppendUint32(buf, c.KeyboardType)
+	buf = le.AppendUint32(buf, c.KeyboardSubType)
+	buf = le.AppendUint32(buf, c.KeyboardFunctionKey)
+	buf = appendUTF16Field(buf, c.ImeFileName, 64)
+	buf = le.AppendUint16(buf, c.PostBeta2ColorDepth)
+	buf = le.AppendUint16(buf, c.ClientProductID)
+	buf = le.AppendUint32(buf, c.SerialNumber)
+	buf = le.AppendUint16(buf, c.HighColorDepth)
+	buf = le.AppendUint16(buf, c.SupportedColorDepths)
+	buf = le.AppendUint16(buf, c.EarlyCapabilityFlags)
+	buf = appendUTF16Field(buf, c.ClientDigProductID, 64)
+	buf = append(buf, c.ConnectionType, c.Pad1Octet)
+	buf = le.AppendUint32(buf, c.ServerSelectedProtocol)
 
-	binary.LittleEndian.PutUint32(buf[off:], c.Version)
-	off += 4
-	binary.LittleEndian.PutUint16(buf[off:], c.DesktopWidth)
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], c.DesktopHeight)
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], c.ColorDepth)
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], c.SASSequence)
-	off += 2
-	binary.LittleEndian.PutUint32(buf[off:], c.KeyboardLayout)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], c.ClientBuild)
-	off += 4
-
-	// ClientName: 32 bytes UTF-16LE, null-terminated
-	putUTF16LEFixedLen(buf[off:off+32], c.ClientName)
-	off += 32
-
-	binary.LittleEndian.PutUint32(buf[off:], c.KeyboardType)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], c.KeyboardSubType)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], c.KeyboardFunctionKey)
-	off += 4
-
-	// imeFileName: 64 bytes UTF-16LE
-	putUTF16LEFixedLen(buf[off:off+64], c.ImeFileName)
-	off += 64
-
-	binary.LittleEndian.PutUint16(buf[off:], c.PostBeta2ColorDepth)
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], c.ClientProductID)
-	off += 2
-	binary.LittleEndian.PutUint32(buf[off:], c.SerialNumber)
-	off += 4
-	binary.LittleEndian.PutUint16(buf[off:], c.HighColorDepth)
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], c.SupportedColorDepths)
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], c.EarlyCapabilityFlags)
-	off += 2
-
-	// clientDigProductId: 64 bytes UTF-16LE
-	putUTF16LEFixedLen(buf[off:off+64], c.ClientDigProductID)
-	off += 64
-
-	buf[off] = c.ConnectionType
-	off++
-	buf[off] = c.Pad1Octet
-	off++
-	binary.LittleEndian.PutUint32(buf[off:], c.ServerSelectedProtocol)
-	off += 4
-
-	// Optional DPI fields (RDP 10.0+)
 	if c.DesktopScaleFactor > 0 {
-		binary.LittleEndian.PutUint32(buf[off:], c.DesktopPhysicalWidth)
-		off += 4
-		binary.LittleEndian.PutUint32(buf[off:], c.DesktopPhysicalHeight)
-		off += 4
-		binary.LittleEndian.PutUint16(buf[off:], c.DesktopOrientation)
-		off += 2
-		binary.LittleEndian.PutUint32(buf[off:], c.DesktopScaleFactor)
-		off += 4
-		binary.LittleEndian.PutUint32(buf[off:], c.DeviceScaleFactor)
+		buf = le.AppendUint32(buf, c.DesktopPhysicalWidth)
+		buf = le.AppendUint32(buf, c.DesktopPhysicalHeight)
+		buf = le.AppendUint16(buf, c.DesktopOrientation)
+		buf = le.AppendUint32(buf, c.DesktopScaleFactor)
+		buf = le.AppendUint32(buf, c.DeviceScaleFactor)
 	}
-
 	return buf
 }
 
@@ -298,52 +260,49 @@ func (c *ClientClusterData) EncodeBlock() []byte {
 // MonitorPrimary is the flag indicating the primary monitor in MonitorDef.
 const MonitorPrimary uint32 = 0x00000001
 
-// MonitorDef represents a single monitor in TS_MONITOR_DEF (MS-RDPBCGR 2.2.1.3.6).
+// MonitorDef describes one monitor in virtual desktop coordinates.
 type MonitorDef struct {
 	Left, Top, Right, Bottom int32
 	Flags                    uint32 // MonitorPrimary = 0x01
 }
 
-// ClientMonitorData represents the TS_UD_CS_MONITOR client data block (MS-RDPBCGR 2.2.1.3.6).
+// ClientMonitorData represents a TS_UD_CS_MONITOR block.
 type ClientMonitorData struct {
 	Monitors []MonitorDef
 }
 
-// Encode serializes ClientMonitorData to bytes (without the block header).
-// Wire format: flags(u32) + monitorCount(u32) + monitorDefArray[](20 bytes each)
+// Encode returns the monitor payload, or nil if it cannot fit a block.
 func (c *ClientMonitorData) Encode() []byte {
-	n := len(c.Monitors)
-	buf := make([]byte, 8+n*20)
-	encodeMonitorData(buf, c.Monitors)
-	return buf
-}
-
-// EncodeBlock serializes ClientMonitorData with type+length header.
-// Single allocation: header(4) + flags(4) + count(4) + monitors(20*n).
-func (c *ClientMonitorData) EncodeBlock() []byte {
-	n := len(c.Monitors)
-	totalLen := 4 + 8 + n*20 // header + flags + count + monitors
-	buf := make([]byte, totalLen)
-	binary.LittleEndian.PutUint16(buf[0:2], ClientMonitorDataType)
-	binary.LittleEndian.PutUint16(buf[2:4], uint16(totalLen))
-	encodeMonitorData(buf[4:], c.Monitors)
-	return buf
-}
-
-// encodeMonitorData writes the monitor data payload into dst.
-func encodeMonitorData(dst []byte, monitors []MonitorDef) {
-	// flags = 0 (dst already zeroed)
-	binary.LittleEndian.PutUint32(dst[4:8], uint32(len(monitors)))
-	off := 8
-	for i := range monitors {
-		m := &monitors[i]
-		binary.LittleEndian.PutUint32(dst[off:], uint32(m.Left))
-		binary.LittleEndian.PutUint32(dst[off+4:], uint32(m.Top))
-		binary.LittleEndian.PutUint32(dst[off+8:], uint32(m.Right))
-		binary.LittleEndian.PutUint32(dst[off+12:], uint32(m.Bottom))
-		binary.LittleEndian.PutUint32(dst[off+16:], m.Flags)
-		off += 20
+	block := c.EncodeBlock()
+	if block == nil {
+		return nil
 	}
+	return block[4:]
+}
+
+// EncodeBlock returns the monitor block, or nil on length overflow.
+func (c *ClientMonitorData) EncodeBlock() []byte {
+	// Header, zero flags, count, then 20 bytes per monitor.
+	n := len(c.Monitors)
+	if n > (math.MaxUint16-12)/20 {
+		return nil
+	}
+	size := 12 + 20*uint16(n)
+	buf := make([]byte, size)
+	le := binary.LittleEndian
+	le.PutUint16(buf, ClientMonitorDataType)
+	le.PutUint16(buf[2:], size)
+	le.PutUint32(buf[8:], uint32(n))
+	for i, m := range c.Monitors {
+		dst := buf[12+20*i:]
+		// Coordinates are signed, including monitors left of the primary.
+		le.PutUint32(dst, uint32(int64(m.Left)&math.MaxUint32))
+		le.PutUint32(dst[4:], uint32(int64(m.Top)&math.MaxUint32))
+		le.PutUint32(dst[8:], uint32(int64(m.Right)&math.MaxUint32))
+		le.PutUint32(dst[12:], uint32(int64(m.Bottom)&math.MaxUint32))
+		le.PutUint32(dst[16:], m.Flags)
+	}
+	return buf
 }
 
 // ChannelDef represents a channel definition in the network data.
@@ -357,26 +316,33 @@ type ClientNetworkData struct {
 	Channels []ChannelDef
 }
 
-// Encode serializes ClientNetworkData to bytes (without header).
+// Encode returns the channel payload, or nil if it cannot fit a block.
 func (c *ClientNetworkData) Encode() []byte {
-	// 4 bytes count + 12 bytes per channel (8 name + 4 options)
-	buf := make([]byte, 4+len(c.Channels)*12)
-	binary.LittleEndian.PutUint32(buf[0:4], uint32(len(c.Channels)))
-	off := 4
-	for _, ch := range c.Channels {
-		// Channel name: 8 bytes, null-padded
-		copy(buf[off:off+8], ch.Name)
-		off += 8
-		binary.LittleEndian.PutUint32(buf[off:], ch.Options)
-		off += 4
+	block := c.EncodeBlock()
+	if block == nil {
+		return nil
 	}
-	return buf
+	return block[4:]
 }
 
-// EncodeBlock serializes ClientNetworkData with type+length header.
+// EncodeBlock returns the network block, or nil on length overflow.
 func (c *ClientNetworkData) EncodeBlock() []byte {
-	data := c.Encode()
-	return writeBlockHeader(ClientNetworkDataType, data)
+	// Header, count, then 12 bytes per channel.
+	n := len(c.Channels)
+	if n > (math.MaxUint16-8)/12 {
+		return nil
+	}
+	size := 8 + 12*uint16(n)
+	buf := make([]byte, size)
+	binary.LittleEndian.PutUint16(buf, ClientNetworkDataType)
+	binary.LittleEndian.PutUint16(buf[2:], size)
+	binary.LittleEndian.PutUint32(buf[4:], uint32(n))
+	for i, ch := range c.Channels {
+		dst := buf[8+12*i:]
+		copy(dst[:8], ch.Name)
+		binary.LittleEndian.PutUint32(dst[8:], ch.Options)
+	}
+	return buf
 }
 
 // ServerCoreData represents the TS_UD_SC_CORE server core data block.
@@ -399,7 +365,7 @@ type ServerNetworkData struct {
 	ChannelIDs  []uint16
 }
 
-// DecodeServerData parses GCC server data blocks from the Conference Create Response userData.
+// DecodeServerData parses the GCC conference response's server blocks.
 // Returns server core, security, and network data blocks.
 func DecodeServerData(log *slog.Logger, data []byte) (*ServerCoreData, *ServerSecurityData, *ServerNetworkData, error) {
 	var core *ServerCoreData
@@ -411,8 +377,8 @@ func DecodeServerData(log *slog.Logger, data []byte) (*ServerCoreData, *ServerSe
 		blockType := binary.LittleEndian.Uint16(data[offset : offset+2])
 		blockLen := int(binary.LittleEndian.Uint16(data[offset+2 : offset+4]))
 
-		if blockLen < 4 || offset+blockLen > len(data) {
-			break
+		if blockLen < 4 || blockLen > len(data)-offset {
+			return nil, nil, nil, fmt.Errorf("invalid GCC block length %d at offset %d", blockLen, offset)
 		}
 
 		blockData := data[offset+4 : offset+blockLen]
@@ -424,6 +390,9 @@ func DecodeServerData(log *slog.Logger, data []byte) (*ServerCoreData, *ServerSe
 			sec = decodeServerSecurityData(blockData)
 		case ServerNetworkDataType:
 			net = decodeServerNetworkData(blockData)
+			if net == nil {
+				return nil, nil, nil, fmt.Errorf("incomplete server network data")
+			}
 		}
 
 		offset += blockLen
@@ -445,6 +414,7 @@ func DecodeServerData(log *slog.Logger, data []byte) (*ServerCoreData, *ServerSe
 	return core, sec, net, nil
 }
 
+// decodeServerCoreData reads the version and optional capability fields.
 func decodeServerCoreData(data []byte) *ServerCoreData {
 	sc := &ServerCoreData{}
 	if len(data) >= 4 {
@@ -459,6 +429,7 @@ func decodeServerCoreData(data []byte) *ServerCoreData {
 	return sc
 }
 
+// decodeServerSecurityData copies any trailing certificate and random data.
 func decodeServerSecurityData(data []byte) *ServerSecurityData {
 	ss := &ServerSecurityData{}
 	if len(data) >= 4 {
@@ -474,59 +445,53 @@ func decodeServerSecurityData(data []byte) *ServerSecurityData {
 	return ss
 }
 
+// decodeServerNetworkData checks that all advertised channel IDs fit.
 func decodeServerNetworkData(data []byte) *ServerNetworkData {
-	sn := &ServerNetworkData{}
 	if len(data) < 4 {
-		return sn
+		return nil
 	}
-	sn.IOChannelID = binary.LittleEndian.Uint16(data[0:2])
-	channelCount := int(binary.LittleEndian.Uint16(data[2:4]))
-
-	if channelCount > 0 {
-		sn.ChannelIDs = make([]uint16, 0, channelCount)
+	count := int(binary.LittleEndian.Uint16(data[2:4]))
+	if count > (len(data)-4)/2 {
+		return nil
 	}
-	offset := 4
-	for i := 0; i < channelCount && offset+2 <= len(data); i++ {
-		sn.ChannelIDs = append(sn.ChannelIDs, binary.LittleEndian.Uint16(data[offset:offset+2]))
-		offset += 2
+	sn := &ServerNetworkData{IOChannelID: binary.LittleEndian.Uint16(data)}
+	if count > 0 {
+		sn.ChannelIDs = make([]uint16, count)
+	}
+	for i := range sn.ChannelIDs {
+		sn.ChannelIDs[i] = binary.LittleEndian.Uint16(data[4+2*i:])
 	}
 	return sn
 }
 
-// writeBlockHeader prepends a GCC user data block header (type uint16 + length uint16).
+// writeBlockHeader adds the type and length to a fixed-size GCC payload.
 func writeBlockHeader(blockType uint16, data []byte) []byte {
-	totalLen := 4 + len(data) // 4 bytes for type + length
-	header := make([]byte, totalLen)
-	binary.LittleEndian.PutUint16(header[0:2], blockType)
-	binary.LittleEndian.PutUint16(header[2:4], uint16(totalLen))
-	copy(header[4:], data)
-	return header
-}
-
-// putUTF16LEFixedLen encodes a string as UTF-16LE into a pre-allocated fixed-length buffer.
-func putUTF16LEFixedLen(dst []byte, s string) {
-	// dst is already zeroed from make()
-	if s == "" {
-		return
+	size := len(data)
+	if size > math.MaxUint16-4 {
+		return nil
 	}
-	runes := []rune(s)
-	// Truncate to fit (each rune is 2 bytes, reserve 2 for null terminator)
-	maxRunes := (len(dst) / 2) - 1
-	if len(runes) > maxRunes {
-		runes = runes[:maxRunes]
-	}
-	u16 := utf16.Encode(runes)
-	for i, c := range u16 {
-		binary.LittleEndian.PutUint16(dst[i*2:], c)
-	}
-}
-
-// encodeUTF16LEFixedLen encodes a string as UTF-16LE in a fixed-length byte buffer.
-// Kept for test compatibility.
-func encodeUTF16LEFixedLen(s string, size int) []byte {
-	buf := make([]byte, size)
-	putUTF16LEFixedLen(buf, s)
+	buf := make([]byte, 4+size)
+	binary.LittleEndian.PutUint16(buf, blockType)
+	binary.LittleEndian.PutUint16(buf[2:], 4+uint16(size))
+	copy(buf[4:], data)
 	return buf
+}
+
+// appendUTF16Field appends a zero-padded UTF-16LE field of size bytes.
+// Reserve a terminator and only write complete surrogate pairs.
+func appendUTF16Field(dst []byte, s string, size int) []byte {
+	end := len(dst) + size
+	var units [2]uint16
+	for _, r := range s {
+		encoded := utf16.AppendRune(units[:0], r)
+		if end-len(dst) < 2*len(encoded)+2 {
+			break
+		}
+		for _, word := range encoded {
+			dst = binary.LittleEndian.AppendUint16(dst, word)
+		}
+	}
+	return append(dst, make([]byte, end-len(dst))...)
 }
 
 // DefaultClientCoreData returns a ClientCoreData with sensible RDP defaults.

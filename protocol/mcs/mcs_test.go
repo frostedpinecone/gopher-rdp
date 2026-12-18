@@ -9,6 +9,7 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/protocol/ber"
 )
 
+// TestConnectInitialEncode checks the BER application tag.
 func TestConnectInitialEncode(t *testing.T) {
 	ci := &ConnectInitial{
 		CallingDomainSelector: []byte{1},
@@ -77,23 +78,30 @@ func TestConnectInitialEncode(t *testing.T) {
 	}
 }
 
-func TestConnectInitialEncodeNotEmpty(t *testing.T) {
+// TestConnectInitialFields checks selector and parameter order on the wire.
+func TestConnectInitialFields(t *testing.T) {
 	ci := &ConnectInitial{
-		CallingDomainSelector: []byte{1},
-		CalledDomainSelector:  []byte{1},
+		CallingDomainSelector: []byte{0x71},
+		CalledDomainSelector:  []byte{0x72},
 		UpwardFlag:            true,
-		TargetParameters:      ber.DomainParameters{MaxMCSPDUSize: 65535},
-		MinimumParameters:     ber.DomainParameters{MaxMCSPDUSize: 1056},
-		MaximumParameters:     ber.DomainParameters{MaxMCSPDUSize: 65535},
-		UserData:              []byte{0x01, 0x02, 0x03},
+		TargetParameters:      ber.DomainParameters{MaxChannelIDs: 34},
+		MinimumParameters:     ber.DomainParameters{MaxChannelIDs: 1},
+		MaximumParameters:     ber.DomainParameters{MaxChannelIDs: 127},
+		UserData:              []byte{0xab, 0xcd},
 	}
-
-	data := ci.Encode()
-	if len(data) < 20 {
-		t.Errorf("encoded data too short: %d bytes", len(data))
+	want := make([]byte, 0, 94)
+	want = append(want, 0x7f, 0x65, 91, 4, 1, 0x71, 4, 1, 0x72, 1, 1, 0xff)
+	for _, channels := range []byte{34, 1, 127} {
+		want = append(want, 0x30, 24, 2, 1, channels)
+		want = append(want, bytes.Repeat([]byte{2, 1, 0}, 7)...)
+	}
+	want = append(want, 4, 2, 0xab, 0xcd)
+	if got := ci.Encode(); !bytes.Equal(got, want) {
+		t.Errorf("connect initial = %x, want %x", got, want)
 	}
 }
 
+// TestConnectResponseDecodeRoundTrip decodes a synthetic response.
 func TestConnectResponseDecodeRoundTrip(t *testing.T) {
 	// Build a synthetic Connect Response
 	var content bytes.Buffer
@@ -144,6 +152,7 @@ func TestConnectResponseDecodeRoundTrip(t *testing.T) {
 	}
 }
 
+// TestDecodeConnectResponseBadTag rejects the request tag.
 func TestDecodeConnectResponseBadTag(t *testing.T) {
 	// Use wrong tag (Application 101 instead of 102)
 	var buf bytes.Buffer
@@ -156,6 +165,7 @@ func TestDecodeConnectResponseBadTag(t *testing.T) {
 	}
 }
 
+// TestErectDomainRequest checks the setup request size and type.
 func TestErectDomainRequest(t *testing.T) {
 	data := EncodeErectDomainRequest()
 	if len(data) != 5 {
@@ -166,6 +176,7 @@ func TestErectDomainRequest(t *testing.T) {
 	}
 }
 
+// TestAttachUserRequest checks the single-byte request.
 func TestAttachUserRequest(t *testing.T) {
 	data := EncodeAttachUserRequest()
 	if len(data) != 1 {
@@ -176,6 +187,7 @@ func TestAttachUserRequest(t *testing.T) {
 	}
 }
 
+// TestDecodeAttachUserConfirm checks the first assigned user ID.
 func TestDecodeAttachUserConfirm(t *testing.T) {
 	// Build a valid Attach User Confirm
 	// Byte 0: 0x2E = 001011 10 (type bits + result present + userID present)
@@ -191,6 +203,7 @@ func TestDecodeAttachUserConfirm(t *testing.T) {
 	}
 }
 
+// TestDecodeAttachUserConfirmWithOffset checks the ID adjustment.
 func TestDecodeAttachUserConfirmWithOffset(t *testing.T) {
 	// User ID offset = 5, so actual = 1006
 	data := []byte{0x2E, 0x00, 0x00, 0x05}
@@ -203,6 +216,7 @@ func TestDecodeAttachUserConfirmWithOffset(t *testing.T) {
 	}
 }
 
+// TestDecodeAttachUserConfirmFailure rejects failed attachment.
 func TestDecodeAttachUserConfirmFailure(t *testing.T) {
 	data := []byte{0x2E, 0x01, 0x00, 0x00} // result = 1 (failure)
 	_, err := DecodeAttachUserConfirm(slog.Default(), data)
@@ -211,6 +225,7 @@ func TestDecodeAttachUserConfirmFailure(t *testing.T) {
 	}
 }
 
+// TestDecodeAttachUserConfirmTooShort requires a complete ID.
 func TestDecodeAttachUserConfirmTooShort(t *testing.T) {
 	_, err := DecodeAttachUserConfirm(slog.Default(), []byte{0x2E, 0x00})
 	if err == nil {
@@ -218,6 +233,7 @@ func TestDecodeAttachUserConfirmTooShort(t *testing.T) {
 	}
 }
 
+// TestDecodeAttachUserConfirmWrongType checks the PDU type.
 func TestDecodeAttachUserConfirmWrongType(t *testing.T) {
 	_, err := DecodeAttachUserConfirm(slog.Default(), []byte{0x04, 0x00, 0x00, 0x00})
 	if err == nil {
@@ -225,6 +241,7 @@ func TestDecodeAttachUserConfirmWrongType(t *testing.T) {
 	}
 }
 
+// TestChannelJoinRequestEncode checks the channel and initiator.
 func TestChannelJoinRequestEncode(t *testing.T) {
 	data := EncodeChannelJoinRequest(1001, 1003)
 	if len(data) != 5 {
@@ -245,6 +262,7 @@ func TestChannelJoinRequestEncode(t *testing.T) {
 	}
 }
 
+// TestChannelJoinRequestEncodeWithOffset checks a nonzero offset.
 func TestChannelJoinRequestEncodeWithOffset(t *testing.T) {
 	data := EncodeChannelJoinRequest(1005, 2000)
 	userOffset := binary.BigEndian.Uint16(data[1:3])
@@ -257,6 +275,7 @@ func TestChannelJoinRequestEncodeWithOffset(t *testing.T) {
 	}
 }
 
+// TestDecodeChannelJoinConfirm reads the joined channel.
 func TestDecodeChannelJoinConfirm(t *testing.T) {
 	// Build: type(1) + result(1) + initiator(2) + requested(2) + channelID(2)
 	data := []byte{
@@ -275,6 +294,7 @@ func TestDecodeChannelJoinConfirm(t *testing.T) {
 	}
 }
 
+// TestDecodeChannelJoinConfirmFailure rejects a failed join.
 func TestDecodeChannelJoinConfirmFailure(t *testing.T) {
 	data := []byte{0x3E, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
 	_, err := DecodeChannelJoinConfirm(slog.Default(), data)
@@ -283,6 +303,7 @@ func TestDecodeChannelJoinConfirmFailure(t *testing.T) {
 	}
 }
 
+// TestDecodeChannelJoinConfirmTooShort requires the assigned ID.
 func TestDecodeChannelJoinConfirmTooShort(t *testing.T) {
 	_, err := DecodeChannelJoinConfirm(slog.Default(), []byte{0x3E, 0x00, 0x00})
 	if err == nil {
@@ -290,6 +311,7 @@ func TestDecodeChannelJoinConfirmTooShort(t *testing.T) {
 	}
 }
 
+// TestGCCConferenceCreateRequest checks the key and client payload.
 func TestGCCConferenceCreateRequest(t *testing.T) {
 	clientData := []byte{0xAA, 0xBB, 0xCC, 0xDD}
 	result := EncodeGCCConferenceCreateRequest(clientData)
@@ -310,6 +332,7 @@ func TestGCCConferenceCreateRequest(t *testing.T) {
 	}
 }
 
+// TestGCCConferenceCreateResponseDecode extracts server data.
 func TestGCCConferenceCreateResponseDecode(t *testing.T) {
 	// Build a minimal GCC response with "McDn" key
 	var buf bytes.Buffer
@@ -330,6 +353,7 @@ func TestGCCConferenceCreateResponseDecode(t *testing.T) {
 	}
 }
 
+// TestGCCConferenceCreateResponseNoMcDn requires the server key.
 func TestGCCConferenceCreateResponseNoMcDn(t *testing.T) {
 	_, err := DecodeGCCConferenceCreateResponse([]byte{0x00, 0x05, 0x00, 0x14, 0x7C, 0x00, 0x01, 0x2A, 0x14})
 	if err == nil {
@@ -337,6 +361,7 @@ func TestGCCConferenceCreateResponseNoMcDn(t *testing.T) {
 	}
 }
 
+// TestGCCConferenceCreateResponseTooShort rejects short headers.
 func TestGCCConferenceCreateResponseTooShort(t *testing.T) {
 	_, err := DecodeGCCConferenceCreateResponse([]byte{0x01, 0x02})
 	if err == nil {
@@ -344,6 +369,7 @@ func TestGCCConferenceCreateResponseTooShort(t *testing.T) {
 	}
 }
 
+// TestEncodeSendDataRequest checks addressing and payload.
 func TestEncodeSendDataRequest(t *testing.T) {
 	payload := []byte{0x01, 0x02, 0x03}
 	data := EncodeSendDataRequest(1001, 1003, payload)

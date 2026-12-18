@@ -7,6 +7,7 @@ import (
 	"testing"
 )
 
+// TestDecodeSendDataIndication checks header and payload bounds.
 func TestDecodeSendDataIndication(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -97,6 +98,7 @@ func TestDecodeSendDataIndication(t *testing.T) {
 	}
 }
 
+// TestReadPERLength checks both length forms and incomplete input.
 func TestReadPERLength(t *testing.T) {
 	tests := []struct {
 		name     string

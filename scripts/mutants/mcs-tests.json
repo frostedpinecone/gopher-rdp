@@ -1,0 +1,354 @@
+[
+  {
+    "name": "Accept negative tag numbers",
+    "file": "protocol/ber/ber.go",
+    "package": "./protocol/ber",
+    "run": "^TestBERLimits$",
+    "old": "if tag < 0 {",
+    "new": "if false && tag < 0 {"
+  },
+  {
+    "name": "Write negative lengths",
+    "file": "protocol/ber/ber.go",
+    "package": "./protocol/ber",
+    "run": "^TestBERLimits$",
+    "old": "if length < 0 || length > min(math.MaxInt, math.MaxUint32) {",
+    "new": "if length > min(math.MaxInt, math.MaxUint32) {"
+  },
+  {
+    "name": "Allow tag overflow",
+    "file": "protocol/ber/ber.go",
+    "package": "./protocol/ber",
+    "run": "^TestBERLimits$",
+    "old": "if tag > math.MaxInt>>7 {",
+    "new": "if false && tag > math.MaxInt>>7 {"
+  },
+  {
+    "name": "Accept empty numeric values",
+    "file": "protocol/ber/ber.go",
+    "package": "./protocol/ber",
+    "run": "^TestNumberBounds$",
+    "old": "if length < 1 || length > len(buf) {",
+    "new": "if length > len(buf) {"
+  },
+  {
+    "name": "Consume a byte before rejecting an oversized integer",
+    "file": "protocol/ber/ber.go",
+    "package": "./protocol/ber",
+    "run": "^TestNumberBounds$",
+    "old": "if length < 1 || length > len(buf) {",
+    "new": "if length > len(buf) { _, _ = r.Read(buf[:1]) }\n\tif length < 1 || length > len(buf) {"
+  },
+  {
+    "name": "Read constructed numbers as primitives",
+    "file": "protocol/ber/ber.go",
+    "package": "./protocol/ber",
+    "run": "^TestNumberBounds$",
+    "old": "constructed || tag != want",
+    "new": "false && constructed || tag != want"
+  },
+  {
+    "name": "Omit the negative sign extension",
+    "file": "protocol/ber/ber.go",
+    "package": "./protocol/ber",
+    "run": "^TestWriteIntegerEncoding$",
+    "old": "v < math.MinInt8 || v > math.MaxInt8",
+    "new": "v < -255 || v > math.MaxInt8"
+  },
+  {
+    "name": "Decode all numbers as positive",
+    "file": "protocol/ber/ber.go",
+    "package": "./protocol/ber",
+    "run": "^FuzzBERNumbers$",
+    "old": "value := -int(buf[0] >> 7)",
+    "new": "value := 0"
+  },
+  {
+    "name": "Read past a short domain sequence",
+    "file": "protocol/ber/ber.go",
+    "package": "./protocol/ber",
+    "run": "^TestDomainLength$",
+    "old": "seq := &io.LimitedReader{R: r, N: int64(length)}",
+    "new": "seq := &io.LimitedReader{R: r, N: max(24, int64(length))}"
+  },
+  {
+    "name": "Accept a long domain sequence",
+    "file": "protocol/ber/ber.go",
+    "package": "./protocol/ber",
+    "run": "^TestDomainLength$",
+    "old": "if seq.N != 0 {",
+    "new": "if false && seq.N != 0 {"
+  },
+  {
+    "name": "Swap the calling and called selectors",
+    "file": "protocol/mcs/mcs.go",
+    "package": "./protocol/mcs",
+    "run": "^TestConnectInitialFields$",
+    "old": "ci.CallingDomainSelector, ci.CalledDomainSelector",
+    "new": "ci.CalledDomainSelector, ci.CallingDomainSelector"
+  },
+  {
+    "name": "Swap the minimum and target parameters",
+    "file": "protocol/mcs/mcs.go",
+    "package": "./protocol/mcs",
+    "run": "^TestConnectInitialFields$",
+    "old": "ci.TargetParameters, ci.MinimumParameters",
+    "new": "ci.MinimumParameters, ci.TargetParameters"
+  },
+  {
+    "name": "Ignore the outer response length",
+    "file": "protocol/mcs/mcs.go",
+    "package": "./protocol/mcs",
+    "run": "^TestConnectLengths$",
+    "old": "if length != r.Len() {",
+    "new": "if false && length != r.Len() {"
+  },
+  {
+    "name": "Accept constructed user data",
+    "file": "protocol/mcs/mcs.go",
+    "package": "./protocol/mcs",
+    "run": "^TestConnectLengths$",
+    "old": "|| constructed || uTag",
+    "new": "|| uTag"
+  },
+  {
+    "name": "Ignore the final field length",
+    "file": "protocol/mcs/mcs.go",
+    "package": "./protocol/mcs",
+    "run": "^TestConnectLengths$",
+    "old": "if udLen != r.Len() {",
+    "new": "if false && udLen != r.Len() {"
+  },
+  {
+    "name": "Borrow the response input",
+    "file": "protocol/mcs/mcs.go",
+    "package": "./protocol/mcs",
+    "run": "^TestConnectLengths$",
+    "old": "cr.UserData = bytes.Clone(r.Bytes())",
+    "new": "cr.UserData = r.Bytes()"
+  },
+  {
+    "name": "Allow the user ID offset to wrap",
+    "file": "protocol/mcs/mcs.go",
+    "package": "./protocol/mcs",
+    "run": "^TestUserIDBounds$",
+    "old": "if offset > math.MaxUint16-userIDBase {",
+    "new": "if false && offset > math.MaxUint16-userIDBase {"
+  },
+  {
+    "name": "Allow joins for an invalid user",
+    "file": "protocol/mcs/mcs.go",
+    "package": "./protocol/mcs",
+    "run": "^TestUserIDBounds$",
+    "old": "if userID < userIDBase {",
+    "new": "if false && userID < userIDBase {"
+  },
+  {
+    "name": "Allow data for an invalid user",
+    "file": "protocol/mcs/mcs.go",
+    "package": "./protocol/mcs",
+    "run": "^TestUserIDBounds$",
+    "old": "userID < userIDBase || size < 0",
+    "new": "size < 0"
+  },
+  {
+    "name": "Encode negative PER lengths",
+    "file": "protocol/mcs/mcs.go",
+    "package": "./protocol/mcs",
+    "run": "^TestSendLengths$",
+    "old": "size < 0 || size > maxPERLength",
+    "new": "size > maxPERLength"
+  },
+  {
+    "name": "Use an extra length byte at 16 KiB",
+    "file": "protocol/mcs/mcs.go",
+    "package": "./protocol/mcs",
+    "run": "^TestSendLengths$",
+    "old": "return binary.BigEndian.AppendUint16(dst, 0x8000|length)",
+    "new": "if length >= 16384 { return binary.BigEndian.AppendUint16(append(dst, 0x80), length) }\n\treturn binary.BigEndian.AppendUint16(dst, 0x8000|length)"
+  },
+  {
+    "name": "Lose the high length bit",
+    "file": "protocol/mcs/recv.go",
+    "package": "./protocol/mcs",
+    "run": "^(TestSendLengths|FuzzSendData)$",
+    "old": "binary.BigEndian.Uint16(data) & maxPERLength",
+    "new": "binary.BigEndian.Uint16(data) & 0x3fff"
+  },
+  {
+    "name": "Assume two length bytes for every GCC payload",
+    "file": "protocol/mcs/mcs.go",
+    "package": "./protocol/mcs",
+    "run": "^TestGCCLengths$",
+    "old": "if size >= 128 {",
+    "new": "if size >= 0 {"
+  },
+  {
+    "name": "Exclude GCC overhead from the size check",
+    "file": "protocol/mcs/mcs.go",
+    "package": "./protocol/mcs",
+    "run": "^TestGCCLengths$",
+    "old": "size > maxPERLength-fixedSize-2",
+    "new": "size > maxPERLength"
+  },
+  {
+    "name": "Accept an incomplete GCC length",
+    "file": "protocol/mcs/mcs.go",
+    "package": "./protocol/mcs",
+    "run": "^TestGCCLengths$",
+    "old": "return nil, fmt.Errorf(\"reading GCC user data length: %w\", err)",
+    "new": "return nil, nil"
+  },
+  {
+    "name": "Accept a partial list of server channels",
+    "file": "protocol/mcs/gcc.go",
+    "package": "./protocol/mcs",
+    "run": "^TestServerChannels$",
+    "old": "if count > (len(data)-4)/2 {\n\t\treturn nil",
+    "new": "if count > (len(data)-4)/2 {\n\t\tcount = (len(data)-4)/2"
+  },
+  {
+    "name": "Ignore an incomplete block after network data",
+    "file": "protocol/mcs/gcc.go",
+    "package": "./protocol/mcs",
+    "run": "^TestServerChannels$",
+    "old": "return nil, nil, nil, fmt.Errorf(\"invalid GCC block length %d at offset %d\", blockLen, offset)",
+    "new": "break"
+  },
+  {
+    "name": "Reject the largest monitor list",
+    "file": "protocol/mcs/gcc.go",
+    "package": "./protocol/mcs",
+    "run": "^TestGCCBlockLimits$",
+    "old": "n > (math.MaxUint16-12)/20",
+    "new": "n >= (math.MaxUint16-12)/20"
+  },
+  {
+    "name": "Reject the largest network list",
+    "file": "protocol/mcs/gcc.go",
+    "package": "./protocol/mcs",
+    "run": "^TestGCCBlockLimits$",
+    "old": "n > (math.MaxUint16-8)/12",
+    "new": "n >= (math.MaxUint16-8)/12"
+  },
+  {
+    "name": "Discard negative monitor coordinates",
+    "file": "protocol/mcs/gcc.go",
+    "package": "./protocol/mcs",
+    "run": "^TestGCCBlockLimits$",
+    "old": "int64(m.Left)&math.MaxUint32",
+    "new": "int64(max(m.Left,0))&math.MaxUint32"
+  },
+  {
+    "name": "Use the terminator for a surrogate pair",
+    "file": "protocol/mcs/gcc.go",
+    "package": "./protocol/mcs",
+    "run": "^TestCoreUTF16$",
+    "old": "2*len(encoded)+2",
+    "new": "2*len(encoded)"
+  },
+  {
+    "name": "Allow a wrapped share length",
+    "file": "protocol/pdu/pdu.go",
+    "package": "./protocol/pdu",
+    "run": "^TestShareLengths$",
+    "old": "size > math.MaxUint16-ShareDataOverhead",
+    "new": "size > math.MaxUint16"
+  },
+  {
+    "name": "Write an empty request after encoding fails",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSharePacket$",
+    "old": "if data == nil {\n\t\treturn fmt.Errorf(\"cannot encode MCS request",
+    "new": "if false && data == nil {\n\t\treturn fmt.Errorf(\"cannot encode MCS request"
+  },
+  {
+    "name": "Grow the send buffer before validation",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSharePacket$",
+    "old": "if prefix == nil {",
+    "new": "if prefix == nil {\n\t\tc.sendBuf = make([]byte, size)"
+  },
+  {
+    "name": "Send the wrong share ID",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSharePacket$",
+    "old": "pdu.AppendShareDataPDU(buf, c.shareID.Load(),",
+    "new": "pdu.AppendShareDataPDU(buf, 0,"
+  },
+  {
+    "name": "Omit the security header from the size",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestEncryptedSharePacket$",
+    "old": "size := securitySize + pdu.ShareDataOverhead",
+    "new": "size := pdu.ShareDataOverhead"
+  },
+  {
+    "name": "Advance encryption on a rejected write",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestEncryptedSharePacket$",
+    "old": "if prefix == nil {",
+    "new": "if prefix == nil {\n\t\tif c.crypto != nil { c.crypto.Encrypt(payload, sec.Encrypt) }"
+  },
+  {
+    "name": "Drop the show protocol flag",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestStaticChannelPackets$",
+    "old": "flags |= channelFlagShowProtocol",
+    "new": "flags |= 0 * channelFlagShowProtocol"
+  },
+  {
+    "name": "Omit the leftmost monitor from the span",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestConnectMonitors$",
+    "old": "min(left, x), min(top, y)",
+    "new": "left, min(top, y)"
+  },
+  {
+    "name": "Allow the combined desktop width to wrap",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestConnectMonitors$",
+    "old": "width > math.MaxUint16 || height <= 0",
+    "new": "height <= 0"
+  },
+  {
+    "name": "Compute physical size from one monitor",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestConnectMonitors$",
+    "old": "coreData.DesktopPhysicalWidth = uint32(float64(width)",
+    "new": "coreData.DesktopPhysicalWidth = uint32(float64(c.opts.Width)"
+  },
+  {
+    "name": "Omit a monitor block that failed to encode",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestRejectedSetup$",
+    "old": "if block == nil {\n\t\treturn nil, 0, 0,",
+    "new": "if false && block == nil {\n\t\treturn nil, 0, 0,"
+  },
+  {
+    "name": "Send a conference with missing GCC data",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestRejectedSetup$",
+    "old": "if gccRequest == nil {",
+    "new": "if false && gccRequest == nil {"
+  },
+  {
+    "name": "Send an invalid join as an empty packet",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestRejectedSetup$",
+    "old": "if data == nil {\n\t\treturn fmt.Errorf(\"%w: invalid user ID",
+    "new": "if false && data == nil {\n\t\treturn fmt.Errorf(\"%w: invalid user ID"
+  }
+]

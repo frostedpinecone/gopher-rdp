@@ -2,9 +2,13 @@ package ber
 
 import (
 	"bytes"
+	"io"
+	"math"
+	"strconv"
 	"testing"
 )
 
+// TestWriteTagShort checks single-byte tags across classes.
 func TestWriteTagShort(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -34,6 +38,7 @@ func TestWriteTagShort(t *testing.T) {
 	}
 }
 
+// TestWriteTagLong checks application tags and continuation bits.
 func TestWriteTagLong(t *testing.T) {
 	tests := []struct {
 		name string
@@ -58,6 +63,7 @@ func TestWriteTagLong(t *testing.T) {
 	}
 }
 
+// TestWriteLength checks both forms at byte boundaries.
 func TestWriteLength(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -86,6 +92,7 @@ func TestWriteLength(t *testing.T) {
 	}
 }
 
+// TestReadLength decodes known short and long forms.
 func TestReadLength(t *testing.T) {
 	tests := []struct {
 		name string
@@ -113,6 +120,7 @@ func TestReadLength(t *testing.T) {
 	}
 }
 
+// TestWriteReadLengthRoundTrip covers changes in length width.
 func TestWriteReadLengthRoundTrip(t *testing.T) {
 	lengths := []int{0, 1, 50, 127, 128, 255, 256, 1000, 65535}
 	for _, l := range lengths {
@@ -130,8 +138,9 @@ func TestWriteReadLengthRoundTrip(t *testing.T) {
 	}
 }
 
+// TestWriteReadIntegerRoundTrip covers signed values and limits.
 func TestWriteReadIntegerRoundTrip(t *testing.T) {
-	values := []int{0, 1, 127, 128, 255, 256, 65535, 100000, -1, -128, -129}
+	values := []int{0, 1, 127, 128, 255, 256, 65535, 100000, -1, -128, -129, math.MinInt, math.MaxInt}
 	for _, v := range values {
 		var buf bytes.Buffer
 		if err := WriteInteger(&buf, v); err != nil {
@@ -147,6 +156,7 @@ func TestWriteReadIntegerRoundTrip(t *testing.T) {
 	}
 }
 
+// TestWriteIntegerEncoding checks minimal two's complement values.
 func TestWriteIntegerEncoding(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -158,6 +168,8 @@ func TestWriteIntegerEncoding(t *testing.T) {
 		{"127", 127, []byte{0x02, 0x01, 0x7F}},
 		{"128", 128, []byte{0x02, 0x02, 0x00, 0x80}}, // needs leading zero
 		{"256", 256, []byte{0x02, 0x02, 0x01, 0x00}},
+		{"-128", -128, []byte{0x02, 0x01, 0x80}},
+		{"-129", -129, []byte{0x02, 0x02, 0xff, 0x7f}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -172,6 +184,7 @@ func TestWriteIntegerEncoding(t *testing.T) {
 	}
 }
 
+// TestWriteOctetString checks the tag, length and payload.
 func TestWriteOctetString(t *testing.T) {
 	data := []byte{0x01, 0x02, 0x03}
 	var buf bytes.Buffer
@@ -184,6 +197,7 @@ func TestWriteOctetString(t *testing.T) {
 	}
 }
 
+// TestWriteOctetStringEmpty checks the zero-length form.
 func TestWriteOctetStringEmpty(t *testing.T) {
 	var buf bytes.Buffer
 	if err := WriteOctetString(&buf, []byte{}); err != nil {
@@ -195,6 +209,7 @@ func TestWriteOctetStringEmpty(t *testing.T) {
 	}
 }
 
+// TestWriteBoolean checks the wire values for both states.
 func TestWriteBoolean(t *testing.T) {
 	var buf bytes.Buffer
 	if err := WriteBoolean(&buf, true); err != nil {
@@ -215,6 +230,7 @@ func TestWriteBoolean(t *testing.T) {
 	}
 }
 
+// TestReadTag checks class, construction and number.
 func TestReadTag(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -248,6 +264,7 @@ func TestReadTag(t *testing.T) {
 	}
 }
 
+// TestWriteReadTagRoundTrip covers short and long tag numbers.
 func TestWriteReadTagRoundTrip(t *testing.T) {
 	cases := []struct {
 		class       byte
@@ -261,6 +278,7 @@ func TestWriteReadTagRoundTrip(t *testing.T) {
 		{ClassContext, Primitive, 0},
 		{ClassContext, Constructed, 1},
 		{ClassApplication, Constructed, 128},
+		{ClassPrivate, Primitive, math.MaxInt},
 	}
 	for _, tc := range cases {
 		var buf bytes.Buffer
@@ -278,6 +296,7 @@ func TestWriteReadTagRoundTrip(t *testing.T) {
 	}
 }
 
+// TestDomainParametersRoundTrip checks the eight MCS parameters.
 func TestDomainParametersRoundTrip(t *testing.T) {
 	p := DomainParameters{
 		MaxChannelIDs:   34,
@@ -305,6 +324,7 @@ func TestDomainParametersRoundTrip(t *testing.T) {
 	}
 }
 
+// TestLengthSize checks the width of each length form.
 func TestLengthSize(t *testing.T) {
 	tests := []struct {
 		length int
@@ -326,6 +346,7 @@ func TestLengthSize(t *testing.T) {
 	}
 }
 
+// TestTagSize counts the tag byte and continuation digits.
 func TestTagSize(t *testing.T) {
 	tests := []struct {
 		tag  int
@@ -346,6 +367,7 @@ func TestTagSize(t *testing.T) {
 	}
 }
 
+// TestReadLengthErrors rejects indefinite and incomplete lengths.
 func TestReadLengthErrors(t *testing.T) {
 	// Empty reader
 	_, err := ReadLength(bytes.NewReader([]byte{}))
@@ -366,6 +388,7 @@ func TestReadLengthErrors(t *testing.T) {
 	}
 }
 
+// TestReadIntegerErrors rejects a wrong tag or incomplete value.
 func TestReadIntegerErrors(t *testing.T) {
 	// Wrong tag
 	_, err := ReadInteger(bytes.NewReader([]byte{0x04, 0x01, 0x00}))
@@ -378,4 +401,93 @@ func TestReadIntegerErrors(t *testing.T) {
 	if err == nil {
 		t.Error("expected error for truncated integer value")
 	}
+}
+
+// TestBERLimits checks representability before writing or reading a value.
+func TestBERLimits(t *testing.T) {
+	var buf bytes.Buffer
+	if err := WriteTag(&buf, ClassUniversal, Primitive, -1); err == nil || buf.Len() != 0 {
+		t.Errorf("negative tag wrote %x, error %v", buf.Bytes(), err)
+	}
+	buf.Reset()
+	if err := WriteLength(&buf, -1); err == nil || buf.Len() != 0 {
+		t.Errorf("negative length wrote %x, error %v", buf.Bytes(), err)
+	}
+	buf.Reset()
+	if strconv.IntSize == 64 {
+		if err := WriteLength(&buf, math.MaxInt); err == nil || buf.Len() != 0 {
+			t.Errorf("oversized length wrote %x, error %v", buf.Bytes(), err)
+		}
+	} else if _, err := ReadLength(bytes.NewReader([]byte{0x84, 0x80, 0, 0, 0})); err == nil {
+		t.Error("accepted a length beyond the native int range")
+	}
+	tag := []byte{0x1f, 0x81, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0}
+	if _, _, _, err := ReadTag(bytes.NewReader(tag)); err == nil {
+		t.Error("accepted a tag beyond the native int range")
+	}
+}
+
+// TestNumberBounds checks both primitive numeric types before body reads.
+func TestNumberBounds(t *testing.T) {
+	for _, tc := range []struct {
+		tag  byte
+		read func(io.Reader) (int, error)
+	}{
+		{0x02, ReadInteger},
+		{0x0a, ReadEnumerated},
+	} {
+		for _, prefix := range [][2]byte{{tc.tag, 0}, {tc.tag, strconv.IntSize/8 + 1}, {tc.tag | 0x20, 1}} {
+			r := bytes.NewReader(append(prefix[:], 0x55))
+			wantLeft := 1
+			if prefix[0] != tc.tag {
+				wantLeft++ // The wrong tag fails before the length is read.
+			}
+			if _, err := tc.read(r); err == nil || r.Len() != wantLeft {
+				t.Errorf("header %x left %d bytes, error %v", prefix, r.Len(), err)
+			}
+		}
+	}
+}
+
+// TestDomainLength checks that a sequence cannot consume the next field.
+func TestDomainLength(t *testing.T) {
+	for _, length := range []byte{23, 24, 25} {
+		data := append([]byte{0x30, length}, bytes.Repeat([]byte{2, 1, 7}, 8)...)
+		r := bytes.NewReader(append(data, 0x04))
+		p, err := ReadDomainParameters(r)
+		if length == 24 {
+			if err != nil || p.ProtocolVersion != 7 || r.Len() != 1 {
+				t.Fatalf("complete sequence: %+v, %d bytes left, %v", p, r.Len(), err)
+			}
+		} else if err == nil || r.Len() < 1+max(0, 24-int(length)) {
+			t.Errorf("declared length %d left %d bytes, error %v", length, r.Len(), err)
+		}
+	}
+}
+
+// FuzzBERNumbers checks signed values and tag widths across native ints.
+func FuzzBERNumbers(f *testing.F) {
+	for _, value := range []int{math.MinInt, -129, -128, 0, 31, 127, 128, math.MaxInt} {
+		f.Add(value)
+	}
+	f.Fuzz(func(t *testing.T, value int) {
+		var buf bytes.Buffer
+		if err := WriteInteger(&buf, value); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := ReadInteger(&buf); err != nil || n != value || buf.Len() != 0 {
+			t.Fatalf("integer %d decoded as %d, %d bytes left, %v", value, n, buf.Len(), err)
+		}
+		tag := value & math.MaxInt
+		if err := WriteTag(&buf, ClassApplication, Constructed, tag); err != nil {
+			t.Fatal(err)
+		}
+		if buf.Len() != TagSize(tag) {
+			t.Fatalf("tag %d encoded in %d bytes, want %d", tag, buf.Len(), TagSize(tag))
+		}
+		class, constructed, got, err := ReadTag(&buf)
+		if err != nil || class != 0x40 || !constructed || got != tag || buf.Len() != 0 {
+			t.Fatalf("tag %d decoded as %d/%t/%d, %d bytes left, %v", tag, class, constructed, got, buf.Len(), err)
+		}
+	})
 }

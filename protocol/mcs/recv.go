@@ -7,7 +7,7 @@ import (
 	"log/slog"
 )
 
-// PDUType returns the MCS domain PDU type from the first byte (top 6 bits << 2).
+// PDUType extracts the six type bits from the first byte.
 func PDUType(data []byte) byte {
 	if len(data) == 0 {
 		return 0
@@ -15,7 +15,7 @@ func PDUType(data []byte) byte {
 	return data[0] & 0xFC
 }
 
-// DecodeDisconnectProviderUltimatum parses an MCS Disconnect Provider Ultimatum.
+// DecodeDisconnectProviderUltimatum parses an MCS disconnect.
 // Returns the reason code (0=domain-not-hierarchical, 1=user-requested,
 // 2=token-purged, 3=provider-initiated).
 // The DPU is 2 bytes: byte0[1:0] || byte1[7] = 3-bit reason.
@@ -28,7 +28,7 @@ func DecodeDisconnectProviderUltimatum(log *slog.Logger, data []byte) (reason in
 	return reason, nil
 }
 
-// DecodeSendDataIndication parses an MCS Send Data Indication PDU (PER-encoded).
+// DecodeSendDataIndication parses an MCS Send Data Indication.
 // Returns the channel ID and user data payload.
 //
 // PER layout:
@@ -52,11 +52,6 @@ func DecodeSendDataIndication(log *slog.Logger, data []byte) (channelID uint16, 
 
 	// Skip dataPriority + segmentation (byte 5)
 	off := 6
-
-	// Read PER length determinant
-	if off >= len(data) {
-		return 0, nil, fmt.Errorf("send data indication truncated at length")
-	}
 
 	length, bytesRead, err := readPERLength(data[off:])
 	if err != nil {
@@ -85,10 +80,10 @@ func readPERLength(data []byte) (int, int, error) {
 		return int(b0), 1, nil
 	}
 
-	// 2-byte length: (b0 & 0x3F) << 8 | b1
+	// RDP uses all 15 remaining bits in the two-byte form.
 	if len(data) < 2 {
 		return 0, 0, fmt.Errorf("PER length: need 2 bytes, have 1")
 	}
-	length := int(b0&0x3F)<<8 | int(data[1])
+	length := int(binary.BigEndian.Uint16(data) & maxPERLength)
 	return length, 2, nil
 }
