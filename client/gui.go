@@ -10,6 +10,7 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/display/gui"
 )
 
+// guiAvailable reports that this build has the desktop viewer.
 const guiAvailable = true
 
 // guiDPR returns the primary monitor's device pixel ratio via Ebiten.
@@ -17,6 +18,8 @@ func guiDPR() float64 {
 	return gui.DPR()
 }
 
+// runGUIChild runs a viewer window and exits when the multi-display
+// broker started this process for one.
 func runGUIChild() {
 	if os.Getenv("GOPHER_RDP_CHILD") != "" {
 		if err := gui.RunChild(); err != nil {
@@ -27,6 +30,8 @@ func runGUIChild() {
 	}
 }
 
+// runGUI runs the desktop viewer for a connected client: one window,
+// or one window per monitor.
 func runGUI(client *rdp.Client, opts *rdp.Options, monitors []rdp.MonitorConfig, w, h int) error {
 	if len(monitors) > 1 {
 		monInfos := make([]gui.MonitorInfo, len(monitors))

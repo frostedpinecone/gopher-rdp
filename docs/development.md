@@ -129,6 +129,32 @@ scripts/nla-shadow-check.sh "$client" && \
 echo OK;
 ```
 
+The [CLI comparison](../scripts/cli-compare.py) runs two client builds
+through the same command lines and reports each case whose exit status,
+output or created files differ. Use it after changing the CLI. Each run
+gets a fresh directory and home; connecting cases use the closed port
+127.0.0.1:1. This builds the committed client as the reference.
+
+```bash
+src="$(mktemp -d)" && \
+out="$PWD/bin/$(go env GOOS)-$(go env GOARCH)/cli-compare" && \
+mkdir -p "$out" && \
+git archive HEAD | tar -x -C "$src" && \
+(cd "$src" && CGO_ENABLED=0 go build -o "$out/gopher-rdp-ref" ./client) && \
+rm -rf "${src:?}" && \
+echo OK;
+```
+
+This compares the working tree's client with that reference. It exits
+with status 1 and shows the differences when any case differs.
+
+```bash
+out="bin/$(go env GOOS)-$(go env GOARCH)/cli-compare" && \
+CGO_ENABLED=0 go build -o "$out/gopher-rdp" ./client && \
+python3 -B scripts/cli-compare.py "$out/gopher-rdp-ref" "$out/gopher-rdp" && \
+echo OK;
+```
+
 Inspect coverage without creating a report file.
 
 ```bash
@@ -233,6 +259,10 @@ The repository includes targeted mutation cases.
   check the order in which [the client](../client_finalization_test.go)
   sends its finalization PDUs and reads the server's, the limit on PDUs
   read per step, channel data and Set Error Info during finalization.
+- [CLI cases](../scripts/mutants/client-cli-tests.json) check how the
+  [command line](../client/main_test.go) becomes arguments and options,
+  the profiles, the log file, the profiling server's Host check and the
+  exit status of runs that stop before a session.
 - [Option cases](../scripts/mutants/options-tests.json) check the
   defaults `Options.Validate` fills in and what [it refuses](../options_test.go):
   a missing host, unsupported scales, monitor layouts and redirected

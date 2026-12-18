@@ -46,9 +46,12 @@ a session token. Keep the whole URL private. Do not copy it into bug
 reports, screen recordings or shared terminals. Stop the process after use.
 
 The CLI also attempts to start a separate Go profiling listener on
-`localhost:6060`. The viewer token does not protect that listener.
-Consider other users and processes on the same machine before running
-the client on a shared host.
+`localhost:6060`. The viewer token does not protect that listener. It
+answers only requests addressed to `localhost`, `127.0.0.1` or `::1`, so
+a web page cannot reach it through DNS rebinding, and it does not serve
+the command line, which holds a password given with `-pass`. Other users
+and processes on the same machine can still reach it; consider them
+before running the client on a shared host.
 
 ## Local resources
 

@@ -176,8 +176,11 @@ fi
 # run_client PASSWORD LOG starts the client and returns once it has
 # connected, exited, or run for 15 seconds, leaving it stopped.
 run_client() {
+	# Create the log first: the loop below may read it before the
+	# background client's redirection has.
+	: >"$2"
 	"$client" -host 127.0.0.1 -port "$port" -user "$user" -pass "$1" \
-		-log NLA -log-level debug >"$2" 2>&1 &
+		-log NLA -log-level debug >>"$2" 2>&1 &
 	client_pid=$!
 	for _ in $(seq 150); do
 		if grep -q 'CLI\] Connected' "$2" || ! kill -0 "$client_pid" 2>/dev/null; then

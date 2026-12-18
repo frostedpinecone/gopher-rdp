@@ -1,0 +1,618 @@
+[
+  {
+    "name": "Keep going after -version",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\t\tfmt.Printf(\"gopher-rdp v%s %s/%s\\n\", version, runtime.GOOS, runtime.GOARCH)\n\t\t\treturn nil, \"\", false, true",
+    "new": "\t\t\tfmt.Printf(\"gopher-rdp v%s %s/%s\\n\", version, runtime.GOOS, runtime.GOARCH)\n\t\t\tcontinue"
+  },
+  {
+    "name": "Keep going after -help",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\t\tflag.Usage()\n\t\t\treturn nil, \"\", false, true",
+    "new": "\t\t\tflag.Usage()\n\t\t\tcontinue"
+  },
+  {
+    "name": "Leave the -config value in the arguments",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\t\tconfigPath = osArgs[i+1]\n\t\t\ti++\n",
+    "new": "\t\t\tconfigPath = osArgs[i+1]\n"
+  },
+  {
+    "name": "Ignore -config=",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tcase strings.HasPrefix(arg, \"-config=\"):",
+    "new": "\t\tcase false && strings.HasPrefix(arg, \"-config=\"):"
+  },
+  {
+    "name": "Count no command-line arguments",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\t\thasCLIArgs = true\n",
+    "new": ""
+  },
+  {
+    "name": "Exit with 0 when nothing is configured",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tfmt.Fprintf(os.Stderr, \"Run with -help for usage.\\n\")\n\t\treturn nil, 1",
+    "new": "\t\tfmt.Fprintf(os.Stderr, \"Run with -help for usage.\\n\")\n\t\treturn nil, 0"
+  },
+  {
+    "name": "Run without a readable config",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\t\tfmt.Fprintf(os.Stderr, \"config file error: %v\\n\", err)\n\t\t\treturn nil, 1",
+    "new": "\t\t\tfmt.Fprintf(os.Stderr, \"config file error: %v\\n\", err)\n\t\t\t_ = 1"
+  },
+  {
+    "name": "Put the config file after the command line",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\targs = slices.Concat(args[:1], cfgArgs, args[1:])",
+    "new": "\t\targs = slices.Concat(args[:1], args[1:], cfgArgs)"
+  },
+  {
+    "name": "Look for no default config",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif configPath == \"\" {\n\t\tconfigPath = findConfigFile(exeDir)\n\t}",
+    "new": "\tif false && configPath == \"\" {\n\t\tconfigPath = findConfigFile(exeDir)\n\t}"
+  },
+  {
+    "name": "Ignore the config beside the executable",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tif _, err := os.Stat(def); err == nil {\n\t\t\treturn def",
+    "new": "\t\tif _, err := os.Stat(def); err == nil && false {\n\t\t\treturn def"
+  },
+  {
+    "name": "Ignore the config in the working directory",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif _, err := os.Stat(\"gopher-rdp.conf\"); err == nil {",
+    "new": "\tif _, err := os.Stat(\"gopher-rdp.conf\"); err == nil && false {"
+  },
+  {
+    "name": "Join a value that looks like a flag",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tif strings.HasPrefix(next, \"-\") {\n\t\t\tcontinue\n\t\t}\n\t\tvar join bool",
+    "new": "\t\tif false && strings.HasPrefix(next, \"-\") {\n\t\t\tcontinue\n\t\t}\n\t\tvar join bool"
+  },
+  {
+    "name": "Join any -gui value",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\t\tjoin = strings.Contains(next, \"x\")",
+    "new": "\t\t\tjoin = true"
+  },
+  {
+    "name": "Leave -log-file values separate",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tcase \"-web\", \"-log\", \"-log-file\", \"-audio-out\", \"-audio-in\", \"-smartcard\":",
+    "new": "\t\tcase \"-web\", \"-log\", \"-audio-out\", \"-audio-in\", \"-smartcard\":"
+  },
+  {
+    "name": "Leave -smartcard values separate",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tcase \"-web\", \"-log\", \"-log-file\", \"-audio-out\", \"-audio-in\", \"-smartcard\":",
+    "new": "\t\tcase \"-web\", \"-log\", \"-log-file\", \"-audio-out\", \"-audio-in\":"
+  },
+  {
+    "name": "Keep the joined value as an argument",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\t\targs = slices.Delete(args, i+1, i+2)\n",
+    "new": ""
+  },
+  {
+    "name": "Exit 0 on a CPU profile error",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tfmt.Fprintf(os.Stderr, \"could not create CPU profile: %v\\n\", err)\n\t\treturn 1",
+    "new": "\t\tfmt.Fprintf(os.Stderr, \"could not create CPU profile: %v\\n\", err)\n\t\treturn 0"
+  },
+  {
+    "name": "Never stop the CPU profile",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tdefer stopCPUProfile()\n",
+    "new": "\t_ = stopCPUProfile\n"
+  },
+  {
+    "name": "Accept a CPU profile that cannot be created",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tf, err := os.Create(path)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tif err := pprof.StartCPUProfile(f)",
+    "new": "\tf, err := os.Create(path)\n\tif err != nil {\n\t\treturn func() {}, nil\n\t}\n\tif err := pprof.StartCPUProfile(f)"
+  },
+  {
+    "name": "Stop the CPU profile without flushing",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tpprof.StopCPUProfile()\n\t\tif err := f.Close(); err != nil {",
+    "new": "\t\tif err := f.Close(); err != nil {"
+  },
+  {
+    "name": "Write an empty heap profile",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif err := errors.Join(pprof.WriteHeapProfile(f), f.Close()); err != nil {",
+    "new": "\tif err := errors.Join(f.Close()); err != nil {"
+  },
+  {
+    "name": "Never write the heap profile",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif f.memProfile != \"\" {\n\t\tdefer writeMemProfile(f.memProfile)\n\t}",
+    "new": "\tif f.memProfile != \"\" {\n\t\tdefer func() {}()\n\t}"
+  },
+  {
+    "name": "Run without the log file",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tcliLog(\"Failed to create %s: %v\", logFileName(f), err)\n\t\treturn 1",
+    "new": "\t\tcliLog(\"Failed to create %s: %v\", logFileName(f), err)\n\t\treturn 0"
+  },
+  {
+    "name": "Serve the command line",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tmux.HandleFunc(\"/debug/pprof/\", httppprof.Index)\n",
+    "new": "\tmux.HandleFunc(\"/debug/pprof/\", httppprof.Index)\n\tmux.HandleFunc(\"/debug/pprof/cmdline\", httppprof.Cmdline)\n"
+  },
+  {
+    "name": "Serve every host",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\treturn loopbackOnly(mux)",
+    "new": "\treturn mux"
+  },
+  {
+    "name": "Refuse localhost",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tcase \"localhost\", \"127.0.0.1\", \"::1\":",
+    "new": "\t\tcase \"127.0.0.1\", \"::1\":"
+  },
+  {
+    "name": "Refuse IPv6 loopback",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tcase \"localhost\", \"127.0.0.1\", \"::1\":",
+    "new": "\t\tcase \"localhost\", \"127.0.0.1\":"
+  },
+  {
+    "name": "Refuse a Host without a port",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tif err != nil {\n\t\t\thost = r.Host\n\t\t}",
+    "new": "\t\tif err != nil {\n\t\t\thost = \"\"\n\t\t}"
+  },
+  {
+    "name": "Default log file named differently",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\treturn \"gopher-rdp.log\"\n}",
+    "new": "\treturn \"gopher-rdp.txt\"\n}"
+  },
+  {
+    "name": "Use a log file named true",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif name := f.logFile.val; name != \"\" && name != \"true\" {",
+    "new": "\tif name := f.logFile.val; name != \"\" {"
+  },
+  {
+    "name": "Log without -log",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif !f.log.set {\n\t\treturn slog.New(slog.DiscardHandler), func() {}, nil",
+    "new": "\tif false && !f.log.set {\n\t\treturn slog.New(slog.DiscardHandler), func() {}, nil"
+  },
+  {
+    "name": "Log to stderr despite -log-file",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tout = file\n",
+    "new": "\t\t_ = file\n"
+  },
+  {
+    "name": "Keep the log file open",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\t\tif err := file.Close(); err != nil {\n\t\t\t\tcliLog(\"Failed to close %s: %v\", name, err)",
+    "new": "\t\t\tif err := error(nil); err != nil {\n\t\t\t\tcliLog(\"Failed to close %s: %v\", name, err)"
+  },
+  {
+    "name": "Tell GUI windows no log file",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tif err := os.Setenv(\"GOPHER_RDP_LOG_FILE\", name); err != nil {",
+    "new": "\t\tif err := os.Setenv(\"GOPHER_RDP_LOG_FILE\", \"\"); err != nil {"
+  },
+  {
+    "name": "Filter by the word true",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif comps == \"\" || comps == \"true\" {\n\t\tcomps = \"all\"",
+    "new": "\tif comps == \"\" {\n\t\tcomps = \"all\""
+  },
+  {
+    "name": "Ignore -log-level",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\treturn slog.New(NewFilterHandler(out, comps, parseLogLevel(f.logLevel))), closeLog, nil",
+    "new": "\treturn slog.New(NewFilterHandler(out, comps, parseLogLevel(\"info\"))), closeLog, nil"
+  },
+  {
+    "name": "Accept a missing host",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif f.host == \"\" && !useForm {",
+    "new": "\tif false && f.host == \"\" && !useForm {"
+  },
+  {
+    "name": "Ignore option errors",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\topts, monitors, err := buildOptions(f, logger)\n\tif err != nil {",
+    "new": "\topts, monitors, err := buildOptions(f, logger)\n\tif err != nil && opts != nil {"
+  },
+  {
+    "name": "Ignore mode errors",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif err := checkModes(f, webAddr); err != nil {",
+    "new": "\tif err := checkModes(f, webAddr); err != nil && false {"
+  },
+  {
+    "name": "Ignore -keyboard",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tcase \"unicode\":\n\t\treturn rdp.KeyboardUnicode, nil",
+    "new": "\tcase \"unicode\":\n\t\treturn rdp.KeyboardScancode, nil"
+  },
+  {
+    "name": "Case-sensitive -keyboard",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tswitch strings.ToLower(s) {",
+    "new": "\tswitch s {"
+  },
+  {
+    "name": "Accept any keyboard mode",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\treturn 0, errors.New(\"-keyboard must be 'scancode' or 'unicode'\")",
+    "new": "\t\treturn 0, nil"
+  },
+  {
+    "name": "Accept negative numbers",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif v < 0 || v > math.MaxUint16 {",
+    "new": "\tif v > math.MaxUint16 {"
+  },
+  {
+    "name": "Accept numbers past 16 bits",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif v < 0 || v > math.MaxUint16 {",
+    "new": "\tif v < 0 {"
+  },
+  {
+    "name": "Refuse 65535",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif v < 0 || v > math.MaxUint16 {",
+    "new": "\tif v < 0 || v >= math.MaxUint16 {"
+  },
+  {
+    "name": "Skip the depth check",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tdepth, err := flagUint16(\"depth\", f.depth)\n\tif err != nil {",
+    "new": "\tdepth, err := flagUint16(\"depth\", f.depth)\n\tif err != nil && false {"
+  },
+  {
+    "name": "Skip the desktop scale check",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tdesktopScale, err := flagUint16(\"desktop-scale\", f.desktopScale)\n\tif err != nil {",
+    "new": "\tdesktopScale, err := flagUint16(\"desktop-scale\", f.desktopScale)\n\tif err != nil && false {"
+  },
+  {
+    "name": "Skip the device scale check",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tdeviceScale, err := flagUint16(\"device-scale\", f.deviceScale)\n\tif err != nil {",
+    "new": "\tdeviceScale, err := flagUint16(\"device-scale\", f.deviceScale)\n\tif err != nil && false {"
+  },
+  {
+    "name": "Ignore -disable-visuals",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tvisuals := !f.disableVisuals\n",
+    "new": "\tvisuals := true || f.disableVisuals\n"
+  },
+  {
+    "name": "Ignore -theming",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tTheming:              f.theming && visuals,",
+    "new": "\t\tTheming:              visuals,"
+  },
+  {
+    "name": "Swap the scale factors",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tDesktopScaleFactor:   uint32(desktopScale),\n\t\tDeviceScaleFactor:    uint32(deviceScale),",
+    "new": "\t\tDesktopScaleFactor:   uint32(deviceScale),\n\t\tDeviceScaleFactor:    uint32(desktopScale),"
+  },
+  {
+    "name": "Ignore -heartbeat",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tHeartbeatTimeout:     time.Duration(f.heartbeat) * time.Second,",
+    "new": "\t\tHeartbeatTimeout:     10 * time.Second,"
+  },
+  {
+    "name": "Give one monitor a layout",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif len(monitors) > 1 {\n\t\topts.Monitors = monitors",
+    "new": "\tif len(monitors) > 0 {\n\t\topts.Monitors = monitors"
+  },
+  {
+    "name": "Make the first display primary",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tmonitors[d.primary].Primary = true",
+    "new": "\tmonitors[0].Primary = true"
+  },
+  {
+    "name": "No default smart card socket",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif sockPath == \"\" || sockPath == \"true\" {\n\t\tsockPath = \"/var/run/pcscd/pcscd.comm\"",
+    "new": "\tif false && (sockPath == \"\" || sockPath == \"true\") {\n\t\tsockPath = \"/var/run/pcscd/pcscd.comm\""
+  },
+  {
+    "name": "Smart card without the flag",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif !f.set {\n\t\treturn nil\n\t}\n\tsockPath := f.val",
+    "new": "\tif false && !f.set {\n\t\treturn nil\n\t}\n\tsockPath := f.val"
+  },
+  {
+    "name": "Allow -display without a viewer",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tcase f.displays.set && webAddr == \"\" && !f.gui.set:",
+    "new": "\tcase false && f.displays.set && webAddr == \"\" && !f.gui.set:"
+  },
+  {
+    "name": "Allow a microphone with -gui",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tcase f.audioIn.set && f.gui.set:",
+    "new": "\tcase false && f.audioIn.set && f.gui.set:"
+  },
+  {
+    "name": "Allow -gui without GUI support",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tcase f.gui.set && !guiAvailable:",
+    "new": "\tcase false && f.gui.set && !guiAvailable:"
+  },
+  {
+    "name": "Ignore the -gui width",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif pw, err := strconv.Atoi(ws); err == nil && pw > 0 {\n\t\tw = pw",
+    "new": "\tif pw, err := strconv.Atoi(ws); err == nil && pw > 0 {\n\t\tw = 1600 + 0*pw"
+  },
+  {
+    "name": "Accept a zero -gui width",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif pw, err := strconv.Atoi(ws); err == nil && pw > 0 {",
+    "new": "\tif pw, err := strconv.Atoi(ws); err == nil && pw >= 0 {"
+  },
+  {
+    "name": "Accept a negative -gui height",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif ph, err := strconv.Atoi(hs); err == nil && ph > 0 {",
+    "new": "\tif ph, err := strconv.Atoi(hs); err == nil {"
+  },
+  {
+    "name": "Use a size without an x",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tws, hs, ok := strings.Cut(val, \"x\")\n\tif !ok {",
+    "new": "\tws, hs, ok := strings.Cut(val, \"x\")\n\tif !ok && hs != \"\" {"
+  },
+  {
+    "name": "Size only the first monitor",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tfor i := range monitors {\n\t\t\tmonitors[i].Width, monitors[i].Height = guiW, guiH",
+    "new": "\t\tfor i := range monitors[:1] {\n\t\t\tmonitors[i].Width, monitors[i].Height = guiW, guiH"
+  },
+  {
+    "name": "Leave monitors unpositioned",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tpositionMonitors(monitors)\n\t\topts.Monitors = shiftToPrimary(monitors)",
+    "new": "\t\topts.Monitors = shiftToPrimary(monitors)"
+  },
+  {
+    "name": "Keep the old layout",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\topts.Monitors = shiftToPrimary(monitors)\n",
+    "new": "\t\t_ = shiftToPrimary(monitors)\n"
+  },
+  {
+    "name": "Accept a desktop wider than 16 bits",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif w > math.MaxUint16 || h > math.MaxUint16 {",
+    "new": "\tif h > math.MaxUint16 {"
+  },
+  {
+    "name": "Accept a desktop taller than 16 bits",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif w > math.MaxUint16 || h > math.MaxUint16 {",
+    "new": "\tif w > math.MaxUint16 {"
+  },
+  {
+    "name": "Refuse 65535 pixels",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif w > math.MaxUint16 || h > math.MaxUint16 {",
+    "new": "\tif w >= math.MaxUint16 || h > math.MaxUint16 {"
+  },
+  {
+    "name": "Shift by the first monitor",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif i := slices.IndexFunc(shifted, func(m rdp.MonitorConfig) bool { return m.Primary }); i >= 0 {",
+    "new": "\tif i := 0; i >= 0 {"
+  },
+  {
+    "name": "Shift only horizontally",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tshifted[i].Y -= offY\n",
+    "new": "\t\t_ = offY\n"
+  },
+  {
+    "name": "Keep inline comments",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif idx := strings.Index(line, \" #\"); idx >= 0 {",
+    "new": "\tif idx := strings.Index(line, \" #\"); idx >= 0 && false {"
+  },
+  {
+    "name": "Keep tab comments",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif idx := strings.Index(line, \"\\t#\"); idx >= 0 {",
+    "new": "\tif idx := strings.Index(line, \"\\t#\"); idx >= 0 && false {"
+  },
+  {
+    "name": "Split at tabs only",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif idx := strings.IndexAny(line, \" \\t\"); idx >= 0 {",
+    "new": "\tif idx := strings.IndexAny(line, \"\\t\"); idx >= 0 {"
+  },
+  {
+    "name": "Split at the last blank",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif idx := strings.IndexAny(line, \" \\t\"); idx >= 0 {",
+    "new": "\tif idx := strings.LastIndexAny(line, \" \\t\"); idx >= 0 {"
+  },
+  {
+    "name": "Keep false bare booleans",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tcase isBareBoolFlag[key] && strings.EqualFold(value, \"false\"):\n\t\treturn nil, nil",
+    "new": "\tcase isBareBoolFlag[key] && strings.EqualFold(value, \"false\"):\n\t\treturn []string{\"-\" + key}, nil"
+  },
+  {
+    "name": "Accept any bare boolean",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tcase isBareBoolFlag[key] && value != \"\" && !strings.EqualFold(value, \"true\"):",
+    "new": "\tcase false && isBareBoolFlag[key] && value != \"\" && !strings.EqualFold(value, \"true\"):"
+  },
+  {
+    "name": "Separate optional values",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tcase isBoolStyleFlag[key]:\n\t\treturn []string{\"-\" + key + \"=\" + value}, nil",
+    "new": "\tcase isBoolStyleFlag[key]:\n\t\treturn []string{\"-\" + key, value}, nil"
+  },
+  {
+    "name": "Accept a negative audio rate",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\t\tn, err := strconv.ParseUint(tok, 10, 32)",
+    "new": "\t\t\tn, err := strconv.ParseUint(strings.TrimPrefix(tok, \"-\"), 10, 32)"
+  },
+  {
+    "name": "Accept an audio rate past 32 bits",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\t\tn, err := strconv.ParseUint(tok, 10, 32)",
+    "new": "\t\t\tn, err := strconv.ParseUint(tok, 10, 64)"
+  },
+  {
+    "name": "Take the URL's last driver",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\t\tpr.DriverName = url[i+8:]\n",
+    "new": "\t\t\tif pr.DriverName == \"\" {\n\t\t\t\tpr.DriverName = url[i+8:]\n\t\t\t}\n"
+  },
+  {
+    "name": "Strip drivers with colons",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\t} else if i := strings.LastIndex(url, \":driver=\"); i >= 0 && !strings.Contains(url[i+8:], \":\") {",
+    "new": "\t\t} else if i := strings.LastIndex(url, \":driver=\"); i >= 0 {"
+  },
+  {
+    "name": "Keep :default on the URL",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tif u, ok := strings.CutSuffix(url, \":default\"); ok {\n\t\t\tpr.IsDefault = true\n\t\t\turl = u",
+    "new": "\t\tif u, ok := strings.CutSuffix(url, \":default\"); ok && false {\n\t\t\tpr.IsDefault = true\n\t\t\turl = u"
+  },
+  {
+    "name": "Let the URL's driver win",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tif hasIPP {\n\t\t\tpr.IPPURL = cutIPPOptions(url, &pr)\n\t\t}\n\t\tpr.OutputDir = cutPrinterOptions(dir, &pr)",
+    "new": "\t\tpr.OutputDir = cutPrinterOptions(dir, &pr)\n\t\tif hasIPP {\n\t\t\tpr.IPPURL = cutIPPOptions(url, &pr)\n\t\t}"
+  },
+  {
+    "name": "Keep :default on the directory",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\t\tcase suffix == \"default\":\n\t\t\tpr.IsDefault = true",
+    "new": "\t\tcase suffix == \"default\" && false:\n\t\t\tpr.IsDefault = true"
+  },
+  {
+    "name": "Accept a printer without a name",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif name == \"\" || rest == \"\" {\n\t\treturn errPrinterFormat",
+    "new": "\tif rest == \"\" {\n\t\treturn errPrinterFormat"
+  },
+  {
+    "name": "Accept a printer without output",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif pr.OutputDir == \"\" && pr.IPPURL == \"\" {\n\t\treturn errPrinterFormat",
+    "new": "\tif false && pr.OutputDir == \"\" && pr.IPPURL == \"\" {\n\t\treturn errPrinterFormat"
+  },
+  {
+    "name": "Treat ipp= as a directory",
+    "file": "client/main.go",
+    "package": "./client",
+    "old": "\tif url, ok := strings.CutPrefix(rest, \"ipp=\"); ok {",
+    "new": "\tif url, ok := strings.CutPrefix(rest, \"ipp=\"); ok && false {"
+  }
+]

@@ -4,18 +4,21 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
 	"math"
+	"net"
 	"net/http"
-	_ "net/http/pprof"
+	httppprof "net/http/pprof"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
 	"runtime/pprof"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -28,23 +31,29 @@ import (
 // version reports the CLI release version for -version and -help output.
 const version = "1.0.3-dev"
 
-// optionalString implements flag.Value as a boolean-style flag that also
-// accepts an optional string value. Passing -log-file sets it to the default
-// "gopher-rdp.log"; passing -log-file=name.log sets it to "name.log".
+// optionalString implements [flag.Value] as a boolean-style flag that
+// also accepts an optional string value. Passing -log-file sets it to
+// the default "gopher-rdp.log"; passing -log-file=name.log sets it to
+// "name.log".
 type optionalString struct {
 	val string
 	set bool
 }
 
+// IsBoolFlag lets the flag appear without a value.
 func (o *optionalString) IsBoolFlag() bool { return true }
-func (o *optionalString) String() string   { return o.val }
+
+// String returns the value.
+func (o *optionalString) String() string { return o.val }
+
+// Set records that the flag appeared, with its value.
 func (o *optionalString) Set(s string) error {
 	o.set = true
 	o.val = s
 	return nil
 }
 
-// audioFlag implements flag.Value as a boolean-style flag that also
+// audioFlag implements [flag.Value] as a boolean-style flag that also
 // accepts comma-separated suboptions. Passing -audio-out sets defaults;
 // passing -audio-out=stereo,hirate,15ms parses tokens.
 //
@@ -55,8 +64,13 @@ type audioFlag struct {
 	remote bool // "remote" token: audio plays on server
 }
 
+// IsBoolFlag lets the flag appear without options.
 func (a *audioFlag) IsBoolFlag() bool { return true }
-func (a *audioFlag) String() string   { return "" }
+
+// String returns no default for the help text.
+func (a *audioFlag) String() string { return "" }
+
+// Set applies the comma-separated options.
 func (a *audioFlag) Set(s string) error {
 	a.set = true
 	if s == "true" {
@@ -90,7 +104,7 @@ func (a *audioFlag) Set(s string) error {
 			a.cfg.BufMs = n
 		default:
 			// All-digits: minimum sample rate in Hz
-			n, err := strconv.Atoi(tok)
+			n, err := strconv.ParseUint(tok, 10, 32)
 			if err != nil {
 				return fmt.Errorf("unknown audio option: %q", tok)
 			}
@@ -100,6 +114,8 @@ func (a *audioFlag) Set(s string) error {
 	return nil
 }
 
+// config returns the audio settings, or nil when the flag was not given
+// or keeps audio on the server.
 func (a *audioFlag) config() *rdp.AudioConfig {
 	if !a.set || a.remote {
 		return nil
@@ -108,15 +124,19 @@ func (a *audioFlag) config() *rdp.AudioConfig {
 	return &c
 }
 
-// displayFlag parses -display N[,P] where N is display count and P is primary
-// index (default 0). All display resolutions are auto-detected from the browser.
+// displayFlag parses -display N[,P] where N is display count and P is
+// primary index (default 0). All display resolutions are auto-detected
+// from the browser.
 type displayFlag struct {
 	count   int
 	primary int
 	set     bool
 }
 
+// String returns no default for the help text.
 func (d *displayFlag) String() string { return "" }
+
+// Set reads N or N,P.
 func (d *displayFlag) Set(s string) error {
 	d.set = true
 	d.primary = 0
@@ -152,8 +172,8 @@ func positionMonitors(monitors []rdp.MonitorConfig) {
 	}
 }
 
-// monitorBounds returns the bounding box of all monitors with known resolutions.
-// Returns default 1600x900 if no monitors have known resolutions.
+// monitorBounds returns the bounding box of all monitors with known
+// resolutions, or 1600x900 if no monitor has a known resolution.
 func monitorBounds(monitors []rdp.MonitorConfig) (int, int) {
 	var totalW, maxH int
 	for _, m := range monitors {
@@ -178,6 +198,7 @@ func monitorBounds(monitors []rdp.MonitorConfig) (int, int) {
 // or on Windows: "name:X:\path", "name:X:\path:ro".
 type driveFlag []rdp.DriveRedirect
 
+// String returns no default for the help text.
 func (d *driveFlag) String() string { return "" }
 
 // Set splits at the first colon to preserve Windows drive letters.
@@ -196,7 +217,10 @@ func (d *driveFlag) Set(s string) error {
 // serialFlag collects -serial flags. Format: "name:/dev/ttyUSB0"
 type serialFlag []rdp.SerialRedirect
 
+// String returns no default for the help text.
 func (sf *serialFlag) String() string { return "" }
+
+// Set adds one name:/dev/path port.
 func (sf *serialFlag) Set(s string) error {
 	idx := strings.IndexByte(s, ':')
 	if idx <= 0 || idx >= len(s)-1 {
@@ -214,7 +238,10 @@ func (sf *serialFlag) Set(s string) error {
 // parallelFlag collects -parallel flags. Format: "name:/dev/lp0"
 type parallelFlag []rdp.ParallelRedirect
 
+// String returns no default for the help text.
 func (pf *parallelFlag) String() string { return "" }
+
+// Set adds one name:/dev/path port.
 func (pf *parallelFlag) Set(s string) error {
 	idx := strings.IndexByte(s, ':')
 	if idx <= 0 || idx >= len(s)-1 {
@@ -234,111 +261,82 @@ func (pf *parallelFlag) Set(s string) error {
 // or IPP-only: "name:ipp=URL[:driver=X][:default]"
 type printerFlag []rdp.PrinterRedirect
 
+// errPrinterFormat describes the -printer value.
+var errPrinterFormat = errors.New("printer format: name:/output/dir[:driver=X][:ipp=URL][:default]")
+
+// String returns no default for the help text.
 func (pf *printerFlag) String() string { return "" }
+
+// Set adds one printer. The IPP URL is cut out first, because URLs
+// contain colons; options after it belong to it, and options after the
+// output directory override them.
 func (pf *printerFlag) Set(s string) error {
-	idx := strings.IndexByte(s, ':')
-	if idx <= 0 || idx >= len(s)-1 {
-		return fmt.Errorf("printer format: name:/output/dir[:driver=X][:ipp=URL][:default]")
+	name, rest, _ := strings.Cut(s, ":")
+	if name == "" || rest == "" {
+		return errPrinterFormat
 	}
-	name := s[:idx]
-	rest := s[idx+1:]
-
-	var driverName string
-	var ippURL string
-	var isDefault bool
-
-	// Extract ipp=URL first — URLs contain colons that break suffix parsing.
-	// Look for ":ipp=" or leading "ipp=" in rest.
-	if strings.HasPrefix(rest, "ipp=") {
-		// IPP-only: "name:ipp=URL[:driver=X][:default]"
-		ippVal := rest[4:]
-		rest = ""
-		// Strip trailing :default and :driver=X from the URL
-		for {
-			if strings.HasSuffix(ippVal, ":default") {
-				isDefault = true
-				ippVal = ippVal[:len(ippVal)-8]
-			} else if i := strings.LastIndex(ippVal, ":driver="); i >= 0 && !strings.Contains(ippVal[i+8:], ":") {
-				driverName = ippVal[i+8:]
-				ippVal = ippVal[:i]
-			} else {
-				break
-			}
-		}
-		ippURL = ippVal
-	} else if i := strings.Index(rest, ":ipp="); i >= 0 {
-		// Mixed: "name:/output/dir:ipp=URL[:driver=X][:default]"
-		ippVal := rest[i+5:]
-		rest = rest[:i]
-		// Strip trailing :default and :driver=X from the URL
-		for {
-			if strings.HasSuffix(ippVal, ":default") {
-				isDefault = true
-				ippVal = ippVal[:len(ippVal)-8]
-			} else if j := strings.LastIndex(ippVal, ":driver="); j >= 0 && !strings.Contains(ippVal[j+8:], ":") {
-				driverName = ippVal[j+8:]
-				ippVal = ippVal[:j]
-			} else {
-				break
-			}
-		}
-		ippURL = ippVal
-		// Also parse :driver= and :default that appear before :ipp=
-		for {
-			last := strings.LastIndexByte(rest, ':')
-			if last < 0 {
-				break
-			}
-			suffix := rest[last+1:]
-			if strings.HasPrefix(suffix, "driver=") {
-				driverName = suffix[7:]
-				rest = rest[:last]
-			} else if suffix == "default" {
-				isDefault = true
-				rest = rest[:last]
-			} else {
-				break
-			}
-		}
+	pr := rdp.PrinterRedirect{Name: name}
+	if url, ok := strings.CutPrefix(rest, "ipp="); ok {
+		pr.IPPURL = cutIPPOptions(url, &pr)
 	} else {
-		// No IPP — parse suffixes from the right: :driver=X, :default
-		for {
-			last := strings.LastIndexByte(rest, ':')
-			if last < 0 {
-				break
-			}
-			suffix := rest[last+1:]
-			if strings.HasPrefix(suffix, "driver=") {
-				driverName = suffix[7:]
-				rest = rest[:last]
-			} else if suffix == "default" {
-				isDefault = true
-				rest = rest[:last]
-			} else {
-				break
-			}
+		dir, url, hasIPP := strings.Cut(rest, ":ipp=")
+		if hasIPP {
+			pr.IPPURL = cutIPPOptions(url, &pr)
 		}
+		pr.OutputDir = cutPrinterOptions(dir, &pr)
 	}
-
-	// rest is the output dir, or empty for IPP-only
-	if rest == "" && ippURL == "" {
-		return fmt.Errorf("printer format: name:/output/dir[:driver=X][:ipp=URL][:default]")
+	if pr.OutputDir == "" && pr.IPPURL == "" {
+		return errPrinterFormat
 	}
-
-	*pf = append(*pf, rdp.PrinterRedirect{
-		Name:       name,
-		DriverName: driverName,
-		OutputDir:  rest,
-		IPPURL:     ippURL,
-		IsDefault:  isDefault,
-	})
+	*pf = append(*pf, pr)
 	return nil
 }
 
-// usbFlag collects -usb flags. Format: "auto", "vid:pid" (hex), or "bus,addr" (decimal).
+// cutIPPOptions removes trailing :default and :driver=X options from an
+// IPP URL and records them in pr. A driver name cannot contain a colon,
+// so the URL's own colons stay.
+func cutIPPOptions(url string, pr *rdp.PrinterRedirect) string {
+	for {
+		if u, ok := strings.CutSuffix(url, ":default"); ok {
+			pr.IsDefault = true
+			url = u
+		} else if i := strings.LastIndex(url, ":driver="); i >= 0 && !strings.Contains(url[i+8:], ":") {
+			pr.DriverName = url[i+8:]
+			url = url[:i]
+		} else {
+			return url
+		}
+	}
+}
+
+// cutPrinterOptions removes trailing :driver=X and :default options from
+// an output directory and records them in pr.
+func cutPrinterOptions(dir string, pr *rdp.PrinterRedirect) string {
+	for {
+		last := strings.LastIndexByte(dir, ':')
+		if last < 0 {
+			return dir
+		}
+		switch suffix := dir[last+1:]; {
+		case strings.HasPrefix(suffix, "driver="):
+			pr.DriverName = suffix[7:]
+		case suffix == "default":
+			pr.IsDefault = true
+		default:
+			return dir
+		}
+		dir = dir[:last]
+	}
+}
+
+// usbFlag collects -usb flags. Format: "auto", "vid:pid" (hex), or
+// "bus,addr" (decimal).
 type usbFlag []rdp.USBRedirect
 
+// String returns no default for the help text.
 func (uf *usbFlag) String() string { return "" }
+
+// Set adds one device, or every device for auto.
 func (uf *usbFlag) Set(s string) error {
 	// Auto mode: redirect all devices (HID and hubs excluded)
 	if s == "auto" || s == "*" {
@@ -374,7 +372,7 @@ func (uf *usbFlag) Set(s string) error {
 	return fmt.Errorf("usb format: auto, vid:pid (hex, e.g. 1234:5678), or bus,addr (decimal, e.g. 1,5)")
 }
 
-// FilterHandler implements slog.Handler with component filtering and
+// FilterHandler implements [slog.Handler] with component filtering and
 // custom "[GOPHER-RDP LEVEL] msg key=val" output format.
 type FilterHandler struct {
 	w          io.Writer
@@ -400,10 +398,12 @@ func NewFilterHandler(w io.Writer, comps string, level slog.Level) *FilterHandle
 	return &FilterHandler{w: w, components: m, level: level}
 }
 
+// Enabled reports whether the level reaches the handler's minimum.
 func (h *FilterHandler) Enabled(_ context.Context, l slog.Level) bool {
 	return l >= h.level
 }
 
+// levelName names a level in log lines, with TRACE below DEBUG.
 func levelName(l slog.Level) string {
 	switch {
 	case l >= slog.LevelError:
@@ -419,6 +419,7 @@ func levelName(l slog.Level) string {
 	}
 }
 
+// Handle writes a record from an allowed component as one line.
 func (h *FilterHandler) Handle(_ context.Context, r slog.Record) error {
 	if r.Level < h.level {
 		return nil
@@ -473,6 +474,7 @@ func (h *FilterHandler) Handle(_ context.Context, r slog.Record) error {
 	return err
 }
 
+// WithAttrs returns a handler that adds attrs to every record.
 func (h *FilterHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	combined := make([]slog.Attr, len(h.preAttrs), len(h.preAttrs)+len(attrs))
 	copy(combined, h.preAttrs)
@@ -485,11 +487,12 @@ func (h *FilterHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	}
 }
 
-func (h *FilterHandler) WithGroup(name string) slog.Handler {
-	// Groups not used in this codebase; pass through as-is
+// WithGroup returns the handler unchanged: the client uses no groups.
+func (h *FilterHandler) WithGroup(_ string) slog.Handler {
 	return h
 }
 
+// parseLogLevel reads -log-level; an unknown name means info.
 func parseLogLevel(s string) slog.Level {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "all", "trace":
@@ -505,7 +508,8 @@ func parseLogLevel(s string) slog.Level {
 	}
 }
 
-// isBoolStyleFlag returns true for flags that use IsBoolFlag (need -key=value format).
+// isBoolStyleFlag lists the flags that also work without a value, so a
+// config value must follow as -key=value.
 var isBoolStyleFlag = map[string]bool{
 	"gui": true, "web": true, "log": true, "log-file": true, "audio-out": true, "audio-in": true, "smartcard": true,
 	"auto-reconnect": true,
@@ -515,7 +519,7 @@ var isBoolStyleFlag = map[string]bool{
 	"grab-keyboard": true,
 }
 
-// isBareBoolFlag returns true for standard flag.Bool flags.
+// isBareBoolFlag lists the plain [flag.Bool] flags.
 var isBareBoolFlag = map[string]bool{
 	"no-clipboard": true, "admin": true,
 	"no-gfx": true, "no-avc": true, "camera": true,
@@ -530,674 +534,739 @@ func parseConfigFile(path string) ([]string, error) {
 	}
 	var args []string
 	for line := range strings.SplitSeq(string(data), "\n") {
-		// Strip inline comment: find " #" or "\t#"
-		if idx := strings.Index(line, " #"); idx >= 0 {
-			line = line[:idx]
-		}
-		if idx := strings.Index(line, "\t#"); idx >= 0 {
-			line = line[:idx]
-		}
-
-		line = strings.TrimSpace(line)
-		if line == "" || line[0] == '#' {
+		key, value, ok := configLine(line)
+		if !ok {
 			continue
 		}
-
-		// Split on first space/tab → key, value
-		var key, value string
-		if idx := strings.IndexAny(line, " \t"); idx >= 0 {
-			key = line[:idx]
-			value = strings.TrimSpace(line[idx+1:])
-		} else {
-			key = line
+		lineArgs, err := configArgs(key, value)
+		if err != nil {
+			return nil, err
 		}
-
-		switch {
-		case isBoolStyleFlag[key]:
-			if value == "" {
-				args = append(args, "-"+key)
-			} else {
-				args = append(args, "-"+key+"="+value)
-			}
-		case isBareBoolFlag[key]:
-			if strings.EqualFold(value, "false") {
-				continue
-			}
-			if value != "" && !strings.EqualFold(value, "true") {
-				return nil, fmt.Errorf("flag %q: expected true or false, got %q", key, value)
-			}
-			args = append(args, "-"+key)
-		default:
-			args = append(args, "-"+key, value)
-		}
+		args = append(args, lineArgs...)
 	}
 	return args, nil
 }
 
+// configLine splits a config line into its key and value, after
+// removing a comment that starts the line or follows a space or tab. It
+// reports false for a line without a key.
+func configLine(line string) (key, value string, ok bool) {
+	if idx := strings.Index(line, " #"); idx >= 0 {
+		line = line[:idx]
+	}
+	if idx := strings.Index(line, "\t#"); idx >= 0 {
+		line = line[:idx]
+	}
+	line = strings.TrimSpace(line)
+	if line == "" || line[0] == '#' {
+		return "", "", false
+	}
+	if idx := strings.IndexAny(line, " \t"); idx >= 0 {
+		return line[:idx], strings.TrimSpace(line[idx+1:]), true
+	}
+	return line, "", true
+}
+
+// configArgs returns the command-line arguments for one config entry.
+func configArgs(key, value string) ([]string, error) {
+	switch {
+	case isBoolStyleFlag[key] && value == "":
+		return []string{"-" + key}, nil
+	case isBoolStyleFlag[key]:
+		return []string{"-" + key + "=" + value}, nil
+	case isBareBoolFlag[key] && strings.EqualFold(value, "false"):
+		return nil, nil
+	case isBareBoolFlag[key] && value != "" && !strings.EqualFold(value, "true"):
+		return nil, fmt.Errorf("flag %q: expected true or false, got %q", key, value)
+	case isBareBoolFlag[key]:
+		return []string{"-" + key}, nil
+	default:
+		return []string{"-" + key, value}, nil
+	}
+}
+
+// profilingAddr is where the profiling server listens.
+const profilingAddr = "localhost:6060"
+
+// cliFlags holds the parsed command line.
+type cliFlags struct {
+	host, user, pass, domain, cookie string
+	port                             int
+
+	displays                  displayFlag
+	depth                     int
+	desktopScale, deviceScale int
+	keyboard                  string
+	noGfx, noAvc, noDPR       bool
+	interpolate, grabKeyboard bool
+	gui, web                  optionalString
+
+	wallpaper, windowDrag, menuAnim, theming bool
+	cursorShadow, cursorSettings, fontSmooth bool
+	desktopComp, disableVisuals              bool
+
+	noClipboard, camera bool
+	audioOut, audioIn   audioFlag
+	drives              driveFlag
+	serials             serialFlag
+	parallels           parallelFlag
+	printers            printerFlag
+	smartcard           optionalString
+	usb                 usbFlag
+
+	admin, autoReconnect         bool
+	heartbeat, reconnectAttempts int
+
+	log, logFile                     optionalString
+	logLevel, cpuProfile, memProfile string
+}
+
+// defineFlags registers the command-line flags on fs.
+func defineFlags(fs *flag.FlagSet) *cliFlags {
+	f := &cliFlags{}
+	f.defineConnection(fs)
+	f.defineDisplay(fs)
+	f.defineVisuals(fs)
+	f.defineRedirects(fs)
+	f.defineSession(fs)
+	return f
+}
+
+// defineConnection registers the server, account and session flags.
+func (f *cliFlags) defineConnection(fs *flag.FlagSet) {
+	fs.StringVar(&f.host, "host", "", "RDP server hostname or IP (required)")
+	fs.IntVar(&f.port, "port", 3389, "RDP server port")
+	fs.StringVar(&f.user, "user", "", "Username (defaults to local OS user)")
+	fs.StringVar(&f.pass, "pass", "", "Password")
+	fs.StringVar(&f.domain, "domain", "", "Windows domain")
+	fs.StringVar(&f.cookie, "cookie", "", "Routing cookie")
+	fs.BoolVar(&f.admin, "admin", false, "Connect to the console (admin) session")
+	fs.IntVar(&f.heartbeat, "heartbeat", 10, "Heartbeat timeout in seconds, 0 to disable (default 10)")
+	fs.BoolVar(&f.autoReconnect, "auto-reconnect", true, "Enable automatic reconnection (default true)")
+	fs.IntVar(&f.reconnectAttempts, "reconnect-attempts", 0, "Max reconnect attempts (0 = unlimited)")
+}
+
+// defineDisplay registers the display, viewer and keyboard flags.
+func (f *cliFlags) defineDisplay(fs *flag.FlagSet) {
+	fs.Var(&f.displays, "display", "Display count N[,P], P=primary index (default 0)")
+	fs.IntVar(&f.depth, "depth", 32, "Color depth (8, 15, 16, 24, or 32)")
+	fs.IntVar(&f.desktopScale, "desktop-scale", 0, "DPI scale: 100/125/150/175/200/225/250/300/350/400/450/500 (0 to disable)")
+	fs.IntVar(&f.deviceScale, "device-scale", 0, "Device scale factor (100, 140, or 180)")
+	fs.BoolVar(&f.noGfx, "no-gfx", false, "Disable RDPGFX graphics pipeline (EGFX)")
+	fs.BoolVar(&f.noAvc, "no-avc", false, "Disable H.264/AVC codec in EGFX (force RemoteFX/ClearCodec)")
+	fs.BoolVar(&f.noDPR, "no-dpr", false, "Use logical dimensions in single-display viewers (skip DPR scaling)")
+	fs.BoolVar(&f.interpolate, "interpolate", false, "Use bilinear interpolation instead of nearest-neighbor (all viewers)")
+	fs.BoolVar(&f.grabKeyboard, "grab-keyboard", true, "Send desktop shortcuts such as Meta and Alt+Tab to the remote while the desktop viewer has focus (Linux)")
+	fs.StringVar(&f.keyboard, "keyboard", "scancode", "Keyboard input mode: scancode or unicode")
+	fs.Var(&f.gui, "gui", "Graphical desktop viewer (optional: -gui WxH, e.g. -gui 1920x1080)")
+	fs.Var(&f.web, "web", "Start web viewer (optional port, default 8080)")
+}
+
+// defineVisuals registers the flags for the server's visual effects.
+func (f *cliFlags) defineVisuals(fs *flag.FlagSet) {
+	fs.BoolVar(&f.wallpaper, "wallpaper", true, "Desktop wallpaper (default true)")
+	fs.BoolVar(&f.windowDrag, "window-drag", true, "Show window contents while dragging (default true)")
+	fs.BoolVar(&f.menuAnim, "menu-animations", true, "Menu animations (default true)")
+	fs.BoolVar(&f.theming, "theming", true, "Visual themes / Aero/Luna (default true)")
+	fs.BoolVar(&f.cursorShadow, "cursor-shadow", true, "Cursor shadow (default true)")
+	fs.BoolVar(&f.cursorSettings, "cursor-settings", true, "Cursor blink settings (default true)")
+	fs.BoolVar(&f.fontSmooth, "font-smoothing", true, "ClearType font smoothing (default true)")
+	fs.BoolVar(&f.desktopComp, "desktop-composition", true, "Desktop composition / Aero Glass (default true)")
+	fs.BoolVar(&f.disableVisuals, "disable-visuals", false, "Disable all visual effects (default false)")
+}
+
+// defineRedirects registers the clipboard, audio and device flags.
+func (f *cliFlags) defineRedirects(fs *flag.FlagSet) {
+	fs.BoolVar(&f.noClipboard, "no-clipboard", false, "Disable clipboard redirection")
+	f.audioOut.cfg = rdp.AudioConfig{BufMs: 15, Stereo: true, MinRate: 44100}
+	fs.Var(&f.audioOut, "audio-out", "Audio output: remote, or stereo,mono,hirate,lorate,Nms,pcm,Hz (default stereo,hirate,15ms)")
+	f.audioIn.cfg = rdp.AudioConfig{BufMs: 5}
+	fs.Var(&f.audioIn, "audio-in", "Audio input: stereo,mono,hirate,lorate,Nms,pcm,Hz (default mono,lorate,5ms)")
+	fs.Var(&f.drives, "drive", "Share local directory as network drive (repeatable): d:/path or d:/path:ro")
+	fs.Var(&f.serials, "serial", "Redirect serial port (repeatable): name:/dev/path (e.g. COM3:/dev/ttyUSB0)")
+	fs.Var(&f.parallels, "parallel", "Redirect parallel port (repeatable): name:/dev/path (e.g. LPT1:/dev/lp0)")
+	fs.Var(&f.printers, "printer", "Redirect printer (repeatable): name:/output/dir[:driver=X][:ipp=URL][:default]")
+	fs.Var(&f.smartcard, "smartcard", "Enable smartcard redirection (optional: socket path)")
+	fs.Var(&f.usb, "usb", "Redirect USB device (repeatable): vid:pid (hex) or bus,addr (decimal)")
+	fs.BoolVar(&f.camera, "camera", false, "Enable webcam redirection via RDPECAM (web viewer only)")
+}
+
+// defineSession registers the logging and profiling flags.
+func (f *cliFlags) defineSession(fs *flag.FlagSet) {
+	fs.Var(&f.log, "log", "Enable logging (optional: comma-separated components, e.g. RDP,EGFX)")
+	fs.StringVar(&f.logLevel, "log-level", "info", "Minimum log level: all, trace, debug, info, warn, error")
+	fs.Var(&f.logFile, "log-file", "Write logs to file (default gopher-rdp.log)")
+	fs.StringVar(&f.cpuProfile, "cpu-profile", "", "Write CPU profile to file (e.g. cpu.prof)")
+	fs.StringVar(&f.memProfile, "mem-profile", "", "Write memory profile to file on exit (e.g. mem.prof)")
+}
+
+// printUsage writes the -help text to standard error.
+func printUsage() {
+	fmt.Fprintf(os.Stderr, "gopher-rdp v%s %s/%s\n\n", version, runtime.GOOS, runtime.GOARCH)
+	fmt.Fprint(os.Stderr, usageText)
+}
+
+// main runs the client and exits with its status. A process the
+// multi-display GUI broker started runs its child window instead.
 func main() {
-	// Child process detection: if spawned by the broker for multi-display GUI,
-	// run the child Ebiten window and exit.
 	runGUIChild()
+	os.Exit(run())
+}
 
-	// Command line flags
-	host := flag.String("host", "", "RDP server hostname or IP (required)")
-	port := flag.Int("port", 3389, "RDP server port")
-	user := flag.String("user", "", "Username (defaults to local OS user)")
-	pass := flag.String("pass", "", "Password")
-	domain := flag.String("domain", "", "Windows domain")
-	var displays displayFlag
-	flag.Var(&displays, "display", "Display count N[,P], P=primary index (default 0)")
-	depth := flag.Int("depth", 32, "Color depth (8, 15, 16, 24, or 32)")
-	cookie := flag.String("cookie", "", "Routing cookie")
-	wallpaper := flag.Bool("wallpaper", true, "Desktop wallpaper (default true)")
-	windowDrag := flag.Bool("window-drag", true, "Show window contents while dragging (default true)")
-	menuAnim := flag.Bool("menu-animations", true, "Menu animations (default true)")
-	theming := flag.Bool("theming", true, "Visual themes / Aero/Luna (default true)")
-	cursorShadow := flag.Bool("cursor-shadow", true, "Cursor shadow (default true)")
-	cursorSettings := flag.Bool("cursor-settings", true, "Cursor blink settings (default true)")
-	fontSmooth := flag.Bool("font-smoothing", true, "ClearType font smoothing (default true)")
-	desktopComp := flag.Bool("desktop-composition", true, "Desktop composition / Aero Glass (default true)")
-	disableVisuals := flag.Bool("disable-visuals", false, "Disable all visual effects (default false)")
-	noClipboard := flag.Bool("no-clipboard", false, "Disable clipboard redirection")
-	var audioOut audioFlag
-	audioOut.cfg = rdp.AudioConfig{BufMs: 15, Stereo: true, MinRate: 44100}
-	flag.Var(&audioOut, "audio-out", "Audio output: remote, or stereo,mono,hirate,lorate,Nms,pcm,Hz (default stereo,hirate,15ms)")
-	var audioIn audioFlag
-	audioIn.cfg = rdp.AudioConfig{BufMs: 5}
-	flag.Var(&audioIn, "audio-in", "Audio input: stereo,mono,hirate,lorate,Nms,pcm,Hz (default mono,lorate,5ms)")
-	var drives driveFlag
-	flag.Var(&drives, "drive", "Share local directory as network drive (repeatable): d:/path or d:/path:ro")
-	var serials serialFlag
-	flag.Var(&serials, "serial", "Redirect serial port (repeatable): name:/dev/path (e.g. COM3:/dev/ttyUSB0)")
-	var parallels parallelFlag
-	flag.Var(&parallels, "parallel", "Redirect parallel port (repeatable): name:/dev/path (e.g. LPT1:/dev/lp0)")
-	var printers printerFlag
-	flag.Var(&printers, "printer", "Redirect printer (repeatable): name:/output/dir[:driver=X][:ipp=URL][:default]")
-	var smartcardFlag optionalString
-	flag.Var(&smartcardFlag, "smartcard", "Enable smartcard redirection (optional: socket path)")
-	var usbDevices usbFlag
-	flag.Var(&usbDevices, "usb", "Redirect USB device (repeatable): vid:pid (hex) or bus,addr (decimal)")
-	camera := flag.Bool("camera", false, "Enable webcam redirection via RDPECAM (web viewer only)")
-	admin := flag.Bool("admin", false, "Connect to the console (admin) session")
-	heartbeat := flag.Int("heartbeat", 10, "Heartbeat timeout in seconds, 0 to disable (default 10)")
-	autoReconnect := flag.Bool("auto-reconnect", true, "Enable automatic reconnection (default true)")
-	reconnectAttempts := flag.Int("reconnect-attempts", 0, "Max reconnect attempts (0 = unlimited)")
-	desktopScale := flag.Int("desktop-scale", 0, "DPI scale: 100/125/150/175/200/225/250/300/350/400/450/500 (0 to disable)")
-	deviceScale := flag.Int("device-scale", 0, "Device scale factor (100, 140, or 180)")
-	noGfx := flag.Bool("no-gfx", false, "Disable RDPGFX graphics pipeline (EGFX)")
-	noAvc := flag.Bool("no-avc", false, "Disable H.264/AVC codec in EGFX (force RemoteFX/ClearCodec)")
-	noDPR := flag.Bool("no-dpr", false, "Use logical dimensions in single-display viewers (skip DPR scaling)")
-	interpolate := flag.Bool("interpolate", false, "Use bilinear interpolation instead of nearest-neighbor (all viewers)")
-	grabKeyboard := flag.Bool("grab-keyboard", true, "Send desktop shortcuts such as Meta and Alt+Tab to the remote while the desktop viewer has focus (Linux)")
-	keyboard := flag.String("keyboard", "scancode", "Keyboard input mode: scancode or unicode")
-	var guiFlag optionalString
-	flag.Var(&guiFlag, "gui", "Graphical desktop viewer (optional: -gui WxH, e.g. -gui 1920x1080)")
-	var webFlag optionalString
-	flag.Var(&webFlag, "web", "Start web viewer (optional port, default 8080)")
-	var logFlag optionalString
-	flag.Var(&logFlag, "log", "Enable logging (optional: comma-separated components, e.g. RDP,EGFX)")
-	logLevel := flag.String("log-level", "info", "Minimum log level: all, trace, debug, info, warn, error")
-	var logFileName optionalString
-	flag.Var(&logFileName, "log-file", "Write logs to file (default gopher-rdp.log)")
-	cpuProfile := flag.String("cpu-profile", "", "Write CPU profile to file (e.g. cpu.prof)")
-	memProfile := flag.String("mem-profile", "", "Write memory profile to file on exit (e.g. mem.prof)")
-
-	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "gopher-rdp v%s %s/%s\n\n", version, runtime.GOOS, runtime.GOARCH)
-		fmt.Fprintf(os.Stderr, "Usage: gopher-rdp [options]\n\n")
-		fmt.Fprintf(os.Stderr, "General:\n")
-		fmt.Fprintf(os.Stderr, "  -version                 Show version and exit\n")
-		fmt.Fprintf(os.Stderr, "  -help, -usage            Show this help message\n")
-		fmt.Fprintf(os.Stderr, "  -config file             Load options from config file\n")
-		fmt.Fprintf(os.Stderr, "                           Default: gopher-rdp.conf beside executable or in current directory\n")
-		fmt.Fprintf(os.Stderr, "\nConnection:\n")
-		fmt.Fprintf(os.Stderr, "  -host string             RDP server hostname or IP (required)\n")
-		fmt.Fprintf(os.Stderr, "  -port int                RDP server port (default 3389)\n")
-		fmt.Fprintf(os.Stderr, "  -user string             Username (defaults to local OS user)\n")
-		fmt.Fprintf(os.Stderr, "  -pass string             Password (omit for Windows login screen)\n")
-		fmt.Fprintf(os.Stderr, "  -domain string           Windows domain\n")
-		fmt.Fprintf(os.Stderr, "  -cookie string           Routing cookie\n")
-		fmt.Fprintf(os.Stderr, "\nDisplay:\n")
-		fmt.Fprintf(os.Stderr, "  -display N[,P]           Display count, P=primary index (default 0, -web or -gui)\n")
-		fmt.Fprintf(os.Stderr, "                           Resolution auto-detected from each browser tab\n")
-		fmt.Fprintf(os.Stderr, "                           Example: -display 3,1 (3 displays, second is primary)\n")
-		fmt.Fprintf(os.Stderr, "  -depth int               Color depth: 8, 15, 16, 24, 32 (default 32)\n")
-		fmt.Fprintf(os.Stderr, "  -desktop-scale int       DPI zoom percent, 100-500 (default 0 = off)\n")
-		fmt.Fprintf(os.Stderr, "  -device-scale int        Physical DPI tier: 100=standard, 140=high, 180=very high\n")
-		fmt.Fprintf(os.Stderr, "                           (used with -desktop-scale for server-side UI scaling)\n")
-		fmt.Fprintf(os.Stderr, "  -no-dpr                  Use logical dimensions in single-display viewers (skip DPR scaling)\n")
-		fmt.Fprintf(os.Stderr, "  -interpolate             Use bilinear interpolation instead of nearest-neighbor (all viewers)\n")
-		fmt.Fprintf(os.Stderr, "  -grab-keyboard=false     Leave desktop shortcuts such as Meta and Alt+Tab to the local desktop\n")
-		fmt.Fprintf(os.Stderr, "                           (desktop viewer on Linux; by default they go to the remote while it has focus)\n")
-		fmt.Fprintf(os.Stderr, "  -no-gfx                  Disable RDPGFX graphics pipeline (EGFX)\n")
-		fmt.Fprintf(os.Stderr, "  -no-avc                  Disable H.264/AVC codec (force RemoteFX/ClearCodec)\n")
-		fmt.Fprintf(os.Stderr, "  -keyboard string         Keyboard input mode: scancode or unicode (default scancode)\n")
-		fmt.Fprintf(os.Stderr, "                           scancode = physical keys (remote layout determines chars)\n")
-		fmt.Fprintf(os.Stderr, "                           unicode  = typed characters (local layout determines chars)\n")
-		fmt.Fprintf(os.Stderr, "  -gui [WxH]               Graphical desktop viewer (default 1600x900)\n")
-		fmt.Fprintf(os.Stderr, "  -web [port]              Web viewer (default port 8080)\n")
-		fmt.Fprintf(os.Stderr, "\nSession:\n")
-		fmt.Fprintf(os.Stderr, "  -admin                   Connect to the console (admin) session\n")
-		fmt.Fprintf(os.Stderr, "  -heartbeat int           Heartbeat timeout in seconds, 0 to disable (default 10)\n")
-		fmt.Fprintf(os.Stderr, "  -auto-reconnect          Enable automatic reconnection (default true)\n")
-		fmt.Fprintf(os.Stderr, "  -reconnect-attempts int  Max reconnect attempts, 0 = unlimited (default 0)\n")
-		fmt.Fprintf(os.Stderr, "\nVisuals (all enabled by default; use -flag=false to disable):\n")
-		fmt.Fprintf(os.Stderr, "  -wallpaper               Desktop wallpaper\n")
-		fmt.Fprintf(os.Stderr, "  -window-drag             Show window contents while dragging\n")
-		fmt.Fprintf(os.Stderr, "  -menu-animations         Menu animations\n")
-		fmt.Fprintf(os.Stderr, "  -theming                 Visual themes (Aero/Luna)\n")
-		fmt.Fprintf(os.Stderr, "  -cursor-shadow           Cursor shadow\n")
-		fmt.Fprintf(os.Stderr, "  -cursor-settings         Cursor blink settings\n")
-		fmt.Fprintf(os.Stderr, "  -font-smoothing          ClearType font smoothing\n")
-		fmt.Fprintf(os.Stderr, "  -desktop-composition     Desktop composition / Aero Glass\n")
-		fmt.Fprintf(os.Stderr, "  -disable-visuals         Disable all visual effects\n")
-		fmt.Fprintf(os.Stderr, "\nRedirect (clipboard on by default):\n")
-		fmt.Fprintf(os.Stderr, "  -no-clipboard            Disable clipboard redirection\n")
-		fmt.Fprintf(os.Stderr, "  -audio-out [opts]        Audio output (omit = no audio at all)\n")
-		fmt.Fprintf(os.Stderr, "                           opts: remote, or stereo,mono,hirate,lorate,Nms,pcm,Hz\n")
-		fmt.Fprintf(os.Stderr, "  -audio-in [opts]         Audio input (default mono,lorate,5ms, -web only)\n")
-		fmt.Fprintf(os.Stderr, "                           opts: stereo,mono,hirate,lorate,Nms,pcm,Hz\n")
-		fmt.Fprintf(os.Stderr, "  Audio examples:\n")
-		fmt.Fprintf(os.Stderr, "                                     (omit -audio-out = no audio at all)\n")
-		fmt.Fprintf(os.Stderr, "    -audio-out                       redirect to client: stereo, 44100+ Hz, 15ms\n")
-		fmt.Fprintf(os.Stderr, "    -audio-out remote                play audio on server (no redirection)\n")
-		fmt.Fprintf(os.Stderr, "    -audio-out mono,lorate,30ms      redirect: mono, any sample rate, 30ms buffer\n")
-		fmt.Fprintf(os.Stderr, "    -audio-out pcm,48000             redirect: PCM only (no ADPCM), at least 48000 Hz\n")
-		fmt.Fprintf(os.Stderr, "    -audio-in                        defaults: mono, any rate, 5ms buffer\n")
-		fmt.Fprintf(os.Stderr, "    -audio-in stereo,hirate,10ms     stereo, 44100+ Hz, 10ms buffer\n")
-		fmt.Fprintf(os.Stderr, "    -audio-out -audio-in             output + microphone together\n\n")
-		fmt.Fprintf(os.Stderr, "  -drive d:/home/user/dir   Share local directory as drive D: (repeatable)\n")
-		fmt.Fprintf(os.Stderr, "  -drive d:/tmp:ro         Share as read-only\n")
-		fmt.Fprintf(os.Stderr, "  -drive d:C:\\Users\\me     On Windows, share a local Windows directory\n")
-		fmt.Fprintf(os.Stderr, "  -serial name:/dev/path   Redirect serial port (repeatable)\n")
-		fmt.Fprintf(os.Stderr, "                           Example: -serial COM3:/dev/ttyUSB0\n")
-		fmt.Fprintf(os.Stderr, "  -parallel name:/dev/path Redirect parallel port (repeatable)\n")
-		fmt.Fprintf(os.Stderr, "                           Example: -parallel LPT1:/dev/lp0\n")
-		fmt.Fprintf(os.Stderr, "  -printer name:/output/dir  Redirect printer, save jobs to directory (repeatable)\n")
-		fmt.Fprintf(os.Stderr, "                           Optional: :driver=X (default MS Publisher Imagesetter)\n")
-		fmt.Fprintf(os.Stderr, "                           Optional: :ipp=URL (submit jobs via IPP)\n")
-		fmt.Fprintf(os.Stderr, "                           Optional: :default (announce as default printer)\n")
-		fmt.Fprintf(os.Stderr, "                           IPP-only: -printer MyPrn:ipp=http://127.0.0.1:631/printers/hp\n")
-		fmt.Fprintf(os.Stderr, "                           Both:     -printer MyPrn:/tmp/print:ipp=http://127.0.0.1:631/printers/hp\n")
-		fmt.Fprintf(os.Stderr, "                           Example:  -printer MyPrn:/tmp/print:driver=HP LaserJet:default\n")
-		fmt.Fprintf(os.Stderr, "  -smartcard [socket]      Enable smartcard redirection via pcsclite\n")
-		fmt.Fprintf(os.Stderr, "                           Default socket: /var/run/pcscd/pcscd.comm\n")
-		fmt.Fprintf(os.Stderr, "  -usb auto                Redirect all USB devices (HID and hubs excluded)\n")
-		fmt.Fprintf(os.Stderr, "  -usb vid:pid             Redirect USB device by vendor:product ID (hex, repeatable)\n")
-		fmt.Fprintf(os.Stderr, "                           Example: -usb 1234:5678\n")
-		fmt.Fprintf(os.Stderr, "  -usb bus,addr            Redirect USB device by bus number and address (decimal)\n")
-		fmt.Fprintf(os.Stderr, "                           Example: -usb 1,5 (bus 1, device address 5)\n")
-		fmt.Fprintf(os.Stderr, "  -camera                  Enable webcam redirection via RDPECAM (web viewer only)\n")
-		fmt.Fprintf(os.Stderr, "\nLogging (disabled by default):\n")
-		fmt.Fprintf(os.Stderr, "  -log [COMP,COMP,...]     Enable logging (default: all components, info, stderr)\n")
-		fmt.Fprintf(os.Stderr, "  -log-level string        Minimum level (default \"info\"):\n")
-		fmt.Fprintf(os.Stderr, "                             all/trace  per-tile/pixel dumps, codec coefficients\n")
-		fmt.Fprintf(os.Stderr, "                             debug      protocol detail: PDU types, codec headers, sizes\n")
-		fmt.Fprintf(os.Stderr, "                             info       connection lifecycle milestones\n")
-		fmt.Fprintf(os.Stderr, "                             warn       unexpected but recoverable issues\n")
-		fmt.Fprintf(os.Stderr, "                             error      failures affecting the session\n")
-		fmt.Fprintf(os.Stderr, "  -log-file [name.log]     Write logs to file (default gopher-rdp.log)\n")
-		fmt.Fprintf(os.Stderr, "\n  Components: RDP, TPKT, NLA, X224, MCS, SEC, LIC, PDU, FASTPATH, POINTER,\n")
-		fmt.Fprintf(os.Stderr, "    EGFX, CLEARCODEC, DVC, DISP, CLIPRDR, RDPSND, AUDIN, RDPDR, URBDRC, RDPECAM, BITMAP, GUI, WEB\n")
-		fmt.Fprintf(os.Stderr, "\n  Examples:\n")
-		fmt.Fprintf(os.Stderr, "    -log                          all components, info level, stderr\n")
-		fmt.Fprintf(os.Stderr, "    -log -log-level debug         all components, debug level\n")
-		fmt.Fprintf(os.Stderr, "    -log NLA -log-level debug     NLA/CredSSP auth only, debug level\n")
-		fmt.Fprintf(os.Stderr, "    -log MCS,PDU                  MCS + PDU, info level\n")
-		fmt.Fprintf(os.Stderr, "    -log -log-file                all to gopher-rdp.log\n")
-		fmt.Fprintf(os.Stderr, "    -log -log-file session.log    all to custom file\n")
-		fmt.Fprintf(os.Stderr, "\nProfiling:\n")
-		fmt.Fprintf(os.Stderr, "  -cpu-profile file        Write CPU profile to file\n")
-		fmt.Fprintf(os.Stderr, "  -mem-profile file        Write heap profile to file on exit\n")
-		fmt.Fprintf(os.Stderr, "                           pprof server always on http://localhost:6060\n")
-		fmt.Fprintf(os.Stderr, "\nConfig file format:\n")
-		fmt.Fprintf(os.Stderr, "  key value per line (space/tab separated), keys = flag names without -\n")
-		fmt.Fprintf(os.Stderr, "  # comments (full-line or inline after whitespace), blank lines ignored\n")
-		fmt.Fprintf(os.Stderr, "  Repeatable keys (drive, serial, parallel, printer, usb) accumulate from config + CLI\n")
-		fmt.Fprintf(os.Stderr, "  Boolean keys: \"key true\" or bare \"key\" = enabled, \"key false\" = disabled\n")
-		fmt.Fprintf(os.Stderr, "  CLI flags override config values for scalar options\n")
-		fmt.Fprintf(os.Stderr, "\n  Example (gopher-rdp.conf):\n")
-		fmt.Fprintf(os.Stderr, "    host 10.0.0.1\n")
-		fmt.Fprintf(os.Stderr, "    user admin\n")
-		fmt.Fprintf(os.Stderr, "    depth 32\n")
-		fmt.Fprintf(os.Stderr, "    gui 1920x1080\n")
-		fmt.Fprintf(os.Stderr, "    wallpaper false\n")
-		fmt.Fprintf(os.Stderr, "    desktop-composition false\n")
-		fmt.Fprintf(os.Stderr, "    drive share:/home/user/dir\n")
-		fmt.Fprintf(os.Stderr, "    drive tmp:/tmp:ro\n")
-		fmt.Fprintf(os.Stderr, "    log RDPDR,EGFX\n")
+// run runs the client with the command line in [os.Args] and returns the
+// exit status, after deferred work such as writing profiles is done.
+func run() int {
+	f := defineFlags(flag.CommandLine)
+	flag.Usage = printUsage
+	var exeDir string
+	if exe, err := os.Executable(); err == nil {
+		exeDir = filepath.Dir(exe)
 	}
-
-	// --- Pre-scan os.Args for -help/-usage/-config before flag.Parse ---
-	var configPath string
-	hasCliArgs := false // true if any non-config/help flags present
-	for i := 1; i < len(os.Args); i++ {
-		arg := os.Args[i]
-		switch {
-		case arg == "-version" || arg == "--version":
-			fmt.Printf("gopher-rdp v%s %s/%s\n", version, runtime.GOOS, runtime.GOARCH)
-			os.Exit(0)
-		case arg == "-help" || arg == "--help" || arg == "-usage" || arg == "--usage":
-			flag.Usage()
-			os.Exit(0)
-		case arg == "-config" && i+1 < len(os.Args):
-			configPath = os.Args[i+1]
-			os.Args = append(os.Args[:i], os.Args[i+2:]...)
-			i-- // re-examine position
-		case strings.HasPrefix(arg, "-config="):
-			configPath = arg[len("-config="):]
-			os.Args = append(os.Args[:i], os.Args[i+1:]...)
-			i--
-		default:
-			hasCliArgs = true
-		}
+	args, code := commandLine(os.Args, exeDir)
+	if args == nil {
+		return code
 	}
-	// If no -config, try gopher-rdp.conf in the executable's directory or
-	// current working directory. Config args are prepended so CLI flags override.
+	// CommandLine exits the process itself on a parse error.
+	_ = flag.CommandLine.Parse(args[1:])
+
+	stopCPUProfile, err := startCPUProfile(f.cpuProfile)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "could not create CPU profile: %v\n", err)
+		return 1
+	}
+	defer stopCPUProfile()
+	if f.memProfile != "" {
+		defer writeMemProfile(f.memProfile)
+	}
+	logger, closeLog, err := newLogger(f)
+	if err != nil {
+		cliLog("Failed to create %s: %v", logFileName(f), err)
+		return 1
+	}
+	defer closeLog()
+	startProfilingServer(logger)
+	return runClient(f, logger)
+}
+
+// commandLine returns the arguments to parse: a config file's options,
+// then the command line's, with the values of optional-value flags
+// joined to them. Without -config it reads gopher-rdp.conf from exeDir,
+// the executable's directory, or the working directory. It returns nil
+// and an exit status when the program should stop: after -version or
+// -help, when nothing is configured, or when the config file cannot be
+// read.
+func commandLine(osArgs []string, exeDir string) ([]string, int) {
+	args, configPath, hasCLIArgs, done := scanArgs(osArgs)
+	if done {
+		return nil, 0
+	}
 	if configPath == "" {
-		// Try directory of the executable first, then current working directory
-		if exe, err := os.Executable(); err == nil {
-			def := filepath.Join(filepath.Dir(exe), "gopher-rdp.conf")
-			if _, err := os.Stat(def); err == nil {
-				configPath = def
-			}
-		}
-		if configPath == "" {
-			if _, err := os.Stat("gopher-rdp.conf"); err == nil {
-				configPath = "gopher-rdp.conf"
-			}
-		}
+		configPath = findConfigFile(exeDir)
 	}
-	// No config file and no CLI flags → tell user what's needed
-	if configPath == "" && !hasCliArgs {
+	if configPath == "" && !hasCLIArgs {
 		fmt.Fprintf(os.Stderr, "No config file or CLI options specified.\n")
 		fmt.Fprintf(os.Stderr, "Place gopher-rdp.conf in the current directory, or use -config file, or pass CLI flags.\n")
 		fmt.Fprintf(os.Stderr, "Run with -help for usage.\n")
-		os.Exit(1)
+		return nil, 1
 	}
-	// Parse config and prepend args
 	if configPath != "" {
 		cfgArgs, err := parseConfigFile(configPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "config file error: %v\n", err)
-			os.Exit(1)
+			return nil, 1
 		}
-		// Prepend config args after os.Args[0], before CLI args — CLI wins on scalar flags
-		newArgs := make([]string, 0, 1+len(cfgArgs)+len(os.Args)-1)
-		newArgs = append(newArgs, os.Args[0])
-		newArgs = append(newArgs, cfgArgs...)
-		newArgs = append(newArgs, os.Args[1:]...)
-		os.Args = newArgs
+		// Config options come first, so the command line wins for
+		// single-valued flags.
+		args = slices.Concat(args[:1], cfgArgs, args[1:])
 	}
+	return joinOptionalValues(args), 0
+}
 
-	// Pre-process os.Args: rewrite "-gui WxH" and "-log COMP" (space-separated)
-	// into "-gui=WxH" / "-log=COMP" so flag.Parse sees them as single values.
-	// Without this, IsBoolFlag causes the next arg to be treated as positional.
-	for i := 1; i < len(os.Args)-1; i++ {
-		next := os.Args[i+1]
+// scanArgs handles -version and -help, reporting done, and removes
+// -config, returning its path. hasCLIArgs reports other arguments.
+func scanArgs(osArgs []string) (args []string, configPath string, hasCLIArgs, done bool) {
+	args = []string{osArgs[0]}
+	for i := 1; i < len(osArgs); i++ {
+		arg := osArgs[i]
+		switch {
+		case arg == "-version" || arg == "--version":
+			fmt.Printf("gopher-rdp v%s %s/%s\n", version, runtime.GOOS, runtime.GOARCH)
+			return nil, "", false, true
+		case arg == "-help" || arg == "--help" || arg == "-usage" || arg == "--usage":
+			flag.Usage()
+			return nil, "", false, true
+		case arg == "-config" && i+1 < len(osArgs):
+			configPath = osArgs[i+1]
+			i++
+		case strings.HasPrefix(arg, "-config="):
+			configPath = arg[len("-config="):]
+		default:
+			hasCLIArgs = true
+			args = append(args, arg)
+		}
+	}
+	return args, configPath, hasCLIArgs, false
+}
+
+// findConfigFile returns gopher-rdp.conf in exeDir, else in the working
+// directory, or "" when neither exists.
+func findConfigFile(exeDir string) string {
+	if exeDir != "" {
+		def := filepath.Join(exeDir, "gopher-rdp.conf")
+		if _, err := os.Stat(def); err == nil {
+			return def
+		}
+	}
+	if _, err := os.Stat("gopher-rdp.conf"); err == nil {
+		return "gopher-rdp.conf"
+	}
+	return ""
+}
+
+// joinOptionalValues rewrites "-gui WxH", "-web PORT", "-log COMPS",
+// "-log-file NAME", "-audio-out OPTS", "-audio-in OPTS" and
+// "-smartcard SOCKET" as -flag=value. These flags also work without a
+// value, so the flag package would read a separate value as the first
+// positional argument and stop.
+func joinOptionalValues(args []string) []string {
+	for i := 1; i < len(args)-1; i++ {
+		next := args[i+1]
 		if strings.HasPrefix(next, "-") {
 			continue
 		}
-		rewrite := false
-		switch os.Args[i] {
+		var join bool
+		switch args[i] {
 		case "-gui":
-			rewrite = strings.Contains(next, "x")
-		case "-web":
-			rewrite = true
-		case "-log":
-			rewrite = true
-		case "-log-file":
-			rewrite = true
-		case "-audio-out", "-audio-in":
-			rewrite = true
-		case "-smartcard":
-			rewrite = !strings.HasPrefix(next, "-")
+			join = strings.Contains(next, "x")
+		case "-web", "-log", "-log-file", "-audio-out", "-audio-in", "-smartcard":
+			join = true
 		}
-		if rewrite {
-			os.Args[i] = os.Args[i] + "=" + next
-			os.Args = append(os.Args[:i+1], os.Args[i+2:]...)
+		if join {
+			args[i] += "=" + next
+			args = slices.Delete(args, i+1, i+2)
 		}
 	}
+	return args
+}
 
-	flag.Parse()
-
-	// Start pprof server for profiling (go tool pprof http://localhost:6060/debug/pprof/heap)
-	go http.ListenAndServe("localhost:6060", nil)
-
-	// CPU profiling
-	if *cpuProfile != "" {
-		f, err := os.Create(*cpuProfile)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "could not create CPU profile: %v\n", err)
-			os.Exit(1)
-		}
-		pprof.StartCPUProfile(f)
-		defer func() {
-			pprof.StopCPUProfile()
-			f.Close()
-			fmt.Fprintf(os.Stderr, "CPU profile written to %s\n", *cpuProfile)
-		}()
+// startCPUProfile starts a CPU profile written to path, when path is
+// set, and returns the function that finishes it.
+func startCPUProfile(path string) (func(), error) {
+	if path == "" {
+		return func() {}, nil
 	}
-
-	// Memory profiling (written on exit)
-	if *memProfile != "" {
-		defer func() {
-			f, err := os.Create(*memProfile)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "could not create memory profile: %v\n", err)
-				return
-			}
-			runtime.GC()
-			pprof.WriteHeapProfile(f)
-			f.Close()
-			fmt.Fprintf(os.Stderr, "Memory profile written to %s\n", *memProfile)
-		}()
+	f, err := os.Create(path)
+	if err != nil {
+		return nil, err
 	}
-
-	// Logging: silent by default, enabled with -log
-	var logger *slog.Logger
-	if !logFlag.set {
-		logger = slog.New(slog.DiscardHandler)
-	} else {
-		var logOutput io.Writer = os.Stderr
-		if logFileName.set {
-			name := logFileName.val
-			if name == "" || name == "true" {
-				name = "gopher-rdp.log"
-			}
-			f, err := os.Create(name)
-			if err != nil {
-				cliLog("Failed to create %s: %v", name, err)
-				os.Exit(1)
-			}
-			defer f.Close()
-			logOutput = f
-			// Expose log file path so GUI child processes write there too.
-			os.Setenv("GOPHER_RDP_LOG_FILE", name)
-		}
-		level := parseLogLevel(*logLevel)
-		comps := logFlag.val // "" means all, "RDP,EGFX" means filter
-		if comps == "" || comps == "true" {
-			comps = "all"
-		}
-		handler := NewFilterHandler(logOutput, comps, level)
-		logger = slog.New(handler)
+	if err := pprof.StartCPUProfile(f); err != nil {
+		return nil, errors.Join(err, f.Close())
 	}
-
-	// A single-window GUI asks for a missing host or password in a form.
-	useForm := guiFlag.set && !webFlag.set && (!displays.set || displays.count <= 1) &&
-		(*host == "" || *pass == "")
-	if *host == "" && !useForm {
-		cliLog("Error: -host is required (set in config file or pass -host)")
-		os.Exit(1)
-	}
-
-	// -disable-visuals overrides all visual flags to false.
-	if *disableVisuals {
-		*wallpaper = false
-		*windowDrag = false
-		*menuAnim = false
-		*theming = false
-		*cursorShadow = false
-		*cursorSettings = false
-		*fontSmooth = false
-		*desktopComp = false
-	}
-
-	// Build options.
-	var kbMode rdp.KeyboardMode
-	switch strings.ToLower(*keyboard) {
-	case "scancode", "":
-		kbMode = rdp.KeyboardScancode
-	case "unicode":
-		kbMode = rdp.KeyboardUnicode
-	default:
-		cliLog("Error: -keyboard must be 'scancode' or 'unicode'")
-		os.Exit(1)
-	}
-
-	// Build monitor topology from -display flag.
-	var monitors []rdp.MonitorConfig
-	if displays.set {
-		for i := range displays.count {
-			monitors = append(monitors, rdp.MonitorConfig{Primary: i == displays.primary})
-		}
-	} else {
-		monitors = []rdp.MonitorConfig{{Width: 1600, Height: 900, Primary: true}}
-	}
-	positionMonitors(monitors)
-	totalW, maxH := monitorBounds(monitors)
-
-	opts := &rdp.Options{
-		Logger:               logger,
-		Host:                 *host,
-		Port:                 *port,
-		Username:             *user,
-		Password:             *pass,
-		Domain:               *domain,
-		Width:                uint16(totalW),
-		Height:               uint16(maxH),
-		Depth:                uint16(*depth),
-		DesktopScaleFactor:   uint32(*desktopScale),
-		DeviceScaleFactor:    uint32(*deviceScale),
-		Cookie:               *cookie,
-		ConsoleSession:       *admin,
-		Clipboard:            !*noClipboard,
-		AudioOut:             audioOut.config(),
-		AudioIn:              audioIn.config(),
-		RemoteAudio:          audioOut.remote,
-		Drives:               []rdp.DriveRedirect(drives),
-		Serials:              []rdp.SerialRedirect(serials),
-		Parallels:            []rdp.ParallelRedirect(parallels),
-		Printers:             []rdp.PrinterRedirect(printers),
-		USBDevices:           []rdp.USBRedirect(usbDevices),
-		Wallpaper:            *wallpaper,
-		FullWindowDrag:       *windowDrag,
-		MenuAnimations:       *menuAnim,
-		Theming:              *theming,
-		CursorShadow:         *cursorShadow,
-		CursorSettings:       *cursorSettings,
-		FontSmoothing:        *fontSmooth,
-		DesktopComposition:   *desktopComp,
-		GFX:                  !*noGfx,
-		NoAVC:                *noAvc,
-		NoDPR:                *noDPR,
-		Interpolate:          *interpolate,
-		GrabKeyboard:         *grabKeyboard,
-		Camera:               *camera,
-		KeyboardMode:         kbMode,
-		HeartbeatTimeout:     time.Duration(*heartbeat) * time.Second,
-		AutoReconnect:        *autoReconnect,
-		MaxReconnectAttempts: *reconnectAttempts,
-	}
-	// Smartcard redirection
-	if smartcardFlag.set {
-		sockPath := smartcardFlag.val
-		if sockPath == "" || sockPath == "true" {
-			sockPath = "/var/run/pcscd/pcscd.comm"
-		}
-		opts.Smartcard = &rdp.SmartcardRedirect{SocketPath: sockPath}
-	}
-	// Set multi-monitor topology (skip for single monitor — backward compatible).
-	// opts.Monitors uses MS-RDPBCGR coordinates (primary at 0,0).
-	if len(monitors) > 1 {
-		proto := make([]rdp.MonitorConfig, len(monitors))
-		copy(proto, monitors)
-		var offX, offY int
-		for _, m := range proto {
-			if m.Primary {
-				offX, offY = m.X, m.Y
-				break
-			}
-		}
-		for i := range proto {
-			proto[i].X -= offX
-			proto[i].Y -= offY
-		}
-		opts.Monitors = proto
-	}
-	// Resolve web port: bare -web defaults to 8080.
-	webAddr := webFlag.val
-	if webFlag.set && (webAddr == "" || webAddr == "true") {
-		webAddr = "8080"
-	}
-
-	// -display requires -web or -gui mode.
-	if displays.set && webAddr == "" && !guiFlag.set {
-		cliLog("Error: -display requires -web or -gui mode")
-		os.Exit(1)
-	}
-
-	// -audio-in is not supported with -gui (microphone input requires the web viewer).
-	if audioIn.set && guiFlag.set {
-		cliLog("Error: -audio-in is not supported with -gui (use -web for microphone input)")
-		os.Exit(1)
-	}
-
-	// -gui requires the gui build tag.
-	if guiFlag.set && !guiAvailable {
-		cliLog("Error: -gui requires a build with GUI support (build with -tags gui)")
-		os.Exit(1)
-	}
-
-	// Web viewer mode
-	if webAddr != "" {
-		addr := web.ListenAddr(webAddr)
-		token := rand.Text()
-		if len(monitors) > 1 {
-			// Multi-display: Dispatcher manages RDP lifecycle.
-			// RDP connects when the first browser tab connects.
-			monRects := make([]web.MonitorRect, len(monitors))
-			for i, m := range monitors {
-				monRects[i] = web.MonitorRect{
-					Index: i, X: m.X, Y: m.Y,
-					Width: m.Width, Height: m.Height, Primary: m.Primary,
-				}
-			}
-			d := web.NewDispatcher(opts, monRects, logger, kbMode)
-			handler := web.WithSessionToken(web.NewMultiMonitorHandler(d), token)
-			cliLog("Web viewer at http://%s/?token=%s (%d displays)", addr, token, len(monitors))
-			srv := &http.Server{Addr: addr, Handler: handler}
-			go func() {
-				<-d.Done()
-				srv.Close()
-			}()
-			if err := srv.ListenAndServe(); err != http.ErrServerClosed {
-				cliLog("Web server error: %v", err)
-				os.Exit(1)
-			}
+	return func() {
+		pprof.StopCPUProfile()
+		if err := f.Close(); err != nil {
+			fmt.Fprintf(os.Stderr, "could not write CPU profile: %v\n", err)
 			return
 		}
-		// Single display: defer RDP connection until browser reports resolution.
-		handler, sessionDone := web.NewAutoWebHandler(opts)
-		handler = web.WithSessionToken(handler, token)
-		cliLog("Web viewer at http://%s/?token=%s", addr, token)
-		srv := &http.Server{Addr: addr, Handler: handler}
-		go func() {
-			<-sessionDone
-			srv.Close()
-		}()
-		if err := srv.ListenAndServe(); err != http.ErrServerClosed {
-			cliLog("Web server error: %v", err)
-			os.Exit(1)
-		}
+		fmt.Fprintf(os.Stderr, "CPU profile written to %s\n", path)
+	}, nil
+}
+
+// writeMemProfile writes a heap profile to path.
+func writeMemProfile(path string) {
+	f, err := os.Create(path)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "could not create memory profile: %v\n", err)
 		return
 	}
+	runtime.GC()
+	if err := errors.Join(pprof.WriteHeapProfile(f), f.Close()); err != nil {
+		fmt.Fprintf(os.Stderr, "could not write memory profile: %v\n", err)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "Memory profile written to %s\n", path)
+}
 
-	// Override RDP resolution from -gui=WxH if specified.
-	guiW, guiH := 1600, 900 // default GUI resolution
-	if guiFlag.set {
-		if v := guiFlag.val; v != "" && v != "true" {
-			parts := strings.SplitN(v, "x", 2)
-			if len(parts) == 2 {
-				if pw, err := strconv.Atoi(parts[0]); err == nil && pw > 0 {
-					guiW = pw
-				}
-				if ph, err := strconv.Atoi(parts[1]); err == nil && ph > 0 {
-					guiH = ph
-				}
+// startProfilingServer serves profilingHandler on profilingAddr for go
+// tool pprof, logging why it stops, such as when the port is taken.
+func startProfilingServer(logger *slog.Logger) {
+	srv := &http.Server{Addr: profilingAddr, Handler: profilingHandler(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil {
+			logger.Debug("profiling server stopped", "err", err)
+		}
+	}()
+}
+
+// profilingHandler serves the net/http/pprof profiles. It answers only
+// requests addressed to a loopback name, so a web page cannot reach it
+// through DNS rebinding, and it leaves out the command line, which can
+// hold the password.
+func profilingHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/debug/pprof/", httppprof.Index)
+	mux.HandleFunc("/debug/pprof/profile", httppprof.Profile)
+	mux.HandleFunc("/debug/pprof/symbol", httppprof.Symbol)
+	mux.HandleFunc("/debug/pprof/trace", httppprof.Trace)
+	return loopbackOnly(mux)
+}
+
+// loopbackOnly refuses requests whose Host is not a loopback name.
+func loopbackOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.Host)
+		if err != nil {
+			host = r.Host
+		}
+		switch host {
+		case "localhost", "127.0.0.1", "::1":
+			next.ServeHTTP(w, r)
+		default:
+			http.Error(w, "forbidden", http.StatusForbidden)
+		}
+	})
+}
+
+// logFileName returns the -log-file name, gopher-rdp.log by default.
+func logFileName(f *cliFlags) string {
+	if name := f.logFile.val; name != "" && name != "true" {
+		return name
+	}
+	return "gopher-rdp.log"
+}
+
+// newLogger returns the logger -log asks for, silent without it, and
+// the function that closes its log file.
+func newLogger(f *cliFlags) (*slog.Logger, func(), error) {
+	if !f.log.set {
+		return slog.New(slog.DiscardHandler), func() {}, nil
+	}
+	var out io.Writer = os.Stderr
+	closeLog := func() {}
+	if f.logFile.set {
+		name := logFileName(f)
+		file, err := os.Create(name)
+		if err != nil {
+			return nil, nil, err
+		}
+		out = file
+		closeLog = func() {
+			if err := file.Close(); err != nil {
+				cliLog("Failed to close %s: %v", name, err)
 			}
 		}
-		// For multi-display GUI, fill auto-detect monitors with the GUI resolution.
-		if displays.set && len(monitors) > 1 {
-			for i := range monitors {
-				if monitors[i].Width == 0 {
-					monitors[i].Width = guiW
-					monitors[i].Height = guiH
-				}
-			}
-			positionMonitors(monitors)
-			tw, mh := monitorBounds(monitors)
-			opts.Width = uint16(tw)
-			opts.Height = uint16(mh)
-			// Apply primary-at-origin shift for opts.Monitors.
-			proto := make([]rdp.MonitorConfig, len(monitors))
-			copy(proto, monitors)
-			var offX, offY int
-			for _, m := range proto {
-				if m.Primary {
-					offX, offY = m.X, m.Y
-					break
-				}
-			}
-			for i := range proto {
-				proto[i].X -= offX
-				proto[i].Y -= offY
-			}
-			opts.Monitors = proto
-		} else {
-			// Like the web client: guiW x guiH is the logical (window) size.
-			// RDP renders at logical * DPR so each RDP pixel = 1 physical pixel.
-			// With -no-dpr, DPR is forced to 1.0 (RDP = logical).
-			dpr := guiDPR()
-			if *noDPR {
-				dpr = 1.0
-			}
-			opts.Width = uint16(math.Round(float64(guiW) * dpr))
-			opts.Height = uint16(math.Round(float64(guiH) * dpr))
+		// GUI child processes write to the same file.
+		if err := os.Setenv("GOPHER_RDP_LOG_FILE", name); err != nil {
+			cliLog("Failed to pass the log file to GUI windows: %v", err)
 		}
 	}
+	comps := f.log.val // "" means all, "RDP,EGFX" means filter
+	if comps == "" || comps == "true" {
+		comps = "all"
+	}
+	return slog.New(NewFilterHandler(out, comps, parseLogLevel(f.logLevel))), closeLog, nil
+}
 
+// runClient builds the options and runs the web viewer, the desktop
+// viewer, the connection form or a terminal-only session.
+func runClient(f *cliFlags, logger *slog.Logger) int {
+	// A single-window GUI asks for a missing host or password in a form.
+	useForm := f.gui.set && !f.web.set && (!f.displays.set || f.displays.count <= 1) &&
+		(f.host == "" || f.pass == "")
+	if f.host == "" && !useForm {
+		cliLog("Error: -host is required (set in config file or pass -host)")
+		return 1
+	}
+	opts, monitors, err := buildOptions(f, logger)
+	if err != nil {
+		cliLog("Error: %v", err)
+		return 1
+	}
+	webAddr := f.web.val
+	if f.web.set && (webAddr == "" || webAddr == "true") {
+		webAddr = "8080"
+	}
+	if err := checkModes(f, webAddr); err != nil {
+		cliLog("Error: %v", err)
+		return 1
+	}
+	if webAddr != "" {
+		return serveWeb(webAddr, opts, monitors, logger)
+	}
+	if f.gui.set {
+		if err := applyGUISize(f, opts, monitors); err != nil {
+			cliLog("Error: %v", err)
+			return 1
+		}
+	}
+	return runSession(f, opts, monitors, logger, useForm)
+}
+
+// buildOptions turns the flags into client options and the monitor
+// layout: one 1600x900 monitor, or -display monitors whose sizes the
+// viewers fill in.
+func buildOptions(f *cliFlags, logger *slog.Logger) (*rdp.Options, []rdp.MonitorConfig, error) {
+	kbMode, err := keyboardMode(f.keyboard)
+	if err != nil {
+		return nil, nil, err
+	}
+	depth, err := flagUint16("depth", f.depth)
+	if err != nil {
+		return nil, nil, err
+	}
+	desktopScale, err := flagUint16("desktop-scale", f.desktopScale)
+	if err != nil {
+		return nil, nil, err
+	}
+	deviceScale, err := flagUint16("device-scale", f.deviceScale)
+	if err != nil {
+		return nil, nil, err
+	}
+	monitors := displayMonitors(f.displays)
+	visuals := !f.disableVisuals
+	opts := &rdp.Options{
+		Logger:   logger,
+		Host:     f.host,
+		Port:     f.port,
+		Username: f.user,
+		Password: f.pass,
+		Domain:   f.domain,
+		// Until a viewer knows the monitor sizes, the desktop is the
+		// default monitor's size.
+		Width:                1600,
+		Height:               900,
+		Depth:                depth,
+		DesktopScaleFactor:   uint32(desktopScale),
+		DeviceScaleFactor:    uint32(deviceScale),
+		Cookie:               f.cookie,
+		ConsoleSession:       f.admin,
+		Clipboard:            !f.noClipboard,
+		AudioOut:             f.audioOut.config(),
+		AudioIn:              f.audioIn.config(),
+		RemoteAudio:          f.audioOut.remote,
+		Drives:               []rdp.DriveRedirect(f.drives),
+		Serials:              []rdp.SerialRedirect(f.serials),
+		Parallels:            []rdp.ParallelRedirect(f.parallels),
+		Printers:             []rdp.PrinterRedirect(f.printers),
+		USBDevices:           []rdp.USBRedirect(f.usb),
+		Wallpaper:            f.wallpaper && visuals,
+		FullWindowDrag:       f.windowDrag && visuals,
+		MenuAnimations:       f.menuAnim && visuals,
+		Theming:              f.theming && visuals,
+		CursorShadow:         f.cursorShadow && visuals,
+		CursorSettings:       f.cursorSettings && visuals,
+		FontSmoothing:        f.fontSmooth && visuals,
+		DesktopComposition:   f.desktopComp && visuals,
+		GFX:                  !f.noGfx,
+		NoAVC:                f.noAvc,
+		NoDPR:                f.noDPR,
+		Interpolate:          f.interpolate,
+		GrabKeyboard:         f.grabKeyboard,
+		Camera:               f.camera,
+		KeyboardMode:         kbMode,
+		HeartbeatTimeout:     time.Duration(f.heartbeat) * time.Second,
+		AutoReconnect:        f.autoReconnect,
+		MaxReconnectAttempts: f.reconnectAttempts,
+		Smartcard:            smartcardRedirect(f.smartcard),
+	}
+	// A single monitor needs no layout.
+	if len(monitors) > 1 {
+		opts.Monitors = monitors
+	}
+	return opts, monitors, nil
+}
+
+// displayMonitors returns one 1600x900 monitor, or the -display
+// monitors with unknown sizes and the chosen primary.
+func displayMonitors(d displayFlag) []rdp.MonitorConfig {
+	if !d.set {
+		return []rdp.MonitorConfig{{Width: 1600, Height: 900, Primary: true}}
+	}
+	monitors := make([]rdp.MonitorConfig, d.count)
+	monitors[d.primary].Primary = true
+	return monitors
+}
+
+// smartcardRedirect returns the -smartcard redirection, with pcscd's
+// usual socket when the flag names none, or nil without the flag.
+func smartcardRedirect(f optionalString) *rdp.SmartcardRedirect {
+	if !f.set {
+		return nil
+	}
+	sockPath := f.val
+	if sockPath == "" || sockPath == "true" {
+		sockPath = "/var/run/pcscd/pcscd.comm"
+	}
+	return &rdp.SmartcardRedirect{SocketPath: sockPath}
+}
+
+// keyboardMode reads the -keyboard flag.
+func keyboardMode(s string) (rdp.KeyboardMode, error) {
+	switch strings.ToLower(s) {
+	case "scancode", "":
+		return rdp.KeyboardScancode, nil
+	case "unicode":
+		return rdp.KeyboardUnicode, nil
+	default:
+		return 0, errors.New("-keyboard must be 'scancode' or 'unicode'")
+	}
+}
+
+// flagUint16 converts the value of the named flag, refusing one that
+// does not fit 16 bits.
+func flagUint16(name string, v int) (uint16, error) {
+	if v < 0 || v > math.MaxUint16 {
+		return 0, fmt.Errorf("-%s %d is out of range", name, v)
+	}
+	return uint16(v), nil
+}
+
+// checkModes refuses flag combinations the viewers do not support.
+func checkModes(f *cliFlags, webAddr string) error {
+	switch {
+	case f.displays.set && webAddr == "" && !f.gui.set:
+		return errors.New("-display requires -web or -gui mode")
+	case f.audioIn.set && f.gui.set:
+		return errors.New("-audio-in is not supported with -gui (use -web for microphone input)")
+	case f.gui.set && !guiAvailable:
+		return errors.New("-gui requires a build with GUI support (build with -tags gui)")
+	}
+	return nil
+}
+
+// serveWeb runs the web viewer on addr until its session ends. With
+// several monitors the dispatcher connects when the first browser tab
+// does; with one, the connection waits for the browser's resolution.
+func serveWeb(addr string, opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Logger) int {
+	addr = web.ListenAddr(addr)
+	token := rand.Text()
+	var handler http.Handler
+	var done <-chan struct{}
+	if len(monitors) > 1 {
+		monRects := make([]web.MonitorRect, len(monitors))
+		for i, m := range monitors {
+			monRects[i] = web.MonitorRect{
+				Index: i, X: m.X, Y: m.Y,
+				Width: m.Width, Height: m.Height, Primary: m.Primary,
+			}
+		}
+		d := web.NewDispatcher(opts, monRects, logger, opts.KeyboardMode)
+		handler, done = web.NewMultiMonitorHandler(d), d.Done()
+		cliLog("Web viewer at http://%s/?token=%s (%d displays)", addr, token, len(monitors))
+	} else {
+		handler, done = web.NewAutoWebHandler(opts)
+		cliLog("Web viewer at http://%s/?token=%s", addr, token)
+	}
+	srv := &http.Server{Addr: addr, Handler: web.WithSessionToken(handler, token), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-done
+		if err := srv.Close(); err != nil {
+			cliLog("Web server close failed: %v", err)
+		}
+	}()
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		cliLog("Web server error: %v", err)
+		return 1
+	}
+	return 0
+}
+
+// guiSize reads the -gui WxH window size, 1600x900 by default.
+func guiSize(val string) (int, int) {
+	w, h := 1600, 900
+	ws, hs, ok := strings.Cut(val, "x")
+	if !ok {
+		return w, h
+	}
+	if pw, err := strconv.Atoi(ws); err == nil && pw > 0 {
+		w = pw
+	}
+	if ph, err := strconv.Atoi(hs); err == nil && ph > 0 {
+		h = ph
+	}
+	return w, h
+}
+
+// applyGUISize sizes the desktop for the desktop viewer. Several
+// monitors each get the -gui size. One window's size is logical, so
+// the desktop is that size times the device pixel ratio, unless
+// -no-dpr fixes the ratio at 1, and each remote pixel is one screen
+// pixel, as in the web viewer.
+func applyGUISize(f *cliFlags, opts *rdp.Options, monitors []rdp.MonitorConfig) error {
+	guiW, guiH := guiSize(f.gui.val)
+	w, h := float64(guiW), float64(guiH)
+	if len(monitors) > 1 {
+		// -display monitors have no size until now.
+		for i := range monitors {
+			monitors[i].Width, monitors[i].Height = guiW, guiH
+		}
+		positionMonitors(monitors)
+		opts.Monitors = shiftToPrimary(monitors)
+		tw, mh := monitorBounds(monitors)
+		w, h = float64(tw), float64(mh)
+	} else {
+		dpr := guiDPR()
+		if f.noDPR {
+			dpr = 1
+		}
+		w, h = math.Round(w*dpr), math.Round(h*dpr)
+	}
+	if w > math.MaxUint16 || h > math.MaxUint16 {
+		return fmt.Errorf("desktop size %.0fx%.0f is too large", w, h)
+	}
+	opts.Width, opts.Height = uint16(w), uint16(h)
+	return nil
+}
+
+// shiftToPrimary returns a copy of the monitors moved so that the
+// primary monitor is at the origin, as MS-RDPBCGR requires.
+func shiftToPrimary(monitors []rdp.MonitorConfig) []rdp.MonitorConfig {
+	shifted := slices.Clone(monitors)
+	var offX, offY int
+	if i := slices.IndexFunc(shifted, func(m rdp.MonitorConfig) bool { return m.Primary }); i >= 0 {
+		offX, offY = shifted[i].X, shifted[i].Y
+	}
+	for i := range shifted {
+		shifted[i].X -= offX
+		shifted[i].Y -= offY
+	}
+	return shifted
+}
+
+// runSession connects and runs the connection form, the desktop viewer
+// or, without -gui, a terminal session that ends on an interrupt or a
+// disconnect.
+func runSession(f *cliFlags, opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Logger, useForm bool) int {
 	disconnectCh := make(chan struct{}, 1)
-
-	// Connection form: the window opens first and connects when the user
-	// submits the form.
 	if useForm {
+		// The window opens first and connects when the user submits
+		// the form.
 		client, err := runGUIForm(opts, int(opts.Width), int(opts.Height),
 			func(o *rdp.Options) (*rdp.Client, error) {
 				return connectClient(o, logger, false, disconnectCh)
 			})
 		if err != nil {
 			cliLog("GUI error: %v", err)
-			os.Exit(1)
+			return 1
 		}
-		if client != nil {
-			if err := client.Close(); err != nil {
-				cliLog("Close failed: %v", err)
-			}
-		}
-		return
+		closeClient(client)
+		return 0
 	}
-
-	client, err := connectClient(opts, logger, !guiFlag.set, disconnectCh)
+	client, err := connectClient(opts, logger, !f.gui.set, disconnectCh)
 	if err != nil {
-		os.Exit(1)
+		return 1
 	}
-
-	// GUI viewer mode
-	if guiFlag.set {
-		if displays.set && len(monitors) > 1 {
+	defer closeClient(client)
+	if f.gui.set {
+		if len(monitors) > 1 {
 			cliLog("Multi-display GUI: %d monitors", len(monitors))
 		}
 		if err := runGUI(client, opts, monitors, int(opts.Width), int(opts.Height)); err != nil {
 			cliLog("GUI error: %v", err)
-			os.Exit(1)
+			return 1
 		}
-		client.Close()
-		return
+		return 0
 	}
-
-	// Log-only mode: wait for interrupt or server disconnect
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 	select {
@@ -1205,7 +1274,17 @@ func main() {
 		cliLog("Shutting down...")
 	case <-disconnectCh:
 	}
-	client.Close()
+	return 0
+}
+
+// closeClient closes a client, if there is one, and reports a failure.
+func closeClient(client *rdp.Client) {
+	if client == nil {
+		return
+	}
+	if err := client.Close(); err != nil {
+		cliLog("Close failed: %v", err)
+	}
 }
 
 // cliLog prints a timestamped CLI message to stderr.

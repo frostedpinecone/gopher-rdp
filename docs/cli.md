@@ -114,9 +114,11 @@ include `RDP`, `TPKT`, `NLA`, `X224`, `MCS`, `SEC`, `LIC`, `PDU`,
 
 At startup the CLI also attempts to serve Go profiling endpoints on
 `localhost:6060`. This is separate from the [web viewer](web-viewer.md).
-If the port is occupied the viewer can still run. Treat profiles and logs
-as sensitive diagnostics. A profile finalized on normal return may be
-incomplete after a forced stop.
+It answers only requests addressed to a loopback name and leaves out
+`/debug/pprof/cmdline`, which would show the password. If the port is
+occupied the viewer can still run. Treat profiles and logs as sensitive
+diagnostics. The CLI writes both profiles when it exits, also after an
+error, but a forced stop leaves them incomplete.
 
 ## Resources
 

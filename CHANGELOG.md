@@ -158,6 +158,16 @@
   hotplug monitor before the new connection opens them again, as closing
   the client already did. Before, the previous connection's USB handler
   kept them open.
+- The CLI's profiling server on `localhost:6060` now answers only
+  requests addressed to a loopback name, so a web page cannot read it
+  through DNS rebinding, and no longer serves `/debug/pprof/cmdline`,
+  which showed a password given with `-pass`. Both it and the web
+  viewer's server limit the time to read request headers.
+- The CLI writes its CPU and memory profiles also when it exits with an
+  error. It refuses `-depth`, `-desktop-scale` and `-device-scale` values
+  outside 0–65535 and audio sample rates that are negative or past 32
+  bits, which it used to wrap around, and a `-gui` size whose desktop
+  does not fit 16 bits.
 - A license request now gives the client's own name, `gopher-rdp`, as
   its machine name, the same name the client gives at connection, instead
   of the first 15 bytes of the server's host name.

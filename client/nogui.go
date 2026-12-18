@@ -8,12 +8,16 @@ import (
 	rdp "github.com/frostedpinecone/gopher-rdp"
 )
 
+// guiAvailable reports that this build has no desktop viewer.
 const guiAvailable = false
 
+// guiDPR returns 1: without a viewer there is no screen to scale for.
 func guiDPR() float64 { return 1.0 }
 
+// runGUIChild does nothing: this build starts no viewer windows.
 func runGUIChild() {}
 
+// runGUI reports that this build has no GUI.
 func runGUI(_ *rdp.Client, _ *rdp.Options, _ []rdp.MonitorConfig, _, _ int) error {
 	return fmt.Errorf("GUI not available (build without -tags gui)")
 }

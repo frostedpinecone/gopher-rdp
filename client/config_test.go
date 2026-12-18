@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
@@ -86,6 +87,26 @@ func TestParseConfigFile(t *testing.T) {
 			content: "log-file\n",
 			want:    []string{"-log-file"},
 		},
+		{
+			name:    "value with a space before a tab",
+			content: "pass a b\tc\n",
+			want:    []string{"-pass", "a b\tc"},
+		},
+		{
+			name:    "hash inside a value",
+			content: "pass a#b\nhost h\t#tab comment\n",
+			want:    []string{"-pass", "a#b", "-host", "h"},
+		},
+		{
+			name:    "key without a value",
+			content: "  host  \n",
+			want:    []string{"-host", ""},
+		},
+		{
+			name:    "bare-bool case",
+			content: "admin TRUE\nno-gfx False\n",
+			want:    []string{"-admin"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -106,10 +127,23 @@ func TestParseConfigFile(t *testing.T) {
 	}
 }
 
+// TestParseConfigFileMissing reports a missing file.
 func TestParseConfigFileMissing(t *testing.T) {
 	_, err := parseConfigFile("/nonexistent/path.conf")
 	if err == nil {
 		t.Fatal("expected error for missing file")
+	}
+}
+
+// TestParseConfigFileBadBool refuses a plain boolean flag whose value is
+// neither true nor false.
+func TestParseConfigFileBadBool(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bad.conf")
+	if err := os.WriteFile(path, []byte("host h\nadmin maybe\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if args, err := parseConfigFile(path); err == nil || !strings.Contains(err.Error(), `flag "admin"`) {
+		t.Fatalf("parseConfigFile = %q, %v", args, err)
 	}
 }
 
@@ -135,6 +169,8 @@ func TestDriveFlag(t *testing.T) {
 	}
 }
 
+// TestPrinterFlag checks output directories, IPP URLs and the driver
+// and default options after either.
 func TestPrinterFlag(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -188,9 +224,50 @@ func TestPrinterFlag(t *testing.T) {
 			want:  rdp.PrinterRedirect{Name: "MyPrn", OutputDir: "/tmp/print", DriverName: "HP", IPPURL: "http://cups:631/printers/hp", IsDefault: true},
 		},
 		{
+			name:  "directory driver overrides the URL's",
+			input: "P:/d:driver=A:ipp=http://h:631/q:driver=B",
+			want:  rdp.PrinterRedirect{Name: "P", OutputDir: "/d", DriverName: "A", IPPURL: "http://h:631/q"},
+		},
+		{
+			name:  "leftmost of two URL drivers",
+			input: "P:ipp=http://h/q:driver=A:driver=B:default",
+			want:  rdp.PrinterRedirect{Name: "P", IPPURL: "http://h/q", DriverName: "A", IsDefault: true},
+		},
+		{
+			name:  "driver with a colon stays in the URL",
+			input: "P:ipp=http://h/q:driver=a:b",
+			want:  rdp.PrinterRedirect{Name: "P", IPPURL: "http://h/q:driver=a:b"},
+		},
+		{
+			name:  "leftmost of two directory drivers",
+			input: "P:/d:driver=A:default:driver=B",
+			want:  rdp.PrinterRedirect{Name: "P", OutputDir: "/d", DriverName: "A", IsDefault: true},
+		},
+		{
+			name:  "unknown option stays in the directory",
+			input: "P:/d:x:default",
+			want:  rdp.PrinterRedirect{Name: "P", OutputDir: "/d:x", IsDefault: true},
+		},
+		{
 			name:    "empty",
 			input:   "",
 			wantErr: true,
+		},
+		{
+			name:    "no name",
+			input:   ":/tmp/print",
+			wantErr: true,
+		},
+		{
+			name:    "empty URL",
+			input:   "P:ipp=:default",
+			wantErr: true,
+		},
+		{
+			name:    "options only",
+			input:   "P:driver=X",
+			wantErr: false,
+			want:    rdp.PrinterRedirect{Name: "P", OutputDir: "driver=X"},
 		},
 		{
 			name:    "no dir no ipp",
