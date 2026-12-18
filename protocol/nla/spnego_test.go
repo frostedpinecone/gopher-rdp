@@ -75,7 +75,7 @@ func TestDecodeNegTokenResp(t *testing.T) {
 	// Wrap in context tag [1]
 	wrapped := asn1WrapExplicit(0xa1, innerBytes)
 
-	state, token, err := decodeNegTokenResp(wrapped)
+	state, token, _, err := decodeNegTokenResp(wrapped)
 	if err != nil {
 		t.Fatalf("decode error: %v", err)
 	}
@@ -100,7 +100,7 @@ func TestDecodeNegTokenRespDirect(t *testing.T) {
 		t.Fatalf("marshal error: %v", err)
 	}
 
-	state, token, err := decodeNegTokenResp(data)
+	state, token, _, err := decodeNegTokenResp(data)
 	if err != nil {
 		t.Fatalf("decode error: %v", err)
 	}

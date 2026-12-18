@@ -147,7 +147,7 @@ func Authenticate(tlsConn *tls.Conn, log *slog.Logger, hostname, domain, usernam
 	}
 
 	// Extract NTLM challenge from SPNEGO NegTokenResp
-	negState, ntlmChallenge, err := decodeNegTokenResp(resp1.NegoTokens[0].Data)
+	negState, ntlmChallenge, _, err := decodeNegTokenResp(resp1.NegoTokens[0].Data)
 	if err != nil {
 		return fmt.Errorf("credssp: decoding SPNEGO response: %w", err)
 	}
@@ -237,8 +237,11 @@ func Authenticate(tlsConn *tls.Conn, log *slog.Logger, hostname, domain, usernam
 	}
 
 	// Step 4: Read + verify server pubKeyAuth
-	serverPubKeyAuth, err := readServerPubKeyAuth(tlsConn, req2, log)
+	serverPubKeyAuth, serverMIC, err := readServerPubKeyAuth(tlsConn, req2, log)
 	if err != nil {
+		return err
+	}
+	if err := checkServerMechListMIC(seal, ntlm.exportedSessionKey, mechTypeList, serverMIC, log); err != nil {
 		return err
 	}
 
@@ -303,34 +306,68 @@ func Authenticate(tlsConn *tls.Conn, log *slog.Logger, hostname, domain, usernam
 }
 
 // readServerPubKeyAuth reads the server's reply to the Authenticate
-// message and returns the server's sealed pubKeyAuth. Windows answers with
+// message and returns the server's sealed pubKeyAuth and the mechListMIC
+// of the SPNEGO token in its first reply, if any. Windows answers with
 // its own pubKeyAuth. FreeRDP's server, which KDE's KRDP also uses, first
 // answers with only its SPNEGO mechListMIC and returns the client's
 // pubKeyAuth unchanged (or none). Sending the same sealed pubKeyAuth
 // again then gets the server's own. Both sides' sealing state stays in
 // step, because the server did not unseal the first copy.
-func readServerPubKeyAuth(conn io.ReadWriter, sent *tsRequest, log *slog.Logger) ([]byte, error) {
+func readServerPubKeyAuth(conn io.ReadWriter, sent *tsRequest, log *slog.Logger) (pubKeyAuth, mechListMIC []byte, err error) {
 	resp, err := readPubKeyAuthReply(conn, log)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	if mechListMIC, err = finalMechListMIC(resp); err != nil {
+		return nil, nil, err
 	}
 	if !needsPubKeyAuthResend(resp, sent.PubKeyAuth) {
-		return resp.PubKeyAuth, nil
+		return resp.PubKeyAuth, mechListMIC, nil
 	}
 	log.LogAttrs(context.Background(), slog.LevelDebug,
 		"server completed SPNEGO without its pubKeyAuth, sending pubKeyAuth again")
 	again := &tsRequest{Version: sent.Version, PubKeyAuth: sent.PubKeyAuth, ClientNonce: sent.ClientNonce}
 	if err := sendTSRequest(conn, again); err != nil {
-		return nil, fmt.Errorf("credssp: resending pubKeyAuth: %w", err)
+		return nil, nil, fmt.Errorf("credssp: resending pubKeyAuth: %w", err)
 	}
 	resp, err = readPubKeyAuthReply(conn, log)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if needsPubKeyAuthResend(resp, sent.PubKeyAuth) {
-		return nil, errors.New("credssp: server did not send its pubKeyAuth after the client resent pubKeyAuth")
+		return nil, nil, errors.New("credssp: server did not send its pubKeyAuth after the client resent pubKeyAuth")
 	}
-	return resp.PubKeyAuth, nil
+	return resp.PubKeyAuth, mechListMIC, nil
+}
+
+// finalMechListMIC returns the mechListMIC of the SPNEGO token in the
+// server's reply to the Authenticate message, or nil when the reply has
+// no token or the token has no mechListMIC.
+func finalMechListMIC(resp *tsRequest) ([]byte, error) {
+	if len(resp.NegoTokens) == 0 {
+		return nil, nil
+	}
+	_, _, mic, err := decodeNegTokenResp(resp.NegoTokens[0].Data)
+	if err != nil {
+		return nil, fmt.Errorf("credssp: decoding the server's final SPNEGO token: %w", err)
+	}
+	return mic, nil
+}
+
+// checkServerMechListMIC verifies the server's mechListMIC when it sent
+// one. A reply without one is accepted: the client offers only NTLM, so
+// a changed mechanism list cannot downgrade the sign-in.
+func checkServerMechListMIC(seal *ntlmSeal, exportedSessionKey [16]byte, mechTypeList, mic []byte, log *slog.Logger) error {
+	ctx := context.Background()
+	if mic == nil {
+		log.LogAttrs(ctx, slog.LevelDebug, "server sent no mechListMIC")
+		return nil
+	}
+	if err := seal.verifyServerMechListMIC(exportedSessionKey, mechTypeList, mic); err != nil {
+		return fmt.Errorf("credssp: %w", err)
+	}
+	log.LogAttrs(ctx, slog.LevelDebug, "server mechListMIC verified")
+	return nil
 }
 
 // needsPubKeyAuthResend reports whether a reply completes SPNEGO without

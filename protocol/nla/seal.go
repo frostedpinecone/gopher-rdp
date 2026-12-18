@@ -135,6 +135,20 @@ func (s *ntlmSeal) makeSignature(message []byte) [16]byte {
 	return sig
 }
 
+// verifyServerMechListMIC checks the mechListMIC from the server's final
+// SPNEGO token: an NTLM signature over the mechanism list made with the
+// server-to-client keys, sequence number 0 and a fresh RC4 handle, as the
+// client made its own. The handle comes from a new seal, so the sealing
+// state that unsealing pubKeyAuth relies on stays unchanged.
+func (s *ntlmSeal) verifyServerMechListMIC(exportedSessionKey [16]byte, mechTypeList, mic []byte) error {
+	fresh := newNTLMSeal(exportedSessionKey, s.log)
+	want := s.mac(s.serverSignKey[:], fresh.serverSeal, 0, mechTypeList)
+	if !hmacEqual(mic, want[:]) {
+		return errors.New("ntlm: server mechListMIC does not verify")
+	}
+	return nil
+}
+
 // resetCipherState reinitializes the RC4 cipher handles from the exported
 // session key, without resetting sequence numbers.
 // This matches the NTLM spec behavior: after mechListMIC computation,

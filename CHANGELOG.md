@@ -97,6 +97,9 @@
   so the Windows key, Alt+Tab and other desktop shortcuts reach the remote
   instead of acting locally, such as opening KDE Plasma's launcher.
   `-grab-keyboard=false` keeps them local.
+- NLA sign-in now checks the mechListMIC that the server sends with its
+  final SPNEGO token and stops when it does not verify. A server that
+  sends none is still accepted.
 
 ## Inherited upstream history
 

@@ -36,8 +36,8 @@
     "file": "protocol/nla/credssp.go",
     "package": "./protocol/nla",
     "run": "^TestAuthenticateServerReplies$",
-    "old": "\tif needsPubKeyAuthResend(resp, sent.PubKeyAuth) {\n\t\treturn nil, errors.New(",
-    "new": "\tif false && needsPubKeyAuthResend(resp, sent.PubKeyAuth) {\n\t\treturn nil, errors.New("
+    "old": "\tif needsPubKeyAuthResend(resp, sent.PubKeyAuth) {\n\t\treturn nil, nil, errors.New(",
+    "new": "\tif false && needsPubKeyAuthResend(resp, sent.PubKeyAuth) {\n\t\treturn nil, nil, errors.New("
   },
   {
     "name": "Treat a reply without pubKeyAuth or token as complete",
@@ -46,5 +46,93 @@
     "run": "^TestAuthenticateServerReplies$",
     "old": "if len(resp.PubKeyAuth) == 0 && len(resp.NegoTokens) == 0 {",
     "new": "if false && len(resp.PubKeyAuth) == 0 && len(resp.NegoTokens) == 0 {"
+  },
+  {
+    "name": "Accept a mechListMIC that does not verify",
+    "file": "protocol/nla/seal.go",
+    "package": "./protocol/nla",
+    "run": "^TestAuthenticateServerReplies$",
+    "old": "if !hmacEqual(mic, want[:]) {",
+    "new": "if false && !hmacEqual(mic, want[:]) {"
+  },
+  {
+    "name": "Expect the server's mechListMIC at sequence number 1",
+    "file": "protocol/nla/seal.go",
+    "package": "./protocol/nla",
+    "run": "^TestAuthenticateServerReplies$",
+    "old": "want := s.mac(s.serverSignKey[:], fresh.serverSeal, 0, mechTypeList)",
+    "new": "want := s.mac(s.serverSignKey[:], fresh.serverSeal, 1, mechTypeList)"
+  },
+  {
+    "name": "Check the mechListMIC with the client's signing key",
+    "file": "protocol/nla/seal.go",
+    "package": "./protocol/nla",
+    "run": "^TestAuthenticateServerReplies$",
+    "old": "want := s.mac(s.serverSignKey[:], fresh.serverSeal, 0, mechTypeList)",
+    "new": "want := s.mac(s.clientSignKey[:], fresh.serverSeal, 0, mechTypeList)"
+  },
+  {
+    "name": "Check the mechListMIC on the sealing RC4 handle",
+    "file": "protocol/nla/seal.go",
+    "package": "./protocol/nla",
+    "run": "^TestAuthenticateServerReplies$",
+    "old": "want := s.mac(s.serverSignKey[:], fresh.serverSeal, 0, mechTypeList)",
+    "new": "want := s.mac(s.serverSignKey[:], s.serverSeal, 0, mechTypeList)\n\t_ = fresh"
+  },
+  {
+    "name": "Check the mechListMIC with the client's sealing key",
+    "file": "protocol/nla/seal.go",
+    "package": "./protocol/nla",
+    "run": "^TestAuthenticateServerReplies$",
+    "old": "want := s.mac(s.serverSignKey[:], fresh.serverSeal, 0, mechTypeList)",
+    "new": "want := s.mac(s.serverSignKey[:], fresh.clientSeal, 0, mechTypeList)"
+  },
+  {
+    "name": "Require a mechListMIC",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "run": "^TestAuthenticateServerReplies$",
+    "old": "\t\tlog.LogAttrs(ctx, slog.LevelDebug, \"server sent no mechListMIC\")\n\t\treturn nil\n",
+    "new": "\t\tlog.LogAttrs(ctx, slog.LevelDebug, \"server sent no mechListMIC\")\n\t\treturn errors.New(\"no mechListMIC\")\n"
+  },
+  {
+    "name": "Skip the mechListMIC check",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "run": "^TestAuthenticateServerReplies$",
+    "old": "checkServerMechListMIC(seal, ntlm.exportedSessionKey, mechTypeList, serverMIC, log)",
+    "new": "checkServerMechListMIC(seal, ntlm.exportedSessionKey, mechTypeList, func() []byte { _ = serverMIC; return nil }(), log)"
+  },
+  {
+    "name": "Read no mechListMIC from the final token",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "run": "^TestAuthenticateServerReplies$",
+    "old": "\treturn mic, nil\n",
+    "new": "\t_ = mic\n\treturn nil, nil\n"
+  },
+  {
+    "name": "Ignore an unreadable final token",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "run": "^TestAuthenticateServerReplies$",
+    "old": "\tif err != nil {\n\t\treturn nil, fmt.Errorf(\"credssp: decoding the server's final SPNEGO token: %w\", err)",
+    "new": "\tif false && err != nil {\n\t\treturn nil, fmt.Errorf(\"credssp: decoding the server's final SPNEGO token: %w\", err)"
+  },
+  {
+    "name": "Decode a reply without a token",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "run": "^TestAuthenticateServerReplies$",
+    "old": "\tif len(resp.NegoTokens) == 0 {\n\t\treturn nil, nil\n\t}\n\t_, _, mic",
+    "new": "\tif false && len(resp.NegoTokens) == 0 {\n\t\treturn nil, nil\n\t}\n\t_, _, mic"
+  },
+  {
+    "name": "Look for the mechListMIC under the wrong tag",
+    "file": "protocol/nla/spnego.go",
+    "package": "./protocol/nla",
+    "run": "^TestAuthenticateServerReplies$",
+    "old": "`asn1:\"explicit,optional,tag:3\"`",
+    "new": "`asn1:\"explicit,optional,tag:4\"`"
   }
 ]

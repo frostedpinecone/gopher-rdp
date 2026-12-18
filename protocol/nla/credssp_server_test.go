@@ -48,6 +48,9 @@ const (
 	replyEchoWithoutToken
 	// replyEmpty sends neither a pubKeyAuth nor a token.
 	replyEmpty
+	// replyOwnWithoutToken answers with its own pubKeyAuth and no
+	// negotiation token.
+	replyOwnWithoutToken
 )
 
 // NTLM challenge flags the fake server offers, as FreeRDP 3.33.1's
@@ -55,15 +58,45 @@ const (
 // security, target info, version, sign and seal.
 const fakeServerFlags uint32 = 0xE2898235
 
+// mechListMICStyle chooses the mechListMIC in the fake server's final
+// SPNEGO token.
+type mechListMICStyle int
+
+// Fake server mechListMIC styles.
+const (
+	// micValid signs the mechanism list as a server should.
+	micValid mechListMICStyle = iota
+	// micWrong changes one bit of the checksum.
+	micWrong
+	// micNone leaves the mechListMIC out.
+	micNone
+	// micUnreadable sends a final token that is not a NegTokenResp.
+	micUnreadable
+)
+
 // fakeCredSSPServer runs the server side of CredSSP with NTLMv2 in SPNEGO
 // over one connection, checking what the client sends.
 type fakeCredSSPServer struct {
 	mode          credsspServerMode
+	mic           mechListMICStyle
 	version       int
 	user          string
 	domain        string
 	password      string
 	subjectPubKey []byte
+}
+
+// mechListMIC returns the mechListMIC the server sends, given the valid
+// one.
+func (s *fakeCredSSPServer) mechListMIC(valid [16]byte) []byte {
+	switch s.mic {
+	case micWrong:
+		valid[5] ^= 0x01
+	case micNone:
+		return nil
+	case micValid, micUnreadable:
+	}
+	return valid[:]
 }
 
 // ntlmKeys holds one direction's signing and sealing keys.
@@ -117,7 +150,10 @@ func (s *fakeCredSSPServer) run(conn io.ReadWriter) (string, error) {
 	}
 
 	serverMIC := signature(server, rc4Handle(server.seal), 0, mechTypeList)
-	final := serverNegTokenResp(spnegoAcceptCompleted, nil, serverMIC[:])
+	final := serverNegTokenResp(spnegoAcceptCompleted, nil, s.mechListMIC(serverMIC))
+	if s.mic == micUnreadable {
+		final = []byte{0x04, 0x02, 0xFF, 0xFF}
+	}
 	own := sealWith(server, rc4Handle(server.seal), 1, s.pubKeyAuthPlain("Server-To-Client", req.ClientNonce, true))
 	if err := s.reply(conn, req, final, own); err != nil {
 		return "", err
@@ -151,6 +187,8 @@ func (s *fakeCredSSPServer) reply(conn io.ReadWriter, req *tsRequest, final, own
 		return sendTSRequest(conn, &tsRequest{Version: s.version, NegoTokens: tokens, PubKeyAuth: req.PubKeyAuth})
 	case replyEchoWithoutToken:
 		return sendTSRequest(conn, &tsRequest{Version: s.version, PubKeyAuth: req.PubKeyAuth})
+	case replyOwnWithoutToken:
+		return sendTSRequest(conn, &tsRequest{Version: s.version, PubKeyAuth: own})
 	case replyEmpty:
 		return sendTSRequest(conn, &tsRequest{Version: s.version})
 	case replyEchoLikeFreeRDP, replyWithoutPubKeyAuth:
@@ -427,26 +465,39 @@ type serverResult struct {
 // TestAuthenticateServerReplies runs Authenticate against a server that
 // answers like Windows, like FreeRDP (echoing the client's pubKeyAuth or
 // leaving it out until the client resends it), or never sends its own,
-// with CredSSP 6 and 3. The server checks every client message and
-// reports the password from the sealed credentials.
+// with a valid, wrong or missing mechListMIC, with CredSSP 6 and 3. The
+// server checks every client message and reports the password from the
+// sealed credentials.
 func TestAuthenticateServerReplies(t *testing.T) {
 	tests := []struct {
 		name    string
 		mode    credsspServerMode
+		mic     mechListMICStyle
 		wantErr string
 	}{
-		{"Windows", replyLikeWindows, ""},
-		{"FreeRDP echo", replyEchoLikeFreeRDP, ""},
-		{"no pubKeyAuth", replyWithoutPubKeyAuth, ""},
-		{"echo again", replyEchoAlways, "did not send its pubKeyAuth after the client resent"},
-		{"echo without a token", replyEchoWithoutToken, "MAC verification failed"},
-		{"empty reply", replyEmpty, "server did not send pubKeyAuth"},
+		{"Windows", replyLikeWindows, micValid, ""},
+		{"FreeRDP echo", replyEchoLikeFreeRDP, micValid, ""},
+		{"no pubKeyAuth", replyWithoutPubKeyAuth, micValid, ""},
+		{"echo again", replyEchoAlways, micValid, "did not send its pubKeyAuth after the client resent"},
+		{"echo without a token", replyEchoWithoutToken, micValid, "MAC verification failed"},
+		{"empty reply", replyEmpty, micValid, "server did not send pubKeyAuth"},
+		{"Windows without mechListMIC", replyLikeWindows, micNone, ""},
+		{"FreeRDP echo without mechListMIC", replyEchoLikeFreeRDP, micNone, ""},
+		{"Windows wrong mechListMIC", replyLikeWindows, micWrong, "mechListMIC does not verify"},
+		{"FreeRDP echo wrong mechListMIC", replyEchoLikeFreeRDP, micWrong, "mechListMIC does not verify"},
+		{"Windows unreadable final token", replyLikeWindows, micUnreadable, "decoding the server's final SPNEGO token"},
+		{"own pubKeyAuth without a token", replyOwnWithoutToken, micValid, ""},
 	}
 	for _, version := range []int{MaxCredSSPVersion, 3} {
 		for _, tt := range tests {
 			t.Run(fmt.Sprintf("%s v%d", tt.name, version), func(t *testing.T) {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Errorf("Authenticate panicked: %v", r)
+					}
+				}()
 				client, server, subjectPubKey := tlsPair(t)
-				srv := &fakeCredSSPServer{mode: tt.mode, version: version, user: "alice",
+				srv := &fakeCredSSPServer{mode: tt.mode, mic: tt.mic, version: version, user: "alice",
 					domain: "CORP", password: "s3cret", subjectPubKey: subjectPubKey}
 				// A client that waits for a reply the server never sends
 				// fails on this deadline instead of hanging the test.

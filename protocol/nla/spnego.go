@@ -29,6 +29,7 @@ type negTokenResp struct {
 	NegState      asn1.Enumerated       `asn1:"explicit,optional,tag:0"`
 	SupportedMech asn1.ObjectIdentifier `asn1:"explicit,optional,tag:1"`
 	ResponseToken []byte                `asn1:"explicit,optional,tag:2"`
+	MechListMIC   []byte                `asn1:"explicit,optional,tag:3"`
 }
 
 // encodeNegTokenInit wraps an NTLM Negotiate message in SPNEGO NegTokenInit
@@ -60,8 +61,10 @@ func encodeNegTokenInit(ntlmNegotiate []byte) (spnegoToken []byte, mechTypeList 
 	return
 }
 
-// decodeNegTokenResp parses a SPNEGO NegTokenResp and returns the NTLM challenge token.
-func decodeNegTokenResp(data []byte) (negState int, responseToken []byte, err error) {
+// decodeNegTokenResp parses a SPNEGO NegTokenResp and returns its state,
+// its response token (the NTLM challenge in the server's first reply) and
+// its mechListMIC (in the server's reply to the Authenticate message).
+func decodeNegTokenResp(data []byte) (negState int, responseToken, mechListMIC []byte, err error) {
 	// The server sends NegTokenResp wrapped in context tag [1]
 	// or directly as a SEQUENCE. Try to unwrap.
 	inner := data
@@ -76,10 +79,10 @@ func decodeNegTokenResp(data []byte) (negState int, responseToken []byte, err er
 
 	var resp negTokenResp
 	if _, err := asn1.Unmarshal(inner, &resp); err != nil {
-		return 0, nil, errors.New("spnego: failed to unmarshal NegTokenResp")
+		return 0, nil, nil, errors.New("spnego: failed to unmarshal NegTokenResp")
 	}
 
-	return int(resp.NegState), resp.ResponseToken, nil
+	return int(resp.NegState), resp.ResponseToken, resp.MechListMIC, nil
 }
 
 // encodeNegTokenResp wraps an NTLM Authenticate message in SPNEGO NegTokenResp.
