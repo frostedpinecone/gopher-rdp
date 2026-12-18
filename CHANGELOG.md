@@ -105,6 +105,9 @@
 - NLA sign-in now checks the mechListMIC that the server sends with its
   final SPNEGO token and stops when it does not verify. A server that
   sends none is still accepted.
+- RemoteFX now applies simple tile differences and repeated updates in
+  order. Invalid block and stream lengths leave cached tiles unchanged.
+  Fixed color overflow in bright or saturated pixels.
 
 ## Inherited upstream history
 

@@ -3,12 +3,14 @@ package rfx
 import (
 	"encoding/binary"
 	"log/slog"
-	"math/bits"
+	"math"
+	"slices"
 	"testing"
 )
 
+// TestRLGR1DecodeZeroData checks empty input in single-value mode.
 func TestRLGR1DecodeZeroData(t *testing.T) {
-	out := rlgr1Decode(make([]int16, 10), nil)
+	out := rlgrDecode(make([]int16, 10), nil, rlgr1)
 	if len(out) != 10 {
 		t.Fatalf("expected 10 coefficients, got %d", len(out))
 	}
@@ -19,36 +21,41 @@ func TestRLGR1DecodeZeroData(t *testing.T) {
 	}
 }
 
-func TestBitsLen32(t *testing.T) {
-	// Verify bits.Len32 gives the same results as the old lzcnt32:
-	// bits.Len32(v) == 32 - lzcnt32(v)
-	tests := []struct {
-		v       uint32
-		wantLen int // bits.Len32 result
+// TestRLGRModes checks zero runs, sign coding and the RLGR3 pair split.
+func TestRLGRModes(t *testing.T) {
+	for _, tc := range []struct {
+		mode rlgrMode
+		data []byte
+		want []int16
 	}{
-		{0, 0},
-		{1, 1},
-		{2, 2},
-		{3, 2},
-		{0x80000000, 32},
-		{0x7FFFFFFF, 31},
-		{16, 5},
-	}
-	for _, tc := range tests {
-		got := bits.Len32(tc.v)
-		if got != tc.wantLen {
-			t.Errorf("bits.Len32(%d) = %d, want %d", tc.v, got, tc.wantLen)
+		// 001 10 skips 2+2+2 zeroes. The final 100 encodes -1.
+		{rlgr1, []byte{0x34}, []int16{0, 0, 0, 0, 0, 0, -1}},
+		// The first five bits encode +1, then single Rice codes follow.
+		{rlgr1, []byte{0x84, 0xf0}, []int16{1, -1, 0, 2}},
+		// A quotient with no terminating zero cannot supply a value.
+		{rlgr1, []byte{0x87}, []int16{1, 0, 0}},
+		// A sum of 3 splits into codes 1 and 2 using two bits.
+		{rlgr3, []byte{0x87, 0x20}, []int16{1, -1, 1}},
+		{rlgr3, []byte{0x87, 0x20}, []int16{1, -1}},
+		// The first member cannot exceed the sum of the pair.
+		{rlgr3, []byte{0x86, 0xc0}, []int16{1, 0, 0}},
+	} {
+		got := rlgrDecode(make([]int16, len(tc.want)), tc.data, tc.mode)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("RLGR%d %x = %v, want %v", tc.mode, tc.data, got, tc.want)
 		}
 	}
 }
 
+// TestRLGR3DecodeZeroData checks empty input in paired mode.
 func TestRLGR3DecodeZeroData(t *testing.T) {
-	out := rlgr3Decode(make([]int16, 10), nil)
+	out := rlgrDecode(make([]int16, 10), nil, rlgr3)
 	if len(out) != 10 {
 		t.Fatalf("expected 10 coefficients, got %d", len(out))
 	}
 }
 
+// TestInverseDWT1D checks reconstruction of a constant signal.
 func TestInverseDWT1D(t *testing.T) {
 	low := make([]int16, 4)
 	high := make([]int16, 4)
@@ -61,6 +68,7 @@ func TestInverseDWT1D(t *testing.T) {
 	}
 }
 
+// TestInverseDWTIdentity checks an all-zero standard tile.
 func TestInverseDWTIdentity(t *testing.T) {
 	coeffs := make([]int16, 4096)
 	result := inverseDWT(coeffs, make([]int16, 4096))
@@ -69,6 +77,7 @@ func TestInverseDWTIdentity(t *testing.T) {
 	}
 }
 
+// TestInverseDWTExtrapolateIdentity checks an all-zero extended tile.
 func TestInverseDWTExtrapolateIdentity(t *testing.T) {
 	coeffs := make([]int16, 4096)
 	result := inverseDWTExtrapolate(coeffs, make([]int16, 4096))
@@ -77,6 +86,7 @@ func TestInverseDWTExtrapolateIdentity(t *testing.T) {
 	}
 }
 
+// TestInverseDWTExtrapolateUniform checks a constant extended tile.
 func TestInverseDWTExtrapolateUniform(t *testing.T) {
 	// Set LL3 to uniform value, all other bands zero.
 	// DWT should propagate DC uniformly: output = LL3 value everywhere.
@@ -97,6 +107,7 @@ func TestInverseDWTExtrapolateUniform(t *testing.T) {
 	}
 }
 
+// TestInverseDWTStandardUniform checks a constant standard tile.
 func TestInverseDWTStandardUniform(t *testing.T) {
 	// Same test for standard DWT: LL3 at offset 4032, size 64 (8x8)
 	coeffs := make([]int16, 4096)
@@ -111,6 +122,7 @@ func TestInverseDWTStandardUniform(t *testing.T) {
 	}
 }
 
+// TestExtBandCounts checks asymmetric band sizes at each level.
 func TestExtBandCounts(t *testing.T) {
 	tests := []struct {
 		level      int
@@ -137,6 +149,7 @@ func TestExtBandCounts(t *testing.T) {
 	}
 }
 
+// TestExtrapolateSubbandSizes checks offsets across a full tile.
 func TestExtrapolateSubbandSizes(t *testing.T) {
 	// Verify extrapolate subband sizes sum to 4096
 	total := 0
@@ -157,6 +170,7 @@ func TestExtrapolateSubbandSizes(t *testing.T) {
 	}
 }
 
+// TestProgressiveDecodeSyncOnly checks a standalone sync block.
 func TestProgressiveDecodeSyncOnly(t *testing.T) {
 	dec := NewDecoder(slog.Default())
 
@@ -175,6 +189,7 @@ func TestProgressiveDecodeSyncOnly(t *testing.T) {
 	}
 }
 
+// TestYCbCrToRGBA checks the neutral gray midpoint.
 func TestYCbCrToRGBA(t *testing.T) {
 	y := make([]int16, 64*64)
 	cb := make([]int16, 64*64)
@@ -191,6 +206,7 @@ func TestYCbCrToRGBA(t *testing.T) {
 	}
 }
 
+// TestDifferentialDecode checks LL3 running sums.
 func TestDifferentialDecode(t *testing.T) {
 	coeffs := []int16{10, 5, -3, 2}
 	differentialDecode(coeffs, 4)
@@ -202,6 +218,7 @@ func TestDifferentialDecode(t *testing.T) {
 	}
 }
 
+// TestDequantizeShiftStandard checks all ten standard subbands.
 func TestDequantizeShiftStandard(t *testing.T) {
 	coeffs := make([]int16, 4096)
 	// Put a marker value of 1 at the start of each standard subband
@@ -242,6 +259,7 @@ func TestDequantizeShiftStandard(t *testing.T) {
 	}
 }
 
+// TestDequantizeShiftExtrapolate checks all ten extended subbands.
 func TestDequantizeShiftExtrapolate(t *testing.T) {
 	coeffs := make([]int16, 4096)
 	// Put marker values at extrapolate subband starts
@@ -260,6 +278,7 @@ func TestDequantizeShiftExtrapolate(t *testing.T) {
 	}
 }
 
+// TestComputeShift checks combined quantization shifts.
 func TestComputeShift(t *testing.T) {
 	quant := [10]uint8{6, 6, 6, 6, 6, 6, 6, 6, 6, 6}
 	progQuant := [10]uint8{1, 2, 0, 1, 0, 0, 0, 0, 0, 0}
@@ -275,16 +294,15 @@ func TestComputeShift(t *testing.T) {
 	}
 }
 
+// TestParseQuantValues checks the packed subband table.
 func TestParseQuantValues(t *testing.T) {
-	data := []byte{0x66, 0x66, 0x66, 0x66, 0x66}
-	q := parseQuantValues(data)
-	for i, v := range q {
-		if v != 6 {
-			t.Errorf("quant[%d] = %d, want 6", i, v)
-		}
+	got := parseQuantValues([]byte{0x10, 0x32, 0x54, 0x76, 0x98})
+	if want := [10]uint8{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}; got != want {
+		t.Fatalf("quantizers = %v, want %v", got, want)
 	}
 }
 
+// TestFillSignBuffer checks positive, negative and zero signs.
 func TestFillSignBuffer(t *testing.T) {
 	coeffs := []int16{5, -3, 0, 1, -1, 0}
 	sign := fillSignBuffer(make([]int16, len(coeffs)), coeffs)
@@ -296,6 +314,7 @@ func TestFillSignBuffer(t *testing.T) {
 	}
 }
 
+// TestSrlReadZeroRun checks the initial two-value run.
 func TestSrlReadZeroRun(t *testing.T) {
 	// SRL stream with a 0 bit (long zero run) when k=1 (kp=8, k=8/8=1)
 	// This should produce a run of 2^1 = 2 zeros
@@ -314,6 +333,7 @@ func TestSrlReadZeroRun(t *testing.T) {
 	}
 }
 
+// TestUpgradeBlockLL checks raw bits in the low-frequency band.
 func TestUpgradeBlockLL(t *testing.T) {
 	// LL band: reads directly from RAW, no sign routing
 	current := make([]int16, 4)
@@ -335,6 +355,7 @@ func TestUpgradeBlockLL(t *testing.T) {
 	}
 }
 
+// TestExtrapolateDWTWithShift checks scaling of LL3 differences.
 func TestExtrapolateDWTWithShift(t *testing.T) {
 	// Simulate the actual decode pipeline: RLGR1 → dequantize → DWT
 	// RLGR1 produces delta-encoded LL3: first value + deltas.
@@ -356,27 +377,21 @@ func TestExtrapolateDWTWithShift(t *testing.T) {
 	}
 }
 
+// TestExtrapolateDWTServerValues checks scaled black levels.
 func TestExtrapolateDWTServerValues(t *testing.T) {
-	// Test with value -64 as first LL3 coeff (what the server appears to send for black tiles)
-	// With shift=6: -64 << 6 = -4096. After DWT, center should be -4096 (uniform).
-	// In ycbcrToBGRX: -4096 + 128 = -3968 → clamps to 0 (black). Correct output but huge intermediate.
 	coeffs := make([]int16, 4096)
 	coeffs[4015] = -64
-
 	shift := [10]uint8{6, 6, 6, 7, 9, 9, 10, 9, 9, 10}
 	dequantizeShift(coeffs, shift, true)
-
-	t.Logf("LL3[0..4] after dequant: %v", coeffs[4015:4020])
-
-	result := inverseDWTExtrapolate(coeffs, make([]int16, 4096))
-	center := result[32*64+32]
-	t.Logf("center after DWT: %d", center)
-
-	// If the server sends -64, it means the actual spatial value is -4096 (which clamps to black)
-	// But for BLACK, Y should be -128, so something is off by 32x (2^5)
-	t.Logf("If DWT correct: value=%d. Expected for black: -128. Ratio: %.1f", center, float64(center)/-128.0)
+	pixels := inverseDWTExtrapolate(coeffs, make([]int16, 4096))
+	for i, v := range pixels {
+		if v != -4096 {
+			t.Fatalf("black luma[%d] = %d, want -4096", i, v)
+		}
+	}
 }
 
+// TestExtrapolateDWTWithDiffDecode checks LL3 reconstruction.
 func TestExtrapolateDWTWithDiffDecode(t *testing.T) {
 	// Test differential decode behavior for LL3.
 	// If the first LL3 value is -2 and all others are 0 (delta-encoded),
@@ -416,50 +431,93 @@ func TestExtrapolateDWTWithDiffDecode(t *testing.T) {
 	}
 }
 
+// TestExtrapolateDWTHighFreq compares four-column and scalar lifting
+// with distinct signed high-frequency samples, including the final rows.
 func TestExtrapolateDWTHighFreq(t *testing.T) {
-	// Test with non-zero high-frequency coefficients.
-	// Set LL3=100 (uniform) and one HL1 value to 1.
-	// The HL1 should contribute a small perturbation, not a massive amplification.
-	coeffs := make([]int16, 4096)
-	// LL3: all 100
-	for i := 4015; i < 4015+81; i++ {
-		coeffs[i] = 100
+	for level := 1; level <= 3; level++ {
+		nLow, nHigh := extBandL(level), extBandH(level)
+		low, high := make([]int16, nLow*4), make([]int16, nHigh*4)
+		for i := range low {
+			low[i] = int16(i*37 - 2400)
+		}
+		for i := range high {
+			high[i] = int16(600 - i*19)
+		}
+		high[0], high[3] = math.MinInt16, math.MaxInt16
+		want := make([]int16, len(low)+len(high))
+		got := make([]int16, len(want))
+		for col := range 4 {
+			idwtVertCol1(low, 4, high, 4, want, 4, nLow, nHigh, col)
+		}
+		idwtVertCol4(low, 4, high, 4, got, 4, nLow, nHigh, 0)
+		for i, v := range got {
+			if v != want[i] {
+				t.Fatalf("level %d, row %d, col %d = %d, want %d", level, i/4, i%4, v, want[i])
+			}
+		}
 	}
-	// One HL1 coefficient = 1 (at position 500 in the 1023-element HL1 band)
-	coeffs[500] = 1
-
-	result := inverseDWTExtrapolate(coeffs, make([]int16, 4096))
-	center := result[32*64+32]
-	t.Logf("center pixel with HL1[500]=1: %d (want ~100)", center)
-
-	// Now test with large HL1 values (post-dequantize, shift=9 → 1<<9=512)
-	coeffs2 := make([]int16, 4096)
-	for i := 4015; i < 4015+81; i++ {
-		coeffs2[i] = 100
-	}
-	// Simulate: RLGR1 value 1 << shift(9) = 512 for a few HL1 coefficients
-	coeffs2[0] = 512   // HL1[0]
-	coeffs2[100] = 512 // HL1[100]
-	coeffs2[500] = 512 // HL1[500]
-
-	result2 := inverseDWTExtrapolate(coeffs2, make([]int16, 4096))
-	center2 := result2[32*64+32]
-	t.Logf("center pixel with three HL1=512: %d (want ~100)", center2)
-
-	// Test standard DWT for comparison
-	coeffs3 := make([]int16, 4096)
-	for i := 4032; i < 4032+64; i++ {
-		coeffs3[i] = 100
-	}
-	coeffs3[0] = 512
-	coeffs3[100] = 512
-	coeffs3[500] = 512
-
-	result3 := inverseDWT(coeffs3, make([]int16, 4096))
-	center3 := result3[32*64+32]
-	t.Logf("standard DWT center with three HL1=512: %d (want ~100)", center3)
 }
 
+// TestColorLimits checks saturated channels and the last pixel of a tile.
+func TestColorLimits(t *testing.T) {
+	const n = tileSize * tileSize
+	var y, cb, cr [n]int16
+	var pixels [n * 4]byte
+	y[0] = math.MaxInt16
+	cb[1], cr[1] = math.MaxInt16, math.MinInt16
+	cb[n-1], cr[n-1] = math.MinInt16, math.MaxInt16
+	ycbcrToRGBA(pixels[:], y[:], cb[:], cr[:])
+	for i, want := range map[int][4]byte{
+		0: {255, 255, 255, 255}, 1: {0, 255, 255, 255}, 2: {128, 128, 128, 255}, n - 1: {255, 0, 0, 255},
+	} {
+		if got := [4]byte(pixels[i*4:]); got != want {
+			t.Errorf("pixel %d = %v, want %v", i, got, want)
+		}
+	}
+}
+
+// TestShortRuns checks a pending SRL value followed by a zero-length run.
+func TestShortRuns(t *testing.T) {
+	// 11 starts a one-zero run. Sign 1 and magnitude 01 encode -2.
+	// 1 starts a run of length zero, then 0 and 1 encode +1.
+	srl := bitReader{data: []byte{0xed}}
+	state := srlState{kp: 8}
+	for i, want := range []int16{0, -2, 1} {
+		if got := srlRead(&srl, &state, 2); got != want {
+			t.Fatalf("SRL value %d = %d, want %d", i, got, want)
+		}
+	}
+	if got := srlRead(&srl, &state, 2); got != 0 {
+		t.Fatalf("empty stream yielded %d", got)
+	}
+}
+
+// TestShortRunEnd checks sign and magnitude fields at the end of SRL.
+func TestShortRunEnd(t *testing.T) {
+	// Each suffix starts with 10, a run of zero length. One precision
+	// bit needs only a sign. Two also need the unary magnitude.
+	for _, tc := range []struct {
+		data      byte
+		skip      int
+		precision uint8
+		want      int16
+	}{
+		{0x02, 6, 1, 0}, // 10
+		{0x04, 5, 1, 1}, // 100
+		{0x04, 5, 2, 0}, // 100
+		{0x11, 3, 2, 2}, // 10001
+	} {
+		srl := bitReader{data: []byte{tc.data}}
+		srl.readBits(tc.skip)
+		state := srlState{kp: 8}
+		if got := srlRead(&srl, &state, tc.precision); got != tc.want || srl.remaining() != 0 {
+			t.Errorf("SRL %b at precision %d = %d, want %d, %d bits left",
+				tc.data, tc.precision, got, tc.want, srl.remaining())
+		}
+	}
+}
+
+// TestFusedDWTConvertMatchesSeparate checks both rendering paths.
 func TestFusedDWTConvertMatchesSeparate(t *testing.T) {
 	// Verify that inverseDWTExtAndConvert produces identical RGBA output
 	// to separate inverseDWTExtrapolate + ycbcrToRGBA.
@@ -502,70 +560,43 @@ func TestFusedDWTConvertMatchesSeparate(t *testing.T) {
 	}
 }
 
-// BenchmarkDecodeTileData measures the per-tile decode cost:
-// RLGR1 → dequantize → DWT → YCbCr→BGRX.
-// Use: go test -bench=BenchmarkDecodeTileData -benchmem ./protocol/rfx/
+// benchmarkTile builds a repeatable compressed tile for each worker.
+func benchmarkTile() (*Decoder, *regionData, *tileJob) {
+	data := make([]byte, 400)
+	for i := range data {
+		data[i] = byte((i*73 + 29) & 0xff)
+	}
+	r := &regionData{
+		quants:      [][10]uint8{{7, 7, 7, 8, 10, 10, 11, 10, 10, 11}},
+		extrapolate: true,
+	}
+	job := &tileJob{kind: blockTileSimple, quality: 0xff, tc: &tileCoeffs{}, streams: [6][]byte{data, data, data}}
+	return NewDecoder(slog.New(slog.DiscardHandler)), r, job
+}
+
+// BenchmarkDecodeTileData measures decoding one tile and returning it.
 func BenchmarkDecodeTileData(b *testing.B) {
-	// Generate pseudo-random RLGR1 input data.
-	// Real tiles have ~200-600 bytes of RLGR-compressed data per component.
-	rlgrData := make([]byte, 400)
-	for i := range rlgrData {
-		rlgrData[i] = byte((i*73 + 29) & 0xFF)
-	}
-
-	shift := [10]uint8{6, 6, 6, 7, 9, 9, 10, 9, 9, 10}
-	dec := NewDecoder(slog.New(slog.NewTextHandler(
-		discardWriter{}, &slog.HandlerOptions{Level: slog.LevelError},
-	)))
-
-	// Pre-allocate tileCoeffs like Phase 1 does.
-	buf := make([]int16, 6*4096)
-	tc := &tileCoeffs{
-		y: buf[0:4096], cb: buf[4096:8192], cr: buf[8192:12288],
-		ySign: buf[12288:16384], cbSign: buf[16384:20480], crSign: buf[20480:24576],
-	}
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		dec.decodeTileData(&dec.work, tc, rlgrData, rlgrData, rlgrData, 0, 0,
-			shift, shift, shift, true, false)
+	d, r, job := benchmarkTile()
+	for b.Loop() {
+		tile := d.decodeTile(&d.pool[0], r, job)
+		ReleaseTileBuffer(tile.Data)
 	}
 }
 
-// BenchmarkDecodeTileDataParallel measures tile decode throughput with GOMAXPROCS workers.
+// BenchmarkDecodeTileDataParallel measures concurrent tile throughput.
 func BenchmarkDecodeTileDataParallel(b *testing.B) {
-	rlgrData := make([]byte, 400)
-	for i := range rlgrData {
-		rlgrData[i] = byte((i*73 + 29) & 0xFF)
-	}
-
-	shift := [10]uint8{6, 6, 6, 7, 9, 9, 10, 9, 9, 10}
-
-	b.ResetTimer()
 	b.RunParallel(func(pb *testing.PB) {
-		// Each goroutine gets its own Decoder (own work buffers).
-		dec := NewDecoder(slog.New(slog.NewTextHandler(
-			discardWriter{}, &slog.HandlerOptions{Level: slog.LevelError},
-		)))
-		buf := make([]int16, 6*4096)
-		tc := &tileCoeffs{
-			y: buf[0:4096], cb: buf[4096:8192], cr: buf[8192:12288],
-			ySign: buf[12288:16384], cbSign: buf[16384:20480], crSign: buf[20480:24576],
-		}
-
+		d, r, job := benchmarkTile()
 		for pb.Next() {
-			dec.decodeTileData(&dec.work, tc, rlgrData, rlgrData, rlgrData, 0, 0,
-				shift, shift, shift, true, false)
+			tile := d.decodeTile(&d.pool[0], r, job)
+			ReleaseTileBuffer(tile.Data)
 		}
 	})
 }
 
-type discardWriter struct{}
-
-func (discardWriter) Write(p []byte) (int, error) { return len(p), nil }
-
+// TestInt16Wrap checks signed 16-bit wraparound.
 func TestInt16Wrap(t *testing.T) {
-	// Verify int16() truncation gives 2's complement wraparound (not clamping).
+	// Preserve both the sign bit and the low bits of an overflowing sum.
 	tests := []struct {
 		v    int32
 		want int16
@@ -580,9 +611,9 @@ func TestInt16Wrap(t *testing.T) {
 		{40000, -25536}, // 40000 - 65536 = -25536
 	}
 	for _, tc := range tests {
-		got := int16(tc.v)
+		got := low16(int(tc.v))
 		if got != tc.want {
-			t.Errorf("int16(%d) = %d, want %d", tc.v, got, tc.want)
+			t.Errorf("low16(%d) = %d, want %d", tc.v, got, tc.want)
 		}
 	}
 }

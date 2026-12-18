@@ -1,0 +1,170 @@
+[
+  {
+    "name": "Ignore the simple tile difference flag",
+    "file": "protocol/rfx/region.go",
+    "package": "./protocol/rfx",
+    "run": "^TestTileDifferences$",
+    "old": "t.difference = data[7]&1 != 0\n\t\tt.quality = 0xff",
+    "new": "t.difference = false\n\t\tt.quality = 0xff"
+  },
+  {
+    "name": "Remember the accumulated sign instead of the transmitted sign",
+    "file": "protocol/rfx/tile.go",
+    "package": "./protocol/rfx",
+    "run": "^TestTileDifferences$",
+    "old": "copy(c.values[:], work)",
+    "new": "copy(c.values[:], work)\n\tfillSignBuffer(c.signs[:], work)"
+  },
+  {
+    "name": "Always add the RAW refinement to the current value",
+    "file": "protocol/rfx/upgrade.go",
+    "package": "./protocol/rfx",
+    "run": "^TestTileDifferences$",
+    "old": "sign[i] * low16(raw.readBits(int(numBits)))",
+    "new": "low16(raw.readBits(int(numBits)))"
+  },
+  {
+    "name": "Treat dependent tile jobs as independent",
+    "file": "protocol/rfx/progressive.go",
+    "package": "./protocol/rfx",
+    "run": "^TestTileDependencies$",
+    "old": "repeated = repeated || seen[job.key]",
+    "new": "repeated = repeated && seen[job.key]"
+  },
+  {
+    "name": "Allocate a base for an orphan upgrade",
+    "file": "protocol/rfx/progressive.go",
+    "package": "./protocol/rfx",
+    "run": "^TestTileDependencies$",
+    "old": "if job.kind == blockTileUpgr {",
+    "new": "if false && job.kind == blockTileUpgr {"
+  },
+  {
+    "name": "Reverse the order of dependent updates",
+    "file": "protocol/rfx/progressive.go",
+    "package": "./protocol/rfx",
+    "run": "^TestTileOrder$",
+    "old": "out[i] = d.decodeTile(&d.pool[0], r, &r.tiles[i])",
+    "new": "out[i] = d.decodeTile(&d.pool[0], r, &r.tiles[len(r.tiles)-1-i])"
+  },
+  {
+    "name": "Return independent tiles in reverse order",
+    "file": "protocol/rfx/progressive.go",
+    "package": "./protocol/rfx",
+    "run": "^TestTileOrder$",
+    "old": "out[i] = d.decodeTile(&d.pool[worker]",
+    "new": "out[len(out)-1-i] = d.decodeTile(&d.pool[worker]"
+  },
+  {
+    "name": "Accept an inflated tile array size",
+    "file": "protocol/rfx/region.go",
+    "package": "./protocol/rfx",
+    "run": "^TestRegionLengths$",
+    "old": "uint64(tileBytes) != uint64(len(payload))",
+    "new": "uint64(tileBytes) < uint64(len(payload))"
+  },
+  {
+    "name": "Skip the tail length check",
+    "file": "protocol/rfx/region.go",
+    "package": "./protocol/rfx",
+    "run": "^TestRegionLengths$",
+    "old": "for i := range count {",
+    "new": "for i := range count {\n\t\tif count == 4 && i == 3 { break }"
+  },
+  {
+    "name": "Ignore a trailing partial header",
+    "file": "protocol/rfx/region.go",
+    "package": "./protocol/rfx",
+    "run": "^FuzzProgressive$",
+    "old": "for len(data) > 0 {",
+    "new": "for len(data) >= 6 {"
+  },
+  {
+    "name": "Leave stale coefficients in zero runs",
+    "file": "protocol/rfx/rlgr.go",
+    "package": "./protocol/rfx",
+    "run": "^FuzzRLGR$",
+    "old": "clear(dst)",
+    "new": "clear(dst[:0])"
+  },
+  {
+    "name": "Decode an unterminated quotient",
+    "file": "protocol/rfx/rlgr.go",
+    "package": "./protocol/rfx",
+    "run": "^TestRLGRModes$",
+    "old": "if !ok || s.reader.remaining() < kr",
+    "new": "if (!ok && kr != 0) || s.reader.remaining() < kr"
+  },
+  {
+    "name": "Use the full sum for the second RLGR3 coefficient",
+    "file": "protocol/rfx/rlgr.go",
+    "package": "./protocol/rfx",
+    "run": "^TestRLGRModes$",
+    "old": "b := sum - a",
+    "new": "b := sum"
+  },
+  {
+    "name": "Narrow luma before applying the color matrix",
+    "file": "protocol/rfx/tile.go",
+    "package": "./protocol/rfx",
+    "run": "^TestColorLimits$",
+    "old": "yy := (int64(v) + 4096) << 16",
+    "new": "yy := int64((int32(v) + 4096) << 16)"
+  },
+  {
+    "name": "Forget the pending value after a short zero run",
+    "file": "protocol/rfx/upgrade.go",
+    "package": "./protocol/rfx",
+    "run": "^TestShortRuns$",
+    "old": "state.valuePending = true",
+    "new": "state.valuePending = false"
+  },
+  {
+    "name": "Use the whole high-frequency correction at the last two rows",
+    "file": "protocol/rfx/dwt_extrapolate.go",
+    "package": "./protocol/rfx",
+    "run": "^TestExtrapolateDWTHighFreq$",
+    "old": "correction /= 2",
+    "new": "correction /= 1"
+  },
+  {
+    "name": "Skip LL3 differential decoding",
+    "file": "protocol/rfx/tile.go",
+    "package": "./protocol/rfx",
+    "run": "^TestExtrapolateDWTServerValues$",
+    "old": "if b.quantIdx == 0 {",
+    "new": "if false && b.quantIdx == 0 {"
+  },
+  {
+    "name": "Drop the high bit when wrapping a signed coefficient",
+    "file": "protocol/rfx/upgrade.go",
+    "package": "./protocol/rfx",
+    "run": "^TestInt16Wrap$",
+    "old": "return int16(v&math.MaxInt16) | int16((v>>15)&1)<<15",
+    "new": "return int16(v & math.MaxInt16)"
+  },
+  {
+    "name": "Select the high nibble for LL3",
+    "file": "protocol/rfx/tile.go",
+    "package": "./protocol/rfx",
+    "run": "^TestParseQuantValues$",
+    "old": "data[0] & 0x0F",
+    "new": "data[0] >> 4"
+  },
+  {
+    "name": "Supply a default sign when the upgrade ends early",
+    "file": "protocol/rfx/upgrade.go",
+    "package": "./protocol/rfx",
+    "run": "^TestShortRunEnd$",
+    "old": "if srl.remaining() == 0 {\n\t\treturn 0\n\t}\n\tnegative :=",
+    "new": "if false && srl.remaining() == 0 {\n\t\treturn 0\n\t}\n\tnegative :="
+  },
+  {
+    "name": "Decode a missing magnitude as maximum precision",
+    "file": "protocol/rfx/upgrade.go",
+    "package": "./protocol/rfx",
+    "run": "^TestShortRunEnd$",
+    "old": "if srl.remaining() == 0 {\n\t\t\treturn 0\n\t\t}\n\t\tif srl.readBits(1)",
+    "new": "if false && srl.remaining() == 0 {\n\t\t\treturn 0\n\t\t}\n\t\tif srl.readBits(1)"
+  }
+]

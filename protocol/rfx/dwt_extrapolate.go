@@ -31,10 +31,12 @@ func clampi16(v int32) int16 {
 	return int16(v)
 }
 
+// extBandL gives the low-frequency band size at this level.
 func extBandL(level int) int {
 	return (64 >> uint(level)) + 1
 }
 
+// extBandH gives the high-frequency band size at this level.
 func extBandH(level int) int {
 	if level == 1 {
 		return (64 >> 1) - 1
@@ -99,7 +101,7 @@ func dwtLevelExt(buf, tmp []int16, level int) {
 //	even = L - (H_left + H_right) / 2
 //	odd  = (even_left + even_right) / 2 + 2 * H
 //
-// clampi16() saturates intermediates to int16 range, matching FreeRDP progressive.c.
+// Saturate intermediate values to the signed 16-bit range.
 func idwtHoriz(low []int16, lowStep int, high []int16, highStep int,
 	dst []int16, dstStep int, nLow, nHigh, nRows int) {
 
@@ -162,7 +164,7 @@ func idwtHoriz(low []int16, lowStep int, high []int16, highStep int,
 }
 
 // idwtVert performs vertical inverse DWT for nCols columns.
-// Each column: nLow low-freq rows + nHigh high-freq rows → nLow+nHigh output rows.
+// Each column combines nLow and nHigh rows into nLow+nHigh samples.
 //
 // Processes 4 columns at a time so adjacent column loads share cache lines,
 // then handles remaining columns one at a time.
@@ -220,73 +222,35 @@ func idwtVertCol4(low []int16, lowStep int, high []int16, highStep int,
 		h0a, h0b, h0c, h0d = h1a, h1b, h1c, h1d
 	}
 
-	if nLow <= nHigh+1 {
-		if nLow <= nHigh {
-			dst[xOff] = x2a
-			dst[xOff+1] = x2b
-			dst[xOff+2] = x2c
-			dst[xOff+3] = x2d
-			xOff += dstStep
-			dst[xOff] = clampi16(int32(x2a) + 2*h0a)
-			dst[xOff+1] = clampi16(int32(x2b) + 2*h0b)
-			dst[xOff+2] = clampi16(int32(x2c) + 2*h0c)
-			dst[xOff+3] = clampi16(int32(x2d) + 2*h0d)
-		} else {
-			l0a, l0b = int32(low[lOff]), int32(low[lOff+1])
-			l0c, l0d = int32(low[lOff+2]), int32(low[lOff+3])
-			x0a = clampi16(l0a - h0a)
-			x0b = clampi16(l0b - h0b)
-			x0c = clampi16(l0c - h0c)
-			x0d = clampi16(l0d - h0d)
-			dst[xOff] = x2a
-			dst[xOff+1] = x2b
-			dst[xOff+2] = x2c
-			dst[xOff+3] = x2d
-			xOff += dstStep
-			dst[xOff] = clampi16((int32(x0a)+int32(x2a))/2 + 2*h0a)
-			dst[xOff+1] = clampi16((int32(x0b)+int32(x2b))/2 + 2*h0b)
-			dst[xOff+2] = clampi16((int32(x0c)+int32(x2c))/2 + 2*h0c)
-			dst[xOff+3] = clampi16((int32(x0d)+int32(x2d))/2 + 2*h0d)
-			xOff += dstStep
-			dst[xOff] = x0a
-			dst[xOff+1] = x0b
-			dst[xOff+2] = x0c
-			dst[xOff+3] = x0d
+	idwtVertTail(low, lOff, lowStep, dst[xOff:], dstStep, nLow-nHigh,
+		[4]int16{x2a, x2b, x2c, x2d}, [4]int32{h0a, h0b, h0c, h0d})
+}
+
+// idwtVertTail handles the last even row and up to two extra low rows.
+func idwtVertTail(low []int16, offset, lowStep int, dst []int16, dstStep, extra int,
+	even [4]int16, high [4]int32) {
+	for col, v := range even {
+		dst[col] = v
+		h := high[col]
+		if extra == 0 {
+			dst[dstStep+col] = clampi16(int32(v) + 2*h)
+			continue
 		}
-	} else {
-		l0a, l0b = int32(low[lOff]), int32(low[lOff+1])
-		l0c, l0d = int32(low[lOff+2]), int32(low[lOff+3])
-		lOff += lowStep
-		x0a = clampi16(l0a - h0a/2)
-		x0b = clampi16(l0b - h0b/2)
-		x0c = clampi16(l0c - h0c/2)
-		x0d = clampi16(l0d - h0d/2)
-		dst[xOff] = x2a
-		dst[xOff+1] = x2b
-		dst[xOff+2] = x2c
-		dst[xOff+3] = x2d
-		xOff += dstStep
-		dst[xOff] = clampi16((int32(x0a)+int32(x2a))/2 + 2*h0a)
-		dst[xOff+1] = clampi16((int32(x0b)+int32(x2b))/2 + 2*h0b)
-		dst[xOff+2] = clampi16((int32(x0c)+int32(x2c))/2 + 2*h0c)
-		dst[xOff+3] = clampi16((int32(x0d)+int32(x2d))/2 + 2*h0d)
-		xOff += dstStep
-		dst[xOff] = x0a
-		dst[xOff+1] = x0b
-		dst[xOff+2] = x0c
-		dst[xOff+3] = x0d
-		xOff += dstStep
-		l0a, l0b = int32(low[lOff]), int32(low[lOff+1])
-		l0c, l0d = int32(low[lOff+2]), int32(low[lOff+3])
-		dst[xOff] = clampi16((int32(x0a) + l0a) / 2)
-		dst[xOff+1] = clampi16((int32(x0b) + l0b) / 2)
-		dst[xOff+2] = clampi16((int32(x0c) + l0c) / 2)
-		dst[xOff+3] = clampi16((int32(x0d) + l0d) / 2)
+		correction := h
+		if extra == 2 {
+			correction /= 2
+		}
+		next := clampi16(int32(low[offset+col]) - correction)
+		dst[dstStep+col] = clampi16((int32(v)+int32(next))/2 + 2*h)
+		dst[2*dstStep+col] = next
+		if extra == 2 {
+			dst[3*dstStep+col] = clampi16((int32(next) + int32(low[offset+lowStep+col])) / 2)
+		}
 	}
 }
 
-// inverseDWTExtAndConvert performs 3-level inverse DWT on Y, Cb, Cr coefficients
-// using the extrapolate path, and converts to RGBA in a fused operation.
+// inverseDWTExtAndConvert combines three levels of inverse DWT with
+// conversion of the reconstructed Y, Cb and Cr components to RGBA.
 // For levels 3 and 2, components are processed independently.
 // For level 1, the vertical IDWT and YCbCr→RGBA conversion are interleaved
 // in 4-column groups to keep data in L1 cache, avoiding a separate color

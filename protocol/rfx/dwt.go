@@ -10,25 +10,35 @@ package rfx
 //   even[n] = low[n] - ((high[n-1] + high[n] + 1) >> 1)
 //   odd[n]  = (high[n] << 1) + ((even[n] + even[n+1]) >> 1)
 
+// tileSize is the side length of a decoded RemoteFX tile in pixels.
 const tileSize = 64
 
 // Subband offsets within the 4096-element coefficient buffer.
 const (
+	// offHL1 locates the level 1 HL subband.
 	offHL1 = 0
+	// offLH1 locates the level 1 LH subband.
 	offLH1 = 1024
+	// offHH1 locates the level 1 HH subband.
 	offHH1 = 2048
+	// offHL2 locates the level 2 HL subband.
 	offHL2 = 3072
+	// offLH2 locates the level 2 LH subband.
 	offLH2 = 3328
+	// offHH2 locates the level 2 HH subband.
 	offHH2 = 3584
+	// offHL3 locates the level 3 HL subband.
 	offHL3 = 3840
+	// offLH3 locates the level 3 LH subband.
 	offLH3 = 3904
+	// offHH3 locates the level 3 HH subband.
 	offHH3 = 3968
+	// offLL3 locates the level 3 LL subband.
 	offLL3 = 4032
 )
 
 // inverseDWT performs 3-level 2D inverse DWT on 4096 coefficients.
 // tmp is a scratch buffer of at least 4096 elements.
-// colL, colH must have len >= 32; colOut must have len >= 64.
 // Modifies the buffer in-place; the 64x64 result is at buffer[0:4096].
 func inverseDWT(coeffs, tmp []int16) []int16 {
 	if len(coeffs) < tileSize*tileSize {

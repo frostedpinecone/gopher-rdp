@@ -50,9 +50,13 @@ pass-through independently.
   RGBA as the handler writes each surface row.
   [H.264 updates](../protocol/egfx/avc.go) carry their own copy of the
   encoded data so the handler can reuse the receive buffer before EndFrame.
-- [RemoteFX](../protocol/rfx/) includes progressive tile caching and
-  wavelet reconstruction. [ClearCodec](../protocol/clearcodec/) can
-  invoke [NSCodec](../protocol/nscodec/) for subregions.
+- [RemoteFX](../protocol/rfx/progressive.go) checks the
+  [region and tile lengths](../protocol/rfx/region.go) before changing
+  cached tiles. Updates to the same tile run in order. Each
+  [refinement](../protocol/rfx/upgrade.go) of a nonzero detail coefficient
+  uses the transmitted sign, which can differ from the sign of the total.
+- [ClearCodec](../protocol/clearcodec/) can invoke
+  [NSCodec](../protocol/nscodec/) for subregions.
 - [MPPC](../protocol/mppc/) expands RDP 4.0 and 5.0 compressed payloads
   on the slow and fast paths. The [client](../client.go) shares one
   compression history across both paths.
@@ -88,4 +92,6 @@ pass-through independently.
 - [MPPC history and compression flags](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/18a7c190-a540-43b3-bb55-98846dd5d16d)
 - [RDP 8.0 bulk compression limits](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/2681e919-443d-4689-a1c6-9af4bfcc1d5a)
 - [Planar bitmap format](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/9b422f69-8e05-4c6d-b6fb-fa02ef75a8f2)
+- [Progressive RemoteFX regions](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/ffa9dcfc-610c-4cc5-86ba-d9435cfb37aa)
+- [Simple tile flags and stream lengths](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/b83031ab-5df6-478c-90b3-32c3ba0fc0b4)
 - [ClearCodec compression in MS-RDPEGFX](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/6fa49bae-192f-4e25-888a-7cacfae303cf)

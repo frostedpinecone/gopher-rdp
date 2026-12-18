@@ -198,6 +198,8 @@ The repository includes targeted mutation cases.
   X.224 negotiation with in-memory transports.
 - [PPM cases](../scripts/mutants/ppm-tests.json) cover pixel output and write
   and close failures.
+- [RemoteFX cases](../scripts/mutants/rfx-tests.json) check tile ordering,
+  cache updates, stream lengths, coefficient decoding and pixel colors.
 - [RLE cases](../scripts/mutants/rle-tests.json) check interleaved run
   lengths, foreground masks, planar scanlines, chroma and buffer reuse.
 - [Linux USB cases](../scripts/mutants/usb-tests.json) check the ioctl
