@@ -3,9 +3,9 @@ package nla
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/md5"
+	"crypto/md5" //nolint:gosec // G501: NTLMv2 (MS-NLMP) is defined with MD5 and HMAC-MD5
 	"crypto/rand"
-	"crypto/rc4"
+	"crypto/rc4" //nolint:gosec // G503: NTLM key exchange and sealing (MS-NLMP) are defined with RC4
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -133,7 +133,7 @@ func (n *ntlmClient) authenticate(challengeMsg []byte) ([]byte, error) {
 	// crypto/rand.Read never returns an error: it crashes the program
 	// instead.
 	_, _ = rand.Read(n.exportedSessionKey[:])
-	cipher, _ := rc4.NewCipher(sessionBaseKey)
+	cipher, _ := rc4.NewCipher(sessionBaseKey) //nolint:gosec // G405: MS-NLMP encrypts the exported session key with RC4
 	encryptedKey := make([]byte, 16)
 	cipher.XORKeyStream(encryptedKey, n.exportedSessionKey[:])
 

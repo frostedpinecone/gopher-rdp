@@ -528,7 +528,9 @@ var isBareBoolFlag = map[string]bool{
 // parseConfigFile reads a config file and returns synthetic CLI args.
 // Format: key value per line, # comments, blank lines ignored.
 func parseConfigFile(path string) ([]string, error) {
-	data, err := os.ReadFile(path)
+	// The path comes from the user's own -config flag, or is the default
+	// file beside the executable or in the working directory.
+	data, err := os.ReadFile(path) //nolint:gosec // G703: reading the config file the user named is the point
 	if err != nil {
 		return nil, err
 	}

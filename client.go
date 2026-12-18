@@ -655,8 +655,14 @@ func (c *Client) negotiateX224(requestedProtos uint32) error {
 func (c *Client) upgradeTLS() error {
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "upgrading to TLS")
 
+	// RDP servers present self-signed certificates that no CA pool
+	// accepts, so Go's chain check stays off. The application decides
+	// trust with Options.VerifyPeerCertificate, which VerifyConnection
+	// below calls. With NLA the client also sends the password only
+	// after the server's pubKeyAuth proves that it knows the password's
+	// hash and holds this TLS key.
 	tlsConfig := &tls.Config{
-		InsecureSkipVerify: true, // RDP servers often use self-signed certs
+		InsecureSkipVerify: true, //nolint:gosec // G402: self-signed RDP certificates; trust comes from VerifyPeerCertificate
 		ServerName:         c.opts.Host,
 		MinVersion:         tls.VersionTLS10, // Some RDP servers only support TLS 1.0
 	}

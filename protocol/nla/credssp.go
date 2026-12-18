@@ -6,7 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
-	"crypto/md5"
+	"crypto/md5" //nolint:gosec // G501: Windows hashes channel bindings for NTLM with MD5
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -525,7 +525,7 @@ func computeChannelBindingsHash(certDER []byte) [16]byte {
 	// fifth word is the application data's length.
 	var header [20]byte
 	binary.LittleEndian.PutUint32(header[16:], uint32(len(prefix)+sha256.Size))
-	h := md5.New()
+	h := md5.New() //nolint:gosec // G401: MsvAvChannelBindings holds an MD5 hash (MS-NLMP 2.2.2.1)
 	h.Write(header[:])
 	h.Write([]byte(prefix))
 	h.Write(certHash[:])
