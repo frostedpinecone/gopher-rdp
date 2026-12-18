@@ -1529,154 +1529,100 @@ func (c *Client) sendDataPDU(pduType2 uint8, payload []byte) error {
 	return c.tpktConn.WriteDirect(buf)
 }
 
-// handleFinalization performs the RDP connection finalization sequence.
-// Matches MS-RDPBCGR 1.3.1.1 and the proven sequence from working
-// implementations:
-//  1. Send Synchronize, Control Cooperate, Control Request Control
-//  2. Read 3 server responses (Synchronize, Control Cooperate, Control Granted)
-//  3. Send Input Synchronize
-//  4. Send Font List
-//  5. Read Font Map response
+// finalizationReads bounds how many server PDUs, virtual channel data
+// included, each finalization step reads while it waits for its reply.
+const finalizationReads = 10
+
+// handleFinalization runs connection finalization (MS-RDPBCGR 1.3.1.1):
+//  1. Send Synchronize, Control Cooperate and Control Request Control.
+//  2. Wait for the server's Synchronize and a Control PDU.
+//  3. Send an Input Synchronize event, then the Font List.
+//  4. Wait for the Font Map.
 func (c *Client) handleFinalization() error {
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "connection finalization")
-
-	// Phase 1: Send 3 PDUs
-	if err := c.sendDataPDU(pdu.PDUType2Synchronize, pdu.EncodeSynchronize(c.userChannelID)); err != nil {
-		return fmt.Errorf("%w: sending synchronize: %w", ErrFinalizationFailed, err)
-	}
-	if err := c.sendDataPDU(pdu.PDUType2Control, pdu.EncodeControl(pdu.ControlCooperate)); err != nil {
-		return fmt.Errorf("%w: sending control cooperate: %w", ErrFinalizationFailed, err)
-	}
-	if err := c.sendDataPDU(pdu.PDUType2Control, pdu.EncodeControl(pdu.ControlRequestControl)); err != nil {
-		return fmt.Errorf("%w: sending control request: %w", ErrFinalizationFailed, err)
-	}
-
-	c.log.LogAttrs(context.Background(), slog.LevelDebug, "sent 3 finalization PDUs, reading server responses")
-
-	// Phase 2: Read 3 server responses (Synchronize, Control, Control)
-	const (
-		gotSync    = 1 << 0
-		gotControl = 1 << 1
-		phase2All  = gotSync | gotControl
-	)
-	var received uint8
-
-	for range 10 {
-		channelID, userData, err := c.readDecryptedPDU()
-		if err != nil {
-			return fmt.Errorf("%w: reading server finalization PDU: %w", ErrFinalizationFailed, err)
-		}
-
-		if channelID != c.ioChannelID {
-			c.handleVirtualChannelData(channelID, userData)
-			continue
-		}
-
-		_, scRest, err := pdu.DecodeShareControlHeader(c.logPdu, userData)
-		if err != nil {
-			return fmt.Errorf("%w: %w", ErrFinalizationFailed, err)
-		}
-
-		sdHdr, sdPayload, err := pdu.DecodeShareDataHeader(c.logPdu, scRest)
-		if err != nil {
-			return fmt.Errorf("%w: %w", ErrFinalizationFailed, err)
-		}
-
-		if sdHdr.CompressedType&mppc.FlagCompressed != 0 {
-			if compType := sdHdr.CompressedType & 0x0F; compType <= mppc.TypeRDP5 {
-				if decompressed, derr := c.mppcDecomp.Decompress(sdPayload, sdHdr.CompressedType); derr == nil {
-					sdPayload = decompressed
-				}
-			}
-		}
-
-		switch sdHdr.PDUType2 {
-		case pdu.PDUType2Synchronize:
-			c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "received server Synchronize")
-			received |= gotSync
-		case pdu.PDUType2Control:
-			c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "received server Control")
-			received |= gotControl
-		case pdu.PDUType2SetErrorInfo:
-			errCode := uint32(0)
-			if len(sdPayload) >= 4 {
-				errCode = binary.LittleEndian.Uint32(sdPayload[:4])
-			}
-			if errCode != 0 {
-				return fmt.Errorf("%w: server error info: 0x%08X (%s)", ErrFinalizationFailed, errCode, pdu.ErrorInfoName(errCode))
-			}
-			c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "received Set Error Info", util.Hex8("code", errCode))
-		default:
-			c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "finalization phase2: ignoring pduType2", slog.Int("pduType2", int(sdHdr.PDUType2)))
-		}
-
-		if received&phase2All == phase2All {
-			break
+	for _, step := range []struct {
+		name     string
+		pduType2 uint8
+		data     []byte
+	}{
+		{"synchronize", pdu.PDUType2Synchronize, pdu.EncodeSynchronize(c.userChannelID)},
+		{"control cooperate", pdu.PDUType2Control, pdu.EncodeControl(pdu.ControlCooperate)},
+		{"control request", pdu.PDUType2Control, pdu.EncodeControl(pdu.ControlRequestControl)},
+	} {
+		if err := c.sendDataPDU(step.pduType2, step.data); err != nil {
+			return fmt.Errorf("%w: sending %s: %w", ErrFinalizationFailed, step.name, err)
 		}
 	}
-	if received&phase2All != phase2All {
-		return fmt.Errorf("%w: did not receive Sync+Control responses (got mask=0x%02X)", ErrFinalizationFailed, received)
+	var gotSync, gotControl bool
+	err := c.awaitFinalization("the server's Synchronize and Control", func(pduType2 uint8) bool {
+		gotSync = gotSync || pduType2 == pdu.PDUType2Synchronize
+		gotControl = gotControl || pduType2 == pdu.PDUType2Control
+		return gotSync && gotControl
+	})
+	if err != nil {
+		return err
 	}
-
-	// Phase 3: Send Input Synchronize (before fonts, per MS-RDPBCGR 1.3.1.1)
 	c.sendInputSynchronize()
-
-	// Phase 4: Send Font List
 	if err := c.sendDataPDU(pdu.PDUType2FontList, pdu.EncodeFontList()); err != nil {
 		return fmt.Errorf("%w: sending font list: %w", ErrFinalizationFailed, err)
 	}
+	err = c.awaitFinalization("the Font Map", func(pduType2 uint8) bool {
+		return pduType2 == pdu.PDUType2FontMap
+	})
+	if err != nil {
+		return err
+	}
+	c.log.LogAttrs(context.Background(), slog.LevelInfo, "finalization complete")
+	return nil
+}
 
-	c.log.LogAttrs(context.Background(), slog.LevelDebug, "sent input sync + font list, reading font map")
-
-	// Phase 5: Read Font Map response
-	for range 10 {
-		channelID, userData, err := c.readDecryptedPDU()
+// awaitFinalization reads server PDUs until done reports that the reply
+// named by step has arrived, for at most finalizationReads PDUs.
+func (c *Client) awaitFinalization(step string, done func(pduType2 uint8) bool) error {
+	for range finalizationReads {
+		pduType2, err := c.readFinalizationPDU()
 		if err != nil {
-			return fmt.Errorf("%w: reading font map: %w", ErrFinalizationFailed, err)
+			return fmt.Errorf("%w: waiting for %s: %w", ErrFinalizationFailed, step, err)
 		}
-
-		if channelID != c.ioChannelID {
-			c.handleVirtualChannelData(channelID, userData)
-			continue
-		}
-
-		_, scRest, err := pdu.DecodeShareControlHeader(c.logPdu, userData)
-		if err != nil {
-			return fmt.Errorf("%w: %w", ErrFinalizationFailed, err)
-		}
-
-		sdHdr, sdPayload, err := pdu.DecodeShareDataHeader(c.logPdu, scRest)
-		if err != nil {
-			return fmt.Errorf("%w: %w", ErrFinalizationFailed, err)
-		}
-
-		if sdHdr.CompressedType&mppc.FlagCompressed != 0 {
-			if compType := sdHdr.CompressedType & 0x0F; compType <= mppc.TypeRDP5 {
-				if decompressed, derr := c.mppcDecomp.Decompress(sdPayload, sdHdr.CompressedType); derr == nil {
-					sdPayload = decompressed
-				}
-			}
-		}
-
-		switch sdHdr.PDUType2 {
-		case pdu.PDUType2FontMap:
-			c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "received server Font Map")
-			c.log.LogAttrs(context.Background(), slog.LevelInfo, "finalization complete")
+		if done(pduType2) {
 			return nil
-		case pdu.PDUType2SetErrorInfo:
-			errCode := uint32(0)
-			if len(sdPayload) >= 4 {
-				errCode = binary.LittleEndian.Uint32(sdPayload[:4])
-			}
-			if errCode != 0 {
-				return fmt.Errorf("%w: server error info: 0x%08X (%s)", ErrFinalizationFailed, errCode, pdu.ErrorInfoName(errCode))
-			}
-		default:
-			c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "finalization phase5: ignoring pduType2", slog.Int("pduType2", int(sdHdr.PDUType2)))
 		}
 	}
+	return fmt.Errorf("%w: did not receive %s", ErrFinalizationFailed, step)
+}
 
-	return fmt.Errorf("%w: did not receive Font Map response", ErrFinalizationFailed)
+// readFinalizationPDU reads one server PDU and returns its Share Data
+// type. Virtual channel data goes to its handler and returns type 0. A
+// Set Error Info PDU with a nonzero code is an error. The type is read
+// from the uncompressed header, so it is known even when the payload
+// uses bulk compression that the client cannot expand.
+func (c *Client) readFinalizationPDU() (uint8, error) {
+	channelID, userData, err := c.readDecryptedPDU()
+	if err != nil {
+		return 0, err
+	}
+	if channelID != c.ioChannelID {
+		c.handleVirtualChannelData(channelID, userData)
+		return 0, nil
+	}
+	_, rest, err := pdu.DecodeShareControlHeader(c.logPdu, userData)
+	if err != nil {
+		return 0, err
+	}
+	hdr, payload, err := pdu.DecodeShareDataHeader(c.logPdu, rest)
+	if err != nil {
+		return 0, err
+	}
+	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "finalization PDU", slog.Int("pduType2", int(hdr.PDUType2)))
+	// A payload that cannot be expanded is nil, so its error code is
+	// unknown and ignored.
+	payload, _ = c.bulkDecompress(c.logPdu, payload, hdr.CompressedType)
+	if hdr.PDUType2 == pdu.PDUType2SetErrorInfo && len(payload) >= 4 {
+		if code := binary.LittleEndian.Uint32(payload); code != 0 {
+			return 0, fmt.Errorf("server error info: 0x%08X (%s)", code, pdu.ErrorInfoName(code))
+		}
+	}
+	return hdr.PDUType2, nil
 }
 
 // receiveLoop reads server PDUs in a background goroutine and dispatches them.

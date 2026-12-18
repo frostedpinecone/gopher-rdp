@@ -108,16 +108,16 @@ func TestStaticChannelMemoryLimit(t *testing.T) {
 	}
 }
 
-// shareDataPDU wraps a payload in Share Control and Share Data headers
-// with the given compression flags.
-func shareDataPDU(compression byte, payload []byte) []byte {
+// sharePDU wraps a payload of the given type in Share Control and
+// Share Data headers with the given compression flags.
+func sharePDU(pduType2, compression byte, payload []byte) []byte {
 	b := binary.LittleEndian.AppendUint16(nil, uint16(18+len(payload)))
 	b = binary.LittleEndian.AppendUint16(b, pdu.TypeData)
 	b = binary.LittleEndian.AppendUint16(b, 1002)
 	b = binary.LittleEndian.AppendUint32(b, 0x10000)
 	b = append(b, 0, 1)
 	b = binary.LittleEndian.AppendUint16(b, uint16(len(payload)))
-	b = append(b, pdu.PDUType2Update, compression)
+	b = append(b, pduType2, compression)
 	b = binary.LittleEndian.AppendUint16(b, uint16(len(payload)))
 	return append(b, payload...)
 }
@@ -131,7 +131,7 @@ func TestSlowPathUnsupportedCompression(t *testing.T) {
 		var updates int
 		c := &Client{logPdu: discardLogger, logFp: discardLogger}
 		c.OnBitmap(func(*BitmapUpdate) { updates++ })
-		c.handleSlowPathPDU(shareDataPDU(compression, buildBitmapPayload([]byte{0xaa, 0xbb})))
+		c.handleSlowPathPDU(sharePDU(pdu.PDUType2Update, compression, buildBitmapPayload([]byte{0xaa, 0xbb})))
 		want := 0
 		if compression == 0 {
 			want = 1

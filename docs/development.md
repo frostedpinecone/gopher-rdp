@@ -229,6 +229,10 @@ The repository includes targeted mutation cases.
   each dynamic channel. [The tests](../client_channels_test.go) run
   `mcsConnect` against a scripted Connect Response and open channels
   with real Create Requests.
+- [Finalization cases](../scripts/mutants/client-finalization-tests.json)
+  check the order in which [the client](../client_finalization_test.go)
+  sends its finalization PDUs and reads the server's, the limit on PDUs
+  read per step, channel data and Set Error Info during finalization.
 - [Licensing cases](../scripts/mutants/client-licensing-tests.json) check
   the MS-RDPELE handshake against [a license server](../client_licensing_test.go)
   with an RSA key: the encrypted pre-master secret, the challenge
