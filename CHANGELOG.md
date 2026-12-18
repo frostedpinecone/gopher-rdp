@@ -117,6 +117,11 @@
   reactivated desktops also handle an implicit first PatBlt correctly.
 - Fixed drawing order alignment after frame markers and GlyphIndex
   updates that carry the coordinate delta flag.
+- Fixed missing polylines, gaps at shared XOR vertices and clipped
+  ellipse edges. Incomplete point lists no longer draw partial shapes.
+- Fixed inline FastGlyph bitmaps, text positioning and transparent
+  backgrounds in both rendering paths. Desktop saves now check the full
+  cache range before converting pixel offsets to bytes.
 
 ## Inherited upstream history
 

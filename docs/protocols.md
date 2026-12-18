@@ -85,6 +85,13 @@ pass-through independently.
   [brushes](../protocol/orders/brushcache.go) use the session palette.
   The [glyph cache](../protocol/orders/cache.go) checks the indices and
   padded bitmaps of a whole order before replacing entries.
+- The [text renderer](../protocol/orders/render.go) draws into a reusable
+  RGBA tile or directly onto the framebuffer. FastGlyph carries a single
+  cache index or a complete Revision 2 glyph with variable-width fields.
+  Both paths use the same clipping and text placement rules.
+- [Polylines and polygons](../protocol/orders/draw.go) share a packed
+  point list. Its first bytes identify omitted coordinates. The order
+  decoder has already consumed the list length.
 - [Pointer updates](../protocol/pointer/) include color and new pointer
   updates with AND and XOR masks.
 
@@ -106,6 +113,10 @@ pass-through independently.
 - [RDP 8.0 bulk compression limits](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/2681e919-443d-4689-a1c6-9af4bfcc1d5a)
 - [Primary order state, flags and bounds](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/23f766d4-8343-4e6b-8281-071ddccc0272)
 - [GlyphIndex field widths](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/8e906465-a1da-4d06-91db-54beb7827381)
+- [FastIndex rectangle and origin flags](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/ac55f919-acb9-43c1-a3ec-33802929f9f7)
+- [FastGlyph cache references and inline data](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/839e963c-e24a-42ad-b4bd-eb108340629c)
+- [Revision 2 glyph geometry and padding](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/7facfe55-7db1-4a47-a38e-bc223cce5dc4)
+- [Delta-encoded points](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/6c7b2a52-103c-4a7d-a2a9-997416d4a475)
 - [Cache Bitmap Revision 1](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/c9365b32-0be5-47c9-af1a-feba2ea1ee9f)
 - [Cache Bitmap Revision 2](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/3c76f8fb-fcaa-4ca6-9d2e-3f449bdbed40)
 - [Bitmap row order and alignment](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/84a3d4d2-5523-4e49-9a48-33952c559485)

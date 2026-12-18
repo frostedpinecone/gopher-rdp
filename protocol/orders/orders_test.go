@@ -1,6 +1,7 @@
 package orders
 
 import (
+	"image"
 	"slices"
 	"testing"
 )
@@ -115,8 +116,8 @@ func TestBlitGlyph1bpp(t *testing.T) {
 	dstW, dstH := 8, 4
 	dst := make([]byte, dstW*dstH*4)
 
-	blitGlyph1bpp(dst, dstW, dstH, 0, 0, 0, 0,
-		src, 4, 2, 0xFF, 0xFF, 0xFF)
+	run := glyphRun{pixels: dst, bounds: image.Rect(0, 0, dstW, dstH), r: 255, g: 255, b: 255}
+	run.blit(&CachedGlyph{Data: src, CX: 4, CY: 2})
 
 	// Check row 0, col 0 (top-left logical → bottom-up buffer row dstH-1-0 = 3)
 	// Pixel (0,0) → buffer row 3, col 0

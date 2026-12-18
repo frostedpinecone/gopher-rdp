@@ -1,95 +1,50 @@
 package orders
 
-// DesktopSaveCache holds a linear byte buffer for DesktopSave/SaveBitmap orders.
-// The server stores/restores rectangular framebuffer regions at byte offsets.
-// Size matches the desktopSaveSize advertised in the Order capability set.
+// DesktopSaveCache holds bottom-up framebuffer regions at pixel offsets.
 type DesktopSaveCache struct {
 	data [desktopSaveCacheSize]byte
 }
 
-// desktopSaveCacheSize = 0x38400 * 4 = 921600 bytes (MS-RDPBCGR 2.2.7.1.5).
-// This corresponds to desktopSaveSize=230400 (in pixels) * 4 bytes/pixel.
+// desktopSaveCacheSize reserves four bytes per advertised pixel.
 const desktopSaveCacheSize = 230400 * 4
 
-// Save copies a rectangle from the framebuffer (top-down RGBA) into the cache.
-// offset is in pixel units (multiplied by 4 internally).
-// fb is the framebuffer pixels, fbW/fbH the framebuffer dimensions.
-// The framebuffer is bottom-up BGRX with stride = fbW*4.
+// Save copies an inclusive rectangle from the bottom-up framebuffer.
 func (dc *DesktopSaveCache) Save(offset uint32, left, top, right, bottom int, fb []byte, fbW, fbH int) {
-	w := right - left + 1
-	h := bottom - top + 1
-	if w <= 0 || h <= 0 {
-		return
-	}
-
-	byteOff := int(offset) * 4
-	need := w * h * 4
-	if byteOff+need > len(dc.data) {
-		return
-	}
-
-	fbStride := fbW * 4
-	idx := byteOff
-	for dy := range h {
-		// framebuffer is bottom-up: logical row (top+dy) → buffer row (fbH-1-(top+dy))
-		fbRow := fbH - 1 - (top + dy)
-		if fbRow < 0 || fbRow >= fbH {
-			idx += w * 4
-			continue
-		}
-		for dx := range w {
-			px := left + dx
-			if px < 0 || px >= fbW {
-				idx += 4
-				continue
-			}
-			fi := fbRow*fbStride + px*4
-			dc.data[idx] = fb[fi]
-			dc.data[idx+1] = fb[fi+1]
-			dc.data[idx+2] = fb[fi+2]
-			dc.data[idx+3] = fb[fi+3]
-			idx += 4
-		}
-	}
+	dc.copyRect(offset, left, top, right, bottom, fb, fbW, fbH, false)
 }
 
-// Restore copies a rectangle from the cache back into the framebuffer.
-// Returns the bounding rectangle (x, y, w, h) of the restored area.
+// Restore copies the saved pixels back and returns the visible rectangle.
 func (dc *DesktopSaveCache) Restore(offset uint32, left, top, right, bottom int, fb []byte, fbW, fbH int) (x, y, w, h int) {
-	w = right - left + 1
-	h = bottom - top + 1
-	if w <= 0 || h <= 0 {
+	return dc.copyRect(offset, left, top, right, bottom, fb, fbW, fbH, true)
+}
+
+// copyRect validates the full cache range in pixels before computing
+// byte offsets. Clipping the screen must preserve the saved row stride.
+func (dc *DesktopSaveCache) copyRect(offset uint32, left, top, right, bottom int, fb []byte, fbW, fbH int, restore bool) (int, int, int, int) {
+	const pixels = desktopSaveCacheSize / 4
+	if offset >= pixels || left > right || top > bottom || !fitsFrame(fb, fbW, fbH) {
 		return 0, 0, 0, 0
 	}
-
-	byteOff := int(offset) * 4
-	need := w * h * 4
-	if byteOff+need > len(dc.data) {
+	width, height := right-left+1, bottom-top+1
+	if width <= 0 || height <= 0 || width > (pixels-int(offset))/height {
 		return 0, 0, 0, 0
 	}
-
-	fbStride := fbW * 4
-	idx := byteOff
-	for dy := 0; dy < h; dy++ {
-		fbRow := fbH - 1 - (top + dy)
-		if fbRow < 0 || fbRow >= fbH {
-			idx += w * 4
-			continue
-		}
-		for dx := 0; dx < w; dx++ {
-			px := left + dx
-			if px < 0 || px >= fbW {
-				idx += 4
-				continue
-			}
-			fi := fbRow*fbStride + px*4
-			fb[fi] = dc.data[idx]
-			fb[fi+1] = dc.data[idx+1]
-			fb[fi+2] = dc.data[idx+2]
-			fb[fi+3] = dc.data[idx+3]
-			idx += 4
+	x0, y0 := max(0, left), max(0, top)
+	x1, y1 := min(fbW-1, right), min(fbH-1, bottom)
+	if x0 > x1 || y0 > y1 {
+		return 0, 0, 0, 0
+	}
+	rowBytes := (x1 - x0 + 1) * 4
+	for y := y0; y <= y1; y++ {
+		screen := ((fbH-1-y)*fbW + x0) * 4
+		cached := (int(offset) + (y-top)*width + (x0 - left)) * 4
+		row := fb[screen : screen+rowBytes]
+		saved := dc.data[cached : cached+rowBytes]
+		if restore {
+			copy(row, saved)
+		} else {
+			copy(saved, row)
 		}
 	}
-
-	return left, top, w, h
+	return x0, y0, x1 - x0 + 1, y1 - y0 + 1
 }

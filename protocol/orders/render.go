@@ -2,636 +2,353 @@ package orders
 
 import (
 	"encoding/binary"
+	"image"
+
+	"github.com/frostedpinecone/gopher-rdp/protocol/internal/bitmap"
 )
 
-// RenderOpaqueRect renders an OpaqueRect order into an RGBA pixel buffer.
-// serverBpp is needed when the server uses 15/16bpp and the three color bytes
-// encode a 16-bit value rather than individual R/G/B components.
+// RenderOpaqueRect returns a solid bottom-up RGBA tile. The session
+// depth determines how to interpret the three transmitted color bytes.
 func RenderOpaqueRect(buf []byte, s *OpaqueRectState, serverBpp int, pal *[256][3]byte) (
 	pixels []byte, x, y, w, h int, outBuf []byte) {
-	w = int(s.Width)
-	h = int(s.Height)
-	if w <= 0 || h <= 0 {
+	w, h = int(s.Width), int(s.Height)
+	n := bitmap.RGBABytes(w, h)
+	if n == 0 {
 		return nil, 0, 0, 0, 0, buf
 	}
-	need := w * h * 4
-	if cap(buf) >= need {
-		buf = buf[:need]
-	} else {
-		buf = make([]byte, need)
-	}
-	// Reconstruct packed color and convert via ColourToRGBA
+	buf = bitmap.Resize(buf, n)
 	packed := uint32(s.ColorR) | uint32(s.ColorG)<<8 | uint32(s.ColorB)<<16
-	cr, cg, cb := ColourToRGBA(packed, serverBpp, pal)
-	for i := 0; i < need; i += 4 {
-		buf[i] = cr
-		buf[i+1] = cg
-		buf[i+2] = cb
-		buf[i+3] = 0xFF
+	r, g, b := ColourToRGBA(packed, serverBpp, pal)
+	for i := 0; i < n; i += 4 {
+		buf[i], buf[i+1], buf[i+2], buf[i+3] = r, g, b, 255
 	}
 	return buf, int(s.Left), int(s.Top), w, h, buf
 }
 
-// RenderGlyphIndex renders a GlyphIndex primary order into an RGBA pixel buffer.
-// buf is a reusable pixel buffer that may be grown. Returns the pixel data,
-// position/size, and the (possibly grown) buffer for reuse.
-// Transparent background pixels have alpha=0; use BlendRect to blit.
+// RenderGlyphIndex renders cached text into a reusable RGBA tile.
+// Transparent pixels preserve the destination during compositing.
 func RenderGlyphIndex(buf []byte, s *GlyphIndexState, cache *GlyphCache, serverBpp int, pal *[256][3]byte) (
 	pixels []byte, x, y, w, h int, outBuf []byte) {
-	// MS-RDPEGDI backColor/foreColor names are swapped from their actual usage
-	// (field 4 = FGColour, field 5 = BGColour per MS-RDPEGDI 2.2.2.2.1.2.5).
-	return renderGlyphs(buf, cache, s.CacheID, s.FlAccel, s.UlCharInc,
-		s.ForeColor, s.BackColor,
-		s.BkLeft, s.BkTop, s.BkRight, s.BkBottom,
-		s.OpLeft, s.OpTop, s.OpRight, s.OpBottom,
-		s.X, s.Y, s.VarBytes[:s.VarLen], serverBpp, pal, s.FOpRedundant)
+	return glyphText(s).tile(buf, cache, serverBpp, pal)
 }
 
-// RenderFastIndex renders a FastIndex primary order into an RGBA pixel buffer.
-// Transparent background pixels have alpha=0; use BlendRect to blit.
+// RenderFastIndex renders a FastIndex order into a reusable RGBA tile.
 func RenderFastIndex(buf []byte, s *FastIndexState, cache *GlyphCache, serverBpp int, pal *[256][3]byte) (
 	pixels []byte, x, y, w, h int, outBuf []byte) {
-	ulCharInc := uint8(s.FDrawing)
-	flAccel := uint8(s.FDrawing >> 8)
-	return renderGlyphs(buf, cache, s.CacheID, flAccel, ulCharInc,
-		s.ForeColor, s.BackColor,
-		s.BkLeft, s.BkTop, s.BkRight, s.BkBottom,
-		s.OpLeft, s.OpTop, s.OpRight, s.OpBottom,
-		s.X, s.Y, s.VarBytes[:s.VarLen], serverBpp, pal, 0)
+	return fastText(s).tile(buf, cache, serverBpp, pal)
 }
 
-// renderGlyphs renders glyph text into a pixel buffer.
-// mixmode: 0=transparent (no bg fill unless opaque rect valid), 1=opaque (fill bk rect with bgColor).
-// Only fills background when boxcx>1 or mixmode==opaque (MS-RDPEGDI 2.2.2.2.1.2.5).
-func renderGlyphs(buf []byte, cache *GlyphCache,
-	cacheID, flAccel, ulCharInc uint8,
-	backColor, foreColor uint32,
-	bkLeft, bkTop, bkRight, bkBottom int16,
-	opLeft, opTop, opRight, opBottom int16,
-	glyphX, glyphY int16, varData []byte, serverBpp int, pal *[256][3]byte, mixmode uint8) (
-	pixels []byte, rx, ry, rw, rh int, outBuf []byte) {
-
-	// MS-RDPEGDI 2.2.2.2.1.1.2.13/14: x=0x8000 sentinel → use bkLeft
-	if glyphX == -32768 {
-		glyphX = bkLeft
-	}
-
-	// Determine output rectangle from bk rect
-	left, top := int(bkLeft), int(bkTop)
-	right, bottom := int(bkRight), int(bkBottom)
-
-	// If opaque rect is valid and larger, use it for output size
-	opW := int(opRight) - int(opLeft)
-	opH := int(opBottom) - int(opTop)
-	if opW > 0 && opH > 0 {
-		if opW > right-left || opH > bottom-top {
-			left, top = int(opLeft), int(opTop)
-			right, bottom = int(opRight), int(opBottom)
-		}
-	}
-
-	w := right - left
-	h := bottom - top
-	if w <= 0 || h <= 0 {
-		return nil, 0, 0, 0, 0, buf
-	}
-
-	// Ensure buffer is large enough
-	need := w * h * 4
-	if cap(buf) >= need {
-		buf = buf[:need]
-	} else {
-		buf = make([]byte, need)
-	}
-
-	// Initialize buffer as fully transparent (alpha=0).
-	clear(buf[:need])
-
-	bgR, bgG, bgB := ColourToRGBA(backColor, serverBpp, pal)
-
-	// Background fill (MS-RDPEGDI 2.2.2.2.1.2.5 opaque rectangle)
-	if opW > 1 && opH > 0 {
-		fillRect(buf, w, h, left, top,
-			int(opLeft), int(opTop), int(opRight), int(opBottom),
-			bgR, bgG, bgB)
-	} else if mixmode == 1 {
-		fillRect(buf, w, h, left, top,
-			int(bkLeft), int(bkTop), int(bkRight), int(bkBottom),
-			bgR, bgG, bgB)
-	}
-
-	// Walk variable bytes to render glyphs
-	fgR, fgG, fgB := ColourToRGBA(foreColor, serverBpp, pal)
-
-	walkGlyphs(buf, w, h, left, top, cache, cacheID, flAccel, ulCharInc,
-		fgR, fgG, fgB, varData, int(glyphX), int(glyphY), 0)
-
-	return buf, left, top, w, h, buf
+// RenderFastGlyph caches an optional inline bitmap and draws one glyph.
+func RenderFastGlyph(buf []byte, s *FastIndexState, cache *GlyphCache, serverBpp int, pal *[256][3]byte) (
+	pixels []byte, x, y, w, h int, outBuf []byte) {
+	return fastGlyph(s, cache).tile(buf, cache, serverBpp, pal)
 }
 
-// walkGlyphs processes a glyph variable-data stream, handling individual glyph
-// indices and fragment opcodes per MS-RDPEGDI 2.2.2.2.1.1.2.13:
-//   - USE (0xFE): replay a cached fragment
-//   - ADD (0xFF): trailing marker — cache the preceding glyph bytes
-//
-// depth limits recursion to prevent loops from malformed fragment references.
-// Returns the updated curX position.
-func walkGlyphs(buf []byte, w, h, left, top int, cache *GlyphCache,
-	cacheID, flAccel, ulCharInc uint8,
-	fgR, fgG, fgB uint8, varData []byte, curX, curY int, depth int) int {
-
-	if depth > 1 {
-		return curX
-	}
-
-	varPitch := ulCharInc == 0 && flAccel&0x20 == 0 // SO_CHAR_INC_EQUAL_BM_BASE
-
-	vi := 0
-	vlen := len(varData)
-
-	for vi < vlen {
-		b := varData[vi]
-		vi++
-
-		if b == 0xFE {
-			// USE — replay a cached fragment, then read optional delta
-			if vi >= vlen {
-				break
-			}
-			fragIndex := varData[vi]
-			vi++
-			frag := cache.GetFragment(fragIndex)
-			if frag != nil {
-				curX = walkGlyphs(buf, w, h, left, top, cache, cacheID,
-					flAccel, ulCharInc, fgR, fgG, fgB, frag, curX, curY, depth+1)
-			}
-			// Per spec: USE index is followed by a delta if variable-pitch
-			if varPitch && vi < vlen {
-				vi, curX = readGlyphDelta(varData, vi, vlen, curX)
-			}
-			continue
-		}
-
-		if b == 0xFF {
-			// ADD — trailing marker: cache the preceding glyph bytes.
-			// Format: <already-processed glyph data> 0xFF index(1) size(1)
-			// The data was already rendered; we just store it.
-			if vi+1 >= vlen {
-				break
-			}
-			fragIndex := varData[vi]
-			vi++
-			fragSize := int(varData[vi])
-			vi++
-			// The 0xFF was at vi-3; fragment data is the fragSize bytes before it
-			addPos := vi - 3
-			start := addPos - fragSize
-			if start >= 0 && start < addPos {
-				cache.SetFragment(fragIndex, varData[start:addPos])
-			}
-			continue
-		}
-
-		// Regular glyph index (0x00–0xFD)
-		glyph := cache.Get(cacheID, b)
-
-		// Read delta BEFORE drawing when variable-pitch (MS-RDPEGDI 2.2.2.2.1.2.5.1).
-		if varPitch && vi < vlen {
-			vi, curX = readGlyphDelta(varData, vi, vlen, curX)
-		}
-
-		if glyph == nil {
-			// Advance even for missing glyphs (consume delta above, advance by ulCharInc)
-			if ulCharInc > 0 {
-				curX += int(ulCharInc)
-			}
-			continue
-		}
-
-		// Blit the glyph
-		dstX := curX + int(glyph.X)
-		dstY := curY + int(glyph.Y)
-		blitGlyph1bpp(buf, w, h, left, top, dstX, dstY,
-			glyph.Data, int(glyph.CX), int(glyph.CY),
-			fgR, fgG, fgB)
-
-		// Advance cursor (MS-RDPEGDI 2.2.2.2.1.2.5.1)
-		if flAccel&0x20 != 0 {
-			// SO_CHAR_INC_EQUAL_BM_BASE / Text2ImplicitX: advance by glyph width
-			curX += int(glyph.CX)
-		} else if ulCharInc > 0 {
-			curX += int(ulCharInc)
-		}
-	}
-
-	return curX
-}
-
-// readGlyphDelta reads a variable-length delta from the glyph stream.
-// If the first byte is 0x80, the next two bytes are a LE uint16 distance.
-// Returns the updated offset and curX.
-func readGlyphDelta(data []byte, off, dlen, curX int) (int, int) {
-	dx := int(int8(data[off]))
-	off++
-	if dx&0x80 != 0 && off+1 < dlen {
-		dx = int(int16(binary.LittleEndian.Uint16(data[off:])))
-		off += 2
-	}
-	return off, curX + dx
-}
-
-// blitGlyph1bpp renders a 1bpp glyph bitmap onto an RGBA destination buffer.
-// The destination is bottom-up (row 0 = bottom scanline).
-// src is MSB-first, byte-aligned rows.
-func blitGlyph1bpp(dst []byte, dstW, dstH, dstOriginX, dstOriginY, dstX, dstY int,
-	src []byte, srcW, srcH int, fgR, fgG, fgB uint8) {
-
-	srcRowBytes := (srcW + 7) / 8
-
-	for sy := range srcH {
-		// Destination pixel Y (top-down logical) → bottom-up buffer row
-		py := dstY + sy - dstOriginY
-		if py < 0 || py >= dstH {
-			continue
-		}
-		// Bottom-up: row 0 in buffer is the bottom row
-		bufRow := (dstH - 1 - py) * dstW * 4
-
-		srcRowOff := sy * srcRowBytes
-
-		for sx := range srcW {
-			px := dstX + sx - dstOriginX
-			if px < 0 || px >= dstW {
-				continue
-			}
-
-			// MSB-first bit order
-			byteIdx := srcRowOff + sx/8
-			if byteIdx >= len(src) {
-				continue
-			}
-			bitIdx := 7 - (sx & 7)
-			if src[byteIdx]&(1<<bitIdx) != 0 {
-				off := bufRow + px*4
-				dst[off] = fgR
-				dst[off+1] = fgG
-				dst[off+2] = fgB
-				dst[off+3] = 0xFF
-			}
-		}
-	}
-}
-
-// fillRect fills a rectangle within the destination buffer.
-func fillRect(dst []byte, dstW, dstH, originX, originY int,
-	rectLeft, rectTop, rectRight, rectBottom int,
-	r, g, b uint8) {
-	for py := rectTop - originY; py < rectBottom-originY; py++ {
-		if py < 0 || py >= dstH {
-			continue
-		}
-		bufRow := (dstH - 1 - py) * dstW * 4
-		for px := rectLeft - originX; px < rectRight-originX; px++ {
-			if px < 0 || px >= dstW {
-				continue
-			}
-			off := bufRow + px*4
-			dst[off] = r
-			dst[off+1] = g
-			dst[off+2] = b
-			dst[off+3] = 0xFF
-		}
-	}
-}
-
-// dirtyRect tracks the bounding box of modified pixels.
-type dirtyRect struct {
-	x0, y0, x1, y1 int
-	valid          bool
-}
-
-func (d *dirtyRect) add(x, y, w, h int) {
-	if w <= 0 || h <= 0 {
-		return
-	}
-	rx1 := x + w
-	ry1 := y + h
-	if !d.valid {
-		d.x0, d.y0, d.x1, d.y1 = x, y, rx1, ry1
-		d.valid = true
-		return
-	}
-	if x < d.x0 {
-		d.x0 = x
-	}
-	if y < d.y0 {
-		d.y0 = y
-	}
-	if rx1 > d.x1 {
-		d.x1 = rx1
-	}
-	if ry1 > d.y1 {
-		d.y1 = ry1
-	}
-}
-
-// RenderGlyphIndexFB renders a GlyphIndex order directly into the framebuffer.
-// Returns the dirty bounding rectangle for onBitmap readback.
+// RenderGlyphIndexFB draws cached text directly on the framebuffer.
 func RenderGlyphIndexFB(fb []byte, fbW, fbH int, s *GlyphIndexState, cache *GlyphCache, serverBpp int, pal *[256][3]byte) (
 	x, y, w, h int) {
-	return renderGlyphsFB(fb, fbW, fbH, cache, s.CacheID, s.FlAccel, s.UlCharInc,
-		s.ForeColor, s.BackColor,
-		s.BkLeft, s.BkTop, s.BkRight, s.BkBottom,
-		s.OpLeft, s.OpTop, s.OpRight, s.OpBottom,
-		s.X, s.Y, s.VarBytes[:s.VarLen], serverBpp, pal, s.FOpRedundant)
+	return glyphText(s).frame(fb, fbW, fbH, cache, serverBpp, pal)
 }
 
-// RenderFastIndexFB renders a FastIndex order directly into the framebuffer.
+// RenderFastIndexFB draws a FastIndex order directly on the framebuffer.
 func RenderFastIndexFB(fb []byte, fbW, fbH int, s *FastIndexState, cache *GlyphCache, serverBpp int, pal *[256][3]byte) (
 	x, y, w, h int) {
-	ulCharInc := uint8(s.FDrawing)
-	flAccel := uint8(s.FDrawing >> 8)
-	return renderGlyphsFB(fb, fbW, fbH, cache, s.CacheID, flAccel, ulCharInc,
-		s.ForeColor, s.BackColor,
-		s.BkLeft, s.BkTop, s.BkRight, s.BkBottom,
-		s.OpLeft, s.OpTop, s.OpRight, s.OpBottom,
-		s.X, s.Y, s.VarBytes[:s.VarLen], serverBpp, pal, 0)
+	return fastText(s).frame(fb, fbW, fbH, cache, serverBpp, pal)
 }
 
-// RenderFastGlyphFB renders a FastGlyph order directly into the framebuffer.
+// RenderFastGlyphFB draws a single glyph directly on the framebuffer.
 func RenderFastGlyphFB(fb []byte, fbW, fbH int, s *FastIndexState, cache *GlyphCache, serverBpp int, pal *[256][3]byte) (
 	x, y, w, h int) {
-	cacheID := s.CacheID
-	ulCharInc := uint8(s.FDrawing)
-	flAccel := uint8(s.FDrawing >> 8)
+	return fastGlyph(s, cache).frame(fb, fbW, fbH, cache, serverBpp, pal)
+}
 
-	varData := s.VarBytes[:s.VarLen]
-	if len(varData) == 0 {
+// textOrder resolves omitted edges and origin sentinels without changing
+// the wire values saved for subsequent orders. BackColor is the text ink.
+type textOrder struct {
+	box, opaque     image.Rectangle
+	pos             image.Point
+	ink, paper      uint32
+	id, flags, step byte
+	data            []byte
+	single          bool
+}
+
+// glyphText keeps the background transparent for a redundant rectangle.
+func glyphText(s *GlyphIndexState) textOrder {
+	t := textOrder{
+		box: image.Rectangle{Min: image.Pt(int(s.BkLeft), int(s.BkTop)), Max: image.Pt(int(s.BkRight), int(s.BkBottom))},
+		pos: image.Pt(int(s.X), int(s.Y)),
+		ink: s.BackColor, paper: s.ForeColor, id: s.CacheID, flags: s.FlAccel, step: s.UlCharInc,
+		data: s.VarBytes[:s.VarLen],
+	}
+	if s.FOpRedundant == 0 {
+		t.opaque = image.Rectangle{Min: image.Pt(int(s.OpLeft), int(s.OpTop)), Max: image.Pt(int(s.OpRight), int(s.OpBottom))}
+	}
+	return t
+}
+
+// fastText interprets both origin sentinels and the two opaque rectangle
+// encodings shared by FastIndex and FastGlyph.
+func fastText(s *FastIndexState) textOrder {
+	t := textOrder{
+		box:    image.Rectangle{Min: image.Pt(int(s.BkLeft), int(s.BkTop)), Max: image.Pt(int(s.BkRight), int(s.BkBottom))},
+		opaque: image.Rectangle{Min: image.Pt(int(s.OpLeft), int(s.OpTop)), Max: image.Pt(int(s.OpRight), int(s.OpBottom))},
+		pos:    image.Pt(int(s.X), int(s.Y)),
+		ink:    s.BackColor, paper: s.ForeColor, id: s.CacheID, flags: byte(s.FDrawing >> 8), step: byte(s.FDrawing & 0xff),
+		data: s.VarBytes[:s.VarLen],
+	}
+	if s.X == -32768 {
+		t.pos.X = t.box.Min.X
+	}
+	if s.Y == -32768 {
+		t.pos.Y = t.box.Min.Y
+	}
+	if s.OpBottom == -32768 {
+		switch s.OpTop & 15 {
+		case 15:
+			t.opaque = t.box
+		case 13:
+			t.opaque = t.box
+			t.opaque.Max.X = int(s.OpRight)
+		default:
+			t.opaque = image.Rectangle{}
+		}
+	}
+	return t
+}
+
+// fastGlyph accepts a cache index alone or a complete Revision 2 glyph.
+// A rejected replacement must never draw the previous cache entry.
+func fastGlyph(s *FastIndexState, cache *GlyphCache) textOrder {
+	t := fastText(s)
+	if len(t.data) == 0 || t.id >= 10 || t.data[0] >= 254 {
+		return textOrder{}
+	}
+	if len(t.data) > 1 {
+		glyph, ok := inlineGlyph(t.data[1:])
+		if !ok {
+			return textOrder{}
+		}
+		cache.Set(t.id, t.data[0], &glyph)
+		t.data = t.data[:1]
+	}
+	t.single = true
+	return t
+}
+
+// inlineGlyph reads variable-width geometry, top-down rows padded to
+// four bytes in total, then two bytes reserved for a Unicode character.
+func inlineGlyph(data []byte) (CachedGlyph, bool) {
+	x, off := glyphOffset(data, 0)
+	y, off := glyphOffset(data, off)
+	w, off := readVar2(data, off)
+	h, off := readVar2(data, off)
+	n := (int(w) + 7) / 8 * int(h)
+	padded := (n + 3) &^ 3
+	if off < 0 || len(data)-off != padded+2 {
+		return CachedGlyph{}, false
+	}
+	return CachedGlyph{X: x, Y: y, CX: w, CY: h, Data: data[off : off+n]}, true
+}
+
+// glyphOffset uses sign and magnitude, unlike a point list delta.
+func glyphOffset(data []byte, off int) (int16, int) {
+	if off < 0 || off >= len(data) {
+		return 0, -1
+	}
+	b := data[off]
+	off++
+	v := int16(b & 0x3f)
+	if b&0x80 != 0 {
+		if off >= len(data) {
+			return 0, -1
+		}
+		v = v<<8 | int16(data[off])
+		off++
+	}
+	if b&0x40 != 0 {
+		v = -v
+	}
+	return v, off
+}
+
+// tile covers the text box and any opaque background in screen space.
+func (t textOrder) tile(buf []byte, cache *GlyphCache, depth int, pal *[256][3]byte) ([]byte, int, int, int, int, []byte) {
+	box := t.box.Union(t.opaque)
+	n := bitmap.RGBABytes(box.Dx(), box.Dy())
+	if n == 0 {
+		return nil, 0, 0, 0, 0, buf
+	}
+	buf = bitmap.Resize(buf, n)
+	clear(buf)
+	t.draw(buf, box, cache, depth, pal)
+	return buf, box.Min.X, box.Min.Y, box.Dx(), box.Dy(), buf
+}
+
+// frame clips to the supplied framebuffer even for orders with no
+// text box. It reports only the area touched by visible content.
+func (t textOrder) frame(fb []byte, w, h int, cache *GlyphCache, depth int, pal *[256][3]byte) (int, int, int, int) {
+	if !fitsFrame(fb, w, h) {
 		return 0, 0, 0, 0
 	}
-
-	glyphIdx := varData[0]
-
-	// If inline glyph data present (varLen > 1), cache it
-	if len(varData) > 1 {
-		gd := varData[1:]
-		if len(gd) >= 8 {
-			g := CachedGlyph{
-				X:  int16(binary.LittleEndian.Uint16(gd[0:])),
-				Y:  int16(binary.LittleEndian.Uint16(gd[2:])),
-				CX: binary.LittleEndian.Uint16(gd[4:]),
-				CY: binary.LittleEndian.Uint16(gd[6:]),
-			}
-			bitmapLen := int((g.CX+7)/8) * int(g.CY)
-			if len(gd) >= 8+bitmapLen {
-				g.Data = gd[8 : 8+bitmapLen]
-				cache.Set(cacheID, glyphIdx, &g)
-			}
-		}
-	}
-
-	var singleGlyph [1]byte
-	singleGlyph[0] = glyphIdx
-
-	return renderGlyphsFB(fb, fbW, fbH, cache, cacheID, flAccel, ulCharInc,
-		s.ForeColor, s.BackColor,
-		s.BkLeft, s.BkTop, s.BkRight, s.BkBottom,
-		s.OpLeft, s.OpTop, s.OpRight, s.OpBottom,
-		s.X, s.Y, singleGlyph[:], serverBpp, pal, 0)
+	dirty := t.draw(fb, image.Rect(0, 0, w, h), cache, depth, pal)
+	return dirty.Min.X, dirty.Min.Y, dirty.Dx(), dirty.Dy()
 }
 
-// renderGlyphsFB renders glyph text directly into the framebuffer.
-// Background fill and glyph blitting happen at absolute screen coordinates
-// with no intermediate buffer (MS-RDPEGDI 2.2.2.2.1.2.5).
-func renderGlyphsFB(fb []byte, fbW, fbH int, cache *GlyphCache,
-	cacheID, flAccel, ulCharInc uint8,
-	backColor, foreColor uint32,
-	bkLeft, bkTop, bkRight, bkBottom int16,
-	opLeft, opTop, opRight, opBottom int16,
-	glyphX, glyphY int16, varData []byte, serverBpp int, pal *[256][3]byte, mixmode uint8) (
-	rx, ry, rw, rh int) {
-
-	if fbW <= 0 || fbH <= 0 || len(fb) < fbW*fbH*4 {
-		return 0, 0, 0, 0
-	}
-
-	// MS-RDPEGDI 2.2.2.2.1.1.2.13/14: x=0x8000 sentinel → use bkLeft
-	if glyphX == -32768 {
-		glyphX = bkLeft
-	}
-
-	// NOTE: opBottom=0x8000 sentinel is NOT converted here.
-	// When opBottom is the sentinel, boxcy is very negative, so the
-	// fillRect call draws nothing.
-
-	bgR, bgG, bgB := ColourToRGBA(backColor, serverBpp, pal)
-	boxW := int(opRight) - int(opLeft)
-	boxH := int(opBottom) - int(opTop)
-
-	var dirty dirtyRect
-
-	// Background fill (MS-RDPEGDI 2.2.2.2.1.2.5 opaque rectangle).
-	// Condition: boxcx > 1 (only checks width, not height;
-	// negative boxH simply means fillRect draws nothing).
-	if boxW > 1 {
-		// Clamp to framebuffer width
-		bw := boxW
-		if int(opLeft)+bw > fbW {
-			bw = fbW - int(opLeft)
-		}
-		if boxH > 0 {
-			fillRectFB(fb, fbW, fbH, int(opLeft), int(opTop), bw, boxH, bgR, bgG, bgB)
-			dirty.add(int(opLeft), int(opTop), bw, boxH)
-		}
-	} else if mixmode == 1 {
-		clipW := int(bkRight) - int(bkLeft)
-		clipH := int(bkBottom) - int(bkTop)
-		if clipW > 0 && clipH > 0 {
-			fillRectFB(fb, fbW, fbH, int(bkLeft), int(bkTop), clipW, clipH, bgR, bgG, bgB)
-			dirty.add(int(bkLeft), int(bkTop), clipW, clipH)
-		}
-	}
-
-	// Walk glyphs directly on framebuffer
-	fgR, fgG, fgB := ColourToRGBA(foreColor, serverBpp, pal)
-	walkGlyphsFB(fb, fbW, fbH, cache, cacheID, flAccel, ulCharInc,
-		fgR, fgG, fgB, varData, int(glyphX), int(glyphY), 0, &dirty)
-
-	if !dirty.valid {
-		return 0, 0, 0, 0
-	}
-	// Clamp dirty rect to framebuffer bounds
-	if dirty.x0 < 0 {
-		dirty.x0 = 0
-	}
-	if dirty.y0 < 0 {
-		dirty.y0 = 0
-	}
-	if dirty.x1 > fbW {
-		dirty.x1 = fbW
-	}
-	if dirty.y1 > fbH {
-		dirty.y1 = fbH
-	}
-	return dirty.x0, dirty.y0, dirty.x1 - dirty.x0, dirty.y1 - dirty.y0
+// glyphRun draws in screen coordinates. Bounds carry the tile origin
+// or the dimensions of the complete bottom-up framebuffer.
+type glyphRun struct {
+	pixels          []byte
+	bounds, dirty   image.Rectangle
+	cache           *GlyphCache
+	pos             image.Point
+	id, flags, step byte
+	r, g, b         byte
 }
 
-// walkGlyphsFB is like walkGlyphs but renders directly into the framebuffer.
-func walkGlyphsFB(fb []byte, fbW, fbH int, cache *GlyphCache,
-	cacheID, flAccel, ulCharInc uint8,
-	fgR, fgG, fgB uint8, varData []byte, curX, curY int, depth int,
-	dirty *dirtyRect) int {
-
-	if depth > 1 {
-		return curX
-	}
-
-	varPitch := ulCharInc == 0 && flAccel&0x20 == 0
-
-	vi := 0
-	vlen := len(varData)
-
-	for vi < vlen {
-		b := varData[vi]
-		vi++
-
-		if b == 0xFE {
-			if vi >= vlen {
-				break
+// draw uses the same clipping, background fill and glyph placement for
+// both output paths. FastGlyph always contains exactly one cache index.
+func (t textOrder) draw(dst []byte, bounds image.Rectangle, cache *GlyphCache, depth int, pal *[256][3]byte) image.Rectangle {
+	run := glyphRun{pixels: dst, bounds: bounds, cache: cache, pos: t.pos, id: t.id, flags: t.flags, step: t.step}
+	run.dirty = t.opaque.Intersect(bounds)
+	if !run.dirty.Empty() {
+		r, g, b := ColourToRGBA(t.paper, depth, pal)
+		for y := run.dirty.Min.Y; y < run.dirty.Max.Y; y++ {
+			start := ((bounds.Max.Y-1-y)*bounds.Dx() + run.dirty.Min.X - bounds.Min.X) * 4
+			row := dst[start : start+run.dirty.Dx()*4]
+			for i := 0; i < len(row); i += 4 {
+				row[i], row[i+1], row[i+2], row[i+3] = r, g, b, 255
 			}
-			fragIndex := varData[vi]
-			vi++
-			frag := cache.GetFragment(fragIndex)
-			if frag != nil {
-				curX = walkGlyphsFB(fb, fbW, fbH, cache, cacheID,
-					flAccel, ulCharInc, fgR, fgG, fgB, frag, curX, curY, depth+1, dirty)
-			}
-			if varPitch && vi < vlen {
-				vi, curX = readGlyphDelta(varData, vi, vlen, curX)
-			}
-			continue
-		}
-
-		if b == 0xFF {
-			if vi+1 >= vlen {
-				break
-			}
-			fragIndex := varData[vi]
-			vi++
-			fragSize := int(varData[vi])
-			vi++
-			addPos := vi - 3
-			start := addPos - fragSize
-			if start >= 0 && start < addPos {
-				cache.SetFragment(fragIndex, varData[start:addPos])
-			}
-			continue
-		}
-
-		// Regular glyph index
-		glyph := cache.Get(cacheID, b)
-
-		if varPitch && vi < vlen {
-			vi, curX = readGlyphDelta(varData, vi, vlen, curX)
-		}
-
-		if glyph == nil {
-			if ulCharInc > 0 {
-				curX += int(ulCharInc)
-			}
-			continue
-		}
-
-		// Blit glyph directly to framebuffer at absolute position
-		dstX := curX + int(glyph.X)
-		dstY := curY + int(glyph.Y)
-		blitGlyph1bppFB(fb, fbW, fbH, dstX, dstY,
-			glyph.Data, int(glyph.CX), int(glyph.CY),
-			fgR, fgG, fgB, dirty)
-
-		if flAccel&0x20 != 0 {
-			curX += int(glyph.CX)
-		} else if ulCharInc > 0 {
-			curX += int(ulCharInc)
 		}
 	}
-
-	return curX
+	run.r, run.g, run.b = ColourToRGBA(t.ink, depth, pal)
+	if t.single {
+		if g := cache.Get(t.id, t.data[0]); g != nil {
+			run.blit(g)
+		}
+	} else {
+		run.walk(t.data)
+	}
+	return run.dirty
 }
 
-// fillRectFB fills a rectangle directly in the framebuffer at absolute coords.
-func fillRectFB(fb []byte, fbW, fbH, x, y, w, h int, r, g, b uint8) {
-	stride := fbW * 4
-	for py := y; py < y+h; py++ {
-		if py < 0 || py >= fbH {
-			continue
-		}
-		rowOff := (fbH - 1 - py) * stride
-		for px := x; px < x+w; px++ {
-			if px < 0 || px >= fbW {
-				continue
+// walk reads glyph runs separated by ADD and USE fragment commands.
+// A stored fragment contains only glyph indices and their advances.
+func (r *glyphRun) walk(data []byte) {
+	for i := 0; i >= 0 && i < len(data); {
+		switch data[i] {
+		case 0xff:
+			i = r.addFragment(data, i)
+		case 0xfe:
+			if len(data)-i < 2 {
+				return
 			}
-			off := rowOff + px*4
-			fb[off] = r
-			fb[off+1] = g
-			fb[off+2] = b
-			fb[off+3] = 0xFF
+			fragment := r.cache.GetFragment(data[i+1])
+			i = r.position(data, i+2)
+			if i < 0 || r.indices(fragment, 0) != len(fragment) {
+				return
+			}
+		default:
+			i = r.indices(data, i)
 		}
 	}
 }
 
-// blitGlyph1bppFB renders a 1bpp glyph directly into the framebuffer.
-func blitGlyph1bppFB(fb []byte, fbW, fbH, dstX, dstY int,
-	src []byte, srcW, srcH int, fgR, fgG, fgB uint8, dirty *dirtyRect) {
+// addFragment stores the byte count preceding the ADD marker. The
+// three command bytes are excluded from the count.
+func (r *glyphRun) addFragment(data []byte, i int) int {
+	if len(data)-i < 3 {
+		return -1
+	}
+	size := int(data[i+2])
+	if size == 0 || size > i {
+		return -1
+	}
+	r.cache.SetFragment(data[i+1], data[i-size:i])
+	return i + 3
+}
 
-	srcRowBytes := (srcW + 7) / 8
-	stride := fbW * 4
-
-	// Add glyph bbox to dirty rect (clipped to screen)
-	gx0 := dstX
-	gy0 := dstY
-	gx1 := dstX + srcW
-	gy1 := dstY + srcH
-	if gx0 < 0 {
-		gx0 = 0
-	}
-	if gy0 < 0 {
-		gy0 = 0
-	}
-	if gx1 > fbW {
-		gx1 = fbW
-	}
-	if gy1 > fbH {
-		gy1 = fbH
-	}
-	if gx0 < gx1 && gy0 < gy1 {
-		dirty.add(gx0, gy0, gx1-gx0, gy1-gy0)
-	}
-
-	for sy := range srcH {
-		py := dstY + sy
-		if py < 0 || py >= fbH {
-			continue
+// indices stops at the next fragment command or a short advance.
+// It never interprets a cached fragment as another replay command.
+func (r *glyphRun) indices(data []byte, i int) int {
+	for i < len(data) && data[i] < 0xfe {
+		index := data[i]
+		i = r.position(data, i+1)
+		if i < 0 {
+			return -1
 		}
-		rowOff := (fbH - 1 - py) * stride
-		srcRowOff := sy * srcRowBytes
+		r.glyph(index)
+	}
+	return i
+}
 
-		for sx := range srcW {
-			px := dstX + sx
-			if px < 0 || px >= fbW {
-				continue
-			}
-			byteIdx := srcRowOff + sx/8
-			if byteIdx >= len(src) {
-				continue
-			}
-			bitIdx := 7 - (sx & 7)
-			if src[byteIdx]&(1<<bitIdx) != 0 {
-				off := rowOff + px*4
-				fb[off] = fgR
-				fb[off+1] = fgG
-				fb[off+2] = fgB
-				fb[off+3] = 0xFF
+// position consumes an explicit advance before a variable-pitch glyph
+// or fragment. Only 0x80 introduces an unsigned little-endian word.
+func (r *glyphRun) position(data []byte, i int) int {
+	if r.step != 0 || r.flags&0x20 != 0 {
+		return i
+	}
+	if i >= len(data) || data[i] > 0x80 {
+		return -1
+	}
+	advance := int(data[i])
+	i++
+	if advance == 0x80 {
+		if len(data)-i < 2 {
+			return -1
+		}
+		advance = int(binary.LittleEndian.Uint16(data[i:]))
+		i += 2
+	}
+	r.advance(advance)
+	return i
+}
+
+// advance follows the direction in the text acceleration flags.
+func (r *glyphRun) advance(distance int) {
+	if r.flags&8 != 0 {
+		distance = -distance
+	}
+	if r.flags&4 != 0 {
+		r.pos.Y += distance
+	} else {
+		r.pos.X += distance
+	}
+}
+
+// glyph preserves fixed spacing even when a cache entry is missing.
+func (r *glyphRun) glyph(index byte) {
+	distance := int(r.step)
+	if g := r.cache.Get(r.id, index); g != nil {
+		r.blit(g)
+		if r.flags&0x20 != 0 {
+			distance = int(g.CX)
+		}
+	}
+	r.advance(distance)
+}
+
+// blit clips once, then expands only visible MSB-first glyph bits.
+// The source starts at its top row and the destination at its bottom.
+func (r *glyphRun) blit(g *CachedGlyph) {
+	origin := r.pos.Add(image.Pt(int(g.X), int(g.Y)))
+	size := image.Pt(int(g.CX), int(g.CY))
+	stride := (size.X + 7) / 8
+	clip := image.Rectangle{Min: origin, Max: origin.Add(size)}.Intersect(r.bounds)
+	if clip.Empty() || len(g.Data) < stride*size.Y {
+		return
+	}
+	r.dirty = r.dirty.Union(clip)
+	for y := clip.Min.Y; y < clip.Max.Y; y++ {
+		src := (y - origin.Y) * stride
+		row := g.Data[src : src+stride]
+		dst := ((r.bounds.Max.Y-1-y)*r.bounds.Dx() + clip.Min.X - r.bounds.Min.X) * 4
+		pixels := r.pixels[dst : dst+clip.Dx()*4]
+		for x := range clip.Dx() {
+			bit := x + clip.Min.X - origin.X
+			if row[bit/8]&(0x80>>(bit&7)) != 0 {
+				i := x * 4
+				pixels[i], pixels[i+1], pixels[i+2], pixels[i+3] = r.r, r.g, r.b, 255
 			}
 		}
 	}

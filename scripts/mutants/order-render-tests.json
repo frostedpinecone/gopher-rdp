@@ -1,0 +1,330 @@
+[
+  {
+    "name": "Treat the first zero mask as a second byte count",
+    "file": "protocol/orders/draw.go",
+    "package": "./protocol/orders",
+    "run": "^TestDrawPolyline$",
+    "old": "flags, data := data[:n], data[n:]",
+    "new": "if int(data[0]) > len(data)-1 {return false}\n\tflags, data := data[:n], data[n:]"
+  },
+  {
+    "name": "Apply XOR twice at a shared vertex",
+    "file": "protocol/orders/draw.go",
+    "package": "./protocol/orders",
+    "run": "^TestDrawPolyline$",
+    "old": "i+2 == len(deltas)",
+    "new": "true"
+  },
+  {
+    "name": "Interpret short negative deltas as sign and magnitude",
+    "file": "protocol/orders/draw.go",
+    "package": "./protocol/orders",
+    "run": "^TestDecodeDeltaPoints$",
+    "old": "v := int(first&0x3f) - int(first&0x40)",
+    "new": "v := int(first&0x3f)\n\t\tif first&0x40 != 0 { v = -v }"
+  },
+  {
+    "name": "Lose the sign of a long point delta",
+    "file": "protocol/orders/draw.go",
+    "package": "./protocol/orders",
+    "run": "^TestDecodeDeltaPointsTwoByteValue$",
+    "old": "v = v<<8 | int(data[0])",
+    "new": "v = (v&0x7f)<<8 | int(data[0])"
+  },
+  {
+    "name": "Reuse the first byte for every group of zero flags",
+    "file": "protocol/orders/draw.go",
+    "package": "./protocol/orders",
+    "run": "^TestPointBoundaries$",
+    "old": "flags[i/8]",
+    "new": "flags[0]"
+  },
+  {
+    "name": "Allow undeclared coordinate bytes",
+    "file": "protocol/orders/draw.go",
+    "package": "./protocol/orders",
+    "run": "^TestPointBoundaries$",
+    "old": "return len(data) == 0",
+    "new": "return true"
+  },
+  {
+    "name": "Paint a partial polygon from unfinished points",
+    "file": "protocol/orders/draw.go",
+    "package": "./protocol/orders",
+    "run": "^TestPointBoundaries$",
+    "old": "if !ok || count < 2",
+    "new": "if false && !ok || count < 2"
+  },
+  {
+    "name": "Treat a missing final coordinate as zero",
+    "file": "protocol/orders/draw.go",
+    "package": "./protocol/orders",
+    "run": "^FuzzRenderOrders$",
+    "old": "if len(data) == 0 {\n\t\t\treturn false",
+    "new": "if len(data) == 0 {\n\t\t\treturn true"
+  },
+  {
+    "name": "Skip the closing edge of a polygon",
+    "file": "protocol/orders/draw.go",
+    "package": "./protocol/orders",
+    "run": "^TestPolygonBrush$",
+    "old": "prev := points[len(points)-1]",
+    "new": "prev := points[0]"
+  },
+  {
+    "name": "Anchor the monochrome pattern to the left screen edge",
+    "file": "protocol/orders/draw.go",
+    "package": "./protocol/orders",
+    "run": "^TestPolygonBrush$",
+    "old": "bx := (x - p.x) & 7",
+    "new": "bx := x & 7"
+  },
+  {
+    "name": "Omit the last row and column of ellipse damage",
+    "file": "protocol/orders/draw.go",
+    "package": "./protocol/orders",
+    "run": "^TestDrawEllipseSCFilled$",
+    "old": "return left, top, dx + 1, dy + 1",
+    "new": "return left, top, dx, dy"
+  },
+  {
+    "name": "Draw the mirrored tip twice with XOR",
+    "file": "protocol/orders/draw.go",
+    "package": "./protocol/orders",
+    "run": "^TestEllipsePixels$",
+    "old": "if fill || distance == dy || 2*inner >= dx {",
+    "new": "if distance == dy {p.span(fb,w,h,left+outer,right-outer,y)}\n\t\tif fill || distance == dy || 2*inner >= dx {"
+  },
+  {
+    "name": "Ignore the color brush row origin",
+    "file": "protocol/orders/draw.go",
+    "package": "./protocol/orders",
+    "run": "^TestEllipsePixels$",
+    "old": "by := (y - p.y) & 7",
+    "new": "by := y & 7"
+  },
+  {
+    "name": "Save framebuffer rows in reverse order",
+    "file": "protocol/orders/desktopsave.go",
+    "package": "./protocol/orders",
+    "run": "^TestDesktopSaveRows$",
+    "old": "screen := ((fbH-1-y)*fbW + x0) * 4",
+    "new": "screen := (y*fbW + x0) * 4"
+  },
+  {
+    "name": "Collapse the saved stride when the screen clips a column",
+    "file": "protocol/orders/desktopsave.go",
+    "package": "./protocol/orders",
+    "run": "^TestDesktopSaveRows$",
+    "old": "(y-top)*width + (x0 - left)",
+    "new": "(y-top)*(x1-x0+1) + (x0 - left)"
+  },
+  {
+    "name": "Report the entire saved area after a clipped restore",
+    "file": "protocol/orders/desktopsave.go",
+    "package": "./protocol/orders",
+    "run": "^TestDesktopSaveRows$",
+    "old": "return x0, y0, x1 - x0 + 1, y1 - y0 + 1",
+    "new": "return left, top, width, height"
+  },
+  {
+    "name": "Wrap large offsets like a 32-bit byte index",
+    "file": "protocol/orders/desktopsave.go",
+    "package": "./protocol/orders",
+    "run": "^TestDesktopSaveLimits$",
+    "old": "if offset >= pixels",
+    "new": "offset &= 0x3fffffff\n\tif offset >= pixels"
+  },
+  {
+    "name": "Validate an oversized saved rectangle using only its first pixel",
+    "file": "protocol/orders/desktopsave.go",
+    "package": "./protocol/orders",
+    "run": "^TestDesktopSaveLimits$",
+    "old": "width > (pixels-int(offset))/height",
+    "new": "width > (pixels-int(offset))/height && height<32767"
+  },
+  {
+    "name": "Treat a signed origin as a positive magnitude",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestRenderFastGlyphInline$",
+    "old": "if b&0x40 != 0 {",
+    "new": "if false && b&0x40 != 0 {"
+  },
+  {
+    "name": "Ignore padded scanlines in a Revision 2 glyph",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestRenderFastGlyphInline$",
+    "old": "padded := (n + 3) &^ 3",
+    "new": "padded := n"
+  },
+  {
+    "name": "Drop inline glyphs on the direct rendering path",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestRenderFastGlyphInline$",
+    "old": "return fastGlyph(s, cache).frame",
+    "new": "return textOrder{}.frame"
+  },
+  {
+    "name": "Discard cache-index-only FastGlyph orders",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestRenderFastGlyphInline$",
+    "old": "if len(t.data) == 0",
+    "new": "if len(t.data) <= 1"
+  },
+  {
+    "name": "Discard the upper part of two-byte glyph offsets",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestInlineGlyphLengths$",
+    "old": "v = v<<8 | int16(data[off])",
+    "new": "v = int16(data[off])"
+  },
+  {
+    "name": "Accept an inline bitmap missing the Unicode trailer",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestInlineGlyphLengths$",
+    "old": "len(data)-off != padded+2",
+    "new": "len(data)-off < padded"
+  },
+  {
+    "name": "Draw the old bitmap when a replacement is incomplete",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestInlineGlyphLengths$",
+    "old": "if !ok {\n\t\t\treturn textOrder{}",
+    "new": "if !ok {\n\t\t\tt.single=true\n\t\t\treturn t"
+  },
+  {
+    "name": "Cache only the final glyph of a fragment",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestGlyphFragments$",
+    "old": "data[i-size:i]",
+    "new": "data[i-1:i]"
+  },
+  {
+    "name": "Collapse fixed spacing at a cache miss",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestGlyphFragments$",
+    "old": "distance := int(r.step)",
+    "new": "distance := int(r.step)\n\tif r.cache.Get(r.id,index)==nil {distance=0}"
+  },
+  {
+    "name": "Fill the transparent area for a redundant rectangle",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestGlyphFragments$",
+    "old": "if s.FOpRedundant == 0 {",
+    "new": "if s.FOpRedundant != 0 {t.opaque=t.box}\n\tif s.FOpRedundant == 0 {"
+  },
+  {
+    "name": "Leave old pixels in a reused text tile",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestGlyphFragments$",
+    "old": "clear(buf)",
+    "new": "// retain the old tile"
+  },
+  {
+    "name": "Read a long text advance as a signed distance",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestGlyphAdvances$",
+    "old": "int(binary.LittleEndian.Uint16(data[i:]))",
+    "new": "int(int16(binary.LittleEndian.Uint16(data[i:])))"
+  },
+  {
+    "name": "Draw the fragment without advancing to its origin",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestGlyphAdvances$",
+    "old": "i = r.position(data, i+2)",
+    "new": "i += 2"
+  },
+  {
+    "name": "Draw a glyph with an incomplete extended advance",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestGlyphAdvances$",
+    "old": "if len(data)-i < 2 {\n\t\t\treturn -1",
+    "new": "if len(data)-i < 2 {\n\t\t\treturn len(data)"
+  },
+  {
+    "name": "Leave the Y origin sentinel unresolved",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestFastIndexPlacement$",
+    "old": "t.pos.Y = t.box.Min.Y",
+    "new": "t.pos.Y = -32768"
+  },
+  {
+    "name": "Lose the explicit right edge of the opaque rectangle",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestFastIndexPlacement$",
+    "old": "t.opaque.Max.X = int(s.OpRight)",
+    "new": "t.opaque.Max.X = t.box.Max.X"
+  },
+  {
+    "name": "Start the clipped glyph at its first source bit",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestFastIndexPlacement$",
+    "old": "bit := x + clip.Min.X - origin.X",
+    "new": "bit := x"
+  },
+  {
+    "name": "Ignore the implicit character advance",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestGlyphDirections$",
+    "old": "distance = int(g.CX)",
+    "new": "distance = int(r.step)"
+  },
+  {
+    "name": "Ignore reversed text flow",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestGlyphDirections$",
+    "old": "distance = -distance",
+    "new": "distance = max(distance,0)"
+  },
+  {
+    "name": "Return stale data for an oversized opaque rectangle",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestOrderSurfaces$",
+    "old": "n := bitmap.RGBABytes(w, h)\n\tif n == 0 {\n\t\treturn nil",
+    "new": "n := bitmap.RGBABytes(w, h)\n\tif n == 0 {\n\t\treturn buf"
+  },
+  {
+    "name": "Return stale data for an oversized text tile",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestOrderSurfaces$",
+    "old": "n := bitmap.RGBABytes(box.Dx(), box.Dy())\n\tif n == 0 {\n\t\treturn nil",
+    "new": "n := bitmap.RGBABytes(box.Dx(), box.Dy())\n\tif n == 0 {\n\t\treturn buf"
+  },
+  {
+    "name": "Accept a destination one pixel too short",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^TestOrderSurfaces$",
+    "old": "if !fitsFrame(fb, w, h) {",
+    "new": "if !fitsFrame(fb, w-1, h) && w>1 {"
+  },
+  {
+    "name": "Shift the visible origin only on direct glyph draws",
+    "file": "protocol/orders/render.go",
+    "package": "./protocol/orders",
+    "run": "^FuzzRenderOrders$",
+    "old": "dirty := t.draw(fb, image.Rect(0, 0, w, h)",
+    "new": "t.pos.X++\n\tdirty := t.draw(fb, image.Rect(0, 0, w, h)"
+  }
+]

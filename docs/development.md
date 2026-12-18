@@ -199,6 +199,10 @@ The repository includes targeted mutation cases.
   check session resets, field masks, clipping and text coordinates.
   [Decoder tests](../protocol/orders/decode_test.go) truncate each of
   the 16 primary order types at every byte boundary.
+- [Drawing order rendering cases](../scripts/mutants/order-render-tests.json)
+  cover point lists, brush origins, desktop saves and glyph placement.
+  [FuzzRenderOrders](../protocol/orders/render_fuzz_test.go) compares
+  rendered text tiles with direct framebuffer writes on a blank screen.
 - [Packet framing cases](../scripts/mutants/framing-tests.json) check dynamic
   channel fragments, monitor layouts, fast-path updates, TPKT writes and
   X.224 negotiation with in-memory transports.

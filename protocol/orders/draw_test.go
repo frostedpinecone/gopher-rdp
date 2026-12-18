@@ -126,134 +126,40 @@ func TestApplyROP3(t *testing.T) {
 	}
 }
 
-// TestDecodeDeltaPoints checks packed coordinate deltas.
+// TestDecodeDeltaPoints checks zero flags and signed short deltas.
 func TestDecodeDeltaPoints(t *testing.T) {
-	// Encode 2 delta entries: (10, -5), (0, 20)
-	// Zero flags: entry0 x=present, y=present; entry1 x=zero, y=present
-	// Flags byte: 0b00100000 = 0x20 (MSB first: 0,0,1,0, padding)
-	//   bit7=0 (entry0.x present), bit6=0 (entry0.y present)
-	//   bit5=1 (entry1.x zero), bit4=0 (entry1.y present)
-
-	var buf [20]byte
-	off := 0
-
-	// cbData placeholder
-	cbDataOff := off
-	off++
-
-	// flags: 1 byte for 2 entries
-	buf[off] = 0x20 // entry0.x=present, entry0.y=present, entry1.x=zero, entry1.y=present
-	off++
-
-	// entry0.x = 10 (positive, fits in 6 bits, 1 byte)
-	buf[off] = 10
-	off++
-
-	// entry0.y = -5 (negative, 1 byte: sign bit 6 set, bits 0-5 = 0x3B)
-	// -5 as 6-bit signed = 0x3B, with sign flag = 0x7B
-	buf[off] = 0x7B
-	off++
-
-	// entry1.y = 20 (positive, fits in 6 bits, 1 byte)
-	buf[off] = 20
-	off++
-
-	// Write cbData
-	buf[cbDataOff] = byte(off - 1) // total data after cbData byte
-
-	dst := make([]int, 4)
-	if !decodeDeltaPoints(buf[:off], 2, dst) {
-		t.Fatal("decodeDeltaPoints returned false")
-	}
-
-	want := []int{10, -5, 0, 20}
-	for i, w := range want {
-		if dst[i] != w {
-			t.Errorf("deltas[%d] = %d, want %d", i, dst[i], w)
-		}
+	var dst [4]int
+	if !decodeDeltaPoints([]byte{0x20, 10, 0x7b, 20}, dst[:]) || dst != [4]int{10, -5, 0, 20} {
+		t.Fatalf("point deltas = %v", dst)
 	}
 }
 
-// TestDecodeDeltaPointsTwoByteValue checks extended deltas.
+// TestDecodeDeltaPointsTwoByteValue checks signed 15-bit deltas.
 func TestDecodeDeltaPointsTwoByteValue(t *testing.T) {
-	// Single entry with a 2-byte X delta = 300
-	// 300 = 0x012C. Encoded: first byte = 0x80 | (0x01) = 0x81, second byte = 0x2C
-	var buf [10]byte
-	off := 0
-
-	cbDataOff := off
-	off++
-
-	// flags: 1 byte, entry0.x=present, entry0.y=zero
-	buf[off] = 0x40 // bit7=0 (x present), bit6=1 (y zero)
-	off++
-
-	// entry0.x = 300: two-byte encoding
-	buf[off] = 0x80 | 0x01 // bit7=twoBytes, bits0-5=high(0x01), bit6=0(positive)
-	off++
-	buf[off] = 0x2C // low byte
-	off++
-
-	buf[cbDataOff] = byte(off - 1)
-
-	dst := make([]int, 2)
-	if !decodeDeltaPoints(buf[:off], 1, dst) {
-		t.Fatal("decode failed")
-	}
-	if dst[0] != 300 {
-		t.Errorf("x delta = %d, want 300", dst[0])
-	}
-	if dst[1] != 0 {
-		t.Errorf("y delta = %d, want 0", dst[1])
+	var dst [4]int
+	if !decodeDeltaPoints([]byte{0, 0x81, 0x2c, 0xfe, 0xd4, 0xc0, 0, 0xbf, 0xff}, dst[:]) ||
+		dst != [4]int{300, -300, -16384, 16383} {
+		t.Fatalf("extended deltas = %v", dst)
 	}
 }
 
-// TestDrawPolyline checks connected line segments.
+// TestDrawPolyline checks the length byte at the decoder/renderer
+// boundary. Both Y deltas are omitted from this two-segment XOR line.
 func TestDrawPolyline(t *testing.T) {
-	w, h := 20, 20
-	fb := make([]byte, w*h*4)
-
-	// Build coded delta list: 2 entries, both (5,0) → horizontal line segments
-	var varBuf [20]byte
-	off := 0
-	varBuf[off] = 0 // cbData placeholder
-	off++
-	varBuf[off] = 0x00 // flags: all present
-	off++
-	varBuf[off] = 5 // entry0.x = 5
-	off++
-	varBuf[off] = 0 // entry0.y = 0 (but flag says present, so encode 0)
-	off++
-	varBuf[off] = 5 // entry1.x = 5
-	off++
-	varBuf[off] = 0 // entry1.y = 0
-	off++
-	varBuf[0] = byte(off - 1)
-
-	s := &PolylineState{
-		StartX:          5,
-		StartY:          10,
-		Rop2:            0x0D,
-		PenColor:        0x0000FF, // red (wire: R in low byte)
-		NumDeltaEntries: 2,
-		VarLen:          uint8(off),
+	data := []byte{9, 22, 0x77, 5, 0, 1, 0, 7, 0xff, 0, 0, 2, 3, 0x50, 5, 5}
+	state := InitialState()
+	seen := decodeBatch(t, &state, data, 1)
+	if len(seen) != 1 || state.Polyline.VarLen != 3 || state.Polyline.VarBytes[0] != 0x50 {
+		t.Fatalf("polyline data = %v", state.Polyline.VarBytes[:state.Polyline.VarLen])
 	}
-	copy(s.VarBytes[:], varBuf[:off])
-
-	x, y, bw, bh, _ := DrawPolyline(fb, w, h, s, nil, 24, nil)
-	if x != 5 || y != 10 {
-		t.Errorf("bbox origin = (%d,%d), want (5,10)", x, y)
+	fb := make([]byte, 20*4*4)
+	x, y, w, h, _ := DrawPolyline(fb, 20, 4, &state.Polyline, nil, 24, nil)
+	if x != 5 || y != 1 || w != 11 || h != 1 {
+		t.Fatalf("polyline bounds = %d,%d %dx%d", x, y, w, h)
 	}
-	if bw != 11 || bh != 1 {
-		t.Errorf("bbox size = (%d,%d), want (11,1)", bw, bh)
-	}
-
-	// Check that pixels from x=5 to x=15 at y=10 are set
-	stride := w * 4
 	for px := 5; px <= 15; px++ {
-		pOff := (h-1-10)*stride + px*4
-		if fb[pOff] != 0xFF {
-			t.Errorf("pixel(%d,10) R=%d, want 255", px, fb[pOff])
+		if fb[(2*20+px)*4] != 0xff {
+			t.Errorf("missing pixel at x=%d", px)
 		}
 	}
 }
@@ -269,8 +175,8 @@ func TestDrawEllipseSCFilled(t *testing.T) {
 		Color:    0x00FF00, // green (wire: G in mid byte)
 	}
 	x, y, bw, bh := DrawEllipseSC(fb, w, h, s, 24, nil)
-	if x != 5 || y != 5 || bw != 20 || bh != 20 {
-		t.Errorf("bbox = (%d,%d,%d,%d), want (5,5,20,20)", x, y, bw, bh)
+	if x != 5 || y != 5 || bw != 21 || bh != 21 {
+		t.Errorf("bbox = (%d,%d,%d,%d), want (5,5,21,21)", x, y, bw, bh)
 	}
 
 	// Center (15,15) must be filled
@@ -402,51 +308,5 @@ func TestDecodeEllipseSC(t *testing.T) {
 	}
 	if s.FillMode != 1 {
 		t.Errorf("FillMode = %d, want 1", s.FillMode)
-	}
-}
-
-// TestRenderFastGlyphInline checks inline glyph rendering.
-func TestRenderFastGlyphInline(t *testing.T) {
-	var cache GlyphCache
-	s := &FastIndexState{
-		CacheID:   0,
-		FDrawing:  0x0100,   // flAccel=1 (SO_CHAR_INC_EQUAL_BM_BASE), ulCharInc=0
-		BackColor: 0xFFFFFF, // wire field 4: actually the glyph colour
-		ForeColor: 0x000000, // wire field 5: actually the background colour
-		BkLeft:    0, BkTop: 0, BkRight: 8, BkBottom: 8,
-		OpLeft: 0, OpTop: 0, OpRight: 0, OpBottom: 0,
-		X: 0, Y: 8,
-	}
-
-	// Build varData: glyph index 42, then inline glyph 4x4 pixels
-	var varData [20]byte
-	varData[0] = 42                                       // glyph index
-	binary.LittleEndian.PutUint16(varData[1:], uint16(0)) // x offset
-	binary.LittleEndian.PutUint16(varData[3:], uint16(0)) // y offset
-	binary.LittleEndian.PutUint16(varData[5:], 4)         // cx
-	binary.LittleEndian.PutUint16(varData[7:], 4)         // cy
-	// 4px wide = 1 byte/row, 4 rows = 4 bytes of bitmap
-	varData[9] = 0xF0  // row 0: 4 pixels set
-	varData[10] = 0xF0 // row 1
-	varData[11] = 0xF0 // row 2
-	varData[12] = 0xF0 // row 3
-	s.VarLen = 13
-	copy(s.VarBytes[:], varData[:13])
-
-	pixels, x, y, w, h, _ := RenderFastGlyph(nil, s, &cache, 24, nil)
-	if pixels == nil {
-		t.Fatal("RenderFastGlyph returned nil pixels")
-	}
-	if x != 0 || y != 0 || w != 8 || h != 8 {
-		t.Errorf("rect = (%d,%d,%d,%d), want (0,0,8,8)", x, y, w, h)
-	}
-
-	// Verify glyph was cached
-	g := cache.Get(0, 42)
-	if g == nil {
-		t.Fatal("glyph not cached")
-	}
-	if g.CX != 4 || g.CY != 4 {
-		t.Errorf("cached glyph size = (%d,%d), want (4,4)", g.CX, g.CY)
 	}
 }
