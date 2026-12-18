@@ -340,8 +340,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
-    "old": "if c.framebuf == nil || c.loadOnBitmap() == nil {",
-    "new": "if c.loadOnBitmap() == nil {"
+    "old": "if c.framebuf == nil || loadCallback(c, &c.onBitmap) == nil {",
+    "new": "if loadCallback(c, &c.onBitmap) == nil {"
   },
   {
     "name": "Never clip to the bounds",

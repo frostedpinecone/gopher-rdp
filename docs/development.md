@@ -213,6 +213,9 @@ The repository includes targeted mutation cases.
   and framebuffer reads and writes across every edge of the screen.
   [FuzzBitmapRects](../client_bitmap_fuzz_test.go) checks that a bitmap
   changes nothing outside its destination.
+- [Input and resize cases](../scripts/mutants/client-input-tests.json)
+  check how mouse, wheel and refresh positions are clamped, the desktop
+  size a resize stores and the box a multi-monitor layout spans.
 - [Packet framing cases](../scripts/mutants/framing-tests.json) check dynamic
   channel fragments, monitor layouts, fast-path updates, TPKT writes and
   X.224 negotiation with in-memory transports.

@@ -59,17 +59,29 @@ import (
 // ConnectionState represents the current state of the RDP connection
 type ConnectionState int
 
+// Connection states, in the order a connection passes through them.
 const (
+	// StateDisconnected means no connection is open.
 	StateDisconnected ConnectionState = iota
+	// StateConnecting means the TCP connection is being opened.
 	StateConnecting
+	// StateX224Negotiation means the security protocol is being negotiated.
 	StateX224Negotiation
+	// StateTLSHandshake means the TLS handshake is running.
 	StateTLSHandshake
+	// StateCredSSPAuth means NLA (CredSSP) authentication is running.
 	StateCredSSPAuth
+	// StateMCSConnect means MCS connection and channel setup is running.
 	StateMCSConnect
+	// StateSecurityExchange means standard RDP security keys are exchanged.
 	StateSecurityExchange
+	// StateLicensing means the licensing exchange is running.
 	StateLicensing
+	// StateCapabilities means capabilities are being exchanged.
 	StateCapabilities
+	// StateFinalization means the connection is being finalized.
 	StateFinalization
+	// StateConnected means the session is running.
 	StateConnected
 )
 
@@ -996,27 +1008,27 @@ func (c *Client) mcsConnect() error {
 				return c.dvc.SendData(ch.ID, data)
 			}, c.opts.Logger.With("component", "EGFX"))
 			c.egfxHandler.SetClearCodecDecoder(clearcodec.New(c.opts.Logger.With("component", "CLEARCODEC")))
-			if c.loadOnH264Frame() != nil && !c.opts.NoAVC {
+			if loadCallback(c, &c.onH264Frame) != nil && !c.opts.NoAVC {
 				c.egfxHandler.SetAVCEnabled(true)
 				c.egfxHandler.OnH264Frame(func(f *egfx.H264Frame) {
-					c.loadOnH264Frame()(f)
+					loadCallback(c, &c.onH264Frame)(f)
 				})
 			}
 			c.egfxHandler.OnStridedBitmap(func(surfID uint16, x, y, w, h int, data []byte, stride int) {
 				if c.framebuf != nil {
 					c.framebuf.WriteRectStridedTopDown(x, y, w, h, data, stride)
 				}
-				if fn := c.loadOnStridedBitmap(); fn != nil {
+				if fn := loadCallback(c, &c.onStridedBitmap); fn != nil {
 					fn(x, y, w, h, data, stride)
 				}
 			})
-			if c.loadOnBitmap() != nil && c.loadOnStridedBitmap() == nil {
+			if loadCallback(c, &c.onBitmap) != nil && loadCallback(c, &c.onStridedBitmap) == nil {
 				c.egfxHandler.OnBitmap(func(surfID uint16, x, y, w, h int, data []byte) {
 					c.egfxBitmapUpdate = BitmapUpdate{
 						X: x, Y: y, Width: w, Height: h,
 						BitsPerPixel: 32, TopDown: true, Data: data,
 					}
-					if fn := c.loadOnBitmap(); fn != nil {
+					if fn := loadCallback(c, &c.onBitmap); fn != nil {
 						fn(&c.egfxBitmapUpdate)
 					}
 				})
@@ -1036,7 +1048,7 @@ func (c *Client) mcsConnect() error {
 					c.framebuf.Resize(w, h)
 				}
 				c.framebufMu.Unlock()
-				if fn := c.loadOnResize(); fn != nil {
+				if fn := loadCallback(c, &c.onResize); fn != nil {
 					fn(w, h)
 				}
 			})
@@ -1080,12 +1092,12 @@ func (c *Client) mcsConnect() error {
 				PCMOnly: c.opts.AudioOut.PCMOnly,
 			})
 			c.rdpsndHandler.OnWaveData(func(s *rdpsnd.AudioSample) {
-				if fn := c.loadOnAudioData(); fn != nil {
+				if fn := loadCallback(c, &c.onAudioData); fn != nil {
 					fn(s)
 				}
 			})
 			c.rdpsndHandler.OnClose(func() {
-				if fn := c.loadOnAudioClose(); fn != nil {
+				if fn := loadCallback(c, &c.onAudioClose); fn != nil {
 					fn()
 				}
 			})
@@ -1195,7 +1207,7 @@ func (c *Client) mcsConnect() error {
 			})
 			c.log.LogAttrs(context.Background(), slog.LevelInfo, "URBDRC channel opened", slog.Int("id", int(chID)))
 		}
-		if fn := c.loadOnDynChannel(); fn != nil {
+		if fn := loadCallback(c, &c.onDynChannel); fn != nil {
 			fn(name, ch)
 		}
 	})
@@ -1214,17 +1226,17 @@ func (c *Client) mcsConnect() error {
 			return c.sendChannelData("cliprdr", data)
 		}, c.log.With("component", "CLIPRDR"))
 		c.clipHandler.OnRemoteCopy(func(hasText, hasImage bool) {
-			if fn := c.loadOnClipboardUpdate(); fn != nil {
+			if fn := loadCallback(c, &c.onClipboardUpdate); fn != nil {
 				fn(hasText, hasImage)
 			}
 		})
 		c.clipHandler.OnTextData(func(text string) {
-			if fn := c.loadOnClipboardText(); fn != nil {
+			if fn := loadCallback(c, &c.onClipboardText); fn != nil {
 				fn(text)
 			}
 		})
 		c.clipHandler.OnImageData(func(pngData []byte) {
-			if fn := c.loadOnClipboardImage(); fn != nil {
+			if fn := loadCallback(c, &c.onClipboardImage); fn != nil {
 				fn(pngData)
 			}
 		})
@@ -1280,7 +1292,7 @@ func (c *Client) mcsConnect() error {
 					}
 				}
 			}()
-			if fn := c.loadOnAudioInputOpen(); fn != nil {
+			if fn := loadCallback(c, &c.onAudioInputOpen); fn != nil {
 				fn(f)
 			}
 		})
@@ -1288,7 +1300,7 @@ func (c *Client) mcsConnect() error {
 			c.silenceMu.Lock()
 			c.stopSilenceFillLocked()
 			c.silenceMu.Unlock()
-			if fn := c.loadOnAudioInputClose(); fn != nil {
+			if fn := loadCallback(c, &c.onAudioInputClose); fn != nil {
 				fn()
 			}
 		})
@@ -2434,7 +2446,7 @@ func (c *Client) reconnectLoop() {
 			continue
 		}
 		c.log.LogAttrs(context.Background(), slog.LevelInfo, "reconnected successfully")
-		if fn := c.loadOnReconnected(); fn != nil {
+		if fn := loadCallback(c, &c.onReconnected); fn != nil {
 			fn()
 		}
 		return
@@ -2443,7 +2455,7 @@ func (c *Client) reconnectLoop() {
 	c.closeMu.Lock()
 	c.closed = true
 	c.closeMu.Unlock()
-	if fn := c.loadOnDisconnect(); fn != nil {
+	if fn := loadCallback(c, &c.onDisconnect); fn != nil {
 		fn(fmt.Errorf("%w: %d attempts exhausted", ErrReconnectFailed, max))
 	}
 }
@@ -2473,7 +2485,7 @@ func (c *Client) resizeViaReconnect() {
 		<-recvDone
 	}
 
-	if fn := c.loadOnReconnecting(); fn != nil {
+	if fn := loadCallback(c, &c.onReconnecting); fn != nil {
 		fn()
 	}
 
@@ -2484,7 +2496,7 @@ func (c *Client) resizeViaReconnect() {
 		c.reconnecting = false
 		c.closed = true
 		c.closeMu.Unlock()
-		if fn := c.loadOnDisconnect(); fn != nil {
+		if fn := loadCallback(c, &c.onDisconnect); fn != nil {
 			fn(err)
 		}
 		return
@@ -2494,7 +2506,7 @@ func (c *Client) resizeViaReconnect() {
 	c.closeMu.Lock()
 	c.reconnecting = false
 	c.closeMu.Unlock()
-	if fn := c.loadOnReconnected(); fn != nil {
+	if fn := loadCallback(c, &c.onReconnected); fn != nil {
 		fn()
 	}
 }
@@ -2518,14 +2530,14 @@ func (c *Client) handleDisconnect(err error) {
 	if c.opts.AutoReconnect && !errors.Is(err, ErrDisconnected) {
 		c.reconnecting = true
 		c.closeMu.Unlock()
-		if fn := c.loadOnReconnecting(); fn != nil {
+		if fn := loadCallback(c, &c.onReconnecting); fn != nil {
 			fn()
 		}
 		go c.reconnectLoop()
 	} else {
 		c.closed = true
 		c.closeMu.Unlock()
-		if fn := c.loadOnDisconnect(); fn != nil {
+		if fn := loadCallback(c, &c.onDisconnect); fn != nil {
 			fn(err)
 		}
 	}
@@ -2711,23 +2723,26 @@ func (c *Client) handleRedirectPDU(data []byte, enhanced bool) {
 }
 
 // RedirectError wraps a server redirection with the parsed redirect info.
-// Callers can check for this with errors.As to extract the RedirectInfo
-// and reconnect to the target server.
+// Callers can check for this with [errors.As] to extract the
+// RedirectInfo and reconnect to the target server.
 type RedirectError struct {
 	Info *pdu.RedirectInfo
 }
 
+// Error names the server the session is redirected to.
 func (e *RedirectError) Error() string {
 	return fmt.Sprintf("%s: %s", ErrServerRedirect, e.Info.Server)
 }
 
+// Unwrap returns [ErrServerRedirect].
 func (e *RedirectError) Unwrap() error {
 	return ErrServerRedirect
 }
 
 // handleReactivation handles server deactivation/reactivation.
-// The server sends Deactivate All then a new Demand Active in several cases:
-// RDPEDISP resize, login completion on legacy servers (Win2003), capability renegotiation.
+// The server sends Deactivate All then a new Demand Active in several
+// cases: RDPEDISP resize, login completion on legacy servers (Win2003),
+// capability renegotiation.
 // We re-run capabilities exchange + finalization without disconnecting
 // (MS-RDPBCGR 1.3.1.3 Deactivation-Reactivation Sequence).
 func (c *Client) handleReactivation() {
@@ -2744,7 +2759,7 @@ func (c *Client) handleReactivation() {
 		c.framebuf.Resize(int(c.opts.Width), int(c.opts.Height))
 	}
 	c.framebufMu.Unlock()
-	if fn := c.loadOnResize(); fn != nil {
+	if fn := loadCallback(c, &c.onResize); fn != nil {
 		fn(int(c.opts.Width), int(c.opts.Height))
 	}
 
@@ -3015,7 +3030,7 @@ func (c *Client) handleSurfaceBits(destLeft, destTop int, codecID byte, width, h
 	if c.framebuf != nil {
 		c.framebuf.WriteRect(destLeft, destTop, width, height, data)
 	}
-	if fn := c.loadOnBitmap(); fn != nil {
+	if fn := loadCallback(c, &c.onBitmap); fn != nil {
 		fn(&BitmapUpdate{
 			X: destLeft, Y: destTop, Width: width, Height: height,
 			BitsPerPixel: 32,
@@ -3084,7 +3099,7 @@ func (c *Client) executeOrder(state *orders.DecoderState, ord *orders.Order) {
 		slog.Int("type", int(ord.Type)),
 		slog.Int("bL", int(state.Bounds.Left)), slog.Int("bT", int(state.Bounds.Top)),
 		slog.Int("bR", int(state.Bounds.Right)), slog.Int("bB", int(state.Bounds.Bottom)))
-	if c.framebuf == nil || c.loadOnBitmap() == nil {
+	if c.framebuf == nil || loadCallback(c, &c.onBitmap) == nil {
 		return
 	}
 	c.clipActive = ord.HasBounds
@@ -3403,14 +3418,14 @@ func (c *Client) handlePaletteUpdate(data []byte) {
 
 // handlePointerNull notifies the callback to hide the cursor.
 func (c *Client) handlePointerNull() {
-	if fn := c.loadOnPointer(); fn != nil {
+	if fn := loadCallback(c, &c.onPointer); fn != nil {
 		fn(&PointerUpdate{Type: PointerNull})
 	}
 }
 
 // handlePointerDefault notifies the callback to restore the default OS cursor.
 func (c *Client) handlePointerDefault() {
-	if fn := c.loadOnPointer(); fn != nil {
+	if fn := loadCallback(c, &c.onPointer); fn != nil {
 		fn(&PointerUpdate{Type: PointerDefault})
 	}
 }
@@ -3459,11 +3474,11 @@ func (c *Client) handlePointerCached(data []byte) {
 		return
 	}
 	if int(idx) < len(c.pointerCache) && c.pointerCache[idx] != nil {
-		if fn := c.loadOnPointer(); fn != nil {
+		if fn := loadCallback(c, &c.onPointer); fn != nil {
 			fn(c.pointerCache[idx])
 		}
 	} else {
-		if fn := c.loadOnPointer(); fn != nil {
+		if fn := loadCallback(c, &c.onPointer); fn != nil {
 			fn(&PointerUpdate{Type: PointerCached, CacheIndex: idx})
 		}
 	}
@@ -3486,7 +3501,7 @@ func (c *Client) cacheAndNotifyPointer(pu *pointer.PointerUpdate) {
 	if int(pu.CacheIndex) < len(c.pointerCache) {
 		c.pointerCache[pu.CacheIndex] = update
 	}
-	if fn := c.loadOnPointer(); fn != nil {
+	if fn := loadCallback(c, &c.onPointer); fn != nil {
 		fn(update)
 	}
 }
@@ -3713,7 +3728,7 @@ func (c *Client) handleFastPathBitmap(data []byte) {
 // bitmap update and sends each to the display. The callback receives
 // one reused BitmapUpdate, since it runs synchronously.
 func (c *Client) processBitmapRects(rects []pdu.BitmapData) {
-	onBitmapFn := c.loadOnBitmap()
+	onBitmapFn := loadCallback(c, &c.onBitmap)
 	if onBitmapFn == nil {
 		return
 	}
@@ -3896,138 +3911,19 @@ func (c *Client) State() ConnectionState {
 	return c.state
 }
 
+// setState records the connection state for State.
 func (c *Client) setState(state ConnectionState) {
 	c.stateMu.Lock()
 	c.state = state
 	c.stateMu.Unlock()
 }
 
-// callback loaders — read under cbMu.RLock for concurrent access from any goroutine.
-
-func (c *Client) loadOnBitmap() func(*BitmapUpdate) {
+// loadCallback reads a callback field under cbMu, so viewers may replace
+// callbacks while the session's goroutines run.
+func loadCallback[T any](c *Client, field *T) T {
 	c.cbMu.RLock()
-	fn := c.onBitmap
-	c.cbMu.RUnlock()
-	return fn
-}
-
-func (c *Client) loadOnStridedBitmap() func(x, y, w, h int, data []byte, stride int) {
-	c.cbMu.RLock()
-	fn := c.onStridedBitmap
-	c.cbMu.RUnlock()
-	return fn
-}
-
-func (c *Client) loadOnH264Frame() func(*egfx.H264Frame) {
-	c.cbMu.RLock()
-	fn := c.onH264Frame
-	c.cbMu.RUnlock()
-	return fn
-}
-
-func (c *Client) loadOnBeginPaint() func() {
-	c.cbMu.RLock()
-	fn := c.onBeginPaint
-	c.cbMu.RUnlock()
-	return fn
-}
-
-func (c *Client) loadOnEndPaint() func() {
-	c.cbMu.RLock()
-	fn := c.onEndPaint
-	c.cbMu.RUnlock()
-	return fn
-}
-
-func (c *Client) loadOnPointer() func(*PointerUpdate) {
-	c.cbMu.RLock()
-	fn := c.onPointer
-	c.cbMu.RUnlock()
-	return fn
-}
-
-func (c *Client) loadOnResize() func(width, height int) {
-	c.cbMu.RLock()
-	fn := c.onResize
-	c.cbMu.RUnlock()
-	return fn
-}
-
-func (c *Client) loadOnDynChannel() func(name string, ch *dvc.DynChannel) {
-	c.cbMu.RLock()
-	fn := c.onDynChannel
-	c.cbMu.RUnlock()
-	return fn
-}
-
-func (c *Client) loadOnDisconnect() func(error) {
-	c.cbMu.RLock()
-	fn := c.onDisconnect
-	c.cbMu.RUnlock()
-	return fn
-}
-
-func (c *Client) loadOnReconnecting() func() {
-	c.cbMu.RLock()
-	fn := c.onReconnecting
-	c.cbMu.RUnlock()
-	return fn
-}
-
-func (c *Client) loadOnReconnected() func() {
-	c.cbMu.RLock()
-	fn := c.onReconnected
-	c.cbMu.RUnlock()
-	return fn
-}
-
-func (c *Client) loadOnClipboardUpdate() func(hasText, hasImage bool) {
-	c.cbMu.RLock()
-	fn := c.onClipboardUpdate
-	c.cbMu.RUnlock()
-	return fn
-}
-
-func (c *Client) loadOnClipboardText() func(text string) {
-	c.cbMu.RLock()
-	fn := c.onClipboardText
-	c.cbMu.RUnlock()
-	return fn
-}
-
-func (c *Client) loadOnClipboardImage() func(pngData []byte) {
-	c.cbMu.RLock()
-	fn := c.onClipboardImage
-	c.cbMu.RUnlock()
-	return fn
-}
-
-func (c *Client) loadOnAudioData() func(*rdpsnd.AudioSample) {
-	c.cbMu.RLock()
-	fn := c.onAudioData
-	c.cbMu.RUnlock()
-	return fn
-}
-
-func (c *Client) loadOnAudioClose() func() {
-	c.cbMu.RLock()
-	fn := c.onAudioClose
-	c.cbMu.RUnlock()
-	return fn
-}
-
-func (c *Client) loadOnAudioInputOpen() func(audin.AudioFormat) {
-	c.cbMu.RLock()
-	fn := c.onAudioInputOpen
-	c.cbMu.RUnlock()
-	return fn
-}
-
-func (c *Client) loadOnAudioInputClose() func() {
-	c.cbMu.RLock()
-	fn := c.onAudioInputClose
-	c.cbMu.RUnlock()
-	return fn
+	defer c.cbMu.RUnlock()
+	return *field
 }
 
 // OnBitmap sets the callback for bitmap updates
@@ -4037,10 +3933,11 @@ func (c *Client) OnBitmap(fn func(*BitmapUpdate)) {
 	c.cbMu.Unlock()
 }
 
-// OnStridedBitmap sets the callback for EGFX bitmap updates with strided surface data.
-// Data points directly into the surface buffer; the callback must not retain it.
-// stride is the byte offset between consecutive rows (may be wider than w*4).
-// This is only called for GFX pipeline updates. Non-GFX updates still use OnBitmap.
+// OnStridedBitmap sets the callback for EGFX bitmap updates with
+// strided surface data. Data points directly into the surface buffer;
+// the callback must not retain it. stride is the byte offset between
+// consecutive rows (may be wider than w*4). This is only called for GFX
+// pipeline updates. Non-GFX updates still use OnBitmap.
 func (c *Client) OnStridedBitmap(fn func(x, y, w, h int, data []byte, stride int)) {
 	c.cbMu.Lock()
 	c.onStridedBitmap = fn
@@ -4078,7 +3975,7 @@ func (c *Client) OnEndPaint(fn func()) {
 // beginPaint calls the OnBeginPaint callback if not already inside a paint.
 // Reentrant-safe: nested calls (e.g. EGFX inside a fast-path PDU) are no-ops.
 func (c *Client) beginPaint() {
-	if fn := c.loadOnBeginPaint(); !c.painting && fn != nil {
+	if fn := loadCallback(c, &c.onBeginPaint); !c.painting && fn != nil {
 		c.painting = true
 		fn()
 	}
@@ -4088,7 +3985,7 @@ func (c *Client) beginPaint() {
 func (c *Client) endPaint() {
 	if c.painting {
 		c.painting = false
-		if fn := c.loadOnEndPaint(); fn != nil {
+		if fn := loadCallback(c, &c.onEndPaint); fn != nil {
 			fn()
 		}
 	}
@@ -4139,13 +4036,13 @@ func (c *Client) OnReconnected(fn func()) {
 }
 
 // GetOnDisconnect returns the current disconnect callback.
-func (c *Client) GetOnDisconnect() func(error) { return c.loadOnDisconnect() }
+func (c *Client) GetOnDisconnect() func(error) { return loadCallback(c, &c.onDisconnect) }
 
 // GetOnReconnecting returns the current reconnecting callback.
-func (c *Client) GetOnReconnecting() func() { return c.loadOnReconnecting() }
+func (c *Client) GetOnReconnecting() func() { return loadCallback(c, &c.onReconnecting) }
 
 // GetOnReconnected returns the current reconnected callback.
-func (c *Client) GetOnReconnected() func() { return c.loadOnReconnected() }
+func (c *Client) GetOnReconnected() func() { return loadCallback(c, &c.onReconnected) }
 
 // OnClipboardUpdate sets the callback invoked when the remote clipboard changes.
 // hasText is true if the server advertises CF_UNICODETEXT; hasImage is true if
@@ -4355,7 +4252,8 @@ func (c *Client) SendUnicode(codepoint uint16, pressed bool) error {
 	return c.sendDataPDU(pdu.PDUType2Input, payload)
 }
 
-// SendMouse sends a mouse event
+// SendMouse sends a mouse event. Positions outside the 16-bit range of
+// the protocol stop at its nearest edge.
 func (c *Client) SendMouse(x, y int, buttons uint16) error {
 	if c.State() != StateConnected {
 		return ErrNotConnected
@@ -4363,8 +4261,19 @@ func (c *Client) SendMouse(x, y int, buttons uint16) error {
 	// Stack-allocated: input header (4) + mouse event (12) = 16 bytes
 	var buf [pdu.InputPDUHeaderSize + pdu.MouseEventSize]byte
 	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
-	payload = pdu.AppendMouseEvent(payload, buttons, uint16(x), uint16(y))
+	payload = pdu.AppendMouseEvent(payload, buttons, clampUint16(x), clampUint16(y))
 	return c.sendDataPDU(pdu.PDUType2Input, payload)
+}
+
+// clampUint16 limits v to the range of an unsigned 16-bit field.
+func clampUint16(v int) uint16 {
+	if v < 0 {
+		return 0
+	}
+	if v > math.MaxUint16 {
+		return math.MaxUint16
+	}
+	return uint16(v)
 }
 
 // SendMouseWheel sends a mouse wheel event. Positive delta scrolls up/right,
@@ -4375,39 +4284,41 @@ func (c *Client) SendMouseWheel(x, y int, delta int, horizontal bool) error {
 	if c.State() != StateConnected {
 		return ErrNotConnected
 	}
-	var flags uint16
+	flags := pdu.PtrFlagsWheel
 	if horizontal {
 		flags = pdu.PtrFlagsHWheel
-	} else {
-		flags = pdu.PtrFlagsWheel
+	}
+	// The rotation is a nine-bit two's complement value whose sign bit is
+	// PtrFlagsWheelNegative. A click is 120 units, at most 255 either way.
+	rotation := uint16(0xff)
+	if delta > -3 && delta < 3 {
+		rotation = clampUint16(max(delta, -delta) * 0x78)
 	}
 	if delta < 0 {
-		flags |= pdu.PtrFlagsWheelNegative
-		// Negative: two's complement in low byte (256 - rotation)
-		rotation := min(-delta*0x78, 0xFF)
-		flags |= uint16(0x100-rotation) & 0x00FF
+		flags |= pdu.PtrFlagsWheelNegative | (0x100 - rotation)
 	} else {
-		rotation := min(delta*0x78, 0xFF)
-		flags |= uint16(rotation) & 0x00FF
+		flags |= rotation
 	}
 
 	var buf [pdu.InputPDUHeaderSize + pdu.MouseEventSize]byte
 	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
-	payload = pdu.AppendMouseEvent(payload, flags, uint16(x), uint16(y))
+	payload = pdu.AppendMouseEvent(payload, flags, clampUint16(x), clampUint16(y))
 	return c.sendDataPDU(pdu.PDUType2Input, payload)
 }
 
 // Resize requests the server to change the session resolution dynamically
 // via MS-RDPEDISP. If the display control channel isn't ready yet, the
-// resize is queued and sent automatically when the channel opens.
+// resize is queued and sent automatically when the channel opens. The
+// display channel requests an even width and sides of 200 to 8192
+// pixels; the session's size follows that request.
 func (c *Client) Resize(width, height int) error {
 	if c.State() != StateConnected {
 		return ErrNotConnected
 	}
-	// Update stored dimensions so sendConfirmActive() uses the new size
-	// during the upcoming reactivation (DISP path) or reconnect (fallback).
-	c.opts.Width = uint16(width)
-	c.opts.Height = uint16(height)
+	// Store the size the server is asked for, so sendConfirmActive and the
+	// framebuffer use it after the reactivation (DISP path) or reconnect.
+	w, h := disp.MonitorSize(int64(width), int64(height))
+	c.opts.Width, c.opts.Height = w, h
 
 	if c.dispHandler == nil {
 		// Windows can open the DISP channel seconds after the session starts.
@@ -4416,37 +4327,37 @@ func (c *Client) Resize(width, height int) error {
 		if wait := dispGracePeriod - time.Since(c.connectedAt); wait > 0 {
 			c.resizeMu.Lock()
 			first := c.pendingResizeW == 0
-			c.pendingResizeW, c.pendingResizeH = uint16(width), uint16(height)
+			c.pendingResizeW, c.pendingResizeH = w, h
 			c.resizeMu.Unlock()
 			if first {
 				time.AfterFunc(wait, c.resizeAfterGrace)
 			}
 			c.log.LogAttrs(context.Background(), slog.LevelDebug, "display channel not open yet, queuing resize",
-				slog.Int("width", width), slog.Int("height", height))
+				slog.Int("width", int(w)), slog.Int("height", int(h)))
 			return nil
 		}
 		// Server doesn't support DISP (pre-Win8): reconnect with new dimensions.
 		c.log.LogAttrs(context.Background(), slog.LevelInfo, "DISP not available, reconnect-based resize",
-			slog.Int("width", width), slog.Int("height", height))
+			slog.Int("width", int(w)), slog.Int("height", int(h)))
 		go c.resizeViaReconnect()
 		return nil
 	}
 	if !c.dispHandler.Ready() {
 		// DISP channel opened but caps not received yet — queue.
 		c.log.LogAttrs(context.Background(), slog.LevelDebug, "display channel not ready, queuing resize",
-			slog.Int("width", width), slog.Int("height", height))
+			slog.Int("width", int(w)), slog.Int("height", int(h)))
 		c.resizeMu.Lock()
-		c.pendingResizeW, c.pendingResizeH = uint16(width), uint16(height)
+		c.pendingResizeW, c.pendingResizeH = w, h
 		c.resizeMu.Unlock()
 		return nil
 	}
 	if c.opts.DesktopScaleFactor > 0 {
-		if err := c.dispHandler.ResizeWithDPI(uint32(width), uint32(height), c.opts.DesktopScaleFactor, c.opts.DeviceScaleFactor); err != nil {
+		if err := c.dispHandler.ResizeWithDPI(uint32(w), uint32(h), c.opts.DesktopScaleFactor, c.opts.DeviceScaleFactor); err != nil {
 			c.log.LogAttrs(context.Background(), slog.LevelError, "resize send error", slog.Any("err", err))
 			return err
 		}
 	} else {
-		if err := c.dispHandler.Resize(uint32(width), uint32(height)); err != nil {
+		if err := c.dispHandler.Resize(uint32(w), uint32(h)); err != nil {
 			c.log.LogAttrs(context.Background(), slog.LevelError, "resize send error", slog.Any("err", err))
 			return err
 		}
@@ -4481,8 +4392,10 @@ func (c *Client) resizeAfterGrace() {
 
 // ResizeMulti requests a multi-monitor layout change via MS-RDPEDISP.
 // Each monitor in the slice describes position, size, and flags. Exactly one
-// monitor must have the primary flag (0x01). The bounding box of all monitors
-// is used for c.opts.Width/Height during reactivation.
+// monitor must have the primary flag (0x01). The box that spans all
+// monitors, at the sizes the display channel requests, becomes the
+// session's size during reactivation. ResizeMulti copies monitors, so the
+// caller may reuse the slice.
 //
 // If the display control channel isn't ready yet, the layout is queued and
 // sent automatically when the channel opens.
@@ -4490,29 +4403,12 @@ func (c *Client) ResizeMulti(monitors []disp.MonitorLayout) error {
 	if c.State() != StateConnected {
 		return ErrNotConnected
 	}
-
-	// Compute bounding box and update stored dimensions.
-	// Propagate DPI scale from opts so resize preserves desktop scaling.
-	var maxRight, maxBottom int32
-	for i := range monitors {
-		m := &monitors[i]
-		r := m.Left + int32(m.Width)
-		b := m.Top + int32(m.Height)
-		if r > maxRight {
-			maxRight = r
-		}
-		if b > maxBottom {
-			maxBottom = b
-		}
-		if c.opts.DesktopScaleFactor > 0 && m.DesktopScaleFactor == 0 {
-			m.DesktopScaleFactor = c.opts.DesktopScaleFactor
-		}
-		if c.opts.DeviceScaleFactor > 0 && m.DeviceScaleFactor == 0 {
-			m.DeviceScaleFactor = c.opts.DeviceScaleFactor
-		}
+	monitors = slices.Clone(monitors)
+	width, height, err := c.layoutSize(monitors)
+	if err != nil {
+		return err
 	}
-	c.opts.Width = uint16(maxRight)
-	c.opts.Height = uint16(maxBottom)
+	c.opts.Width, c.opts.Height = width, height
 
 	if c.dispHandler == nil {
 		// Server doesn't support DISP (pre-Win8): reconnect with new dimensions.
@@ -4533,7 +4429,36 @@ func (c *Client) ResizeMulti(monitors []disp.MonitorLayout) error {
 	return nil
 }
 
+// layoutSize gives monitors without their own DPI scale the session's
+// scale and returns the size of the desktop they span, at the sizes the
+// display channel requests.
+func (c *Client) layoutSize(monitors []disp.MonitorLayout) (uint16, uint16, error) {
+	if len(monitors) == 0 {
+		return 0, 0, fmt.Errorf("%w: no monitors", errMonitorLayout)
+	}
+	left, top := int64(math.MaxInt64), int64(math.MaxInt64)
+	right, bottom := int64(math.MinInt64), int64(math.MinInt64)
+	for i := range monitors {
+		m := &monitors[i]
+		if c.opts.DesktopScaleFactor > 0 && m.DesktopScaleFactor == 0 {
+			m.DesktopScaleFactor = c.opts.DesktopScaleFactor
+		}
+		if c.opts.DeviceScaleFactor > 0 && m.DeviceScaleFactor == 0 {
+			m.DeviceScaleFactor = c.opts.DeviceScaleFactor
+		}
+		w, h := disp.MonitorSize(int64(m.Width), int64(m.Height))
+		left, top = min(left, int64(m.Left)), min(top, int64(m.Top))
+		right, bottom = max(right, int64(m.Left)+int64(w)), max(bottom, int64(m.Top)+int64(h))
+	}
+	width, height := right-left, bottom-top
+	if width > math.MaxUint16 || height > math.MaxUint16 {
+		return 0, 0, fmt.Errorf("%w: %d monitors span %dx%d", errMonitorLayout, len(monitors), width, height)
+	}
+	return uint16(width), uint16(height), nil
+}
+
 // RefreshRect requests the server to redraw the specified screen area.
+// Coordinates outside the 16-bit range stop at its nearest edge.
 func (c *Client) RefreshRect(x, y, width, height int) error {
 	if c.State() != StateConnected {
 		return ErrNotConnected
@@ -4550,7 +4475,7 @@ func (c *Client) RefreshRect(x, y, width, height int) error {
 		height = 1
 	}
 	return c.sendDataPDU(pdu.PDUType2RefreshRect,
-		pdu.EncodeRefreshRect(uint16(x), uint16(y), uint16(x+width-1), uint16(y+height-1)))
+		pdu.EncodeRefreshRect(clampUint16(x), clampUint16(y), clampUint16(x+width-1), clampUint16(y+height-1)))
 }
 
 // Close closes the RDP connection

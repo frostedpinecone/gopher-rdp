@@ -196,15 +196,29 @@ func (h *Handler) Resize(width, height uint32) error {
 	return h.ResizeMulti([]MonitorLayout{{Flags: MonitorLayoutPrimary, Width: width, Height: height}})
 }
 
-// clampDim clamps a dimension to [200, 8192].
-func clampDim(v uint32) uint32 {
-	if v < 200 {
-		return 200
+// Monitor sizes a layout may request (MS-RDPEDISP 2.2.2.2.1).
+const (
+	minMonitorSize = 200  // smallest width or height in pixels
+	maxMonitorSize = 8192 // largest width or height in pixels
+)
+
+// MonitorSize returns the size a layout requests for a monitor of
+// width×height pixels: each side clamped to [200, 8192] and the width
+// rounded down to an even number. A client that tracks the desktop size
+// must store these values, not the ones it asked for.
+func MonitorSize(width, height int64) (uint16, uint16) {
+	return monitorSide(width) &^ 1, monitorSide(height)
+}
+
+// monitorSide clamps one side of a monitor to the permitted range.
+func monitorSide(v int64) uint16 {
+	if v < minMonitorSize {
+		return minMonitorSize
 	}
-	if v > 8192 {
-		return 8192
+	if v > maxMonitorSize {
+		return maxMonitorSize
 	}
-	return v
+	return uint16(v)
 }
 
 // MonitorLayoutPrimary is the flag for the primary monitor.
@@ -212,9 +226,8 @@ const MonitorLayoutPrimary uint32 = 0x01
 
 // normalize applies the display channel's dimension and scale defaults.
 func (m *MonitorLayout) normalize() {
-	m.Width = clampDim(m.Width)
-	m.Height = clampDim(m.Height)
-	m.Width &^= 1 // force even
+	w, h := MonitorSize(int64(m.Width), int64(m.Height))
+	m.Width, m.Height = uint32(w), uint32(h)
 
 	// Physical dimensions from 75 DPI: px * 25.4 / 75 = px * 254 / 750
 	if m.PhysicalWidth == 0 {
@@ -278,10 +291,8 @@ func (h *Handler) ResizeWithDPI(width, height, desktopScale, deviceScale uint32)
 	if deviceScale == 0 {
 		deviceScale = 100
 	}
-	// Clamp and force even width
-	width = clampDim(width)
-	height = clampDim(height)
-	width &^= 1
+	sizeW, sizeH := MonitorSize(int64(width), int64(height))
+	width, height = uint32(sizeW), uint32(sizeH)
 	// Compute physical dimensions from DPI scale
 	dpi := float64(96) * float64(desktopScale) / 100.0
 	physW := uint32(math.Round(float64(width) * 25.4 / dpi))

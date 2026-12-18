@@ -28,3 +28,7 @@ var (
 // errBitmapFormat reports an uncompressed bitmap whose depth or length
 // does not describe complete rows.
 var errBitmapFormat = errors.New("unsupported bitmap layout")
+
+// errMonitorLayout reports a multi-monitor layout that does not span a
+// desktop the protocol can describe.
+var errMonitorLayout = errors.New("invalid monitor layout")

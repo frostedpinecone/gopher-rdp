@@ -369,3 +369,21 @@ func TestLayoutBounds(t *testing.T) {
 		t.Fatalf("oversized layout allocated %d bytes", len(buf))
 	}
 }
+
+// TestMonitorSize checks both limits of each side and the even width.
+func TestMonitorSize(t *testing.T) {
+	for _, tc := range []struct {
+		w, h         int64
+		wantW, wantH uint16
+	}{
+		{199, 199, 200, 200},
+		{200, 8192, 200, 8192},
+		{201, 201, 200, 201},
+		{8193, 8193, 8192, 8192},
+		{-5, 1 << 40, 200, 8192},
+	} {
+		if w, h := MonitorSize(tc.w, tc.h); w != tc.wantW || h != tc.wantH {
+			t.Errorf("MonitorSize(%d, %d) = %dx%d, want %dx%d", tc.w, tc.h, w, h, tc.wantW, tc.wantH)
+		}
+	}
+}

@@ -1,0 +1,194 @@
+[
+  {
+    "name": "Wrap a position just left of the screen",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "if v < 0 {\n\t\treturn 0\n\t}\n\tif v > math.MaxUint16 {",
+    "new": "if v < -1 {\n\t\treturn 0\n\t}\n\tif v > math.MaxUint16 {"
+  },
+  {
+    "name": "Stop one short of the largest position",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "\tif v > math.MaxUint16 {\n\t\treturn math.MaxUint16\n\t}\n\treturn uint16(v)",
+    "new": "\tif v > math.MaxUint16 {\n\t\treturn math.MaxUint16 - 1\n\t}\n\treturn uint16(v)"
+  },
+  {
+    "name": "Send three wheel clicks without the limit",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "if delta > -3 && delta < 3 {",
+    "new": "if delta > -3 && delta < 4 {"
+  },
+  {
+    "name": "Encode downward rotation off by one",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "pdu.PtrFlagsWheelNegative | (0x100 - rotation)",
+    "new": "pdu.PtrFlagsWheelNegative | (0xff - rotation)"
+  },
+  {
+    "name": "Scroll horizontally as vertically",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "\t\tflags = pdu.PtrFlagsHWheel\n",
+    "new": "\t\tflags = pdu.PtrFlagsWheel\n"
+  },
+  {
+    "name": "Use the signed wheel delta",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "rotation = clampUint16(max(delta, -delta) * 0x78)",
+    "new": "rotation = clampUint16(delta * 0x78)"
+  },
+  {
+    "name": "Include a pixel past the refresh area",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "clampUint16(x+width-1)",
+    "new": "clampUint16(x+width)"
+  },
+  {
+    "name": "Refresh nothing for a zero width",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "\tif width < 1 {\n\t\twidth = 1",
+    "new": "\tif width < 0 {\n\t\twidth = 1"
+  },
+  {
+    "name": "Refresh nothing for a zero height",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "\tif height < 1 {\n\t\theight = 1",
+    "new": "\tif height < 0 {\n\t\theight = 1"
+  },
+  {
+    "name": "Store the size the caller asked for",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "\tc.opts.Width, c.opts.Height = w, h\n\n\tif c.dispHandler == nil {",
+    "new": "\tc.opts.Width, c.opts.Height = clampUint16(width), h\n\n\tif c.dispHandler == nil {"
+  },
+  {
+    "name": "Queue the size asked for before the channel opens",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "first := c.pendingResizeW == 0\n\t\t\tc.pendingResizeW, c.pendingResizeH = w, h",
+    "new": "first := c.pendingResizeW == 0\n\t\t\tc.pendingResizeW, c.pendingResizeH = clampUint16(width), h"
+  },
+  {
+    "name": "Queue the size asked for before capabilities",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "\t\tc.resizeMu.Lock()\n\t\tc.pendingResizeW, c.pendingResizeH = w, h\n\t\tc.resizeMu.Unlock()\n\t\treturn nil",
+    "new": "\t\tc.resizeMu.Lock()\n\t\tc.pendingResizeW, c.pendingResizeH = clampUint16(width), h\n\t\tc.resizeMu.Unlock()\n\t\treturn nil"
+  },
+  {
+    "name": "Share the caller's monitors",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "monitors = slices.Clone(monitors)",
+    "new": "monitors = monitors[:len(monitors):len(monitors)]"
+  },
+  {
+    "name": "Measure the desktop from x = 0",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "left, top = min(left, int64(m.Left)), min(top, int64(m.Top))",
+    "new": "left, top = min(left, 0), min(top, int64(m.Top))"
+  },
+  {
+    "name": "Measure the desktop from y = 0",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "left, top = min(left, int64(m.Left)), min(top, int64(m.Top))",
+    "new": "left, top = min(left, int64(m.Left)), min(top, 0)"
+  },
+  {
+    "name": "Measure monitors at the size asked for",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "right, bottom = max(right, int64(m.Left)+int64(w)), max(bottom, int64(m.Top)+int64(h))",
+    "new": "right, bottom = max(right, int64(m.Left)+int64(m.Width)+0*int64(w)), max(bottom, int64(m.Top)+int64(h))"
+  },
+  {
+    "name": "Accept desktops wider than 65535 pixels",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "if width > math.MaxUint16 || height > math.MaxUint16 {",
+    "new": "if height > math.MaxUint16 {"
+  },
+  {
+    "name": "Accept an empty layout",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "\tif len(monitors) == 0 {\n\t\treturn 0, 0, fmt.Errorf(\"%w: no monitors\", errMonitorLayout)",
+    "new": "\tif false && len(monitors) == 0 {\n\t\treturn 0, 0, fmt.Errorf(\"%w: no monitors\", errMonitorLayout)"
+  },
+  {
+    "name": "Drop the session's desktop scale",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "if c.opts.DesktopScaleFactor > 0 && m.DesktopScaleFactor == 0 {",
+    "new": "if false && c.opts.DesktopScaleFactor > 0 && m.DesktopScaleFactor == 0 {"
+  },
+  {
+    "name": "Drop the session's device scale",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "if c.opts.DeviceScaleFactor > 0 && m.DeviceScaleFactor == 0 {",
+    "new": "if false && c.opts.DeviceScaleFactor > 0 && m.DeviceScaleFactor == 0 {"
+  },
+  {
+    "name": "Keep the old desktop height",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
+    "old": "err := c.layoutSize(monitors)\n\tif err != nil {\n\t\treturn err\n\t}\n\tc.opts.Width, c.opts.Height = width, height",
+    "new": "err := c.layoutSize(monitors)\n\tif err != nil {\n\t\treturn err\n\t}\n\tc.opts.Width, c.opts.Height = width, height+1"
+  },
+  {
+    "name": "Keep odd widths",
+    "file": "protocol/disp/disp.go",
+    "package": "./protocol/disp",
+    "run": "^(TestMonitorSize|TestHandlerResize|TestHandlerResizeMultiConstraints)$",
+    "old": "return monitorSide(width) &^ 1, monitorSide(height)",
+    "new": "return monitorSide(width), monitorSide(height)"
+  },
+  {
+    "name": "Allow 199 pixels",
+    "file": "protocol/disp/disp.go",
+    "package": "./protocol/disp",
+    "run": "^(TestMonitorSize|TestHandlerResize|TestHandlerResizeMultiConstraints)$",
+    "old": "if v < minMonitorSize {",
+    "new": "if v < minMonitorSize-1 {"
+  },
+  {
+    "name": "Allow 8193 pixels",
+    "file": "protocol/disp/disp.go",
+    "package": "./protocol/disp",
+    "run": "^(TestMonitorSize|TestHandlerResize|TestHandlerResizeMultiConstraints)$",
+    "old": "if v > maxMonitorSize {",
+    "new": "if v > maxMonitorSize+1 {"
+  }
+]

@@ -132,6 +132,14 @@
   shows its top-left part, and a rectangle whose length fits neither row
   layout is dropped. Framebuffer reads and writes keep each pixel in
   place when a rectangle extends past the screen's edge.
+- Mouse, wheel and refresh positions outside the 16-bit range now stop
+  at the nearest edge instead of wrapping, so dragging past the window's
+  left edge no longer moves the remote pointer to the far right.
+- After a resize, the session's size is the one the display channel
+  requests: an even width and sides of 200 to 8192 pixels. A monitor
+  layout with screens left of or above the primary now spans its full
+  width and height, and `ResizeMulti` no longer changes the caller's
+  monitors.
 
 ## Inherited upstream history
 
