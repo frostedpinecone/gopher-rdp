@@ -59,7 +59,8 @@ pass-through independently.
   [NSCodec](../protocol/nscodec/) for subregions.
 - [MPPC](../protocol/mppc/) expands RDP 4.0 and 5.0 compressed payloads
   on the slow and fast paths. The [client](../client.go) shares one
-  compression history across both paths.
+  compression history across both paths and drops PDUs that use RDP 6.0
+  or 6.1 bulk compression, which it does not support.
 - [ZGFX](../protocol/zgfx/) expands single and multipart RDP 8.0 messages
   before the [graphics handler](../protocol/egfx/egfx.go) reads individual
   graphics commands. Both decoders use the
@@ -110,6 +111,12 @@ pass-through independently.
   updates with AND and XOR masks.
 
 ## Channel implementations
+
+The [client](../client.go) joins the chunks of a static virtual channel
+message up to the total length its first chunk declares and drops a
+message that grows past it. Unfinished messages may declare up to
+64 MiB each and 256 MiB together. Fragmented fast-path updates stop at
+64 MiB.
 
 | Area | Packages |
 | --- | --- |

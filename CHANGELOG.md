@@ -146,6 +146,13 @@
   opening the TCP connection, instead of waiting for a silent server.
   `VerifyPeerCertificate` now runs through Go's `VerifyConnection`, which
   TLS session resumption cannot skip.
+- Static virtual channel messages can no longer grow past the length
+  their first chunk declares, and the 256 MiB limit on unfinished
+  messages now counts the lengths they declare rather than the bytes
+  received so far.
+  Slow-path PDUs that use unsupported bulk compression are dropped
+  instead of being read as plain data, and a fragmented fast-path update
+  whose last fragment passes 64 MiB is dropped.
 
 ## Inherited upstream history
 

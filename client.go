@@ -260,8 +260,8 @@ type Client struct {
 	pointerBuf   []byte              // reusable RGBA conversion buffer
 
 	// Virtual channel reassembly (chunked VC data from server)
-	vcReassembly      map[uint16][]byte // channelID → accumulated payload
-	vcReassemblyTotal int               // total bytes across all reassembly buffers
+	vcReassembly      map[uint16]channelMessage // channelID → unfinished message
+	vcReassemblyTotal int                       // declared bytes of all unfinished messages
 
 	// Fast-path fragment reassembly
 	fragBuf  []byte // reusable reassembly buffer (grows, reset via fragBuf[:0])
@@ -952,7 +952,7 @@ func (c *Client) mcsConnect() error {
 	// Build channel ID → name map and channel ID → options map
 	c.channelMap = make(map[uint16]string, len(c.channelIDs))
 	c.channelOpts = make(map[uint16]uint32, len(c.channelIDs))
-	c.vcReassembly = make(map[uint16][]byte)
+	c.vcReassembly = make(map[uint16]channelMessage)
 	for i, id := range c.channelIDs {
 		if i < len(c.channelNames) {
 			c.channelMap[id] = c.channelNames[i]
@@ -1541,7 +1541,8 @@ func (c *Client) mcsJoinChannel(channelID uint16) error {
 }
 
 // readDataPDU reads a TPKT packet, strips the X.224 Data TPDU header,
-// and decodes the MCS Send Data Indication, returning the channel ID and user data.
+// and decodes the MCS Send Data Indication, returning the channel ID and
+// user data.
 func (c *Client) readDataPDU() (channelID uint16, userData []byte, err error) {
 	resp, err := c.tpktConn.Read()
 	if err != nil {
@@ -2116,7 +2117,8 @@ func (c *Client) sendDataPDU(pduType2 uint8, payload []byte) error {
 }
 
 // handleFinalization performs the RDP connection finalization sequence.
-// Matches MS-RDPBCGR 1.3.1.1 and the proven sequence from working implementations:
+// Matches MS-RDPBCGR 1.3.1.1 and the proven sequence from working
+// implementations:
 //  1. Send Synchronize, Control Cooperate, Control Request Control
 //  2. Read 3 server responses (Synchronize, Control Cooperate, Control Granted)
 //  3. Send Input Synchronize
@@ -2282,40 +2284,48 @@ func (c *Client) receiveLoop() {
 
 		switch pktType {
 		case tpkt.PacketTPKT:
-			mcsPayload, err := x224.DecodeDataTPDU(data)
-			if err != nil {
-				c.logX224.LogAttrs(context.Background(), slog.LevelWarn, "receiveLoop: bad X.224 DT", slog.Any("err", err))
-				continue
-			}
-			// Check MCS PDU type before dispatching
-			switch mcs.PDUType(mcsPayload) {
-			case mcs.DomainMCSPDUDisconnectProviderUltimatum:
-				reason, _ := mcs.DecodeDisconnectProviderUltimatum(c.logMcs, mcsPayload)
-				c.handleDisconnect(fmt.Errorf("%w: MCS Disconnect Provider Ultimatum (reason=%d)", ErrDisconnected, reason))
+			if err := c.handleSlowPathPacket(data); err != nil {
+				c.handleDisconnect(err)
 				return
-			case mcs.DomainMCSPDUSendDataIndication:
-				channelID, userData, err := mcs.DecodeSendDataIndication(c.logMcs, mcsPayload)
-				if err != nil {
-					c.logMcs.LogAttrs(context.Background(), slog.LevelWarn, "receiveLoop: bad MCS SDI", slog.Any("err", err))
-					continue
-				}
-				// Centralized security-layer decryption for ALL channels
-				// (MS-RDPBCGR 5.3.6). The RC4 stream must be advanced for
-				// every encrypted packet to stay in sync.
-				userData = c.decryptSlowPath(userData)
-				if channelID != c.ioChannelID {
-					c.handleVirtualChannelData(channelID, userData)
-					continue
-				}
-				c.handleSlowPathPDU(userData)
-			default:
-				c.logMcs.LogAttrs(context.Background(), slog.LevelWarn, "receiveLoop: unhandled MCS PDU type", util.Hex2("type", uint8(mcs.PDUType(mcsPayload))))
 			}
-
 		case tpkt.PacketFastPath:
 			c.handleFastPathPDU(actionByte, data)
 		}
 	}
+}
+
+// handleSlowPathPacket dispatches the MCS PDU in an X.224 Data TPDU. It
+// returns an error when the server ends the session; malformed packets
+// are logged and skipped.
+func (c *Client) handleSlowPathPacket(data []byte) error {
+	mcsPayload, err := x224.DecodeDataTPDU(data)
+	if err != nil {
+		c.logX224.LogAttrs(context.Background(), slog.LevelWarn, "receiveLoop: bad X.224 DT", slog.Any("err", err))
+		return nil
+	}
+	switch mcs.PDUType(mcsPayload) {
+	case mcs.DomainMCSPDUDisconnectProviderUltimatum:
+		reason, _ := mcs.DecodeDisconnectProviderUltimatum(c.logMcs, mcsPayload)
+		return fmt.Errorf("%w: MCS Disconnect Provider Ultimatum (reason=%d)", ErrDisconnected, reason)
+	case mcs.DomainMCSPDUSendDataIndication:
+		channelID, userData, err := mcs.DecodeSendDataIndication(c.logMcs, mcsPayload)
+		if err != nil {
+			c.logMcs.LogAttrs(context.Background(), slog.LevelWarn, "receiveLoop: bad MCS SDI", slog.Any("err", err))
+			return nil
+		}
+		// Centralized security-layer decryption for ALL channels
+		// (MS-RDPBCGR 5.3.6). The RC4 stream must be advanced for
+		// every encrypted packet to stay in sync.
+		userData = c.decryptSlowPath(userData)
+		if channelID != c.ioChannelID {
+			c.handleVirtualChannelData(channelID, userData)
+			return nil
+		}
+		c.handleSlowPathPDU(userData)
+	default:
+		c.logMcs.LogAttrs(context.Background(), slog.LevelWarn, "receiveLoop: unhandled MCS PDU type", util.Hex2("type", uint8(mcs.PDUType(mcsPayload))))
+	}
+	return nil
 }
 
 // keepAliveLoop periodically sends a RefreshRect PDU to provoke server
@@ -2446,11 +2456,11 @@ func (c *Client) reconnectLoop() {
 		c.closeMu.Unlock()
 	}()
 
-	max := c.opts.MaxReconnectAttempts
+	limit := c.opts.MaxReconnectAttempts
 
 	const reconnectDelay = 3 * time.Second
 
-	for attempt := 1; max == 0 || attempt <= max; attempt++ {
+	for attempt := 1; limit == 0 || attempt <= limit; attempt++ {
 		c.log.LogAttrs(context.Background(), slog.LevelWarn, "reconnecting", slog.Int("attempt", attempt), slog.Duration("delay", reconnectDelay))
 		time.Sleep(reconnectDelay)
 		c.resetForReconnect()
@@ -2469,7 +2479,7 @@ func (c *Client) reconnectLoop() {
 	c.closed = true
 	c.closeMu.Unlock()
 	if fn := loadCallback(c, &c.onDisconnect); fn != nil {
-		fn(fmt.Errorf("%w: %d attempts exhausted", ErrReconnectFailed, max))
+		fn(fmt.Errorf("%w: %d attempts exhausted", ErrReconnectFailed, limit))
 	}
 }
 
@@ -2613,20 +2623,9 @@ func (c *Client) handleSlowPathPDU(data []byte) {
 	}
 
 	// MPPC bulk decompression (MS-RDPBCGR 3.1.8.4.2)
-	if sdHdr.CompressedType&mppc.FlagCompressed != 0 {
-		compType := sdHdr.CompressedType & 0x0F
-		if compType > mppc.TypeRDP5 {
-			c.logPdu.LogAttrs(context.Background(), slog.LevelWarn, "slow-path: unsupported compression type", util.Hex2("ctype", sdHdr.CompressedType))
-		} else {
-			decompressed, derr := c.mppcDecomp.Decompress(payload, sdHdr.CompressedType)
-			if derr != nil {
-				c.logPdu.LogAttrs(context.Background(), slog.LevelError, "slow-path: MPPC decompress error", slog.Any("err", derr))
-				return
-			}
-			c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "slow-path: MPPC decompressed",
-				slog.Int("compressed", len(payload)), slog.Int("decompressed", len(decompressed)))
-			payload = decompressed
-		}
+	payload, ok := c.bulkDecompress(c.logPdu, payload, sdHdr.CompressedType)
+	if !ok {
+		return
 	}
 
 	switch sdHdr.PDUType2 {
@@ -2650,8 +2649,9 @@ func (c *Client) handleSlowPathPDU(data []byte) {
 	}
 }
 
-// handleSaveSessionInfo processes TS_SAVE_SESSION_INFO_PDU_DATA (MS-RDPBCGR 2.2.10.1.1).
-// Extracts auto-reconnect cookie from TS_LOGON_INFO_EXTENDED when present.
+// handleSaveSessionInfo processes TS_SAVE_SESSION_INFO_PDU_DATA
+// (MS-RDPBCGR 2.2.10.1.1). Extracts auto-reconnect cookie from
+// TS_LOGON_INFO_EXTENDED when present.
 func (c *Client) handleSaveSessionInfo(data []byte) {
 	if len(data) < 4 {
 		return
@@ -2788,8 +2788,9 @@ func (c *Client) handleReactivation() {
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "reactivation complete", slog.Int("width", int(c.opts.Width)), slog.Int("height", int(c.opts.Height)))
 }
 
-// sendInputSynchronize sends a TS_INPUT_EVENT with messageType=INPUT_SYNCHRONIZE.
-// This notifies the server of the client's toggle key state (numlock, capslock, etc.)
+// sendInputSynchronize sends a TS_INPUT_EVENT with
+// messageType=INPUT_SYNCHRONIZE. This notifies the server of the
+// client's toggle key state (numlock, capslock, etc.)
 // (MS-RDPBCGR 2.2.8.1.1.3.1.1).
 func (c *Client) sendInputSynchronize() {
 	// Build: eventTime(4) + messageType(2) + pad(2) + toggleFlags(4)
@@ -2804,7 +2805,8 @@ func (c *Client) sendInputSynchronize() {
 	}
 }
 
-// handleUpdatePDU dispatches slow-path update PDU subtypes (bitmap, palette, etc.).
+// handleUpdatePDU dispatches slow-path update PDU subtypes (bitmap,
+// palette, etc.).
 func (c *Client) handleUpdatePDU(data []byte) {
 	if len(data) < 2 {
 		return
@@ -2859,52 +2861,60 @@ func (c *Client) handleFastPathPDU(actionByte byte, data []byte) {
 
 	for i := range updates {
 		u := &updates[i]
-
 		// MPPC bulk decompression (MS-RDPBCGR 3.1.8.4.1)
-		updateData := u.Data
-		if u.CompressionFlags&mppc.FlagCompressed != 0 {
-			compType := u.CompressionFlags & 0x0F
-			if compType > mppc.TypeRDP5 {
-				c.logFp.LogAttrs(context.Background(), slog.LevelWarn, "fast-path: unsupported compression type", util.Hex2("ctype", u.CompressionFlags))
-				continue
-			}
-			decompressed, derr := c.mppcDecomp.Decompress(u.Data, u.CompressionFlags)
-			if derr != nil {
-				c.logFp.LogAttrs(context.Background(), slog.LevelError, "fast-path: MPPC decompress error", slog.Any("err", derr))
-				continue
-			}
-			c.logFp.LogAttrs(context.Background(), slog.LevelDebug, "fast-path: MPPC decompressed",
-				slog.Int("compressed", len(u.Data)), slog.Int("decompressed", len(decompressed)))
-			updateData = decompressed
+		if data, ok := c.bulkDecompress(c.logFp, u.Data, u.CompressionFlags); ok {
+			c.reassembleFastPath(u.Code, u.Frag, data)
 		}
+	}
+}
 
-		switch u.Frag {
-		case fastpath.FragSingle:
-			c.dispatchFastPathUpdate(u.Code, updateData)
+// bulkDecompress expands MPPC-compressed data (MS-RDPBCGR 3.1.8.4) and
+// passes other data through. It reports false for RDP 6.0 and 6.1 bulk
+// compression, which the client does not support, and for corrupt data:
+// the caller must drop the PDU.
+func (c *Client) bulkDecompress(log *slog.Logger, data []byte, flags uint8) ([]byte, bool) {
+	if flags&mppc.FlagCompressed == 0 {
+		return data, true
+	}
+	if flags&0x0F > mppc.TypeRDP5 {
+		log.LogAttrs(context.Background(), slog.LevelWarn, "unsupported bulk compression type", util.Hex2("ctype", flags))
+		return nil, false
+	}
+	decompressed, err := c.mppcDecomp.Decompress(data, flags)
+	if err != nil {
+		log.LogAttrs(context.Background(), slog.LevelError, "MPPC decompress error", slog.Any("err", err))
+		return nil, false
+	}
+	log.LogAttrs(context.Background(), slog.LevelDebug, "MPPC decompressed",
+		slog.Int("compressed", len(data)), slog.Int("decompressed", len(decompressed)))
+	return decompressed, true
+}
 
-		case fastpath.FragFirst:
-			c.fragCode = u.Code
-			c.fragBuf = append(c.fragBuf[:0], updateData...)
-
-		case fastpath.FragNext:
-			if len(c.fragBuf) == 0 {
-				continue // no FragFirst seen, discard
-			}
-			c.fragBuf = append(c.fragBuf, updateData...)
-			if len(c.fragBuf) > maxFragReassembly {
-				c.logFp.LogAttrs(context.Background(), slog.LevelWarn, "fast-path fragment reassembly exceeds limit, dropping", slog.Int("len", len(c.fragBuf)))
-				c.fragBuf = c.fragBuf[:0]
-				continue
-			}
-
-		case fastpath.FragLast:
-			if len(c.fragBuf) == 0 {
-				continue
-			}
-			c.fragBuf = append(c.fragBuf, updateData...)
-			c.dispatchFastPathUpdate(c.fragCode, c.fragBuf)
-			c.fragBuf = c.fragBuf[:0]
-		}
+// reassembleFastPath dispatches a complete fast-path update or collects
+// its fragments, dropping an update that grows past maxFragReassembly.
+func (c *Client) reassembleFastPath(code, frag byte, data []byte) {
+	switch frag {
+	case fastpath.FragSingle:
+		c.dispatchFastPathUpdate(code, data)
+		return
+	case fastpath.FragFirst:
+		c.fragCode = code
+		c.fragBuf = append(c.fragBuf[:0], data...)
+		return
+	}
+	if len(c.fragBuf) == 0 {
+		return // no FragFirst seen
+	}
+	if len(c.fragBuf)+len(data) > maxFragReassembly {
+		c.logFp.LogAttrs(context.Background(), slog.LevelWarn, "fast-path fragment reassembly exceeds limit, dropping",
+			slog.Int("len", len(c.fragBuf)+len(data)))
+		c.fragBuf = c.fragBuf[:0]
+		return
+	}
+	c.fragBuf = append(c.fragBuf, data...)
+	if frag == fastpath.FragLast {
+		c.dispatchFastPathUpdate(c.fragCode, c.fragBuf)
+		c.fragBuf = c.fragBuf[:0]
 	}
 }
 
@@ -3559,10 +3569,11 @@ func (c *Client) registerChannelHandler(name string, handler func(uint16, []byte
 	c.channelHandlers[name] = handler
 }
 
-// handleVirtualChannelData dispatches data received on a virtual channel.
-// Strips the CHANNEL_PDU_HEADER (8 bytes: totalLength u32 + flags u32),
-// reassembles chunked data, and delivers the complete payload to the
-// registered handler. Data is already decrypted by decryptSlowPath.
+// handleVirtualChannelData delivers a static virtual channel message to
+// the channel's handler once all its chunks have arrived. Each chunk
+// starts with a CHANNEL_PDU_HEADER (MS-RDPBCGR 2.2.6.1.1): the message's
+// total length and the chunk's flags. decryptSlowPath has already
+// decrypted the data.
 func (c *Client) handleVirtualChannelData(channelID uint16, data []byte) {
 	name := c.channelMap[channelID]
 	if name == "" {
@@ -3574,74 +3585,88 @@ func (c *Client) handleVirtualChannelData(channelID uint16, data []byte) {
 		c.log.LogAttrs(context.Background(), slog.LevelWarn, "VC data but no handler registered", slog.String("channel", name), slog.Int("channelID", int(channelID)))
 		return
 	}
-	// Security header already stripped and decrypted by decryptSlowPath.
-
-	// CHANNEL_PDU_HEADER: totalLength(4) + flags(4)
 	if len(data) < 8 {
 		return
 	}
+	total, flags := binary.LittleEndian.Uint32(data[0:4]), binary.LittleEndian.Uint32(data[4:8])
+	if message, ok := c.reassemble(channelID, name, total, flags, data[8:]); ok {
+		handler(channelID, message)
+	}
+}
 
+// Limits on unfinished static virtual channel messages, counted by the
+// total length each declares.
+const (
+	maxChannelMessage = 64 << 20  // one message
+	maxChannelPending = 256 << 20 // all channels together
+)
+
+// channelMessage collects the chunks of one static virtual channel
+// message, up to the total length its first chunk declares.
+type channelMessage struct {
+	data  []byte
+	total int
+}
+
+// reassemble adds a chunk to its channel's message and returns the
+// message once the last chunk arrives. A first chunk starts a new
+// message; a message that grows past its declared length is dropped.
+func (c *Client) reassemble(channelID uint16, name string, total, flags uint32, chunk []byte) ([]byte, bool) {
 	const (
 		channelFlagFirst uint32 = 0x00000001
 		channelFlagLast  uint32 = 0x00000002
 	)
-
-	flags := binary.LittleEndian.Uint32(data[4:8])
-	chunk := data[8:]
-
-	if flags&channelFlagFirst != 0 && flags&channelFlagLast != 0 {
-		// Single complete PDU — no reassembly needed (common case)
-		if old, exists := c.vcReassembly[channelID]; exists {
-			c.vcReassemblyTotal -= len(old)
-			delete(c.vcReassembly, channelID)
+	first, last := flags&channelFlagFirst != 0, flags&channelFlagLast != 0
+	if first {
+		c.dropMessage(channelID)
+		if last {
+			return chunk, true
 		}
-		handler(channelID, chunk)
-		return
+		c.startMessage(channelID, name, total, chunk)
+		return nil, false
 	}
-
-	if flags&channelFlagFirst != 0 {
-		// Start of multi-chunk sequence. Cap pre-allocation to avoid
-		// OOM from a malformed totalLength value (untrusted server data).
-		totalLen := binary.LittleEndian.Uint32(data[0:4])
-		const maxVCReassembly = 64 * 1024 * 1024        // 64 MB per channel
-		const maxVCReassemblyGlobal = 256 * 1024 * 1024 // 256 MB total
-		if totalLen > maxVCReassembly {
-			c.log.LogAttrs(context.Background(), slog.LevelWarn, "VC reassembly totalLen exceeds limit, dropping",
-				slog.String("channel", name), slog.Int("totalLen", int(totalLen)))
-			return
-		}
-		if c.vcReassemblyTotal+int(totalLen) > maxVCReassemblyGlobal {
-			c.log.LogAttrs(context.Background(), slog.LevelWarn, "VC reassembly global limit exceeded, dropping",
-				slog.String("channel", name), slog.Int("total", c.vcReassemblyTotal), slog.Int("totalLen", int(totalLen)))
-			return
-		}
-		// Evict any stale buffer for this channel before starting a new one.
-		if old, exists := c.vcReassembly[channelID]; exists {
-			c.vcReassemblyTotal -= len(old)
-		}
-		buf := make([]byte, 0, totalLen)
-		buf = append(buf, chunk...)
-		c.vcReassembly[channelID] = buf
-		c.vcReassemblyTotal += len(buf)
-		return
-	}
-
-	// Middle or last chunk — append to reassembly buffer
-	buf, ok := c.vcReassembly[channelID]
+	m, ok := c.vcReassembly[channelID]
 	if !ok {
 		c.log.LogAttrs(context.Background(), slog.LevelWarn, "VC chunk without FIRST, dropping", slog.String("channel", name), util.Hex8("flags", flags))
+		return nil, false
+	}
+	if len(m.data)+len(chunk) > m.total {
+		c.log.LogAttrs(context.Background(), slog.LevelWarn, "VC message exceeds its declared length, dropping",
+			slog.String("channel", name), slog.Int("totalLen", m.total))
+		c.dropMessage(channelID)
+		return nil, false
+	}
+	m.data = append(m.data, chunk...)
+	if !last {
+		c.vcReassembly[channelID] = m
+		return nil, false
+	}
+	c.dropMessage(channelID)
+	return m.data, true
+}
+
+// startMessage begins a message of total bytes when it fits the limits
+// for one message and for all unfinished messages together.
+func (c *Client) startMessage(channelID uint16, name string, total uint32, chunk []byte) {
+	if total > maxChannelMessage || c.vcReassemblyTotal+int(total) > maxChannelPending {
+		c.log.LogAttrs(context.Background(), slog.LevelWarn, "VC message too large, dropping",
+			slog.String("channel", name), slog.Int("pending", c.vcReassemblyTotal), slog.Int("totalLen", int(total)))
 		return
 	}
-	oldLen := len(buf)
-	buf = append(buf, chunk...)
-	c.vcReassemblyTotal += len(buf) - oldLen
+	if c.vcReassembly == nil {
+		c.vcReassembly = make(map[uint16]channelMessage)
+	}
+	// Reserve no more than the chunk needs: the declared length is the
+	// server's claim, and the data grows as it arrives.
+	c.vcReassembly[channelID] = channelMessage{data: slices.Clone(chunk), total: int(total)}
+	c.vcReassemblyTotal += int(total)
+}
 
-	if flags&channelFlagLast != 0 {
-		c.vcReassemblyTotal -= len(buf)
+// dropMessage discards the channel's unfinished message, if any.
+func (c *Client) dropMessage(channelID uint16) {
+	if m, ok := c.vcReassembly[channelID]; ok {
+		c.vcReassemblyTotal -= m.total
 		delete(c.vcReassembly, channelID)
-		handler(channelID, buf)
-	} else {
-		c.vcReassembly[channelID] = buf
 	}
 }
 
@@ -4007,23 +4032,26 @@ func (c *Client) OnPointer(fn func(*PointerUpdate)) {
 	c.cbMu.Unlock()
 }
 
-// OnResize sets the callback invoked after the server completes a session resize
-// (deactivation/reactivation). The new width and height are in pixels.
+// OnResize sets the callback invoked after the server completes a
+// session resize (deactivation/reactivation). The new width and height
+// are in pixels.
 func (c *Client) OnResize(fn func(width, height int)) {
 	c.cbMu.Lock()
 	c.onResize = fn
 	c.cbMu.Unlock()
 }
 
-// OnDynChannel sets the callback for when the server creates a dynamic virtual channel.
+// OnDynChannel sets the callback for when the server creates a dynamic
+// virtual channel.
 func (c *Client) OnDynChannel(fn func(name string, ch *dvc.DynChannel)) {
 	c.cbMu.Lock()
 	c.onDynChannel = fn
 	c.cbMu.Unlock()
 }
 
-// OnDisconnect sets the callback for disconnection events.
-// With auto-reconnect enabled, this only fires after all attempts are exhausted.
+// OnDisconnect sets the callback for disconnection events. With
+// auto-reconnect enabled, this only fires after all attempts are
+// exhausted.
 func (c *Client) OnDisconnect(fn func(error)) {
 	c.cbMu.Lock()
 	c.onDisconnect = fn
@@ -4053,10 +4081,10 @@ func (c *Client) GetOnReconnecting() func() { return loadCallback(c, &c.onReconn
 // GetOnReconnected returns the current reconnected callback.
 func (c *Client) GetOnReconnected() func() { return loadCallback(c, &c.onReconnected) }
 
-// OnClipboardUpdate sets the callback invoked when the remote clipboard changes.
-// hasText is true if the server advertises CF_UNICODETEXT; hasImage is true if
-// the server advertises CF_DIB. Call RequestClipboard / RequestClipboardImage
-// to fetch the data.
+// OnClipboardUpdate sets the callback invoked when the remote clipboard
+// changes. hasText is true if the server advertises CF_UNICODETEXT;
+// hasImage is true if the server advertises CF_DIB. Call
+// RequestClipboard / RequestClipboardImage to fetch the data.
 func (c *Client) OnClipboardUpdate(fn func(hasText, hasImage bool)) {
 	c.cbMu.Lock()
 	c.onClipboardUpdate = fn
@@ -4071,8 +4099,9 @@ func (c *Client) OnClipboardText(fn func(text string)) {
 	c.cbMu.Unlock()
 }
 
-// OnClipboardImage sets the callback invoked when clipboard image data arrives
-// from the server (in response to RequestClipboardImage). The data is PNG-encoded.
+// OnClipboardImage sets the callback invoked when clipboard image data
+// arrives from the server (in response to RequestClipboardImage). The
+// data is PNG-encoded.
 func (c *Client) OnClipboardImage(fn func(pngData []byte)) {
 	c.cbMu.Lock()
 	c.onClipboardImage = fn
@@ -4087,7 +4116,8 @@ func (c *Client) OnAudioData(fn func(*rdpsnd.AudioSample)) {
 	c.cbMu.Unlock()
 }
 
-// OnAudioClose sets the callback invoked when the server closes the audio channel.
+// OnAudioClose sets the callback invoked when the server closes the
+// audio channel.
 func (c *Client) OnAudioClose(fn func()) {
 	c.cbMu.Lock()
 	c.onAudioClose = fn
@@ -4153,7 +4183,8 @@ func (c *Client) CameraHandler() *rdpecam.Handler {
 	return c.rdpecamHandler
 }
 
-// SendCameraSample delivers an H.264 NAL unit from the browser to the RDPECAM handler.
+// SendCameraSample delivers an H.264 NAL unit from the browser to the
+// RDPECAM handler.
 func (c *Client) SendCameraSample(nalData []byte) {
 	if c.rdpecamHandler != nil {
 		c.rdpecamHandler.SendSample(nalData)
@@ -4198,8 +4229,9 @@ func (c *Client) RequestClipboard() error {
 	return c.clipHandler.RequestRemoteText()
 }
 
-// RequestClipboardImage sends a request to the server for its clipboard image.
-// The result is delivered asynchronously via the OnClipboardImage callback as PNG.
+// RequestClipboardImage sends a request to the server for its clipboard
+// image. The result is delivered asynchronously via the OnClipboardImage
+// callback as PNG.
 func (c *Client) RequestClipboardImage() error {
 	if c.clipHandler == nil {
 		return ErrNotConnected

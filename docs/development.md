@@ -221,6 +221,9 @@ The repository includes targeted mutation cases.
   refused credentials, certificate checks, the TLS time limit and that
   every failed attempt closes its connection. The
   [fake server](../client_connect_test.go) runs on a loopback port.
+- [Receive path cases](../scripts/mutants/client-receive-tests.json)
+  check static virtual channel reassembly and its limits, bulk
+  compression, fast-path fragments and the receive loop's dispatch.
 - [Packet framing cases](../scripts/mutants/framing-tests.json) check dynamic
   channel fragments, monitor layouts, fast-path updates, TPKT writes and
   X.224 negotiation with in-memory transports.
