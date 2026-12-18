@@ -203,6 +203,11 @@ The repository includes targeted mutation cases.
   cover point lists, brush origins, desktop saves and glyph placement.
   [FuzzRenderOrders](../protocol/orders/render_fuzz_test.go) compares
   rendered text tiles with direct framebuffer writes on a blank screen.
+- [Client drawing cases](../scripts/mutants/client-draw-tests.json) check
+  how the client clips raster orders and text to their source, the screen
+  and the order's bounds, and the brush rows, colors and origins it uses.
+  [FuzzBlit](../client_draw_fuzz_test.go) compares six orders with a
+  per-pixel model of the framebuffer.
 - [Packet framing cases](../scripts/mutants/framing-tests.json) check dynamic
   channel fragments, monitor layouts, fast-path updates, TPKT writes and
   X.224 negotiation with in-memory transports.

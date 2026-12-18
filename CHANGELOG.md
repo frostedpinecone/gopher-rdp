@@ -122,6 +122,11 @@
 - Fixed inline FastGlyph bitmaps, text positioning and transparent
   backgrounds in both rendering paths. Desktop saves now check the full
   cache range before converting pixel offsets to bytes.
+- Fixed screen copies whose source lies partly off the screen, and text
+  and rectangles that extend past the left or bottom edge, which drew
+  shifted or stale pixels. Updates sent to the viewer, including 8-bit
+  bitmaps at the edge, now cover only visible pixels. Solid brush fills
+  are faster.
 
 ## Inherited upstream history
 

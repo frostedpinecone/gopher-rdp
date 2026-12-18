@@ -92,6 +92,14 @@ pass-through independently.
 - [Polylines and polygons](../protocol/orders/draw.go) share a packed
   point list. Its first bytes identify omitted coordinates. The order
   decoder has already consumed the list length.
+- The client's [raster operations](../raster.go) for DstBlt, PatBlt,
+  ScrBlt, MemBlt and Mem3Blt share one path. Each order is clipped to
+  its source, the screen and its inclusive bounds before any pixel is
+  read. Destination pixels whose source lies off the screen or outside
+  the cached bitmap keep their color, and ScrBlt reads its whole source
+  first, so source and destination may overlap. A pattern brush keeps
+  its bottom row in BrushHatch and the rows above it in BrushExtra,
+  penultimate row first. Set brush bits use the background color.
 - [Pointer updates](../protocol/pointer/) include color and new pointer
   updates with AND and XOR masks.
 
@@ -120,6 +128,7 @@ pass-through independently.
 - [Cache Bitmap Revision 1](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/c9365b32-0be5-47c9-af1a-feba2ea1ee9f)
 - [Cache Bitmap Revision 2](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/3c76f8fb-fcaa-4ca6-9d2e-3f449bdbed40)
 - [Bitmap row order and alignment](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/84a3d4d2-5523-4e49-9a48-33952c559485)
+- [PatBlt brush fields](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/bd4bf5e7-b988-45f9-8201-3b22cc9aeeb8)
 - [Cache Brush formats](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/9e7027c4-d989-4cb0-9674-e2e36c95ebdd)
 - [Planar bitmap format](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/9b422f69-8e05-4c6d-b6fb-fa02ef75a8f2)
 - [Progressive RemoteFX regions](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/ffa9dcfc-610c-4cc5-86ba-d9435cfb37aa)

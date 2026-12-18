@@ -229,7 +229,7 @@ type Client struct {
 	glyphCache     orders.GlyphCache   // value — avoid alloc
 	glyphRenderBuf []byte              // reusable pixel buffer
 	polyDeltaBuf   []int               // reusable delta buffer for Polyline
-	clipActive     bool                // true when order has bounds → clip to clipRect
+	clipActive     bool                // true when the order has bounds
 	clipLeft       int                 // clip rectangle (inclusive bounds)
 	clipTop        int
 	clipRight      int
@@ -238,8 +238,7 @@ type Client struct {
 	// Framebuffer and bitmap cache
 	framebufMu     sync.RWMutex             // protects framebuf during resize vs external reads
 	framebuf       *Framebuffer             // client-side screen buffer (bottom-up BGRX)
-	scrBltBuf      []byte                   // reusable scratch for ScrBlt overlap
-	clipBuf        []byte                   // reusable buffer for sub-rect extraction during clipping
+	scrBltBuf      []byte                   // reusable scratch: ScrBlt source, read-back updates
 	bitmapCache    orders.BitmapCache       // bitmap cache (3 caches, value type)
 	brushCache     orders.BrushCache        // brush cache (64 entries, value type)
 	desktopSaveBuf *orders.DesktopSaveCache // desktop save cache for SaveBitmap orders
@@ -2986,8 +2985,9 @@ func (c *Client) handleSurfaceCommands(data []byte) {
 	}
 }
 
-// handleSurfaceBits decodes a codec-compressed bitmap and writes it to the framebuffer.
-// Emits directly from decoded buffer to avoid the double-copy of emitDirtyRect.
+// handleSurfaceBits decodes a codec-compressed bitmap and writes it to
+// the framebuffer. It sends the decoded buffer to the display directly,
+// avoiding the second copy that emitDirtyRect makes.
 func (c *Client) handleSurfaceBits(destLeft, destTop int, codecID byte, width, height int, payload []byte) {
 	c.logFp.LogAttrs(context.Background(), slog.LevelDebug, "surface bits", util.Hex2("codecID", codecID), slog.Int("width", width), slog.Int("height", height), slog.Int("x", destLeft), slog.Int("y", destTop), slog.Int("bytes", len(payload)))
 	var data []byte
@@ -3031,8 +3031,9 @@ func (c *Client) sendFrameAcknowledge(frameID uint32) {
 	_ = c.sendDataPDU(pdu.PDUType2FrameAcknowledge, buf[:])
 }
 
-// handleOrders decodes drawing orders from either fast-path or slow-path updates.
-// For fast-path: numOrders(2) + orderData. For slow-path: updateType(2) + pad(2) + numOrders(2) + pad(2) + orderData.
+// handleOrders decodes drawing orders from a fast-path update, which
+// starts with numOrders(2), or a slow-path update, which starts with
+// updateType(2), pad(2), numOrders(2) and pad(2).
 func (c *Client) handleOrders(data []byte, fastPath bool) {
 	var numOrders int
 	var orderData []byte
@@ -3072,1002 +3073,230 @@ func (c *Client) handleOrders(data []byte, fastPath bool) {
 	}
 }
 
-// executeOrder handles a single decoded drawing order.
+// executeOrder draws a primary order or stores a secondary order in its
+// cache. Primary orders need a framebuffer and a bitmap callback.
 func (c *Client) executeOrder(state *orders.DecoderState, ord *orders.Order) {
 	if ord.IsSecondary {
-		c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "secondary order", slog.Int("type", int(ord.SecondaryType)), slog.Int("dataLen", len(ord.SecData)))
-		switch ord.SecondaryType {
-		case orders.SecondaryCacheGlyph:
-			orders.DecodeCacheGlyph(&c.glyphCache, ord.SecData)
-		case orders.SecondaryBitmapUncompressed, orders.SecondaryCacheBitmap,
-			orders.SecondaryBitmapUncompV2, orders.SecondaryBitmapCompV2:
-			c.decompBuf = c.bitmapCache.Decode(ord, c.decompBuf, c.palette())
-		case orders.SecondaryCacheBrush:
-			c.brushCache.Decode(ord.SecData, c.palette())
-		default:
-			c.logPdu.LogAttrs(context.Background(), slog.LevelWarn, "unhandled secondary order", slog.Int("type", int(ord.SecondaryType)))
-		}
+		c.executeSecondary(ord)
 		return
 	}
-
 	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "primary order",
 		slog.Int("type", int(ord.Type)),
 		slog.Int("bL", int(state.Bounds.Left)), slog.Int("bT", int(state.Bounds.Top)),
 		slog.Int("bR", int(state.Bounds.Right)), slog.Int("bB", int(state.Bounds.Bottom)))
-
-	onBitmapFn := c.loadOnBitmap()
-	if onBitmapFn == nil {
+	if c.framebuf == nil || c.loadOnBitmap() == nil {
 		return
 	}
-
-	// Set clip rect from bounds (MS-RDPEGDI 2.2.2.2.1.1.2)
-	if ord.HasBounds {
-		c.clipActive = true
-		c.clipLeft = int(state.Bounds.Left)
-		c.clipTop = int(state.Bounds.Top)
-		c.clipRight = int(state.Bounds.Right)
-		c.clipBottom = int(state.Bounds.Bottom)
-	} else {
-		c.clipActive = false
-	}
-
-	var pixels []byte
-	var x, y, w, h int
+	c.clipActive = ord.HasBounds
+	c.clipLeft, c.clipTop = int(state.Bounds.Left), int(state.Bounds.Top)
+	c.clipRight, c.clipBottom = int(state.Bounds.Right), int(state.Bounds.Bottom)
 
 	switch ord.Type {
-	case orders.OrderGlyphIndex:
-		pixels, x, y, w, h, c.glyphRenderBuf = orders.RenderGlyphIndex(
-			c.glyphRenderBuf, &state.GlyphIndex, &c.glyphCache, c.serverBpp, c.palette())
-		if pixels == nil && c.framebuf != nil {
-			// Fallback: FB-direct for zero-rect cases (e.g. desktop icon labels)
-			x, y, w, h = orders.RenderGlyphIndexFB(
-				c.framebuf.Pixels, c.framebuf.Width, c.framebuf.Height,
-				&state.GlyphIndex, &c.glyphCache, c.serverBpp, c.palette())
-			c.onBitmapFromFB(x, y, w, h)
-			return
-		}
-	case orders.OrderFastIndex:
-		pixels, x, y, w, h, c.glyphRenderBuf = orders.RenderFastIndex(
-			c.glyphRenderBuf, &state.FastIndex, &c.glyphCache, c.serverBpp, c.palette())
-		if pixels == nil && c.framebuf != nil {
-			x, y, w, h = orders.RenderFastIndexFB(
-				c.framebuf.Pixels, c.framebuf.Width, c.framebuf.Height,
-				&state.FastIndex, &c.glyphCache, c.serverBpp, c.palette())
-			c.onBitmapFromFB(x, y, w, h)
-			return
-		}
-	case orders.OrderFastGlyph:
-		pixels, x, y, w, h, c.glyphRenderBuf = orders.RenderFastGlyph(
-			c.glyphRenderBuf, &state.FastGlyph, &c.glyphCache, c.serverBpp, c.palette())
-		if pixels == nil && c.framebuf != nil {
-			x, y, w, h = orders.RenderFastGlyphFB(
-				c.framebuf.Pixels, c.framebuf.Width, c.framebuf.Height,
-				&state.FastGlyph, &c.glyphCache, c.serverBpp, c.palette())
-			c.onBitmapFromFB(x, y, w, h)
-			return
-		}
+	case orders.OrderGlyphIndex, orders.OrderFastIndex, orders.OrderFastGlyph:
+		c.executeText(state, ord.Type)
 	case orders.OrderOpaqueRect:
-		pixels, x, y, w, h, c.glyphRenderBuf = orders.RenderOpaqueRect(
-			c.glyphRenderBuf, &state.OpaqueRect, c.serverBpp, c.palette())
-		c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "OpaqueRect",
-			slog.Int("x", x), slog.Int("y", y), slog.Int("w", w), slog.Int("h", h),
-			slog.Int("r", int(state.OpaqueRect.ColorR)), slog.Int("g", int(state.OpaqueRect.ColorG)), slog.Int("b", int(state.OpaqueRect.ColorB)))
+		c.executeOpaqueRect(&state.OpaqueRect)
 	case orders.OrderPatBlt:
 		c.executePatBlt(&state.PatBlt)
-		return
 	case orders.OrderDstBlt:
 		c.executeDstBlt(&state.DstBlt)
-		return
 	case orders.OrderScrBlt:
 		c.executeScrBlt(&state.ScrBlt)
-		return
 	case orders.OrderMemBlt:
 		c.executeMemBlt(&state.MemBlt)
-		return
 	case orders.OrderMem3Blt:
 		c.executeMem3Blt(&state.Mem3Blt)
-		return
+	default:
+		c.executeShape(state, ord.Type)
+	}
+}
+
+// executeSecondary stores a glyph, bitmap or brush in its cache.
+func (c *Client) executeSecondary(ord *orders.Order) {
+	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "secondary order", slog.Int("type", int(ord.SecondaryType)), slog.Int("dataLen", len(ord.SecData)))
+	switch ord.SecondaryType {
+	case orders.SecondaryCacheGlyph:
+		orders.DecodeCacheGlyph(&c.glyphCache, ord.SecData)
+	case orders.SecondaryBitmapUncompressed, orders.SecondaryCacheBitmap,
+		orders.SecondaryBitmapUncompV2, orders.SecondaryBitmapCompV2:
+		c.decompBuf = c.bitmapCache.Decode(ord, c.decompBuf, c.palette())
+	case orders.SecondaryCacheBrush:
+		c.brushCache.Decode(ord.SecData, c.palette())
+	default:
+		c.logPdu.LogAttrs(context.Background(), slog.LevelWarn, "unhandled secondary order", slog.Int("type", int(ord.SecondaryType)))
+	}
+}
+
+// executeShape draws lines, polygons, ellipses and desktop saves, which
+// write the framebuffer directly and report the area they changed.
+func (c *Client) executeShape(state *orders.DecoderState, typ byte) {
+	switch typ {
 	case orders.OrderLineTo:
 		c.executeLineTo(&state.LineTo)
-		return
 	case orders.OrderPolyline:
 		c.executePolyline(&state.Polyline)
-		return
 	case orders.OrderPolygonSC:
 		c.executePolygonSC(&state.PolygonSC)
-		return
 	case orders.OrderPolygonCB:
 		c.executePolygonCB(&state.PolygonCB)
-		return
 	case orders.OrderEllipseSC:
 		c.executeEllipseSC(&state.EllipseSC)
-		return
 	case orders.OrderEllipseCB:
 		c.executeEllipseCB(&state.EllipseCB)
-		return
 	case orders.OrderSaveBitmap:
 		c.executeSaveBitmap(&state.SaveBitmap)
-		return
-	default:
-		return
 	}
+}
 
+// executeText draws a text order into a tile, or onto the framebuffer
+// when the order has no text box (MS-RDPEGDI 2.2.2.2.1.1.2.13).
+func (c *Client) executeText(state *orders.DecoderState, typ byte) {
+	var pixels []byte
+	var x, y, w, h int
+	fb, cache, depth, pal := c.framebuf, &c.glyphCache, c.serverBpp, c.palette()
+	switch typ {
+	case orders.OrderGlyphIndex:
+		pixels, x, y, w, h, c.glyphRenderBuf = orders.RenderGlyphIndex(c.glyphRenderBuf, &state.GlyphIndex, cache, depth, pal)
+		if pixels == nil {
+			x, y, w, h = orders.RenderGlyphIndexFB(fb.Pixels, fb.Width, fb.Height, &state.GlyphIndex, cache, depth, pal)
+		}
+	case orders.OrderFastIndex:
+		pixels, x, y, w, h, c.glyphRenderBuf = orders.RenderFastIndex(c.glyphRenderBuf, &state.FastIndex, cache, depth, pal)
+		if pixels == nil {
+			x, y, w, h = orders.RenderFastIndexFB(fb.Pixels, fb.Width, fb.Height, &state.FastIndex, cache, depth, pal)
+		}
+	default:
+		pixels, x, y, w, h, c.glyphRenderBuf = orders.RenderFastGlyph(c.glyphRenderBuf, &state.FastGlyph, cache, depth, pal)
+		if pixels == nil {
+			x, y, w, h = orders.RenderFastGlyphFB(fb.Pixels, fb.Width, fb.Height, &state.FastGlyph, cache, depth, pal)
+		}
+	}
 	if pixels == nil {
+		c.emitDirtyRect(x, y, w, h)
 		return
 	}
-
-	// Apply order bounds clip (glyph and OpaqueRect orders use the common path
-	// and don't go through execute* functions that apply clipRect internally).
-	if c.clipActive {
-		cx, cy, cw, ch := c.clipRect(x, y, w, h)
-		if cw <= 0 || ch <= 0 {
-			c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "common-path CLIPPED OUT",
-				slog.Int("ox", x), slog.Int("oy", y), slog.Int("ow", w), slog.Int("oh", h),
-				slog.Int("cL", c.clipLeft), slog.Int("cT", c.clipTop), slog.Int("cR", c.clipRight), slog.Int("cB", c.clipBottom))
-			return
-		}
-		if cx != x || cy != y || cw != w || ch != h {
-			c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "common-path clip",
-				slog.Int("ox", x), slog.Int("oy", y), slog.Int("ow", w), slog.Int("oh", h),
-				slog.Int("cx", cx), slog.Int("cy", cy), slog.Int("cw", cw), slog.Int("ch", ch))
-			// Extract clipped sub-rect from bottom-up pixel buffer.
-			dx := cx - x
-			startRow := (y + h) - (cy + ch) // bottom-up row offset
-			srcStride := w * 4
-			dstStride := cw * 4
-			need := ch * dstStride
-			if cap(c.clipBuf) >= need {
-				c.clipBuf = c.clipBuf[:need]
-			} else {
-				c.clipBuf = make([]byte, need)
-			}
-			for r := range ch {
-				srcOff := (startRow+r)*srcStride + dx*4
-				dstOff := r * dstStride
-				copy(c.clipBuf[dstOff:dstOff+dstStride], pixels[srcOff:srcOff+dstStride])
-			}
-			pixels = c.clipBuf
-			x, y, w, h = cx, cy, cw, ch
-		}
-	}
-
-	// Glyph orders use transparent background (alpha=0) for pixels that should
-	// preserve the existing framebuffer content. Composite over the framebuffer
-	// so the display always receives fully opaque pixels.
-	isGlyph := ord.Type == orders.OrderGlyphIndex || ord.Type == orders.OrderFastIndex || ord.Type == orders.OrderFastGlyph
-	if c.framebuf != nil {
-		if isGlyph {
-			need := w * h * 4
-			if cap(c.scrBltBuf) >= need {
-				c.scrBltBuf = c.scrBltBuf[:need]
-			} else {
-				c.scrBltBuf = make([]byte, need)
-			}
-			c.framebuf.ReadRect(c.scrBltBuf, x, y, w, h)
-			for i := 0; i < need; i += 4 {
-				if pixels[i+3] != 0 {
-					c.scrBltBuf[i] = pixels[i]
-					c.scrBltBuf[i+1] = pixels[i+1]
-					c.scrBltBuf[i+2] = pixels[i+2]
-					c.scrBltBuf[i+3] = pixels[i+3]
-				}
-			}
-			c.framebuf.WriteRect(x, y, w, h, c.scrBltBuf)
-			pixels = c.scrBltBuf
-		} else {
-			c.framebuf.WriteRect(x, y, w, h, pixels)
-		}
-	}
-
-	onBitmapFn(&BitmapUpdate{
-		X:            x,
-		Y:            y,
-		Width:        w,
-		Height:       h,
-		BitsPerPixel: 32,
-		Data:         pixels,
-	})
+	c.drawTile(pixels, x, y, w, h, true)
 }
 
-// onBitmapFromFB reads the dirty rect back from the framebuffer and sends it
-// via onBitmap. Used for orders that render directly into the framebuffer
-// (glyph orders that render directly via MS-RDPEGDI 2.2.2.2.1.2.5).
-func (c *Client) onBitmapFromFB(x, y, w, h int) {
-	fn := c.loadOnBitmap()
-	if w <= 0 || h <= 0 || c.framebuf == nil || fn == nil {
-		return
+// executeOpaqueRect fills a rectangle with one color.
+func (c *Client) executeOpaqueRect(s *orders.OpaqueRectState) {
+	var pixels []byte
+	var x, y, w, h int
+	pixels, x, y, w, h, c.glyphRenderBuf = orders.RenderOpaqueRect(c.glyphRenderBuf, s, c.serverBpp, c.palette())
+	if pixels != nil {
+		c.drawTile(pixels, x, y, w, h, false)
 	}
-	need := w * h * 4
-	if cap(c.scrBltBuf) >= need {
-		c.scrBltBuf = c.scrBltBuf[:need]
-	} else {
-		c.scrBltBuf = make([]byte, need)
-	}
-	c.framebuf.ReadRect(c.scrBltBuf, x, y, w, h)
-	fn(&BitmapUpdate{
-		X:            x,
-		Y:            y,
-		Width:        w,
-		Height:       h,
-		BitsPerPixel: 32,
-		Data:         c.scrBltBuf,
-	})
 }
 
-// clipRect clips a rectangle (x,y,w,h) to the active clip bounds.
-// Returns the clipped rectangle. If the result is empty, w or h will be <= 0.
-func (c *Client) clipRect(x, y, w, h int) (int, int, int, int) {
-	if !c.clipActive {
-		return x, y, w, h
-	}
-	// Intersect with clip bounds (right/bottom are inclusive per MS-RDPEGDI 2.2.2.2.1.1.2)
-	if x < c.clipLeft {
-		w -= c.clipLeft - x
-		x = c.clipLeft
-	}
-	if y < c.clipTop {
-		h -= c.clipTop - y
-		y = c.clipTop
-	}
-	if x+w > c.clipRight+1 {
-		w = c.clipRight + 1 - x
-	}
-	if y+h > c.clipBottom+1 {
-		h = c.clipBottom + 1 - y
-	}
-	return x, y, w, h
+// logBlt records a raster operation after clipping.
+func (c *Client) logBlt(name string, r *bltRect, rop byte) {
+	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, name,
+		slog.Int("x", r.dstX), slog.Int("y", r.dstY), slog.Int("w", r.w), slog.Int("h", r.h),
+		slog.Int("sx", r.srcX), slog.Int("sy", r.srcY), slog.Int("rop", int(rop)))
 }
 
-// executeDstBlt draws a DstBlt directly into the framebuffer with full ROP3.
-// Writes framebuffer and output buffer simultaneously (single pass, no read-back).
+// executeDstBlt applies a raster operation to the destination alone.
 func (c *Client) executeDstBlt(s *orders.DstBltState) {
-	if c.framebuf == nil {
+	r := bltRect{dstX: int(s.Left), dstY: int(s.Top), w: int(s.Width), h: int(s.Height)}
+	if !c.clipBlt(&r, r.w, r.h) {
 		return
 	}
-
-	x := int(s.Left)
-	y := int(s.Top)
-	w := int(s.Width)
-	h := int(s.Height)
-	if w <= 0 || h <= 0 {
-		return
-	}
-
-	// Clip to framebuffer
-	if x < 0 {
-		w += x
-		x = 0
-	}
-	if y < 0 {
-		h += y
-		y = 0
-	}
-	if x+w > c.framebuf.Width {
-		w = c.framebuf.Width - x
-	}
-	if y+h > c.framebuf.Height {
-		h = c.framebuf.Height - y
-	}
-	if w <= 0 || h <= 0 {
-		return
-	}
-
-	// Clip to active clip bounds
-	x, y, w, h = c.clipRect(x, y, w, h)
-	if w <= 0 || h <= 0 {
-		return
-	}
-
-	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "DstBlt",
-		slog.Int("x", x), slog.Int("y", y), slog.Int("w", w), slog.Int("h", h),
-		slog.Int("rop", int(s.Rop)))
-
-	rop := s.Rop
-	fb := c.framebuf.Pixels
-	fbStride := c.framebuf.Stride
-	fbBaseRow := c.framebuf.Height - y - h
-	copyBytes := w * 4
-
-	// Prepare output buffer
-	need := w * h * 4
-	if cap(c.glyphRenderBuf) >= need {
-		c.glyphRenderBuf = c.glyphRenderBuf[:need]
-	} else {
-		c.glyphRenderBuf = make([]byte, need)
-	}
-
-	// BCE: prove max indices in-bounds
-	_ = fb[(fbBaseRow+h-1)*fbStride+x*4+copyBytes-1]
-	_ = c.glyphRenderBuf[(h-1)*copyBytes+copyBytes-1]
-
-	switch rop {
-	case 0x00: // BLACKNESS
-		for r := 0; r < h; r++ {
-			fbOff := (fbBaseRow+r)*fbStride + x*4
-			outOff := r * copyBytes
-			for px := 0; px < w; px++ {
-				fi := fbOff + px*4
-				oi := outOff + px*4
-				fb[fi] = 0
-				fb[fi+1] = 0
-				fb[fi+2] = 0
-				fb[fi+3] = 0xFF
-				c.glyphRenderBuf[oi] = 0
-				c.glyphRenderBuf[oi+1] = 0
-				c.glyphRenderBuf[oi+2] = 0
-				c.glyphRenderBuf[oi+3] = 0xFF
-			}
-		}
-	case 0xFF: // WHITENESS
-		for r := 0; r < h; r++ {
-			fbOff := (fbBaseRow+r)*fbStride + x*4
-			outOff := r * copyBytes
-			for px := 0; px < w; px++ {
-				fi := fbOff + px*4
-				oi := outOff + px*4
-				fb[fi] = 0xFF
-				fb[fi+1] = 0xFF
-				fb[fi+2] = 0xFF
-				fb[fi+3] = 0xFF
-				c.glyphRenderBuf[oi] = 0xFF
-				c.glyphRenderBuf[oi+1] = 0xFF
-				c.glyphRenderBuf[oi+2] = 0xFF
-				c.glyphRenderBuf[oi+3] = 0xFF
-			}
-		}
-	default:
-		// Generic ROP3: pat=0xFF, src=0xFF, dst from framebuffer
-		for r := 0; r < h; r++ {
-			fbOff := (fbBaseRow+r)*fbStride + x*4
-			outOff := r * copyBytes
-			for px := 0; px < w; px++ {
-				fi := fbOff + px*4
-				oi := outOff + px*4
-				rr := orders.ApplyROP3(rop, 0xFF, 0xFF, fb[fi])
-				rg := orders.ApplyROP3(rop, 0xFF, 0xFF, fb[fi+1])
-				rb := orders.ApplyROP3(rop, 0xFF, 0xFF, fb[fi+2])
-				fb[fi] = rr
-				fb[fi+1] = rg
-				fb[fi+2] = rb
-				fb[fi+3] = 0xFF
-				c.glyphRenderBuf[oi] = rr
-				c.glyphRenderBuf[oi+1] = rg
-				c.glyphRenderBuf[oi+2] = rb
-				c.glyphRenderBuf[oi+3] = 0xFF
-			}
-		}
-	}
-
-	if fn := c.loadOnBitmap(); fn != nil {
-		fn(&BitmapUpdate{
-			X:            x,
-			Y:            y,
-			Width:        w,
-			Height:       h,
-			BitsPerPixel: 32,
-			Data:         c.glyphRenderBuf,
-		})
-	}
+	c.logBlt("DstBlt", &r, s.Rop)
+	c.blit(&r, s.Rop, &whitePattern, nil)
 }
 
-// executePatBlt draws a PatBlt directly into the framebuffer with full ROP3 + brush.
-// Writes framebuffer and output buffer simultaneously (single pass, no read-back).
+// executePatBlt combines a brush with the destination. A hollow brush
+// draws nothing unless the operation ignores it.
 func (c *Client) executePatBlt(s *orders.PatBltState) {
-	if c.framebuf == nil {
+	if s.BrushStyle == brushNull && s.Rop != ropBlackness && s.Rop != ropWhiteness {
 		return
 	}
-
-	x := int(s.Left)
-	y := int(s.Top)
-	w := int(s.Width)
-	h := int(s.Height)
-	if w <= 0 || h <= 0 {
+	r := bltRect{dstX: int(s.Left), dstY: int(s.Top), w: int(s.Width), h: int(s.Height)}
+	if !c.clipBlt(&r, r.w, r.h) {
 		return
 	}
-
-	// Clip to framebuffer
-	if x < 0 {
-		w += x
-		x = 0
+	fg := c.color(s.ForeColor)
+	p := solidPattern(fg)
+	if s.BrushStyle != brushSolid {
+		b := c.resolveBrush(s.BrushStyle, s.BrushHatch, &s.BrushExtra)
+		p = newPattern(&b, fg, c.color(s.BackColor), s.BrushOrgX, s.BrushOrgY)
 	}
-	if y < 0 {
-		h += y
-		y = 0
-	}
-	if x+w > c.framebuf.Width {
-		w = c.framebuf.Width - x
-	}
-	if y+h > c.framebuf.Height {
-		h = c.framebuf.Height - y
-	}
-	if w <= 0 || h <= 0 {
-		return
-	}
-
-	// Clip to active clip bounds
-	x, y, w, h = c.clipRect(x, y, w, h)
-	if w <= 0 || h <= 0 {
-		return
-	}
-
-	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "PatBlt",
-		slog.Int("x", x), slog.Int("y", y), slog.Int("w", w), slog.Int("h", h),
-		slog.Int("rop", int(s.Rop)), slog.Int("style", int(s.BrushStyle)),
-		slog.Int("fg", int(s.ForeColor)), slog.Int("bg", int(s.BackColor)))
-
-	rop := s.Rop
-	fb := c.framebuf.Pixels
-	fbStride := c.framebuf.Stride
-	fbBaseRow := c.framebuf.Height - y - h
-	copyBytes := w * 4
-
-	// Prepare output buffer
-	need := w * h * 4
-	if cap(c.glyphRenderBuf) >= need {
-		c.glyphRenderBuf = c.glyphRenderBuf[:need]
-	} else {
-		c.glyphRenderBuf = make([]byte, need)
-	}
-
-	// BCE: prove max indices in-bounds
-	_ = fb[(fbBaseRow+h-1)*fbStride+x*4+copyBytes-1]
-	_ = c.glyphRenderBuf[(h-1)*copyBytes+copyBytes-1]
-
-	// BLACKNESS/WHITENESS fast paths — no brush or dst read needed
-	switch rop {
-	case 0x00: // BLACKNESS
-		for r := 0; r < h; r++ {
-			fbOff := (fbBaseRow+r)*fbStride + x*4
-			outOff := r * copyBytes
-			for px := 0; px < w; px++ {
-				fi := fbOff + px*4
-				oi := outOff + px*4
-				fb[fi] = 0
-				fb[fi+1] = 0
-				fb[fi+2] = 0
-				fb[fi+3] = 0xFF
-				c.glyphRenderBuf[oi] = 0
-				c.glyphRenderBuf[oi+1] = 0
-				c.glyphRenderBuf[oi+2] = 0
-				c.glyphRenderBuf[oi+3] = 0xFF
-			}
-		}
-		if fn := c.loadOnBitmap(); fn != nil {
-			fn(&BitmapUpdate{
-				X: x, Y: y, Width: w, Height: h,
-				BitsPerPixel: 32, Data: c.glyphRenderBuf,
-			})
-		}
-		return
-	case 0xFF: // WHITENESS
-		for r := 0; r < h; r++ {
-			fbOff := (fbBaseRow+r)*fbStride + x*4
-			outOff := r * copyBytes
-			for px := 0; px < w; px++ {
-				fi := fbOff + px*4
-				oi := outOff + px*4
-				fb[fi] = 0xFF
-				fb[fi+1] = 0xFF
-				fb[fi+2] = 0xFF
-				fb[fi+3] = 0xFF
-				c.glyphRenderBuf[oi] = 0xFF
-				c.glyphRenderBuf[oi+1] = 0xFF
-				c.glyphRenderBuf[oi+2] = 0xFF
-				c.glyphRenderBuf[oi+3] = 0xFF
-			}
-		}
-		if fn := c.loadOnBitmap(); fn != nil {
-			fn(&BitmapUpdate{
-				X: x, Y: y, Width: w, Height: h,
-				BitsPerPixel: 32, Data: c.glyphRenderBuf,
-			})
-		}
-		return
-	}
-
-	// Resolve brush (same logic as executeMem3Blt)
-	fgR, fgG, fgB := orders.ColourToRGBA(s.ForeColor, c.serverBpp, c.palette())
-	bgR, bgG, bgB := orders.ColourToRGBA(s.BackColor, c.serverBpp, c.palette())
-
-	// BS_NULL (style=1): hollow brush, no drawing.
-	if s.BrushStyle == 0x01 {
-		return
-	}
-
-	// BS_SOLID (style=0): fill with foreground color.
-	if s.BrushStyle == 0x00 {
-		for r := 0; r < h; r++ {
-			fbOff := (fbBaseRow+r)*fbStride + x*4
-			outOff := r * copyBytes
-			for px := 0; px < w; px++ {
-				fi := fbOff + px*4
-				oi := outOff + px*4
-				pr := orders.ApplyROP3(rop, fgR, 0xFF, fb[fi])
-				pg := orders.ApplyROP3(rop, fgG, 0xFF, fb[fi+1])
-				pb := orders.ApplyROP3(rop, fgB, 0xFF, fb[fi+2])
-				fb[fi] = pr
-				fb[fi+1] = pg
-				fb[fi+2] = pb
-				fb[fi+3] = 0xFF
-				c.glyphRenderBuf[oi] = pr
-				c.glyphRenderBuf[oi+1] = pg
-				c.glyphRenderBuf[oi+2] = pb
-				c.glyphRenderBuf[oi+3] = 0xFF
-			}
-		}
-		if fn := c.loadOnBitmap(); fn != nil {
-			fn(&BitmapUpdate{
-				X: x, Y: y, Width: w, Height: h,
-				BitsPerPixel: 32, Data: c.glyphRenderBuf,
-			})
-		}
-		return
-	}
-
-	brushMono, brushColorData, colorBrush := c.resolveBrush(
-		s.BrushStyle, s.BrushHatch, s.BrushExtra)
-	brushOrgX := int(s.BrushOrgX)
-	brushOrgY := int(s.BrushOrgY)
-
-	if rop == 0xF0 && !colorBrush {
-		// PATCOPY mono fast path — write pattern directly, no dst read
-		// Mono brush: bit=1 → bg, bit=0 → fg (inverted per MS-RDPEGDI 2.2.2.2.1.2.3)
-		for r := 0; r < h; r++ {
-			fbOff := (fbBaseRow+r)*fbStride + x*4
-			outOff := r * copyBytes
-			patRow := brushMono[(y+h-1-r-brushOrgY)&7]
-			for px := 0; px < w; px++ {
-				fi := fbOff + px*4
-				oi := outOff + px*4
-				if patRow&(0x80>>uint((x+px-brushOrgX)&7)) != 0 {
-					fb[fi] = bgR
-					fb[fi+1] = bgG
-					fb[fi+2] = bgB
-					c.glyphRenderBuf[oi] = bgR
-					c.glyphRenderBuf[oi+1] = bgG
-					c.glyphRenderBuf[oi+2] = bgB
-				} else {
-					fb[fi] = fgR
-					fb[fi+1] = fgG
-					fb[fi+2] = fgB
-					c.glyphRenderBuf[oi] = fgR
-					c.glyphRenderBuf[oi+1] = fgG
-					c.glyphRenderBuf[oi+2] = fgB
-				}
-				fb[fi+3] = 0xFF
-				c.glyphRenderBuf[oi+3] = 0xFF
-			}
-		}
-	} else if rop == 0xF0 && colorBrush {
-		// PATCOPY color brush fast path
-		for r := 0; r < h; r++ {
-			fbOff := (fbBaseRow+r)*fbStride + x*4
-			outOff := r * copyBytes
-			brushRowBase := ((y + h - 1 - r - brushOrgY) & 7) * 32
-			for px := 0; px < w; px++ {
-				fi := fbOff + px*4
-				oi := outOff + px*4
-				bi := brushRowBase + ((x+px-brushOrgX)&7)*4
-				fb[fi] = brushColorData[bi]
-				fb[fi+1] = brushColorData[bi+1]
-				fb[fi+2] = brushColorData[bi+2]
-				fb[fi+3] = 0xFF
-				c.glyphRenderBuf[oi] = brushColorData[bi]
-				c.glyphRenderBuf[oi+1] = brushColorData[bi+1]
-				c.glyphRenderBuf[oi+2] = brushColorData[bi+2]
-				c.glyphRenderBuf[oi+3] = 0xFF
-			}
-		}
-	} else if colorBrush {
-		// Generic ROP3 with color brush, src=0xFF
-		for r := 0; r < h; r++ {
-			fbOff := (fbBaseRow+r)*fbStride + x*4
-			outOff := r * copyBytes
-			brushRowBase := ((y + h - 1 - r - brushOrgY) & 7) * 32
-			for px := 0; px < w; px++ {
-				fi := fbOff + px*4
-				oi := outOff + px*4
-				bi := brushRowBase + ((x+px-brushOrgX)&7)*4
-				rr := orders.ApplyROP3(rop, brushColorData[bi], 0xFF, fb[fi])
-				rg := orders.ApplyROP3(rop, brushColorData[bi+1], 0xFF, fb[fi+1])
-				rb := orders.ApplyROP3(rop, brushColorData[bi+2], 0xFF, fb[fi+2])
-				fb[fi] = rr
-				fb[fi+1] = rg
-				fb[fi+2] = rb
-				fb[fi+3] = 0xFF
-				c.glyphRenderBuf[oi] = rr
-				c.glyphRenderBuf[oi+1] = rg
-				c.glyphRenderBuf[oi+2] = rb
-				c.glyphRenderBuf[oi+3] = 0xFF
-			}
-		}
-	} else {
-		// Generic ROP3 with mono brush, src=0xFF
-		// Mono brush: bit=1 → bg, bit=0 → fg (inverted per MS-RDPEGDI 2.2.2.2.1.2.3)
-		for r := 0; r < h; r++ {
-			fbOff := (fbBaseRow+r)*fbStride + x*4
-			outOff := r * copyBytes
-			patRow := brushMono[(y+h-1-r-brushOrgY)&7]
-			for px := 0; px < w; px++ {
-				fi := fbOff + px*4
-				oi := outOff + px*4
-				var patR, patG, patB byte
-				if patRow&(0x80>>uint((x+px-brushOrgX)&7)) != 0 {
-					patR, patG, patB = bgR, bgG, bgB
-				} else {
-					patR, patG, patB = fgR, fgG, fgB
-				}
-				rr := orders.ApplyROP3(rop, patR, 0xFF, fb[fi])
-				rg := orders.ApplyROP3(rop, patG, 0xFF, fb[fi+1])
-				rb := orders.ApplyROP3(rop, patB, 0xFF, fb[fi+2])
-				fb[fi] = rr
-				fb[fi+1] = rg
-				fb[fi+2] = rb
-				fb[fi+3] = 0xFF
-				c.glyphRenderBuf[oi] = rr
-				c.glyphRenderBuf[oi+1] = rg
-				c.glyphRenderBuf[oi+2] = rb
-				c.glyphRenderBuf[oi+3] = 0xFF
-			}
-		}
-	}
-
-	if fn := c.loadOnBitmap(); fn != nil {
-		fn(&BitmapUpdate{
-			X:            x,
-			Y:            y,
-			Width:        w,
-			Height:       h,
-			BitsPerPixel: 32,
-			Data:         c.glyphRenderBuf,
-		})
-	}
+	c.logBlt("PatBlt", &r, s.Rop)
+	c.blit(&r, s.Rop, &p, nil)
 }
 
-// executeScrBlt handles screen-to-screen blit via the framebuffer with full ROP3.
+// executeScrBlt copies a screen rectangle with a raster operation. It
+// reads the whole source first, so source and destination may overlap.
+// Destination pixels whose source lies off the screen stay unchanged.
 func (c *Client) executeScrBlt(s *orders.ScrBltState) {
-	if c.framebuf == nil {
+	r := bltRect{dstX: int(s.Left), dstY: int(s.Top), srcX: int(s.SrcLeft), srcY: int(s.SrcTop), w: int(s.Width), h: int(s.Height)}
+	if !c.clipBlt(&r, c.framebuf.Width, c.framebuf.Height) {
 		return
 	}
-	w := int(s.Width)
-	h := int(s.Height)
-	if w <= 0 || h <= 0 {
+	c.logBlt("ScrBlt", &r, s.Rop)
+	need := r.w * r.h * 4
+	c.scrBltBuf = slices.Grow(c.scrBltBuf[:0], need)[:need]
+	c.framebuf.ReadRect(c.scrBltBuf, r.srcX, r.srcY, r.w, r.h)
+	if s.Rop == ropSrcCopy {
+		c.framebuf.WriteRect(r.dstX, r.dstY, r.w, r.h, c.scrBltBuf)
+		c.emitPixels(r.dstX, r.dstY, r.w, r.h, c.scrBltBuf)
 		return
 	}
-
-	if s.Rop == 0xCC {
-		// Clip to active clip bounds
-		dstX0, dstY0 := int(s.Left), int(s.Top)
-		srcX0, srcY0 := int(s.SrcLeft), int(s.SrcTop)
-		nx, ny, nw, nh := c.clipRect(dstX0, dstY0, w, h)
-		if nw <= 0 || nh <= 0 {
-			return
-		}
-		srcX0 += nx - dstX0
-		srcY0 += ny - dstY0
-
-		c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "ScrBlt",
-			slog.Int("dx", nx), slog.Int("dy", ny), slog.Int("w", nw), slog.Int("h", nh),
-			slog.Int("sx", srcX0), slog.Int("sy", srcY0), slog.Int("rop", int(s.Rop)))
-
-		// SRCCOPY fast path — CopyRect handles overlap via scratch buffer
-		c.scrBltBuf = c.framebuf.CopyRect(
-			nx, ny,
-			srcX0, srcY0,
-			nw, nh, c.scrBltBuf)
-
-		if fn := c.loadOnBitmap(); fn != nil {
-			fn(&BitmapUpdate{
-				X:            nx,
-				Y:            ny,
-				Width:        nw,
-				Height:       nh,
-				BitsPerPixel: 32,
-				Data:         c.scrBltBuf[:nw*nh*4],
-			})
-		}
-		return
-	}
-
-	// Generic ROP3 path: read src region first (overlap safety), then apply per-pixel
-	dstX := int(s.Left)
-	dstY := int(s.Top)
-	srcX := int(s.SrcLeft)
-	srcY := int(s.SrcTop)
-
-	// Clip dst to framebuffer
-	if dstX < 0 {
-		srcX -= dstX
-		w += dstX
-		dstX = 0
-	}
-	if dstY < 0 {
-		srcY -= dstY
-		h += dstY
-		dstY = 0
-	}
-	if dstX+w > c.framebuf.Width {
-		w = c.framebuf.Width - dstX
-	}
-	if dstY+h > c.framebuf.Height {
-		h = c.framebuf.Height - dstY
-	}
-	if w <= 0 || h <= 0 {
-		return
-	}
-
-	// Clip to active clip bounds
-	{
-		nx, ny, nw, nh := c.clipRect(dstX, dstY, w, h)
-		srcX += nx - dstX
-		srcY += ny - dstY
-		dstX, dstY, w, h = nx, ny, nw, nh
-	}
-	if w <= 0 || h <= 0 {
-		return
-	}
-
-	// Read source into scratch before modifying destination (overlap safety)
-	need := w * h * 4
-	if cap(c.scrBltBuf) >= need {
-		c.scrBltBuf = c.scrBltBuf[:need]
-	} else {
-		c.scrBltBuf = make([]byte, need)
-	}
-	c.framebuf.ReadRect(c.scrBltBuf, srcX, srcY, w, h)
-
-	// Prepare output buffer
-	if cap(c.glyphRenderBuf) >= need {
-		c.glyphRenderBuf = c.glyphRenderBuf[:need]
-	} else {
-		c.glyphRenderBuf = make([]byte, need)
-	}
-
-	// Apply ROP3 per pixel: pat=0xFF, src from scratch, dst from framebuffer
-	rop := s.Rop
-	fb := c.framebuf.Pixels
-	fbStride := c.framebuf.Stride
-	fbBaseRow := c.framebuf.Height - dstY - h
-	copyBytes := w * 4
-
-	// BCE: prove max indices in-bounds
-	_ = fb[(fbBaseRow+h-1)*fbStride+dstX*4+copyBytes-1]
-	_ = c.scrBltBuf[(h-1)*copyBytes+copyBytes-1]
-	_ = c.glyphRenderBuf[(h-1)*copyBytes+copyBytes-1]
-
-	for r := 0; r < h; r++ {
-		fbOff := (fbBaseRow+r)*fbStride + dstX*4
-		bufOff := r * copyBytes
-		for px := 0; px < w; px++ {
-			fi := fbOff + px*4
-			bi := bufOff + px*4
-			rr := orders.ApplyROP3(rop, 0xFF, c.scrBltBuf[bi], fb[fi])
-			rg := orders.ApplyROP3(rop, 0xFF, c.scrBltBuf[bi+1], fb[fi+1])
-			rb := orders.ApplyROP3(rop, 0xFF, c.scrBltBuf[bi+2], fb[fi+2])
-			fb[fi] = rr
-			fb[fi+1] = rg
-			fb[fi+2] = rb
-			fb[fi+3] = 0xFF
-			c.glyphRenderBuf[bi] = rr
-			c.glyphRenderBuf[bi+1] = rg
-			c.glyphRenderBuf[bi+2] = rb
-			c.glyphRenderBuf[bi+3] = 0xFF
-		}
-	}
-
-	if fn := c.loadOnBitmap(); fn != nil {
-		fn(&BitmapUpdate{
-			X:            dstX,
-			Y:            dstY,
-			Width:        w,
-			Height:       h,
-			BitsPerPixel: 32,
-			Data:         c.glyphRenderBuf,
-		})
-	}
+	r.srcX, r.srcY = 0, 0
+	c.blit(&r, s.Rop, &whitePattern, &rasterImage{c.scrBltBuf, r.w, r.h})
 }
 
-// executeMemBlt handles memory-to-screen blit from the bitmap cache with full ROP3.
-// Writes to framebuffer and emits bitmap update in a single pass (no double-copy).
-func (c *Client) executeMemBlt(s *orders.MemBltState) {
-	if c.framebuf == nil {
-		return
-	}
-
-	// Low byte of CacheID is the actual cache ID
-	entry := c.bitmapCache.Get(int(s.CacheID&0xFF), int(s.CacheIndex))
+// cachedBitmap returns the source of a MemBlt or Mem3Blt. The low byte
+// of the cache ID selects the cache; the high byte is a palette index.
+func (c *Client) cachedBitmap(name string, cacheID, index uint16) *orders.CachedBitmap {
+	entry := c.bitmapCache.Get(int(cacheID&0xff), int(index))
 	if entry == nil {
-		c.logPdu.LogAttrs(context.Background(), slog.LevelWarn, "MemBlt cache miss",
-			slog.Int("cacheID", int(s.CacheID&0xFF)), slog.Int("cacheIndex", int(s.CacheIndex)),
-			slog.Int("left", int(s.Left)), slog.Int("top", int(s.Top)),
-			slog.Int("width", int(s.Width)), slog.Int("height", int(s.Height)))
-		return
+		c.logPdu.LogAttrs(context.Background(), slog.LevelWarn, name+" cache miss",
+			slog.Int("cacheID", int(cacheID&0xff)), slog.Int("cacheIndex", int(index)))
 	}
-
-	dstX := int(s.Left)
-	dstY := int(s.Top)
-	srcX := int(s.SrcLeft)
-	srcY := int(s.SrcTop)
-	w := int(s.Width)
-	h := int(s.Height)
-
-	// Clamp source rect to cached bitmap bounds
-	if srcX < 0 {
-		dstX -= srcX
-		w += srcX
-		srcX = 0
-	}
-	if srcY < 0 {
-		dstY -= srcY
-		h += srcY
-		srcY = 0
-	}
-	if srcX+w > entry.Width {
-		w = entry.Width - srcX
-	}
-	if srcY+h > entry.Height {
-		h = entry.Height - srcY
-	}
-	// Clamp to framebuffer bounds
-	if dstX < 0 {
-		srcX -= dstX
-		w += dstX
-		dstX = 0
-	}
-	if dstY < 0 {
-		srcY -= dstY
-		h += dstY
-		dstY = 0
-	}
-	if dstX+w > c.framebuf.Width {
-		w = c.framebuf.Width - dstX
-	}
-	if dstY+h > c.framebuf.Height {
-		h = c.framebuf.Height - dstY
-	}
-	if w <= 0 || h <= 0 {
-		return
-	}
-
-	// Clip to active clip bounds
-	{
-		nx, ny, nw, nh := c.clipRect(dstX, dstY, w, h)
-		srcX += nx - dstX
-		srcY += ny - dstY
-		dstX, dstY, w, h = nx, ny, nw, nh
-	}
-	if w <= 0 || h <= 0 {
-		return
-	}
-
-	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "MemBlt",
-		slog.Int("dx", dstX), slog.Int("dy", dstY), slog.Int("w", w), slog.Int("h", h),
-		slog.Int("sx", srcX), slog.Int("sy", srcY), slog.Int("rop", int(s.Rop)),
-		slog.Int("cacheID", int(s.CacheID&0xFF)), slog.Int("cacheIdx", int(s.CacheIndex)),
-		slog.Int("entryW", entry.Width), slog.Int("entryH", entry.Height))
-
-	// Prepare output buffer for callback (reuse glyphRenderBuf)
-	need := w * h * 4
-	if cap(c.glyphRenderBuf) >= need {
-		c.glyphRenderBuf = c.glyphRenderBuf[:need]
-	} else {
-		c.glyphRenderBuf = make([]byte, need)
-	}
-
-	// Both cache entry and framebuffer are bottom-up RGBA.
-	// After clipping, all rows are in-range — no per-row checks needed.
-	entryStride := entry.Width * 4
-	copyBytes := w * 4
-	cacheBaseRow := entry.Height - srcY - h
-	fbStride := c.framebuf.Stride
-	fbPixels := c.framebuf.Pixels
-	fbBaseRow := c.framebuf.Height - dstY - h
-
-	// BCE: prove max indices are in-bounds so the compiler eliminates per-iteration checks.
-	_ = entry.Data[(cacheBaseRow+h-1)*entryStride+srcX*4+copyBytes-1]
-	_ = fbPixels[(fbBaseRow+h-1)*fbStride+dstX*4+copyBytes-1]
-	_ = c.glyphRenderBuf[(h-1)*copyBytes+copyBytes-1]
-
-	rop := s.Rop
-	if rop == 0xCC {
-		// SRCCOPY fast path — bulk copy
-		for r := 0; r < h; r++ {
-			cacheOff := (cacheBaseRow+r)*entryStride + srcX*4
-			fbOff := (fbBaseRow+r)*fbStride + dstX*4
-			outOff := r * copyBytes
-			src := entry.Data[cacheOff : cacheOff+copyBytes]
-			copy(fbPixels[fbOff:fbOff+copyBytes], src)
-			copy(c.glyphRenderBuf[outOff:outOff+copyBytes], src)
-		}
-	} else {
-		// Generic ROP3: pat=0xFF, src from cache, dst from framebuffer
-		for r := 0; r < h; r++ {
-			cacheOff := (cacheBaseRow+r)*entryStride + srcX*4
-			fbOff := (fbBaseRow+r)*fbStride + dstX*4
-			outOff := r * copyBytes
-			for px := 0; px < w; px++ {
-				ci := cacheOff + px*4
-				fi := fbOff + px*4
-				oi := outOff + px*4
-				rr := orders.ApplyROP3(rop, 0xFF, entry.Data[ci], fbPixels[fi])
-				rg := orders.ApplyROP3(rop, 0xFF, entry.Data[ci+1], fbPixels[fi+1])
-				rb := orders.ApplyROP3(rop, 0xFF, entry.Data[ci+2], fbPixels[fi+2])
-				fbPixels[fi] = rr
-				fbPixels[fi+1] = rg
-				fbPixels[fi+2] = rb
-				fbPixels[fi+3] = 0xFF
-				c.glyphRenderBuf[oi] = rr
-				c.glyphRenderBuf[oi+1] = rg
-				c.glyphRenderBuf[oi+2] = rb
-				c.glyphRenderBuf[oi+3] = 0xFF
-			}
-		}
-	}
-
-	if fn := c.loadOnBitmap(); fn != nil {
-		fn(&BitmapUpdate{
-			X:            dstX,
-			Y:            dstY,
-			Width:        w,
-			Height:       h,
-			BitsPerPixel: 32,
-			Data:         c.glyphRenderBuf,
-		})
-	}
+	return entry
 }
 
-// emitDirtyRect reads a bounding box from the framebuffer and emits it as a BitmapUpdate.
-func (c *Client) emitDirtyRect(x, y, w, h int) {
-	onBitmapFn := c.loadOnBitmap()
-	if onBitmapFn == nil || w <= 0 || h <= 0 {
+// executeMemBlt draws a cached bitmap with a raster operation.
+func (c *Client) executeMemBlt(s *orders.MemBltState) {
+	entry := c.cachedBitmap("MemBlt", s.CacheID, s.CacheIndex)
+	if entry == nil {
 		return
 	}
-	// Clamp to framebuffer bounds
-	if x < 0 {
-		w += x
-		x = 0
-	}
-	if y < 0 {
-		h += y
-		y = 0
-	}
-	if x+w > c.framebuf.Width {
-		w = c.framebuf.Width - x
-	}
-	if y+h > c.framebuf.Height {
-		h = c.framebuf.Height - y
-	}
-	if w <= 0 || h <= 0 {
+	r := bltRect{dstX: int(s.Left), dstY: int(s.Top), srcX: int(s.SrcLeft), srcY: int(s.SrcTop), w: int(s.Width), h: int(s.Height)}
+	if !c.clipBlt(&r, entry.Width, entry.Height) {
 		return
 	}
-	need := w * h * 4
-	if cap(c.scrBltBuf) >= need {
-		c.scrBltBuf = c.scrBltBuf[:need]
-	} else {
-		c.scrBltBuf = make([]byte, need)
+	c.logBlt("MemBlt", &r, s.Rop)
+	c.blit(&r, s.Rop, &whitePattern, &rasterImage{entry.Data, entry.Width, entry.Height})
+}
+
+// executeMem3Blt draws a cached bitmap combined with a brush. Solid,
+// hollow and unresolved brushes have no set bits, so they use the
+// foreground color.
+func (c *Client) executeMem3Blt(s *orders.Mem3BltState) {
+	entry := c.cachedBitmap("Mem3Blt", s.CacheID, s.CacheIndex)
+	if entry == nil {
+		return
 	}
-	c.framebuf.ReadRect(c.scrBltBuf, x, y, w, h)
-	onBitmapFn(&BitmapUpdate{
-		X: x, Y: y, Width: w, Height: h,
-		BitsPerPixel: 32,
-		Data:         c.scrBltBuf[:need],
-	})
+	r := bltRect{dstX: int(s.Left), dstY: int(s.Top), srcX: int(s.SrcLeft), srcY: int(s.SrcTop), w: int(s.Width), h: int(s.Height)}
+	if !c.clipBlt(&r, entry.Width, entry.Height) {
+		return
+	}
+	b, _ := c.lookupBrush(s.BrushStyle, s.BrushHatch, &s.BrushExtra)
+	p := newPattern(&b, c.color(s.ForeColor), c.color(s.BackColor), s.BrushOrgX, s.BrushOrgY)
+	c.logBlt("Mem3Blt", &r, s.Rop)
+	c.blit(&r, s.Rop, &p, &rasterImage{entry.Data, entry.Width, entry.Height})
 }
 
 // executeLineTo draws a line directly into the framebuffer.
 func (c *Client) executeLineTo(s *orders.LineToState) {
-	if c.framebuf == nil {
-		return
-	}
 	x, y, w, h := orders.DrawLineTo(c.framebuf.Pixels, c.framebuf.Width, c.framebuf.Height, s, c.serverBpp, c.palette())
 	c.emitDirtyRect(x, y, w, h)
 }
 
 // executePolyline draws connected line segments directly into the framebuffer.
 func (c *Client) executePolyline(s *orders.PolylineState) {
-	if c.framebuf == nil {
-		return
-	}
 	var x, y, w, h int
 	x, y, w, h, c.polyDeltaBuf = orders.DrawPolyline(
 		c.framebuf.Pixels, c.framebuf.Width, c.framebuf.Height, s, c.polyDeltaBuf, c.serverBpp, c.palette())
@@ -4076,18 +3305,13 @@ func (c *Client) executePolyline(s *orders.PolylineState) {
 
 // executeEllipseSC draws a solid-color ellipse directly into the framebuffer.
 func (c *Client) executeEllipseSC(s *orders.EllipseSCState) {
-	if c.framebuf == nil {
-		return
-	}
 	x, y, w, h := orders.DrawEllipseSC(c.framebuf.Pixels, c.framebuf.Width, c.framebuf.Height, s, c.serverBpp, c.palette())
 	c.emitDirtyRect(x, y, w, h)
 }
 
-// executePolygonSC draws a solid-color filled polygon directly into the framebuffer.
+// executePolygonSC fills a solid-color polygon directly in the
+// framebuffer.
 func (c *Client) executePolygonSC(s *orders.PolygonSCState) {
-	if c.framebuf == nil {
-		return
-	}
 	var x, y, w, h int
 	x, y, w, h, c.polyDeltaBuf = orders.DrawPolygonSC(
 		c.framebuf.Pixels, c.framebuf.Width, c.framebuf.Height, s, c.polyDeltaBuf, c.serverBpp, c.palette())
@@ -4096,88 +3320,39 @@ func (c *Client) executePolygonSC(s *orders.PolygonSCState) {
 
 // executePolygonCB draws a brush-filled polygon directly into the framebuffer.
 func (c *Client) executePolygonCB(s *orders.PolygonCBState) {
-	if c.framebuf == nil {
+	if s.BrushStyle == brushNull {
 		return
 	}
-
-	fgR, fgG, fgB := orders.ColourToRGBA(s.ForeColor, c.serverBpp, c.palette())
-	bgR, bgG, bgB := orders.ColourToRGBA(s.BackColor, c.serverBpp, c.palette())
-
-	if s.BrushStyle == 0x01 { // BS_NULL
-		return
-	}
-
-	brushMono, brushColorData, colorBrush := c.resolveBrush(
-		s.BrushStyle, s.BrushHatch, s.BrushExtra)
-
+	fg, bg := c.color(s.ForeColor), c.color(s.BackColor)
+	b := c.resolveBrush(s.BrushStyle, s.BrushHatch, &s.BrushExtra)
 	var x, y, w, h int
 	x, y, w, h, c.polyDeltaBuf = orders.DrawPolygonCB(
 		c.framebuf.Pixels, c.framebuf.Width, c.framebuf.Height, s, c.polyDeltaBuf, c.serverBpp,
-		brushMono, brushColorData, colorBrush,
-		fgR, fgG, fgB, bgR, bgG, bgB,
+		b.mono, b.color, b.isColor,
+		fg[0], fg[1], fg[2], bg[0], bg[1], bg[2],
 		int(s.BrushOrgX), int(s.BrushOrgY), s.Rop2)
 	c.emitDirtyRect(x, y, w, h)
 }
 
 // executeEllipseCB draws a brush-filled ellipse directly into the framebuffer.
 func (c *Client) executeEllipseCB(s *orders.EllipseCBState) {
-	if c.framebuf == nil {
+	if s.BrushStyle == brushNull {
 		return
 	}
-
-	fgR, fgG, fgB := orders.ColourToRGBA(s.ForeColor, c.serverBpp, c.palette())
-	bgR, bgG, bgB := orders.ColourToRGBA(s.BackColor, c.serverBpp, c.palette())
-
-	if s.BrushStyle == 0x01 { // BS_NULL
-		return
-	}
-
-	brushMono, brushColorData, colorBrush := c.resolveBrush(
-		s.BrushStyle, s.BrushHatch, s.BrushExtra)
-
+	fg, bg := c.color(s.ForeColor), c.color(s.BackColor)
+	b := c.resolveBrush(s.BrushStyle, s.BrushHatch, &s.BrushExtra)
 	x, y, w, h := orders.DrawEllipseCB(
 		c.framebuf.Pixels, c.framebuf.Width, c.framebuf.Height, s, c.serverBpp,
-		brushMono, brushColorData, colorBrush,
-		fgR, fgG, fgB, bgR, bgG, bgB,
+		b.mono, b.color, b.isColor,
+		fg[0], fg[1], fg[2], bg[0], bg[1], bg[2],
 		int(s.BrushOrgX), int(s.BrushOrgY), s.Rop2)
 	c.emitDirtyRect(x, y, w, h)
-}
-
-// resolveBrush resolves a brush from style/hatch/extra into mono pattern, color data, and type flag.
-func (c *Client) resolveBrush(style, hatch uint8, extra [7]byte) (brushMono [8]byte, brushColorData [256]byte, colorBrush bool) {
-	if style&0x80 != 0 {
-		cached := c.brushCache.Get(hatch)
-		if cached != nil {
-			if cached.Mono {
-				brushMono = cached.MonoData
-			} else {
-				brushColorData = cached.Data
-				colorBrush = true
-			}
-		} else {
-			brushMono = [8]byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}
-		}
-	} else if style == 0x03 {
-		brushMono[7] = hatch
-		for i := range 7 {
-			brushMono[6-i] = extra[i]
-		}
-	} else if style == 0x02 {
-		if int(hatch) < len(orders.HatchPatterns) {
-			brushMono = orders.HatchPatterns[hatch]
-		} else {
-			brushMono = [8]byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}
-		}
-	} else {
-		brushMono = [8]byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}
-	}
-	return
 }
 
 // executeSaveBitmap handles the SaveBitmap/DesktopSave primary order.
 // Action 0 saves a framebuffer rectangle to cache; action 1 restores it.
 func (c *Client) executeSaveBitmap(s *orders.SaveBitmapState) {
-	if c.framebuf == nil || c.desktopSaveBuf == nil {
+	if c.desktopSaveBuf == nil {
 		return
 	}
 
@@ -4205,262 +3380,9 @@ func (c *Client) executeSaveBitmap(s *orders.SaveBitmapState) {
 	}
 }
 
-// executeMem3Blt handles memory-to-screen blit with ternary ROP from the bitmap cache.
-func (c *Client) executeMem3Blt(s *orders.Mem3BltState) {
-	if c.framebuf == nil {
-		return
-	}
-
-	entry := c.bitmapCache.Get(int(s.CacheID&0xFF), int(s.CacheIndex))
-	if entry == nil {
-		c.logPdu.LogAttrs(context.Background(), slog.LevelWarn, "Mem3Blt cache miss",
-			slog.Int("cacheID", int(s.CacheID&0xFF)), slog.Int("cacheIndex", int(s.CacheIndex)),
-			slog.Int("left", int(s.Left)), slog.Int("top", int(s.Top)),
-			slog.Int("width", int(s.Width)), slog.Int("height", int(s.Height)))
-		return
-	}
-
-	dstX := int(s.Left)
-	dstY := int(s.Top)
-	srcX := int(s.SrcLeft)
-	srcY := int(s.SrcTop)
-	w := int(s.Width)
-	h := int(s.Height)
-
-	// Clamp source rect to cached bitmap bounds
-	if srcX < 0 {
-		dstX -= srcX
-		w += srcX
-		srcX = 0
-	}
-	if srcY < 0 {
-		dstY -= srcY
-		h += srcY
-		srcY = 0
-	}
-	if srcX+w > entry.Width {
-		w = entry.Width - srcX
-	}
-	if srcY+h > entry.Height {
-		h = entry.Height - srcY
-	}
-	if dstX < 0 {
-		srcX -= dstX
-		w += dstX
-		dstX = 0
-	}
-	if dstY < 0 {
-		srcY -= dstY
-		h += dstY
-		dstY = 0
-	}
-	if dstX+w > c.framebuf.Width {
-		w = c.framebuf.Width - dstX
-	}
-	if dstY+h > c.framebuf.Height {
-		h = c.framebuf.Height - dstY
-	}
-	if w <= 0 || h <= 0 {
-		return
-	}
-
-	// Clip to active clip bounds
-	{
-		nx, ny, nw, nh := c.clipRect(dstX, dstY, w, h)
-		srcX += nx - dstX
-		srcY += ny - dstY
-		dstX, dstY, w, h = nx, ny, nw, nh
-	}
-	if w <= 0 || h <= 0 {
-		return
-	}
-
-	rop := s.Rop
-	fgR, fgG, fgB := orders.ColourToRGBA(s.ForeColor, c.serverBpp, c.palette())
-	bgR, bgG, bgB := orders.ColourToRGBA(s.BackColor, c.serverBpp, c.palette())
-
-	// Resolve brush: monochrome pattern, color cache, or solid.
-	var brushMono [8]byte        // monochrome 8x8 pattern (bit=1 → bg, 0 → fg)
-	var brushColorData [256]byte // color 8x8 RGBA (stack-local, avoids pointer chase)
-	colorBrush := false
-	solidBrush := false // true = use fg directly as pattern (BS_SOLID)
-
-	if s.BrushStyle == 0x00 {
-		// BS_SOLID: pattern = fg for all pixels
-		solidBrush = true
-	} else if s.BrushStyle == 0x01 {
-		// BS_NULL: hollow brush — no pattern fill (rare in Mem3Blt, treat as solid fg)
-		solidBrush = true
-	} else if s.BrushStyle&0x80 != 0 {
-		// Cached brush — BrushHatch is cache entry index
-		cached := c.brushCache.Get(s.BrushHatch)
-		if cached != nil {
-			if cached.Mono {
-				brushMono = cached.MonoData
-			} else {
-				brushColorData = cached.Data
-				colorBrush = true
-			}
-		} else {
-			// Cache miss → solid forecolor
-			solidBrush = true
-		}
-	} else if s.BrushStyle == 0x03 {
-		// RDP4 brush: reverse byte order (MS-RDPEGDI 2.2.2.2.1.2.3)
-		brushMono[7] = s.BrushHatch
-		for i := range 7 {
-			brushMono[6-i] = s.BrushExtra[i]
-		}
-	} else if s.BrushStyle == 0x02 {
-		// Hatch pattern
-		if int(s.BrushHatch) < len(orders.HatchPatterns) {
-			brushMono = orders.HatchPatterns[s.BrushHatch]
-		} else {
-			solidBrush = true
-		}
-	} else {
-		// Unknown style → treat as solid fg
-		solidBrush = true
-	}
-	brushOrgX := int(s.BrushOrgX)
-	brushOrgY := int(s.BrushOrgY)
-
-	// Prepare output buffer
-	need := w * h * 4
-	if cap(c.glyphRenderBuf) >= need {
-		c.glyphRenderBuf = c.glyphRenderBuf[:need]
-	} else {
-		c.glyphRenderBuf = make([]byte, need)
-	}
-
-	entryStride := entry.Width * 4
-	copyBytes := w * 4
-	cacheBaseRow := entry.Height - srcY - h
-	fbStride := c.framebuf.Stride
-	fbPixels := c.framebuf.Pixels
-	fbBaseRow := c.framebuf.Height - dstY - h
-
-	// BCE: prove max indices are in-bounds so the compiler eliminates per-iteration checks.
-	maxCacheIdx := (cacheBaseRow+h-1)*entryStride + srcX*4 + copyBytes - 1
-	maxFbIdx := (fbBaseRow+h-1)*fbStride + dstX*4 + copyBytes - 1
-	maxOutIdx := (h-1)*copyBytes + copyBytes - 1
-	_ = entry.Data[maxCacheIdx]
-	_ = fbPixels[maxFbIdx]
-	_ = c.glyphRenderBuf[maxOutIdx]
-
-	if rop == 0xCC {
-		// SRCCOPY fast path — same as MemBlt
-		for r := 0; r < h; r++ {
-			cacheOff := (cacheBaseRow+r)*entryStride + srcX*4
-			fbOff := (fbBaseRow+r)*fbStride + dstX*4
-			outOff := r * copyBytes
-			src := entry.Data[cacheOff : cacheOff+copyBytes]
-			copy(fbPixels[fbOff:fbOff+copyBytes], src)
-			copy(c.glyphRenderBuf[outOff:outOff+copyBytes], src)
-		}
-	} else if solidBrush {
-		// Solid brush: use fg as pattern for all pixels
-		for r := 0; r < h; r++ {
-			cacheOff := (cacheBaseRow+r)*entryStride + srcX*4
-			fbOff := (fbBaseRow+r)*fbStride + dstX*4
-			outOff := r * copyBytes
-			for px := 0; px < w; px++ {
-				ci := cacheOff + px*4
-				fi := fbOff + px*4
-				oi := outOff + px*4
-				srcR, srcG, srcB := entry.Data[ci], entry.Data[ci+1], entry.Data[ci+2]
-				dstR, dstG, dstB := fbPixels[fi], fbPixels[fi+1], fbPixels[fi+2]
-				rr := orders.ApplyROP3(rop, fgR, srcR, dstR)
-				rg := orders.ApplyROP3(rop, fgG, srcG, dstG)
-				rb := orders.ApplyROP3(rop, fgB, srcB, dstB)
-				fbPixels[fi] = rr
-				fbPixels[fi+1] = rg
-				fbPixels[fi+2] = rb
-				fbPixels[fi+3] = 0xFF
-				c.glyphRenderBuf[oi] = rr
-				c.glyphRenderBuf[oi+1] = rg
-				c.glyphRenderBuf[oi+2] = rb
-				c.glyphRenderBuf[oi+3] = 0xFF
-			}
-		}
-	} else if colorBrush {
-		// Color brush ROP3: sample RGBA directly from stack-local brush copy
-		for r := 0; r < h; r++ {
-			cacheOff := (cacheBaseRow+r)*entryStride + srcX*4
-			fbOff := (fbBaseRow+r)*fbStride + dstX*4
-			outOff := r * copyBytes
-			brushRowBase := ((dstY + h - 1 - r - brushOrgY) & 7) * 32 // screenRow * 8 pixels * 4 bytes
-			for px := 0; px < w; px++ {
-				ci := cacheOff + px*4
-				fi := fbOff + px*4
-				oi := outOff + px*4
-				srcR, srcG, srcB := entry.Data[ci], entry.Data[ci+1], entry.Data[ci+2]
-				dstR, dstG, dstB := fbPixels[fi], fbPixels[fi+1], fbPixels[fi+2]
-				bi := brushRowBase + ((dstX+px-brushOrgX)&7)*4
-				patR, patG, patB := brushColorData[bi], brushColorData[bi+1], brushColorData[bi+2]
-				rr := orders.ApplyROP3(rop, patR, srcR, dstR)
-				rg := orders.ApplyROP3(rop, patG, srcG, dstG)
-				rb := orders.ApplyROP3(rop, patB, srcB, dstB)
-				fbPixels[fi] = rr
-				fbPixels[fi+1] = rg
-				fbPixels[fi+2] = rb
-				fbPixels[fi+3] = 0xFF
-				c.glyphRenderBuf[oi] = rr
-				c.glyphRenderBuf[oi+1] = rg
-				c.glyphRenderBuf[oi+2] = rb
-				c.glyphRenderBuf[oi+3] = 0xFF
-			}
-		}
-	} else {
-		// Monochrome brush ROP3: bit=1 → bg, bit=0 → fg (inverted per MS-RDPEGDI 2.2.2.2.1.2.3)
-		for r := 0; r < h; r++ {
-			cacheOff := (cacheBaseRow+r)*entryStride + srcX*4
-			fbOff := (fbBaseRow+r)*fbStride + dstX*4
-			outOff := r * copyBytes
-			patRow := brushMono[(dstY+h-1-r-brushOrgY)&7]
-			for px := 0; px < w; px++ {
-				ci := cacheOff + px*4
-				fi := fbOff + px*4
-				oi := outOff + px*4
-				srcR, srcG, srcB := entry.Data[ci], entry.Data[ci+1], entry.Data[ci+2]
-				dstR, dstG, dstB := fbPixels[fi], fbPixels[fi+1], fbPixels[fi+2]
-				var patR, patG, patB byte
-				if patRow&(0x80>>uint((dstX+px-brushOrgX)&7)) != 0 {
-					patR, patG, patB = bgR, bgG, bgB
-				} else {
-					patR, patG, patB = fgR, fgG, fgB
-				}
-				rr := orders.ApplyROP3(rop, patR, srcR, dstR)
-				rg := orders.ApplyROP3(rop, patG, srcG, dstG)
-				rb := orders.ApplyROP3(rop, patB, srcB, dstB)
-				fbPixels[fi] = rr
-				fbPixels[fi+1] = rg
-				fbPixels[fi+2] = rb
-				fbPixels[fi+3] = 0xFF
-				c.glyphRenderBuf[oi] = rr
-				c.glyphRenderBuf[oi+1] = rg
-				c.glyphRenderBuf[oi+2] = rb
-				c.glyphRenderBuf[oi+3] = 0xFF
-			}
-		}
-	}
-
-	if fn := c.loadOnBitmap(); fn != nil {
-		fn(&BitmapUpdate{
-			X:            dstX,
-			Y:            dstY,
-			Width:        w,
-			Height:       h,
-			BitsPerPixel: 32,
-			Data:         c.glyphRenderBuf,
-		})
-	}
-}
-
-// handlePointerNull notifies the callback to hide the cursor.
-// handlePaletteUpdate processes a palette update (MS-RDPBCGR 2.2.9.1.1.3.1.1).
-// Format: pad(2) + numColors(u16) + pad(2) + RGB entries (3 bytes each).
-// MS-RDPBCGR 2.2.9.1.1.3.1.1 TS_UPDATE_PALETTE_DATA.
+// handlePaletteUpdate processes a palette update, TS_UPDATE_PALETTE_DATA
+// (MS-RDPBCGR 2.2.9.1.1.3.1.1): pad(2), numColors(u16), pad(2), then
+// three bytes of red, green and blue per entry.
 func (c *Client) handlePaletteUpdate(data []byte) {
 	if len(data) < 6 {
 		return
@@ -4479,6 +3401,7 @@ func (c *Client) handlePaletteUpdate(data []byte) {
 	}
 }
 
+// handlePointerNull notifies the callback to hide the cursor.
 func (c *Client) handlePointerNull() {
 	if fn := c.loadOnPointer(); fn != nil {
 		fn(&PointerUpdate{Type: PointerNull})
@@ -4492,7 +3415,8 @@ func (c *Client) handlePointerDefault() {
 	}
 }
 
-// handlePointerColor decodes a 24bpp color pointer update, caches it, and notifies.
+// handlePointerColor decodes a 24bpp color pointer update, caches it
+// and notifies.
 func (c *Client) handlePointerColor(data []byte) {
 	pu, buf, err := pointer.DecodeColorPointer(c.logPtr, c.pointerBuf, data)
 	if err != nil {
@@ -4503,7 +3427,8 @@ func (c *Client) handlePointerColor(data []byte) {
 	c.cacheAndNotifyPointer(&pu)
 }
 
-// handlePointerNew decodes a variable-bpp pointer update, caches it, and notifies.
+// handlePointerNew decodes a variable-bpp pointer update, caches it and
+// notifies.
 func (c *Client) handlePointerNew(data []byte) {
 	pu, buf, err := pointer.DecodeNewPointer(c.logPtr, c.pointerBuf, data)
 	if err != nil {
@@ -4514,7 +3439,8 @@ func (c *Client) handlePointerNew(data []byte) {
 	c.cacheAndNotifyPointer(&pu)
 }
 
-// handlePointerLarge decodes a large pointer update (u32 lengths), caches it, and notifies.
+// handlePointerLarge decodes a large pointer update with 32-bit lengths,
+// caches it and notifies.
 func (c *Client) handlePointerLarge(data []byte) {
 	pu, buf, err := pointer.DecodeLargePointer(c.logPtr, c.pointerBuf, data)
 	if err != nil {
@@ -4599,8 +3525,9 @@ func (c *Client) handleSlowPathPointer(data []byte) {
 	}
 }
 
-// registerChannelHandler registers a handler for a named static virtual channel.
-// The handler receives the channel ID and payload (after CHANNEL_PDU_HEADER is stripped).
+// registerChannelHandler registers a handler for a named static virtual
+// channel. The handler receives the channel ID and the payload after
+// its CHANNEL_PDU_HEADER.
 func (c *Client) registerChannelHandler(name string, handler func(uint16, []byte)) {
 	if c.channelHandlers == nil {
 		c.channelHandlers = make(map[string]func(uint16, []byte))
@@ -4933,7 +3860,7 @@ func (c *Client) processBitmapRects(rects []pdu.BitmapData) {
 			if tracing {
 				t0 = time.Now()
 			}
-			c.onBitmapFromFB(int(r.DestLeft), int(r.DestTop), cx, cy)
+			c.emitDirtyRect(int(r.DestLeft), int(r.DestTop), cx, cy)
 			if tracing {
 				cbTotal += time.Since(t0)
 			}

@@ -1,0 +1,458 @@
+[
+  {
+    "name": "Leave the source where it was when trimming a start",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "*paired += d",
+    "new": "*paired += min(d, 0)"
+  },
+  {
+    "name": "Trim a start without shrinking the rectangle",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "*size -= d",
+    "new": "*size -= min(d, 0)"
+  },
+  {
+    "name": "Treat the end of a span as inclusive",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "*size = min(*size, hi-*pos)",
+    "new": "*size = min(*size, hi-*pos+1)"
+  },
+  {
+    "name": "Keep the first pixel before a start",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "if d := lo - *pos; d > 0 {",
+    "new": "if d := lo - *pos; d > 1 {"
+  },
+  {
+    "name": "Allow sources left of their image",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "clipSpan(&r.srcX, &r.dstX, &r.w, 0, srcW)",
+    "new": "clipSpan(&r.srcX, &r.dstX, &r.w, -999, srcW)"
+  },
+  {
+    "name": "Read one column past the source",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "clipSpan(&r.srcX, &r.dstX, &r.w, 0, srcW)",
+    "new": "clipSpan(&r.srcX, &r.dstX, &r.w, 0, srcW+1)"
+  },
+  {
+    "name": "Read one row past the source",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "clipSpan(&r.srcY, &r.dstY, &r.h, 0, srcH)",
+    "new": "clipSpan(&r.srcY, &r.dstY, &r.h, 0, srcH+1)"
+  },
+  {
+    "name": "Allow destinations above the screen",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "clipSpan(&r.dstY, &r.srcY, &r.h, 0, c.framebuf.Height)",
+    "new": "clipSpan(&r.dstY, &r.srcY, &r.h, -999, c.framebuf.Height)"
+  },
+  {
+    "name": "Treat the right bound as exclusive",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "c.clipLeft, c.clipRight+1)",
+    "new": "c.clipLeft, c.clipRight)"
+  },
+  {
+    "name": "Extend the bottom bound by a row",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "c.clipTop, c.clipBottom+1)",
+    "new": "c.clipTop, c.clipBottom+2)"
+  },
+  {
+    "name": "Ignore the order's bounds",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "if c.clipActive {",
+    "new": "if false && c.clipActive {"
+  },
+  {
+    "name": "Draw a rectangle that has no rows",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "return r.w > 0 && r.h > 0",
+    "new": "return r.w > 0 || r.h > 0"
+  },
+  {
+    "name": "Read images top-down",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "off := ((m.height-1-y)*m.width + x) * 4",
+    "new": "off := (y*m.width + x) * 4"
+  },
+  {
+    "name": "Put BrushHatch in the top row",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "bits[7] = hatch\n\tfor i, b := range extra {\n\t\tbits[6-i] = b",
+    "new": "bits[0] = hatch\n\tfor i, b := range extra {\n\t\tbits[7-i] = b"
+  },
+  {
+    "name": "Keep BrushExtra in wire order",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "bits[6-i] = b",
+    "new": "bits[i] = b"
+  },
+  {
+    "name": "Treat cached monochrome brushes as color",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "isColor: !cached.Mono",
+    "new": "isColor: cached.Mono"
+  },
+  {
+    "name": "Ignore pattern brushes",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "case style == brushPattern:",
+    "new": "case false && style == brushPattern:"
+  },
+  {
+    "name": "Require the cached flag alone",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "case style&brushCached != 0:",
+    "new": "case style == brushCached:"
+  },
+  {
+    "name": "Accept hatch 6",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "int(hatch) < len(orders.HatchPatterns)",
+    "new": "int(hatch) <= len(orders.HatchPatterns)"
+  },
+  {
+    "name": "Reject the last hatch",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "int(hatch) < len(orders.HatchPatterns)",
+    "new": "int(hatch) < len(orders.HatchPatterns)-1"
+  },
+  {
+    "name": "Draw unresolved brushes in the foreground",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "b.mono = [8]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}",
+    "new": "b.mono = [8]byte{}"
+  },
+  {
+    "name": "Read brush bits from the least significant end",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "if bits&(0x80>>x) != 0 {",
+    "new": "if bits&(0x01<<x) != 0 {"
+  },
+  {
+    "name": "Swap brush colors",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "\t\t\tc := fg\n",
+    "new": "\t\t\tc := bg\n"
+  },
+  {
+    "name": "Flip color brush rows",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "copy(p.rows[y][:], b.color[y*32:])",
+    "new": "copy(p.rows[7-y][:], b.color[y*32:])"
+  },
+  {
+    "name": "Swap the brush origin's axes",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "p := pattern{orgX: int(orgX), orgY: int(orgY)}",
+    "new": "p := pattern{orgX: int(orgY), orgY: int(orgX)}"
+  },
+  {
+    "name": "Paint WHITENESS without blue",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "solid := solidPattern([3]byte{rop, rop, rop})",
+    "new": "solid := solidPattern([3]byte{rop, rop, 0})"
+  },
+  {
+    "name": "Add the vertical brush origin",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "&p.rows[(y-p.orgY)&7]",
+    "new": "&p.rows[(y+p.orgY)&7]"
+  },
+  {
+    "name": "Add the horizontal brush origin",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "r.dstX-p.orgX)",
+    "new": "r.dstX+p.orgX)"
+  },
+  {
+    "name": "Read the first source row for every row",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "s = src.row(r.srcX, r.srcY+i, r.w)",
+    "new": "s = src.row(r.srcX, r.srcY, r.w)"
+  },
+  {
+    "name": "Send rows top-down",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "copy(c.glyphRenderBuf[(r.h-1-i)*stride:], dst)",
+    "new": "copy(c.glyphRenderBuf[i*stride:], dst)"
+  },
+  {
+    "name": "Copy a missing source",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "if rop == ropSrcCopy && src != nil {",
+    "new": "if rop == ropSrcCopy {"
+  },
+  {
+    "name": "Copy the pattern's alpha",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "pat[k], pat[k+1], pat[k+2], 0xff",
+    "new": "pat[k], pat[k+1], pat[k+2], pat[k+3]"
+  },
+  {
+    "name": "Read a missing source as magenta",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "s0, s1, s2 := byte(0xff), byte(0xff), byte(0xff)",
+    "new": "s0, s1, s2 := byte(0xff), byte(0), byte(0xff)"
+  },
+  {
+    "name": "Use blue's source for green",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "s0, s1, s2 = src[i], src[i+1], src[i+2]",
+    "new": "s0, s1, s2 = src[i], src[i+2], src[i+2]"
+  },
+  {
+    "name": "Leave the generic result translucent",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "\t\tdst[i+3] = 0xff\n",
+    "new": "\t\tdst[i+3] = 0xfe\n"
+  },
+  {
+    "name": "Walk the brush backwards",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "k := px*4, ((phase+px)&7)*4",
+    "new": "k := px*4, ((phase-px)&7)*4"
+  },
+  {
+    "name": "Copy transparent text pixels",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "if src[k+3] != 0 {",
+    "new": "if src[k+3] != 0 || true {"
+  },
+  {
+    "name": "Send clipped opaque rectangles whole when only the height changes",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "if text || r.w != w || r.h != h {",
+    "new": "if text || r.w != w {"
+  },
+  {
+    "name": "Send clipped opaque rectangles whole when only the width changes",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "if text || r.w != w || r.h != h {",
+    "new": "if text || r.h != h {"
+  },
+  {
+    "name": "Send text tiles with their transparent pixels",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "if text || r.w != w || r.h != h {",
+    "new": "if r.w != w || r.h != h {"
+  },
+  {
+    "name": "Send dirty rectangles without clipping",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "x, y, w, h = c.framebuf.clipRect(x, y, w, h)",
+    "new": "_, _, _, _ = c.framebuf.clipRect(x, y, w, h)"
+  },
+  {
+    "name": "Send empty dirty rectangles",
+    "file": "raster.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "if w <= 0 || h <= 0 {\n\t\treturn\n\t}\n\tneed := w * h * 4",
+    "new": "if w < 0 || h < 0 {\n\t\treturn\n\t}\n\tneed := w * h * 4"
+  },
+  {
+    "name": "Draw without a framebuffer",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "if c.framebuf == nil || c.loadOnBitmap() == nil {",
+    "new": "if c.loadOnBitmap() == nil {"
+  },
+  {
+    "name": "Never clip to the bounds",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "c.clipActive = ord.HasBounds",
+    "new": "c.clipActive = false"
+  },
+  {
+    "name": "Swap the right and bottom bounds",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "c.clipRight, c.clipBottom = int(state.Bounds.Right), int(state.Bounds.Bottom)",
+    "new": "c.clipRight, c.clipBottom = int(state.Bounds.Bottom), int(state.Bounds.Right)"
+  },
+  {
+    "name": "Skip text without a box",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "\t\tif pixels == nil {\n\t\t\tx, y, w, h = orders.RenderFastGlyphFB(",
+    "new": "\t\tif false && pixels == nil {\n\t\t\tx, y, w, h = orders.RenderFastGlyphFB("
+  },
+  {
+    "name": "Draw hollow BLACKNESS brushes as nothing",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "s.BrushStyle == brushNull && s.Rop != ropBlackness && s.Rop != ropWhiteness",
+    "new": "s.BrushStyle == brushNull && s.Rop != ropWhiteness"
+  },
+  {
+    "name": "Draw hollow WHITENESS brushes as nothing",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "s.BrushStyle == brushNull && s.Rop != ropBlackness && s.Rop != ropWhiteness",
+    "new": "s.BrushStyle == brushNull && s.Rop != ropBlackness"
+  },
+  {
+    "name": "Resolve solid PatBlt brushes as patterns",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "if s.BrushStyle != brushSolid {",
+    "new": "if s.BrushStyle != brushSolid || true {"
+  },
+  {
+    "name": "Use the foreground as PatBlt's background",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "p = newPattern(&b, fg, c.color(s.BackColor), s.BrushOrgX, s.BrushOrgY)",
+    "new": "p = newPattern(&b, fg, c.color(s.ForeColor), s.BrushOrgX, s.BrushOrgY)"
+  },
+  {
+    "name": "Let ScrBlt read off the screen",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "if !c.clipBlt(&r, c.framebuf.Width, c.framebuf.Height) {",
+    "new": "if !c.clipBlt(&r, 999, 999) {"
+  },
+  {
+    "name": "Use the whole cache ID",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "entry := c.bitmapCache.Get(int(cacheID&0xff), int(index))",
+    "new": "entry := c.bitmapCache.Get(int(cacheID), int(index))"
+  },
+  {
+    "name": "Use the foreground as Mem3Blt's background",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "p := newPattern(&b, c.color(s.ForeColor), c.color(s.BackColor), s.BrushOrgX, s.BrushOrgY)",
+    "new": "p := newPattern(&b, c.color(s.ForeColor), c.color(s.ForeColor), s.BrushOrgX, s.BrushOrgY)"
+  },
+  {
+    "name": "Fill hollow ellipses",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "func (c *Client) executeEllipseCB(s *orders.EllipseCBState) {\n\tif s.BrushStyle == brushNull {",
+    "new": "func (c *Client) executeEllipseCB(s *orders.EllipseCBState) {\n\tif false && s.BrushStyle == brushNull {"
+  },
+  {
+    "name": "Swap ellipse colors",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "b.mono, b.color, b.isColor,\n\t\tfg[0], fg[1], fg[2], bg[0], bg[1], bg[2],\n\t\tint(s.BrushOrgX), int(s.BrushOrgY), s.Rop2)\n\tc.emitDirtyRect(x, y, w, h)\n}\n\n// executeSaveBitmap",
+    "new": "b.mono, b.color, b.isColor,\n\t\tbg[0], bg[1], bg[2], fg[0], fg[1], fg[2],\n\t\tint(s.BrushOrgX), int(s.BrushOrgY), s.Rop2)\n\tc.emitDirtyRect(x, y, w, h)\n}\n\n// executeSaveBitmap"
+  },
+  {
+    "name": "Swap the ellipse brush origin",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "int(s.BrushOrgX), int(s.BrushOrgY), s.Rop2)\n\tc.emitDirtyRect(x, y, w, h)\n}\n\n// executeSaveBitmap",
+    "new": "int(s.BrushOrgY), int(s.BrushOrgX), s.Rop2)\n\tc.emitDirtyRect(x, y, w, h)\n}\n\n// executeSaveBitmap"
+  },
+  {
+    "name": "Report the old paletted bitmap rectangle",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
+    "old": "c.emitDirtyRect(int(r.DestLeft), int(r.DestTop), cx, cy)",
+    "new": "c.emitPixels(int(r.DestLeft), int(r.DestTop), cx, cy, c.framebuf.Pixels[:cx*cy*4])"
+  }
+]
