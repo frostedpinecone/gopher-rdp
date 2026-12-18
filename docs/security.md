@@ -19,7 +19,7 @@ for that session. Embedders should decide their policy before calling
 | Library setting | What it does |
 | --- | --- |
 | `RequireNLA` | Refuses connections that cannot negotiate NLA through CredSSP |
-| `VerifyPeerCertificate` | Calls your verifier with raw DER certificates during TLS. Return an error to reject the peer. The default is nil. |
+| `VerifyPeerCertificate` | Calls your verifier with the raw DER certificates the server sends on each TLS connection, including the extra connections the client opens to retry other TLS or CredSSP versions. Return an error to reject the peer. The default is nil. |
 | `SingleAuthAttempt` | Limits authentication retries after credentials have reached the server. Separate reconnects are controlled by `AutoReconnect`. |
 
 Requiring NLA alone does not validate the certificate. Applications that

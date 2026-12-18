@@ -140,6 +140,12 @@
   layout with screens left of or above the primary now spans its full
   width and height, and `ResizeMulti` no longer changes the caller's
   monitors.
+- A connection attempt that fails during a reconnect, and a failed
+  reconnect-based resize, now close their network connection instead of
+  leaving it open. The TLS handshake gives up after 10 seconds, like
+  opening the TCP connection, instead of waiting for a silent server.
+  `VerifyPeerCertificate` now runs through Go's `VerifyConnection`, which
+  TLS session resumption cannot skip.
 
 ## Inherited upstream history
 

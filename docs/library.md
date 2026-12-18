@@ -60,8 +60,10 @@ It illustrates the lifecycle with a placeholder host and no credentials.
 3. Register handlers before `Connect`. In particular, `OnH264Frame` affects
    capability negotiation. Keep callbacks brief and copy borrowed data
    before handing it to another goroutine.
-4. Call `Connect`. It returns an error on failure. On success the client
-   processes incoming data in the background. Use `State` for diagnostics.
+4. Call `Connect`. It returns an error on failure. Opening the TCP
+   connection and the TLS handshake each give up after 10 seconds. On
+   success the client processes incoming data in the background. Use
+   `State` for diagnostics.
 5. Without automatic reconnection you can wait on `Done()`. A disconnect
    closes the current channel even if the client is about to retry. With
    reconnect enabled, track `OnReconnecting`, `OnReconnected` and

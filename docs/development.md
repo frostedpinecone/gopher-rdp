@@ -216,6 +216,11 @@ The repository includes targeted mutation cases.
 - [Input and resize cases](../scripts/mutants/client-input-tests.json)
   check how mouse, wheel and refresh positions are clamped, the desktop
   size a resize stores and the box a multi-monitor layout spans.
+- [Connection cases](../scripts/mutants/client-connect-tests.json) check
+  the order of TLS and CredSSP retries, the TLS-only and legacy fallbacks,
+  refused credentials, certificate checks, the TLS time limit and that
+  every failed attempt closes its connection. The
+  [fake server](../client_connect_test.go) runs on a loopback port.
 - [Packet framing cases](../scripts/mutants/framing-tests.json) check dynamic
   channel fragments, monitor layouts, fast-path updates, TPKT writes and
   X.224 negotiation with in-memory transports.

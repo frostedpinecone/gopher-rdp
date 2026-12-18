@@ -15,7 +15,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -161,9 +160,10 @@ type Client struct {
 
 	// Negotiated parameters
 	selectedProtocol uint32
-	tlsMinVersion    uint16 // override for TLS version probing; 0 = default
-	tlsMaxVersion    uint16 // override for TLS version probing; 0 = default
-	credsspVersion   int    // CredSSP version to advertise; 0 = use MaxCredSSPVersion
+	tlsMinVersion    uint16        // override for TLS version probing; 0 = default
+	tlsMaxVersion    uint16        // override for TLS version probing; 0 = default
+	credsspVersion   int           // CredSSP version to advertise; 0 = use MaxCredSSPVersion
+	setupTimeout     time.Duration // limit for dialing and for the TLS handshake
 
 	// MCS/GCC parameters
 	userChannelID   uint16
@@ -317,19 +317,20 @@ func NewClient(opts *Options) (*Client, error) {
 	}
 
 	return &Client{
-		opts:      opts,
-		log:       opts.Logger.With("component", "RDP"),
-		logTpkt:   opts.Logger.With("component", "TPKT"),
-		logNla:    opts.Logger.With("component", "NLA"),
-		logX224:   opts.Logger.With("component", "X224"),
-		logMcs:    opts.Logger.With("component", "MCS"),
-		logSec:    opts.Logger.With("component", "SEC"),
-		logLic:    opts.Logger.With("component", "LIC"),
-		logPdu:    opts.Logger.With("component", "PDU"),
-		logFp:     opts.Logger.With("component", "FASTPATH"),
-		logPtr:    opts.Logger.With("component", "POINTER"),
-		done:      make(chan struct{}),
-		serverBpp: int(opts.Depth), // default to requested depth, updated by server bitmap cap
+		opts:         opts,
+		setupTimeout: defaultSetupTimeout,
+		log:          opts.Logger.With("component", "RDP"),
+		logTpkt:      opts.Logger.With("component", "TPKT"),
+		logNla:       opts.Logger.With("component", "NLA"),
+		logX224:      opts.Logger.With("component", "X224"),
+		logMcs:       opts.Logger.With("component", "MCS"),
+		logSec:       opts.Logger.With("component", "SEC"),
+		logLic:       opts.Logger.With("component", "LIC"),
+		logPdu:       opts.Logger.With("component", "PDU"),
+		logFp:        opts.Logger.With("component", "FASTPATH"),
+		logPtr:       opts.Logger.With("component", "POINTER"),
+		done:         make(chan struct{}),
+		serverBpp:    int(opts.Depth), // default to requested depth, updated by server bitmap cap
 
 		orderState: orders.InitialState(),
 	}, nil
@@ -339,175 +340,210 @@ func NewClient(opts *Options) (*Client, error) {
 // On success the client receives updates in the background.
 func (c *Client) Connect() error {
 	c.setState(StateConnecting)
-
-	// Step 1: TCP connection
-	addr := net.JoinHostPort(c.opts.Host, strconv.Itoa(c.opts.Port))
-	c.log.LogAttrs(context.Background(), slog.LevelInfo, "connecting", slog.String("addr", addr))
-
-	conn, err := net.DialTimeout("tcp", addr, 10*time.Second)
-	if err != nil {
+	c.log.LogAttrs(context.Background(), slog.LevelInfo, "connecting",
+		slog.String("addr", net.JoinHostPort(c.opts.Host, strconv.Itoa(c.opts.Port))))
+	if err := c.redial(); err != nil {
 		return fmt.Errorf("%w: %w", ErrConnectionFailed, err)
 	}
-	c.conn = conn
-	c.tpktConn = tpkt.NewConn(conn, c.logTpkt)
+	if err := c.negotiateSecurity(); err != nil {
+		c.abortConnect()
+		return err
+	}
+	if err := c.joinSession(); err != nil {
+		c.abortConnect()
+		return err
+	}
+	c.startSession()
+	return nil
+}
 
-	// Step 2: X.224 Connection Request with RDP negotiation.
-	// Auto-fallback: try TLS+NLA first, then TLS-only, then legacy RDP Security.
+// TLS and CredSSP versions the client pins, newest first, when CredSSP
+// or TLS fails with the versions the server prefers.
+var (
+	tlsProbeVersions     = []uint16{tls.VersionTLS13, tls.VersionTLS12, tls.VersionTLS11, tls.VersionTLS10}
+	credsspProbeVersions = []int{6, 3, 2}
+)
+
+// defaultSetupTimeout limits dialing and the TLS handshake.
+const defaultSetupTimeout = 10 * time.Second
+
+// redial replaces the connection with a new TCP connection to the
+// server. The old one, if any, is closed; the server has usually closed
+// it already.
+func (c *Client) redial() error {
+	if c.conn != nil {
+		c.logCloseError(c.conn.Close())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), c.setupTimeout)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(c.opts.Host, strconv.Itoa(c.opts.Port)))
+	if err != nil {
+		return err
+	}
+	c.conn, c.tlsConn = conn, nil
+	c.tpktConn = tpkt.NewConn(conn, c.logTpkt)
+	return nil
+}
+
+// closeTransport closes the TLS layer, which sends close_notify, and the
+// TCP connection under it.
+func (c *Client) closeTransport() {
+	if c.tlsConn != nil {
+		c.logCloseError(c.tlsConn.Close())
+	}
+	if c.conn != nil {
+		c.logCloseError(c.conn.Close())
+	}
+}
+
+// logCloseError records a failure to close the connection, other than
+// closing it twice. The connection is gone either way, and a server that
+// hung up first makes such failures routine.
+func (c *Client) logCloseError(err error) {
+	if err != nil && !errors.Is(err, net.ErrClosed) {
+		c.log.LogAttrs(context.Background(), slog.LevelDebug, "closing the connection failed", slog.Any("err", err))
+	}
+}
+
+// abortConnect ends a failed connection attempt. During a reconnect the
+// client stays open for the next attempt, but this attempt's connection
+// still closes.
+func (c *Client) abortConnect() {
+	c.closeMu.Lock()
+	reconnecting := c.reconnecting
+	c.closeMu.Unlock()
+	if reconnecting {
+		c.closeTransport()
+		return
+	}
+	_ = c.Close() // always nil
+}
+
+// negotiateSecurity agrees on a security protocol and, for TLS or NLA,
+// completes the TLS handshake and CredSSP authentication.
+func (c *Client) negotiateSecurity() error {
 	c.setState(StateX224Negotiation)
 	if err := c.negotiateX224WithFallback(); err != nil {
-		c.Close()
 		return err
 	}
 	if c.opts.RequireNLA && c.selectedProtocol != x224.ProtocolHybrid {
-		c.Close()
 		return fmt.Errorf("%w: server did not select NLA", ErrNegotiationFailed)
 	}
+	if c.selectedProtocol == x224.ProtocolRDP {
+		return nil
+	}
+	c.setState(StateTLSHandshake)
+	err := c.upgradeTLS()
+	if c.selectedProtocol != x224.ProtocolHybrid {
+		return err
+	}
+	return c.authenticateNLA(err)
+}
 
-	// Step 3: TLS handshake (if TLS/CredSSP selected)
-	var initialTLSErr error
-	if c.selectedProtocol != x224.ProtocolRDP {
-		c.setState(StateTLSHandshake)
-		if err := c.upgradeTLS(); err != nil {
-			if c.selectedProtocol != x224.ProtocolHybrid {
-				c.Close()
+// authenticateNLA runs CredSSP over the connection the first TLS
+// handshake opened, or counts that handshake's failure as the first
+// attempt. Some servers fail at particular TLS or CredSSP versions, so
+// failures retry over pinned versions. When every attempt fails and NLA
+// is optional, the client reconnects with TLS alone.
+func (c *Client) authenticateNLA(tlsErr error) error {
+	err := tlsErr
+	if err == nil {
+		err = c.credsspAuth()
+	}
+	if err != nil && c.mayRetryAuth(err) {
+		err = c.probeCredSSP(err)
+	}
+	if err == nil || !c.mayRetryAuth(err) || c.opts.RequireNLA {
+		return err
+	}
+	c.log.LogAttrs(context.Background(), slog.LevelWarn, "all CredSSP attempts failed, falling back to TLS-only",
+		slog.Any("lastError", err))
+	if c.fallbackToTLS() {
+		return nil
+	}
+	// The server requires NLA: report the CredSSP error.
+	return err
+}
+
+// mayRetryAuth reports whether CredSSP may run again after err: not when
+// the server refused the credentials, nor when SingleAuthAttempt is set
+// and the server already received them. Both errors wrap ErrAuthFailed.
+func (c *Client) mayRetryAuth(err error) bool {
+	if errors.Is(err, nla.ErrCredentialsFatal) {
+		return false
+	}
+	return !c.opts.SingleAuthAttempt || !errors.Is(err, nla.ErrCredentialsSent)
+}
+
+// probeCredSSP retries CredSSP on a new connection for each TLS version
+// from 1.3 down and each CredSSP version from 6 down. It stops at the
+// first success or at an error that forbids another attempt, and skips
+// the rest of a TLS version whose handshake fails. err is the result
+// so far, returned when no attempt replaces it.
+func (c *Client) probeCredSSP(err error) error {
+	defer func() { c.credsspVersion = 0 }()
+	ctx := context.Background()
+	for _, tlsVersion := range tlsProbeVersions {
+		name := tls.VersionName(tlsVersion)
+		for _, version := range credsspProbeVersions {
+			c.log.LogAttrs(ctx, slog.LevelInfo, "retrying CredSSP", slog.String("tls", name), slog.Int("credsspVersion", version))
+			if reconnErr := c.reconnectWithTLS(x224.ProtocolSSL|x224.ProtocolHybrid, tlsVersion, tlsVersion); reconnErr != nil {
+				c.log.LogAttrs(ctx, slog.LevelDebug, "TLS handshake failed", slog.String("tls", name), slog.Any("error", reconnErr))
+				break
+			}
+			c.credsspVersion = version
+			if err = c.credsspAuth(); err == nil || !c.mayRetryAuth(err) {
 				return err
 			}
-			// CredSSP path — initial TLS failed, will probe below.
-			initialTLSErr = err
 		}
 	}
+	return err
+}
 
-	// Step 3b: CredSSP/NLA authentication (if Hybrid selected).
-	// Some servers fail CredSSP at certain TLS or CredSSP versions.
-	// Probe: first try the natural TLS + max CredSSP version, then
-	// iterate pinned TLS versions (1.3→1.0) × CredSSP versions (6→2).
-	// If all NLA attempts fail, fall back to TLS-only.
-	if c.selectedProtocol == x224.ProtocolHybrid {
-		tlsVersions := []uint16{tls.VersionTLS13, tls.VersionTLS12, tls.VersionTLS11, tls.VersionTLS10}
-		tlsNames := []string{"TLS 1.3", "TLS 1.2", "TLS 1.1", "TLS 1.0"}
-		var credsspErr error
-		if initialTLSErr != nil {
-			credsspErr = initialTLSErr
-		} else {
-			credsspErr = c.tryCredSSP()
-		}
-		if credsspErr != nil && !errors.Is(credsspErr, nla.ErrCredentialsFatal) && !c.credentialsSpent(credsspErr) {
-			credsspVersions := []int{6, 3, 2}
-		probeLoop:
-			for i, tlsVer := range tlsVersions {
-				for _, csvVer := range credsspVersions {
-					c.log.LogAttrs(context.Background(), slog.LevelInfo, "retrying CredSSP",
-						slog.String("tls", tlsNames[i]), slog.Int("credsspVersion", csvVer))
-					if reconnErr := c.reconnectWithTLS(x224.ProtocolSSL|x224.ProtocolHybrid, tlsVer, tlsVer); reconnErr != nil {
-						c.log.LogAttrs(context.Background(), slog.LevelDebug, "TLS handshake failed",
-							slog.String("tls", tlsNames[i]), slog.Any("error", reconnErr))
-						break // this TLS version not supported, try next
-					}
-					c.credsspVersion = csvVer
-					credsspErr = c.tryCredSSP()
-					if credsspErr == nil {
-						break probeLoop
-					}
-					if errors.Is(credsspErr, nla.ErrCredentialsFatal) || c.credentialsSpent(credsspErr) {
-						break probeLoop
-					}
-				}
-			}
-			c.credsspVersion = 0 // reset
-		}
-		if credsspErr != nil && (errors.Is(credsspErr, nla.ErrCredentialsFatal) || c.credentialsSpent(credsspErr)) {
-			// Credentials are definitively wrong, or were already sent under
-			// SingleAuthAttempt. credsspAuth has wrapped ErrAuthFailed.
-			c.Close()
-			return credsspErr
-		}
-		if credsspErr != nil && c.opts.RequireNLA {
-			c.Close()
-			return credsspErr
-		}
-		if credsspErr != nil {
-			// All NLA attempts failed. Try TLS-only fallback, probing versions.
-			c.log.LogAttrs(context.Background(), slog.LevelWarn, "all CredSSP attempts failed, falling back to TLS-only",
-				slog.Any("lastError", credsspErr))
-			tlsFallbackOK := false
-			// First try with default range (Go negotiates best version).
-			if reconnErr := c.reconnectWithTLS(x224.ProtocolSSL, 0, 0); reconnErr == nil {
-				tlsFallbackOK = true
-			} else {
-				// Probe pinned versions.
-				for i, tlsVer := range tlsVersions {
-					c.log.LogAttrs(context.Background(), slog.LevelInfo, "retrying TLS-only",
-						slog.String("tls", tlsNames[i]))
-					if reconnErr := c.reconnectWithTLS(x224.ProtocolSSL, tlsVer, tlsVer); reconnErr == nil {
-						tlsFallbackOK = true
-						break
-					}
-				}
-			}
-			if !tlsFallbackOK {
-				// Server requires NLA — report the original CredSSP error.
-				c.Close()
-				return credsspErr
-			}
+// fallbackToTLS reconnects with TLS alone, first with the versions the
+// server prefers, then pinned to each version from TLS 1.3 down.
+func (c *Client) fallbackToTLS() bool {
+	if c.reconnectWithTLS(x224.ProtocolSSL, 0, 0) == nil {
+		return true
+	}
+	for _, version := range tlsProbeVersions {
+		c.log.LogAttrs(context.Background(), slog.LevelInfo, "retrying TLS-only", slog.String("tls", tls.VersionName(version)))
+		if c.reconnectWithTLS(x224.ProtocolSSL, version, version) == nil {
+			return true
 		}
 	}
+	return false
+}
 
-	// Step 4: MCS Connect Initial and Response
-	c.setState(StateMCSConnect)
-	if err := c.mcsConnect(); err != nil {
-		c.Close()
-		return err
+// joinSession runs the MCS, security, licensing, capability and
+// finalization phases in order.
+func (c *Client) joinSession() error {
+	for _, step := range []struct {
+		state ConnectionState
+		run   func() error
+	}{
+		{StateMCSConnect, c.mcsConnect},
+		{StateMCSConnect, c.mcsErectDomain},
+		{StateMCSConnect, c.mcsAttachUser},
+		{StateMCSConnect, c.mcsJoinChannels},
+		{StateSecurityExchange, c.securityExchange},
+		// The Client Info PDU is required for standard RDP security.
+		{StateSecurityExchange, c.sendClientInfo},
+		{StateLicensing, c.handleLicensing},
+		{StateCapabilities, c.handleCapabilitiesExchange},
+		{StateFinalization, c.handleFinalization},
+	} {
+		c.setState(step.state)
+		if err := step.run(); err != nil {
+			return err
+		}
 	}
+	return nil
+}
 
-	// Step 5: MCS Erect Domain, Attach User, Join Channels
-	if err := c.mcsErectDomain(); err != nil {
-		c.Close()
-		return err
-	}
-	if err := c.mcsAttachUser(); err != nil {
-		c.Close()
-		return err
-	}
-	if err := c.mcsJoinChannels(); err != nil {
-		c.Close()
-		return err
-	}
-
-	// Step 6: Security Exchange
-	c.setState(StateSecurityExchange)
-	if err := c.securityExchange(); err != nil {
-		c.Close()
-		return err
-	}
-
-	// Step 6b: Client Info PDU (required for Standard RDP Security)
-	if err := c.sendClientInfo(); err != nil {
-		c.Close()
-		return err
-	}
-
-	// Step 7: Licensing
-	c.setState(StateLicensing)
-	if err := c.handleLicensing(); err != nil {
-		c.Close()
-		return err
-	}
-
-	// Step 8: Capabilities Exchange
-	c.setState(StateCapabilities)
-	if err := c.handleCapabilitiesExchange(); err != nil {
-		c.Close()
-		return err
-	}
-
-	// Step 9: Connection Finalization
-	c.setState(StateFinalization)
-	if err := c.handleFinalization(); err != nil {
-		c.Close()
-		return err
-	}
-
-	// Initialize framebuffer and bitmap cache
+// startSession prepares the drawing state and starts the receive loop
+// and, when enabled, the heartbeat.
+func (c *Client) startSession() {
 	c.framebuf = NewFramebuffer(int(c.opts.Width), int(c.opts.Height))
 	c.bitmapCache.Init([orders.NumBitmapCaches]int{600, 600, 2048, 4096, 2048})
 	c.desktopSaveBuf = new(orders.DesktopSaveCache)
@@ -523,8 +559,6 @@ func (c *Client) Connect() error {
 		go c.keepAliveLoop()
 		go c.heartbeatLoop()
 	}
-
-	return nil
 }
 
 // negotiateX224WithFallback tries progressively weaker security protocols:
@@ -547,15 +581,10 @@ func (c *Client) negotiateX224WithFallback() error {
 			return lastErr
 		}
 		if i > 0 {
-			// Reconnect TCP for the retry — server closed the previous socket.
-			c.conn.Close()
-			addr := net.JoinHostPort(c.opts.Host, strconv.Itoa(c.opts.Port))
-			conn, err := net.DialTimeout("tcp", addr, 10*time.Second)
-			if err != nil {
+			// The server closed the previous connection; open a new one.
+			if err := c.redial(); err != nil {
 				return fmt.Errorf("%w: reconnect for %s: %w", ErrConnectionFailed, a.label, err)
 			}
-			c.conn = conn
-			c.tpktConn = tpkt.NewConn(conn, c.logTpkt)
 		}
 
 		err := c.negotiateX224(a.protos)
@@ -621,7 +650,8 @@ func (c *Client) negotiateX224(requestedProtos uint32) error {
 	return nil
 }
 
-// upgradeTLS upgrades the connection to TLS
+// upgradeTLS upgrades the connection to TLS. The handshake may take as
+// long as dialing.
 func (c *Client) upgradeTLS() error {
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "upgrading to TLS")
 
@@ -644,13 +674,21 @@ func (c *Client) upgradeTLS() error {
 	}
 
 	if verify := c.opts.VerifyPeerCertificate; verify != nil {
-		tlsConfig.VerifyPeerCertificate = func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
-			return verify(rawCerts)
+		// Unlike VerifyPeerCertificate, VerifyConnection also runs when a
+		// session resumes.
+		tlsConfig.VerifyConnection = func(state tls.ConnectionState) error {
+			raw := make([][]byte, len(state.PeerCertificates))
+			for i, cert := range state.PeerCertificates {
+				raw[i] = cert.Raw
+			}
+			return verify(raw)
 		}
 	}
 
 	tlsConn := tls.Client(c.conn, tlsConfig)
-	if err := tlsConn.Handshake(); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), c.setupTimeout)
+	defer cancel()
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		return fmt.Errorf("%w: %w", ErrTLSFailed, err)
 	}
 
@@ -662,26 +700,13 @@ func (c *Client) upgradeTLS() error {
 	return nil
 }
 
-// credsspAuth performs CredSSP/NLA authentication using NTLM over SPNEGO.
-// tryCredSSP attempts CredSSP authentication on the current TLS connection.
-func (c *Client) tryCredSSP() error {
-	c.setState(StateCredSSPAuth)
-	return c.credsspAuth()
-}
-
 // reconnectWithTLS tears down the current connection and establishes a new
 // TCP → X.224 → TLS connection with the given protocol request and TLS version
 // constraints. Pass minVer=0,maxVer=0 to use defaults.
 func (c *Client) reconnectWithTLS(x224Protos uint32, minVer, maxVer uint16) error {
-	c.conn.Close()
-	addr := net.JoinHostPort(c.opts.Host, strconv.Itoa(c.opts.Port))
-	conn, err := net.DialTimeout("tcp", addr, 10*time.Second)
-	if err != nil {
+	if err := c.redial(); err != nil {
 		return fmt.Errorf("%w: reconnect: %w", ErrConnectionFailed, err)
 	}
-	c.conn = conn
-	c.tlsConn = nil
-	c.tpktConn = tpkt.NewConn(conn, c.logTpkt)
 
 	c.setState(StateX224Negotiation)
 	if err := c.negotiateX224(x224Protos); err != nil {
@@ -691,13 +716,13 @@ func (c *Client) reconnectWithTLS(x224Protos uint32, minVer, maxVer uint16) erro
 	c.setState(StateTLSHandshake)
 	c.tlsMinVersion = minVer
 	c.tlsMaxVersion = maxVer
-	if err := c.upgradeTLS(); err != nil {
-		return err
-	}
-	return nil
+	return c.upgradeTLS()
 }
 
+// credsspAuth performs CredSSP/NLA authentication using NTLM over SPNEGO
+// on the current TLS connection.
 func (c *Client) credsspAuth() error {
+	c.setState(StateCredSSPAuth)
 	ver := c.credsspVersion
 	if ver == 0 {
 		ver = nla.MaxCredSSPVersion
@@ -708,12 +733,6 @@ func (c *Client) credsspAuth() error {
 	}
 	c.logNla.LogAttrs(context.Background(), slog.LevelInfo, "CredSSP authentication successful")
 	return nil
-}
-
-// credentialsSpent reports whether a failed NLA attempt must not be repeated
-// because SingleAuthAttempt is set and the server already received credentials.
-func (c *Client) credentialsSpent(err error) bool {
-	return c.opts.SingleAuthAttempt && errors.Is(err, nla.ErrCredentialsSent)
 }
 
 // encodeMonitorBlock fits the layout to the 16-bit desktop dimensions.
@@ -2351,13 +2370,7 @@ func (c *Client) heartbeatLoop() {
 func (c *Client) resetForReconnect() {
 	// Mark disconnected first so new Send* calls return ErrNotConnected.
 	c.setState(StateDisconnected)
-
-	if c.tlsConn != nil {
-		c.tlsConn.Close()
-	}
-	if c.conn != nil {
-		c.conn.Close()
-	}
+	c.closeTransport()
 
 	// Take writeMu to wait for any in-flight sendDataPDU/sendChannelData
 	// to finish, then zero the fields they read.
@@ -2472,11 +2485,7 @@ func (c *Client) resizeViaReconnect() {
 	c.reconnecting = true
 	close(c.done)
 	// Close connection to unblock any goroutines stuck in reads/writes.
-	if c.tlsConn != nil {
-		c.tlsConn.Close()
-	} else if c.conn != nil {
-		c.conn.Close()
-	}
+	c.closeTransport()
 	recvDone := c.receiveLoopDone
 	c.closeMu.Unlock()
 
@@ -4478,7 +4487,8 @@ func (c *Client) RefreshRect(x, y, width, height int) error {
 		pdu.EncodeRefreshRect(clampUint16(x), clampUint16(y), clampUint16(x+width-1), clampUint16(y+height-1)))
 }
 
-// Close closes the RDP connection
+// Close closes the RDP connection. It returns nil; failures to close the
+// network connection are logged at debug level.
 func (c *Client) Close() error {
 	c.closeMu.Lock()
 	defer c.closeMu.Unlock()
@@ -4490,13 +4500,7 @@ func (c *Client) Close() error {
 	close(c.done)
 
 	c.setState(StateDisconnected)
-
-	if c.tlsConn != nil {
-		c.tlsConn.Close()
-	}
-	if c.conn != nil {
-		c.conn.Close()
-	}
+	c.closeTransport()
 
 	if c.egfxHandler != nil {
 		c.egfxHandler.Close()

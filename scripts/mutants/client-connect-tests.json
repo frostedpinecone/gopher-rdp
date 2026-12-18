@@ -1,0 +1,170 @@
+[
+  {
+    "name": "Keep the old connection when redialing",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "if c.conn != nil {\n\t\tc.logCloseError(c.conn.Close())\n\t}\n\tctx, cancel",
+    "new": "if false && c.conn != nil {\n\t\tc.logCloseError(c.conn.Close())\n\t}\n\tctx, cancel"
+  },
+  {
+    "name": "Close TCP under TLS without close_notify",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "\tif c.tlsConn != nil {\n\t\tc.logCloseError(c.tlsConn.Close())\n\t}",
+    "new": "\tif false && c.tlsConn != nil {\n\t\tc.logCloseError(c.tlsConn.Close())\n\t}"
+  },
+  {
+    "name": "Leave a failed reconnect attempt open",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "\tif reconnecting {\n\t\tc.closeTransport()\n\t\treturn\n\t}",
+    "new": "\tif reconnecting {\n\t\treturn\n\t}"
+  },
+  {
+    "name": "Only close the transport after a first connection fails",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "\t_ = c.Close() // always nil",
+    "new": "\tc.closeTransport()"
+  },
+  {
+    "name": "Accept TLS alone when NLA is required",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "if c.opts.RequireNLA && c.selectedProtocol != x224.ProtocolHybrid {",
+    "new": "if false && c.opts.RequireNLA && c.selectedProtocol != x224.ProtocolHybrid {"
+  },
+  {
+    "name": "Start TLS over legacy RDP security",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "\tif c.selectedProtocol == x224.ProtocolRDP {\n\t\treturn nil\n\t}",
+    "new": "\tif false && c.selectedProtocol == x224.ProtocolRDP {\n\t\treturn nil\n\t}"
+  },
+  {
+    "name": "Run CredSSP over TLS alone",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "\tif c.selectedProtocol != x224.ProtocolHybrid {\n\t\treturn err\n\t}\n\treturn c.authenticateNLA(err)",
+    "new": "\tif false && c.selectedProtocol != x224.ProtocolHybrid {\n\t\treturn err\n\t}\n\treturn c.authenticateNLA(err)"
+  },
+  {
+    "name": "Skip CredSSP on the first connection",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "\tif err == nil {\n\t\terr = c.credsspAuth()\n\t}",
+    "new": "\tif false && err == nil {\n\t\terr = c.credsspAuth()\n\t}"
+  },
+  {
+    "name": "Skip the CredSSP probes",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "if err != nil && c.mayRetryAuth(err) {\n\t\terr = c.probeCredSSP(err)",
+    "new": "if false && err != nil && c.mayRetryAuth(err) {\n\t\terr = c.probeCredSSP(err)"
+  },
+  {
+    "name": "Fall back to TLS when NLA is required",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "if err == nil || !c.mayRetryAuth(err) || c.opts.RequireNLA {",
+    "new": "if err == nil || !c.mayRetryAuth(err) {"
+  },
+  {
+    "name": "Fall back to TLS after refused credentials",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "if err == nil || !c.mayRetryAuth(err) || c.opts.RequireNLA {",
+    "new": "if err == nil || c.opts.RequireNLA {"
+  },
+  {
+    "name": "Retry refused credentials",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "\tif errors.Is(err, nla.ErrCredentialsFatal) {\n\t\treturn false\n\t}",
+    "new": "\tif false && errors.Is(err, nla.ErrCredentialsFatal) {\n\t\treturn false\n\t}"
+  },
+  {
+    "name": "Retry credentials a single attempt already sent",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "return !c.opts.SingleAuthAttempt || !errors.Is(err, nla.ErrCredentialsSent)",
+    "new": "return !c.opts.SingleAuthAttempt || true"
+  },
+  {
+    "name": "Keep probing a TLS version whose handshake failed",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "slog.String(\"tls\", name), slog.Any(\"error\", reconnErr))\n\t\t\t\tbreak",
+    "new": "slog.String(\"tls\", name), slog.Any(\"error\", reconnErr))\n\t\t\t\tcontinue"
+  },
+  {
+    "name": "Keep probing after refused credentials",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "if err = c.credsspAuth(); err == nil || !c.mayRetryAuth(err) {",
+    "new": "if err = c.credsspAuth(); err == nil {"
+  },
+  {
+    "name": "Keep the last probed CredSSP version",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "\tdefer func() { c.credsspVersion = 0 }()\n",
+    "new": "\tdefer func() { c.credsspVersion += 0 }()\n"
+  },
+  {
+    "name": "Pin TLS 1.3 before trying the server's choice",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "\tif c.reconnectWithTLS(x224.ProtocolSSL, 0, 0) == nil {\n\t\treturn true\n\t}",
+    "new": "\tif false && c.reconnectWithTLS(x224.ProtocolSSL, 0, 0) == nil {\n\t\treturn true\n\t}"
+  },
+  {
+    "name": "Pass no certificates to the hook",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "\t\t\t\traw[i] = cert.Raw\n",
+    "new": "\t\t\t\traw[i] = cert.RawSubject\n"
+  },
+  {
+    "name": "Ignore the certificate hook's verdict",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "\t\t\treturn verify(raw)\n",
+    "new": "\t\t\t_ = verify(raw)\n\t\t\treturn nil\n"
+  },
+  {
+    "name": "Let the TLS handshake run without a limit",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "tlsConn := tls.Client(c.conn, tlsConfig)\n\tctx, cancel := context.WithTimeout(context.Background(), c.setupTimeout)",
+    "new": "tlsConn := tls.Client(c.conn, tlsConfig)\n\tctx, cancel := context.WithCancel(context.Background())"
+  },
+  {
+    "name": "Close only the TCP connection in Close",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
+    "old": "\tc.setState(StateDisconnected)\n\tc.closeTransport()\n\n\tif c.egfxHandler != nil {",
+    "new": "\tc.setState(StateDisconnected)\n\tif c.conn != nil {\n\t\tc.logCloseError(c.conn.Close())\n\t}\n\n\tif c.egfxHandler != nil {"
+  }
+]
