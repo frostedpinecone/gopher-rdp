@@ -2,13 +2,14 @@ package sec
 
 import (
 	"context"
-	"crypto/md5"
-	"crypto/rc4"
-	"crypto/sha1"
+	"crypto/md5"  //nolint:gosec // G501: MS-RDPBCGR 5.3 defines Standard RDP Security with MD5
+	"crypto/rc4"  //nolint:gosec // G503: MS-RDPBCGR 5.3 defines Standard RDP Security encryption as RC4
+	"crypto/sha1" //nolint:gosec // G505: MS-RDPBCGR 5.3 defines Standard RDP Security with SHA-1
 	"encoding/binary"
 	"fmt"
 	"hash"
 	"log/slog"
+	"math"
 	"sync"
 )
 
@@ -55,13 +56,17 @@ type RDPCrypto struct {
 // NewRDPCrypto derives session keys from the client and server randoms and
 // creates a new RDPCrypto ready for encrypt/decrypt operations.
 func NewRDPCrypto(clientRandom, serverRandom []byte, method uint32, log *slog.Logger) (*RDPCrypto, error) {
+	// The pre-master secret takes 24 bytes of each random.
+	if len(clientRandom) < 24 || len(serverRandom) < 24 {
+		return nil, fmt.Errorf("client random of %d and server random of %d bytes, want 24 or more", len(clientRandom), len(serverRandom))
+	}
 	macKey, encKey, decKey := deriveSessionKeys(clientRandom, serverRandom, method)
 
-	encCipher, err := rc4.NewCipher(encKey)
+	encCipher, err := rc4.NewCipher(encKey) //nolint:gosec // G405: Standard RDP Security encrypts with RC4
 	if err != nil {
 		return nil, fmt.Errorf("creating encrypt cipher: %w", err)
 	}
-	decCipher, err := rc4.NewCipher(decKey)
+	decCipher, err := rc4.NewCipher(decKey) //nolint:gosec // G405: Standard RDP Security encrypts with RC4
 	if err != nil {
 		return nil, fmt.Errorf("creating decrypt cipher: %w", err)
 	}
@@ -79,16 +84,16 @@ func NewRDPCrypto(clientRandom, serverRandom []byte, method uint32, log *slog.Lo
 		initialDecKey: initialDec,
 		encryptCipher: encCipher,
 		decryptCipher: decCipher,
-		shaHash:       sha1.New(),
-		md5Hash:       md5.New(),
+		shaHash:       sha1.New(), //nolint:gosec // G401: the MAC is SHA-1 then MD5 (MS-RDPBCGR 5.3.6.1)
+		md5Hash:       md5.New(),  //nolint:gosec // G401: the MAC is SHA-1 then MD5 (MS-RDPBCGR 5.3.6.1)
 		log:           log,
 		method:        method,
 	}, nil
 }
 
-// Encrypt encrypts plaintext and prepends a security header (4 bytes) + MAC (8 bytes).
-// flags are OR'd into the security header flags field.
-// Single allocation: secHeader(4) + MAC(8) + ciphertext in one buffer.
+// Encrypt encrypts plaintext and prepends a security header (4 bytes)
+// and MAC (8 bytes). flags are OR'd into the security header flags
+// field. Single allocation: secHeader(4) + MAC(8) + ciphertext.
 func (rc *RDPCrypto) Encrypt(plaintext []byte, flags uint16) []byte {
 	rc.encMu.Lock()
 	defer rc.encMu.Unlock()
@@ -177,8 +182,13 @@ func (rc *RDPCrypto) DecryptFastPath(data []byte) ([]byte, error) {
 //
 // Uses reusable hash objects and stack-allocated scratch buffers (zero allocs).
 func (rc *RDPCrypto) generateMAC(dst []byte, data []byte) {
+	n := uint64(len(data))
+	if n > math.MaxUint32 {
+		// MCS lengths stop RDP PDUs far below 4 GiB.
+		panic(fmt.Sprintf("sec: MAC over %d bytes", n))
+	}
 	var lenBuf [4]byte
-	binary.LittleEndian.PutUint32(lenBuf[:], uint32(len(data)))
+	binary.LittleEndian.PutUint32(lenBuf[:], uint32(n))
 
 	// SHA1 pass (reuse hash, reset before use)
 	rc.shaHash.Reset()
@@ -205,6 +215,7 @@ var (
 	pad2 [48]byte
 )
 
+// init fills the MAC pads.
 func init() {
 	for i := range pad1 {
 		pad1[i] = 0x36
@@ -258,14 +269,14 @@ func deriveSessionKeys(clientRandom, serverRandom []byte, method uint32) (macKey
 
 // saltedHash computes SaltedHash(S, I) = MD5(S + SHA1(I + S + CR + SR))
 func saltedHash(secret, iter, clientRandom, serverRandom []byte) []byte {
-	sha := sha1.New()
+	sha := sha1.New() //nolint:gosec // G401: SaltedHash is defined with SHA-1 (MS-RDPBCGR 5.3.5.1)
 	sha.Write(iter)
 	sha.Write(secret)
 	sha.Write(clientRandom)
 	sha.Write(serverRandom)
 	shaHash := sha.Sum(nil)
 
-	md := md5.New()
+	md := md5.New() //nolint:gosec // G401: SaltedHash is defined with MD5 (MS-RDPBCGR 5.3.5.1)
 	md.Write(secret)
 	md.Write(shaHash)
 	return md.Sum(nil)
@@ -273,7 +284,7 @@ func saltedHash(secret, iter, clientRandom, serverRandom []byte) []byte {
 
 // finalHash computes FinalHash(K) = MD5(K + CR + SR)
 func finalHash(key, clientRandom, serverRandom []byte) []byte {
-	md := md5.New()
+	md := md5.New() //nolint:gosec // G401: FinalHash is defined with MD5 (MS-RDPBCGR 5.3.5.1)
 	md.Write(key)
 	md.Write(clientRandom)
 	md.Write(serverRandom)
@@ -303,7 +314,7 @@ func reduce56(key []byte) []byte {
 // updateEncryptKey performs key update per MS-RDPBCGR 5.3.6.2.
 func (rc *RDPCrypto) updateEncryptKey() {
 	rc.encryptKey = updateKey(rc.initialEncKey, rc.encryptKey, rc.method)
-	rc.encryptCipher, _ = rc4.NewCipher(rc.encryptKey)
+	rc.encryptCipher, _ = rc4.NewCipher(rc.encryptKey) //nolint:gosec // G405: Standard RDP Security encrypts with RC4
 	rc.encryptCount = 0
 	rc.log.LogAttrs(context.Background(), slog.LevelDebug, "sec encrypt key update")
 }
@@ -311,7 +322,7 @@ func (rc *RDPCrypto) updateEncryptKey() {
 // updateDecryptKey performs key update per MS-RDPBCGR 5.3.6.2.
 func (rc *RDPCrypto) updateDecryptKey() {
 	rc.decryptKey = updateKey(rc.initialDecKey, rc.decryptKey, rc.method)
-	rc.decryptCipher, _ = rc4.NewCipher(rc.decryptKey)
+	rc.decryptCipher, _ = rc4.NewCipher(rc.decryptKey) //nolint:gosec // G405: Standard RDP Security encrypts with RC4
 	rc.decryptCount = 0
 	rc.log.LogAttrs(context.Background(), slog.LevelDebug, "sec decrypt key update")
 }
@@ -323,20 +334,20 @@ func (rc *RDPCrypto) updateDecryptKey() {
 //	NewKey = RC4(TempKey[:keyLen], TempKey[:keyLen])
 //	Apply salt reduction if needed.
 func updateKey(initialKey, currentKey []byte, method uint32) []byte {
-	sha := sha1.New()
+	sha := sha1.New() //nolint:gosec // G401: the key update is defined with SHA-1 (MS-RDPBCGR 5.3.7)
 	sha.Write(initialKey)
 	sha.Write(pad1[:])
 	sha.Write(currentKey)
 	shaHash := sha.Sum(nil)
 
-	md := md5.New()
+	md := md5.New() //nolint:gosec // G401: the key update is defined with MD5 (MS-RDPBCGR 5.3.7)
 	md.Write(initialKey)
 	md.Write(pad2[:])
 	md.Write(shaHash)
 	tempKey := md.Sum(nil)
 
 	keyLen := len(currentKey)
-	cipher, _ := rc4.NewCipher(tempKey[:keyLen])
+	cipher, _ := rc4.NewCipher(tempKey[:keyLen]) //nolint:gosec // G405: the key update is defined with RC4 (MS-RDPBCGR 5.3.7)
 	newKey := make([]byte, keyLen)
 	cipher.XORKeyStream(newKey, tempKey[:keyLen])
 

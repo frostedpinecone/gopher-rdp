@@ -1,4 +1,6 @@
-// Package sec implements RDP security header parsing (MS-RDPBCGR section 2.2.8.1).
+// Package sec implements Standard RDP Security (MS-RDPBCGR 5.3): the
+// security headers, server certificates, key derivation and encryption,
+// and the Client Info PDU.
 package sec
 
 import (

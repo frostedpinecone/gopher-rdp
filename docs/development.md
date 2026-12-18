@@ -257,6 +257,13 @@ The repository includes targeted mutation cases.
   reconnect [clears every session value](../client_reset_test.go), keeps
   the auto-reconnect cookie, and closes the handlers that hold devices,
   files or goroutines, as `Close` does.
+- [Standard RDP Security cases](../scripts/mutants/sec-tests.json) check
+  how [server certificates](../protocol/sec/cert_test.go) are refused:
+  key and certificate lengths that run past their data or wrap, bit
+  lengths, zero or negative moduli, exponents past 32 bits and short
+  server randoms. They also check every byte of the Client Info PDU and
+  its length limits. [FuzzDecodeServerCertificate](../protocol/sec/cert_fuzz_test.go)
+  checks that any key that decodes can encrypt the client random.
 - [Licensing cases](../scripts/mutants/client-licensing-tests.json) check
   the MS-RDPELE handshake against [a license server](../client_licensing_test.go)
   with an RSA key: the encrypted pre-master secret, the challenge

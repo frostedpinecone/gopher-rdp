@@ -1,0 +1,282 @@
+[
+  {
+    "name": "Accept any certificate length",
+    "file": "protocol/sec/cert.go",
+    "package": "./protocol/sec",
+    "old": "\t\tif int64(cbCert) > int64(len(data)-off) {",
+    "new": "\t\tif false && int64(cbCert) > int64(len(data)-off) {"
+  },
+  {
+    "name": "Compare the certificate length in 32 bits",
+    "file": "protocol/sec/cert.go",
+    "package": "./protocol/sec",
+    "old": "\t\tif int64(cbCert) > int64(len(data)-off) {",
+    "new": "\t\tif int64(int32(cbCert)) > int64(len(data)-off) {"
+  },
+  {
+    "name": "Refuse a certificate ending at the chain's end",
+    "file": "protocol/sec/cert.go",
+    "package": "./protocol/sec",
+    "old": "\t\tif int64(cbCert) > int64(len(data)-off) {",
+    "new": "\t\tif int64(cbCert) >= int64(len(data)-off) {"
+  },
+  {
+    "name": "Take the first certificate",
+    "file": "protocol/sec/cert.go",
+    "package": "./protocol/sec",
+    "old": "\t\tif i == numCerts-1 {\n\t\t\tlastCertDER = data[off:end]",
+    "new": "\t\tif i == 0 {\n\t\t\tlastCertDER = data[off:end]"
+  },
+  {
+    "name": "Accept a negative modulus",
+    "file": "protocol/sec/cert.go",
+    "package": "./protocol/sec",
+    "old": "\tif n.Sign() < 0 || bits < 1 || bits > maxRSABits {",
+    "new": "\tif bits < 1 || bits > maxRSABits {"
+  },
+  {
+    "name": "Accept a zero modulus",
+    "file": "protocol/sec/cert.go",
+    "package": "./protocol/sec",
+    "old": "\tif n.Sign() < 0 || bits < 1 || bits > maxRSABits {",
+    "new": "\tif n.Sign() < 0 || bits > maxRSABits {"
+  },
+  {
+    "name": "Accept huge moduli",
+    "file": "protocol/sec/cert.go",
+    "package": "./protocol/sec",
+    "old": "\tif n.Sign() < 0 || bits < 1 || bits > maxRSABits {",
+    "new": "\tif n.Sign() < 0 || bits < 1 {"
+  },
+  {
+    "name": "Refuse a 16384-bit modulus",
+    "file": "protocol/sec/cert.go",
+    "package": "./protocol/sec",
+    "old": "\tif n.Sign() < 0 || bits < 1 || bits > maxRSABits {",
+    "new": "\tif n.Sign() < 0 || bits < 1 || bits >= maxRSABits {"
+  },
+  {
+    "name": "Accept a zero exponent",
+    "file": "protocol/sec/cert.go",
+    "package": "./protocol/sec",
+    "old": "\tif e < 1 || e > math.MaxUint32 {",
+    "new": "\tif e < 0 || e > math.MaxUint32 {"
+  },
+  {
+    "name": "Accept exponents past 32 bits",
+    "file": "protocol/sec/cert.go",
+    "package": "./protocol/sec",
+    "old": "\tif e < 1 || e > math.MaxUint32 {",
+    "new": "\tif e < 1 || e > math.MaxUint32<<8 {"
+  },
+  {
+    "name": "Accept any key length",
+    "file": "protocol/sec/cert.go",
+    "package": "./protocol/sec",
+    "old": "\tif int64(keyLen) > int64(len(data)-20) {",
+    "new": "\tif false && int64(keyLen) > int64(len(data)-20) {"
+  },
+  {
+    "name": "Compare the key length in 32 bits",
+    "file": "protocol/sec/cert.go",
+    "package": "./protocol/sec",
+    "old": "\tif int64(keyLen) > int64(len(data)-20) {",
+    "new": "\tif int64(uint32(len(data))) < int64(20+keyLen) {"
+  },
+  {
+    "name": "Refuse a modulus ending at the blob's end",
+    "file": "protocol/sec/cert.go",
+    "package": "./protocol/sec",
+    "old": "\tif int64(keyLen) > int64(len(data)-20) {",
+    "new": "\tif int64(keyLen) >= int64(len(data)-20) {"
+  },
+  {
+    "name": "Accept a zero bit length",
+    "file": "protocol/sec/cert.go",
+    "package": "./protocol/sec",
+    "old": "\tif bitLen == 0 || bitLen/8 > keyLen {",
+    "new": "\tif bitLen/8 > keyLen {"
+  },
+  {
+    "name": "Accept a bit length past the modulus",
+    "file": "protocol/sec/cert.go",
+    "package": "./protocol/sec",
+    "old": "\tif bitLen == 0 || bitLen/8 > keyLen {",
+    "new": "\tif bitLen == 0 {"
+  },
+  {
+    "name": "Refuse a bit length filling the modulus",
+    "file": "protocol/sec/cert.go",
+    "package": "./protocol/sec",
+    "old": "\tif bitLen == 0 || bitLen/8 > keyLen {",
+    "new": "\tif bitLen == 0 || bitLen/8 >= keyLen {"
+  },
+  {
+    "name": "Accept a zero modulus blob",
+    "file": "protocol/sec/cert.go",
+    "package": "./protocol/sec",
+    "old": "\tif !slices.ContainsFunc(modulus, func(b byte) bool { return b != 0 }) {",
+    "new": "\tif false && !slices.ContainsFunc(modulus, func(b byte) bool { return b != 0 }) {"
+  },
+  {
+    "name": "Accept any server random",
+    "file": "protocol/sec/cert.go",
+    "package": "./protocol/sec",
+    "old": "\tif serverRandomLen != 32 {",
+    "new": "\tif serverRandomLen > 32 {"
+  },
+  {
+    "name": "Accept long fields",
+    "file": "protocol/sec/info.go",
+    "package": "./protocol/sec",
+    "old": "\t\tif n > math.MaxUint16 {\n\t\t\treturn nil, fmt.Errorf(\"sec: %s of %d UTF-16 bytes",
+    "new": "\t\tif n > math.MaxUint32 {\n\t\t\treturn nil, fmt.Errorf(\"sec: %s of %d UTF-16 bytes"
+  },
+  {
+    "name": "Swap user and domain",
+    "file": "protocol/sec/info.go",
+    "package": "./protocol/sec",
+    "old": "\t\t{\"domain\", encodeUTF16LE(info.Domain)},\n\t\t{\"user name\", encodeUTF16LE(info.Username)},",
+    "new": "\t\t{\"domain\", encodeUTF16LE(info.Username)},\n\t\t{\"user name\", encodeUTF16LE(info.Domain)},"
+  },
+  {
+    "name": "Drop the string terminators",
+    "file": "protocol/sec/info.go",
+    "package": "./protocol/sec",
+    "old": "\t\tbuf = append(buf, field.data...)\n\t\tbuf = append(buf, 0, 0)\n",
+    "new": "\t\tbuf = append(buf, field.data...)\n"
+  },
+  {
+    "name": "Drop the empty shell and directory",
+    "file": "protocol/sec/info.go",
+    "package": "./protocol/sec",
+    "old": "\tbuf = append(buf, 0, 0, 0, 0) // empty alternate shell and working directory\n",
+    "new": ""
+  },
+  {
+    "name": "Autologon without a password",
+    "file": "protocol/sec/info.go",
+    "package": "./protocol/sec",
+    "old": "\t\tif info.Password != \"\" {\n\t\t\tflags |= InfoAutologon",
+    "new": "\t\tif true {\n\t\t\tflags |= InfoAutologon"
+  },
+  {
+    "name": "Autologon without a user",
+    "file": "protocol/sec/info.go",
+    "package": "./protocol/sec",
+    "old": "\tif info.Username != \"\" {\n\t\tflags |= InfoLogonNotify",
+    "new": "\tif true {\n\t\tflags |= InfoLogonNotify"
+  },
+  {
+    "name": "Drop remote audio",
+    "file": "protocol/sec/info.go",
+    "package": "./protocol/sec",
+    "old": "\t\tflags |= InfoRemoteConsoleAudio\n",
+    "new": ""
+  },
+  {
+    "name": "Drop no-playback",
+    "file": "protocol/sec/info.go",
+    "package": "./protocol/sec",
+    "old": "\t\tflags |= InfoNoAudioPlayback\n",
+    "new": ""
+  },
+  {
+    "name": "Drop audio capture",
+    "file": "protocol/sec/info.go",
+    "package": "./protocol/sec",
+    "old": "\t\tflags |= InfoAudioCapture\n",
+    "new": ""
+  },
+  {
+    "name": "Address length without the terminator",
+    "file": "protocol/sec/info.go",
+    "package": "./protocol/sec",
+    "old": "\tcbClientAddress = uint16(2 * (len(clientAddress) + 1))",
+    "new": "\tcbClientAddress = uint16(2 * len(clientAddress))"
+  },
+  {
+    "name": "Directory length without the terminator",
+    "file": "protocol/sec/info.go",
+    "package": "./protocol/sec",
+    "old": "\tcbClientDir     = uint16(2 * (len(clientDirectory) + 1))",
+    "new": "\tcbClientDir     = uint16(2 * len(clientDirectory))"
+  },
+  {
+    "name": "Short time zone",
+    "file": "protocol/sec/info.go",
+    "package": "./protocol/sec",
+    "old": "\tbuf = append(buf, make([]byte, 172)...)",
+    "new": "\tbuf = append(buf, make([]byte, 168)...)"
+  },
+  {
+    "name": "Drop the performance flags",
+    "file": "protocol/sec/info.go",
+    "package": "./protocol/sec",
+    "old": "\tbuf = binary.LittleEndian.AppendUint32(buf, info.PerfFlags)\n",
+    "new": "\tbuf = binary.LittleEndian.AppendUint32(buf, 0)\n"
+  },
+  {
+    "name": "Cookie without a length",
+    "file": "protocol/sec/info.go",
+    "package": "./protocol/sec",
+    "old": "\t\treturn binary.LittleEndian.AppendUint16(buf, 0) // cbAutoReconnectCookie",
+    "new": "\t\treturn buf"
+  },
+  {
+    "name": "Verifier keyed with the client random",
+    "file": "protocol/sec/info.go",
+    "package": "./protocol/sec",
+    "old": "\tmac := hmac.New(md5.New, arc.ServerRandom[:])\n\tmac.Write(arc.ClientRandom[:])",
+    "new": "\tmac := hmac.New(md5.New, arc.ClientRandom[:])\n\tmac.Write(arc.ServerRandom[:])"
+  },
+  {
+    "name": "Cookie without the logon ID",
+    "file": "protocol/sec/info.go",
+    "package": "./protocol/sec",
+    "old": "\tbuf = binary.LittleEndian.AppendUint32(buf, arc.LogonID)\n",
+    "new": "\tbuf = binary.LittleEndian.AppendUint32(buf, 0)\n"
+  },
+  {
+    "name": "Accept a 64 KiB random",
+    "file": "protocol/sec/exchange.go",
+    "package": "./protocol/sec",
+    "old": "\tif n > math.MaxUint16 {",
+    "new": "\tif n > math.MaxUint16+1 {"
+  },
+  {
+    "name": "Refuse a 65535-byte random",
+    "file": "protocol/sec/exchange.go",
+    "package": "./protocol/sec",
+    "old": "\tif n > math.MaxUint16 {",
+    "new": "\tif n >= math.MaxUint16 {"
+  },
+  {
+    "name": "Exchange without its flag",
+    "file": "protocol/sec/exchange.go",
+    "package": "./protocol/sec",
+    "old": "\tbuf := binary.LittleEndian.AppendUint16(nil, ExchangePkt)",
+    "new": "\tbuf := binary.LittleEndian.AppendUint16(nil, 0)"
+  },
+  {
+    "name": "Accept a short server random",
+    "file": "protocol/sec/crypto.go",
+    "package": "./protocol/sec",
+    "old": "\tif len(clientRandom) < 24 || len(serverRandom) < 24 {",
+    "new": "\tif len(clientRandom) < 24 {"
+  },
+  {
+    "name": "Accept a short client random",
+    "file": "protocol/sec/crypto.go",
+    "package": "./protocol/sec",
+    "old": "\tif len(clientRandom) < 24 || len(serverRandom) < 24 {",
+    "new": "\tif len(serverRandom) < 24 {"
+  },
+  {
+    "name": "Refuse 24-byte randoms",
+    "file": "protocol/sec/crypto.go",
+    "package": "./protocol/sec",
+    "old": "\tif len(clientRandom) < 24 || len(serverRandom) < 24 {",
+    "new": "\tif len(clientRandom) < 25 || len(serverRandom) < 24 {"
+  }
+]

@@ -1,10 +1,18 @@
 package sec
 
 import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/md5"
 	"encoding/binary"
+	"slices"
+	"strings"
 	"testing"
+	"unicode/utf16"
 )
 
+// TestEncodeClientInfo checks the Client Info PDU's header, flags and
+// strings.
 func TestEncodeClientInfo(t *testing.T) {
 	info := &ClientInfo{
 		Domain:   "CORP",
@@ -12,7 +20,7 @@ func TestEncodeClientInfo(t *testing.T) {
 		Password: "pass",
 	}
 
-	data := EncodeClientInfo(info)
+	data := encodeClientInfoForTest(t, info)
 
 	// Fixed header is 18 bytes
 	if len(data) < 18 {
@@ -98,12 +106,13 @@ func TestEncodeClientInfo(t *testing.T) {
 	}
 }
 
+// TestEncodeClientInfo_EmptyFields gives empty strings zero lengths.
 func TestEncodeClientInfo_EmptyFields(t *testing.T) {
 	info := &ClientInfo{
 		Username: "user",
 	}
 
-	data := EncodeClientInfo(info)
+	data := encodeClientInfoForTest(t, info)
 
 	// cbDomain should be 0
 	cbDomain := binary.LittleEndian.Uint16(data[8:10])
@@ -118,6 +127,7 @@ func TestEncodeClientInfo_EmptyFields(t *testing.T) {
 	}
 }
 
+// TestEncodeUTF16LE encodes ASCII, non-ASCII and empty strings.
 func TestEncodeUTF16LE(t *testing.T) {
 	tests := []struct {
 		input string
@@ -140,4 +150,84 @@ func TestEncodeUTF16LE(t *testing.T) {
 			}
 		}
 	}
+}
+
+// le16 encodes a little-endian 16-bit test field.
+func le16(v int) []byte { return binary.LittleEndian.AppendUint16(nil, uint16(v)) }
+
+// le32 encodes a little-endian 32-bit test field.
+func le32(v uint32) []byte { return binary.LittleEndian.AppendUint32(nil, v) }
+
+// utf16z encodes s as UTF-16LE with a null terminator.
+func utf16z(s string) []byte {
+	var b []byte
+	for _, u := range utf16.Encode([]rune(s)) {
+		b = binary.LittleEndian.AppendUint16(b, u)
+	}
+	return append(b, 0, 0)
+}
+
+// TestEncodeClientInfoBytes checks every byte of the Client Info PDU:
+// the flags each option sets, the three strings with their lengths, the
+// empty shell and directory, the extended packet's address, directory,
+// zero time zone and performance flags, and the auto-reconnect packet
+// with its HMAC-MD5 verifier.
+func TestEncodeClientInfoBytes(t *testing.T) {
+	cookie := &AutoReconnectCookie{LogonID: 0x01020304}
+	for i := range cookie.ServerRandom {
+		cookie.ServerRandom[i] = byte(i + 1)
+	}
+	for i := range cookie.ClientRandom {
+		cookie.ClientRandom[i] = byte(0x80 + i)
+	}
+	verifier := hmac.New(md5.New, cookie.ServerRandom[:])
+	verifier.Write(cookie.ClientRandom[:])
+	arc := slices.Concat(le16(28), le32(28), le32(1), le32(0x01020304), verifier.Sum(nil))
+	for _, tc := range []struct {
+		name  string
+		info  ClientInfo
+		flags uint32
+		arc   []byte
+	}{
+		{"credentials, audio and cookie", ClientInfo{Domain: "CORP", Username: "Ünï ⌘", Password: "pw", PerfFlags: 0x181,
+			AudioInput: true, RemoteAudio: true, NoAudioPlayback: true, AutoReconnectCookie: cookie},
+			0x133 | 0x40 | 0x08 | 0x2000 | 0x80000 | 0x200000, arc},
+		{"user without password", ClientInfo{Username: "u"}, 0x133 | 0x40, le16(0)},
+		{"password without user", ClientInfo{Password: "p"}, 0x133, le16(0)},
+	} {
+		dom, user, pass := utf16z(tc.info.Domain), utf16z(tc.info.Username), utf16z(tc.info.Password)
+		addr, dir := utf16z("0.0.0.0"), utf16z(`C:\WINNT\System32\mstscax.dll`)
+		want := slices.Concat(le32(0), le32(tc.flags), le16(len(dom)-2), le16(len(user)-2), le16(len(pass)-2),
+			le16(0), le16(0), dom, user, pass, []byte{0, 0, 0, 0},
+			le16(2), le16(len(addr)), addr, le16(len(dir)), dir, make([]byte, 172), le32(0), le32(tc.info.PerfFlags), tc.arc)
+		if got := encodeClientInfoForTest(t, &tc.info); !bytes.Equal(got, want) {
+			t.Errorf("%s:\n got %x\nwant %x", tc.name, got, want)
+		}
+	}
+}
+
+// TestEncodeClientInfoLimits refuses a domain, user name or password
+// whose UTF-16 form does not fit the 16-bit length field, and accepts
+// the longest that does.
+func TestEncodeClientInfoLimits(t *testing.T) {
+	long, fits := strings.Repeat("a", 32768), strings.Repeat("a", 32767)
+	for _, info := range []ClientInfo{{Domain: long}, {Username: long}, {Password: long}} {
+		if _, err := EncodeClientInfo(&info); err == nil {
+			t.Errorf("accepted %d-character fields in %+v", 32768, len(info.Domain)+len(info.Username)+len(info.Password))
+		}
+	}
+	data, err := EncodeClientInfo(&ClientInfo{Domain: fits, Username: fits, Password: fits})
+	if err != nil || binary.LittleEndian.Uint16(data[8:]) != 65534 || binary.LittleEndian.Uint16(data[12:]) != 65534 {
+		t.Errorf("65534-byte fields: %v", err)
+	}
+}
+
+// encodeClientInfoForTest encodes info, failing the test on an error.
+func encodeClientInfoForTest(t *testing.T, info *ClientInfo) []byte {
+	t.Helper()
+	data, err := EncodeClientInfo(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }

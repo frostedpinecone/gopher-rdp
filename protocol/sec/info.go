@@ -2,8 +2,10 @@ package sec
 
 import (
 	"crypto/hmac"
-	"crypto/md5"
+	"crypto/md5" //nolint:gosec // G501: the auto-reconnect verifier is HMAC-MD5 (MS-RDPBCGR 5.5)
 	"encoding/binary"
+	"fmt"
+	"math"
 	"unicode/utf16"
 )
 
@@ -59,18 +61,50 @@ const (
 	PerfEnableDesktopComposit uint32 = 0x00000100
 )
 
-// EncodeClientInfo serializes a Client Info PDU (TS_INFO_PACKET + TS_EXTENDED_INFO_PACKET).
-func EncodeClientInfo(info *ClientInfo) []byte {
-	domainUTF16 := encodeUTF16LE(info.Domain)
-	userUTF16 := encodeUTF16LE(info.Username)
-	passUTF16 := encodeUTF16LE(info.Password)
+// The client address and directory the extended packet sends, as other
+// clients do, and their UTF-16 sizes with the null terminator.
+const (
+	clientAddress   = "0.0.0.0"
+	clientDirectory = `C:\WINNT\System32\mstscax.dll`
+	cbClientAddress = uint16(2 * (len(clientAddress) + 1))
+	cbClientDir     = uint16(2 * (len(clientDirectory) + 1))
+)
 
-	// cbDomain, cbUserName, cbPassword are the byte counts of the string
-	// data NOT including the mandatory null terminator.
-	cbDomain := uint16(len(domainUTF16))
-	cbUser := uint16(len(userUTF16))
-	cbPass := uint16(len(passUTF16))
+// EncodeClientInfo serializes a Client Info PDU (TS_INFO_PACKET and
+// TS_EXTENDED_INFO_PACKET). It refuses a domain, user name or password
+// whose UTF-16 form does not fit its 16-bit length field.
+func EncodeClientInfo(info *ClientInfo) ([]byte, error) {
+	strings := []struct {
+		name string
+		data []byte
+	}{
+		{"domain", encodeUTF16LE(info.Domain)},
+		{"user name", encodeUTF16LE(info.Username)},
+		{"password", encodeUTF16LE(info.Password)},
+	}
+	buf := binary.LittleEndian.AppendUint32(nil, 0) // codePage
+	buf = binary.LittleEndian.AppendUint32(buf, info.flags())
+	// cbDomain, cbUserName and cbPassword count the string bytes without
+	// the mandatory null terminator.
+	for _, field := range strings {
+		n := len(field.data)
+		if n > math.MaxUint16 {
+			return nil, fmt.Errorf("sec: %s of %d UTF-16 bytes does not fit the Client Info PDU", field.name, n)
+		}
+		buf = binary.LittleEndian.AppendUint16(buf, uint16(n))
+	}
+	buf = append(buf, 0, 0, 0, 0) // cbAlternateShell, cbWorkingDir
+	for _, field := range strings {
+		buf = append(buf, field.data...)
+		buf = append(buf, 0, 0)
+	}
+	buf = append(buf, 0, 0, 0, 0) // empty alternate shell and working directory
+	return info.appendExtendedInfo(buf), nil
+}
 
+// flags returns the INFO_* flags for the Client Info PDU: automatic
+// logon needs both a user name and a password.
+func (info *ClientInfo) flags() uint32 {
 	flags := InfoUnicode | InfoMouse | InfoDisableCtrlAltDel | InfoMaximizeShell | InfoEnableWinKey
 	if info.Username != "" {
 		flags |= InfoLogonNotify
@@ -87,118 +121,38 @@ func EncodeClientInfo(info *ClientInfo) []byte {
 	if info.AudioInput {
 		flags |= InfoAudioCapture
 	}
-
-	// TS_INFO_PACKET fixed header: codePage(4) + flags(4) + cbDomain(2) + cbUserName(2) +
-	//               cbPassword(2) + cbAlternateShell(2) + cbWorkingDir(2) = 18
-	headerLen := 18
-	// String data: each string + 2 bytes null terminator
-	stringsLen := int(cbDomain) + 2 + int(cbUser) + 2 + int(cbPass) + 2 + 2 + 2
-
-	// TS_EXTENDED_INFO_PACKET:
-	//   clientAddressFamily(2) + cbClientAddress(2) + clientAddress(variable)
-	//   + cbClientDir(2) + clientDir(variable)
-	//   + clientTimeZone(172) + clientSessionId(4) + performanceFlags(4)
-	//   + cbAutoReconnectCookie(2) [+ ARC_CS_PRIVATE_PACKET(28)]
-	clientAddr := encodeUTF16LENull("0.0.0.0")
-	clientDir := encodeUTF16LENull("C:\\WINNT\\System32\\mstscax.dll")
-	extInfoLen := 2 + 2 + len(clientAddr) + 2 + len(clientDir) + 172 + 4 + 4 + 2
-	if info.AutoReconnectCookie != nil {
-		extInfoLen += 28 // ARC_CS_PRIVATE_PACKET
-	}
-
-	total := headerLen + stringsLen + extInfoLen
-	buf := make([]byte, total)
-	off := 0
-
-	// codePage
-	binary.LittleEndian.PutUint32(buf[off:], 0)
-	off += 4
-
-	// flags
-	binary.LittleEndian.PutUint32(buf[off:], flags)
-	off += 4
-
-	// cb fields
-	binary.LittleEndian.PutUint16(buf[off:], cbDomain)
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], cbUser)
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], cbPass)
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], 0) // cbAlternateShell
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], 0) // cbWorkingDir
-	off += 2
-
-	// domain + null terminator
-	off += copy(buf[off:], domainUTF16)
-	off += 2 // null terminator (already zero)
-
-	// username + null terminator
-	off += copy(buf[off:], userUTF16)
-	off += 2
-
-	// password + null terminator
-	off += copy(buf[off:], passUTF16)
-	off += 2
-
-	// alternateShell null terminator
-	off += 2
-
-	// workingDir null terminator
-	off += 2
-
-	// --- TS_EXTENDED_INFO_PACKET ---
-
-	// clientAddressFamily: AF_INET
-	binary.LittleEndian.PutUint16(buf[off:], 0x0002)
-	off += 2
-
-	// cbClientAddress (byte count including null terminator)
-	binary.LittleEndian.PutUint16(buf[off:], uint16(len(clientAddr)))
-	off += 2
-
-	// clientAddress
-	off += copy(buf[off:], clientAddr)
-
-	// cbClientDir (byte count including null terminator)
-	binary.LittleEndian.PutUint16(buf[off:], uint16(len(clientDir)))
-	off += 2
-
-	// clientDir
-	off += copy(buf[off:], clientDir)
-
-	// clientTimeZone: TS_TIME_ZONE_INFORMATION (172 bytes, all zeros = UTC)
-	off += 172
-
-	// clientSessionId
-	binary.LittleEndian.PutUint32(buf[off:], 0)
-	off += 4
-
-	// performanceFlags
-	binary.LittleEndian.PutUint32(buf[off:], info.PerfFlags)
-	off += 4
-
-	// cbAutoReconnectCookie + optional ARC_CS_PRIVATE_PACKET
-	if arc := info.AutoReconnectCookie; arc != nil {
-		binary.LittleEndian.PutUint16(buf[off:], 28) // cbAutoReconnectLen
-		off += 2
-		// ARC_CS_PRIVATE_PACKET (MS-RDPBCGR 2.2.4.3)
-		binary.LittleEndian.PutUint32(buf[off:], 28)            // cbLen
-		binary.LittleEndian.PutUint32(buf[off+4:], 1)           // version
-		binary.LittleEndian.PutUint32(buf[off+8:], arc.LogonID) // logonId
-		// securityVerifier = HMAC-MD5(arcRandomBits, clientRandom)
-		mac := hmac.New(md5.New, arc.ServerRandom[:])
-		mac.Write(arc.ClientRandom[:])
-		copy(buf[off+12:], mac.Sum(nil))
-	} else {
-		binary.LittleEndian.PutUint16(buf[off:], 0)
-	}
-
-	return buf
+	return flags
 }
 
-// encodeUTF16LE encodes a Go string as UTF-16LE bytes (without null terminator).
+// appendExtendedInfo appends TS_EXTENDED_INFO_PACKET: the client
+// address and directory, a zero (UTC) time zone, the session ID, the
+// performance flags and the auto-reconnect packet, if any.
+func (info *ClientInfo) appendExtendedInfo(buf []byte) []byte {
+	buf = binary.LittleEndian.AppendUint16(buf, 0x0002) // AF_INET
+	buf = binary.LittleEndian.AppendUint16(buf, cbClientAddress)
+	buf = append(buf, encodeUTF16LENull(clientAddress)...)
+	buf = binary.LittleEndian.AppendUint16(buf, cbClientDir)
+	buf = append(buf, encodeUTF16LENull(clientDirectory)...)
+	buf = append(buf, make([]byte, 172)...)        // TS_TIME_ZONE_INFORMATION
+	buf = binary.LittleEndian.AppendUint32(buf, 0) // clientSessionId
+	buf = binary.LittleEndian.AppendUint32(buf, info.PerfFlags)
+	arc := info.AutoReconnectCookie
+	if arc == nil {
+		return binary.LittleEndian.AppendUint16(buf, 0) // cbAutoReconnectCookie
+	}
+	// ARC_CS_PRIVATE_PACKET (MS-RDPBCGR 2.2.4.3), whose
+	// securityVerifier is HMAC-MD5(arcRandomBits, clientRandom).
+	buf = binary.LittleEndian.AppendUint16(buf, 28)
+	buf = binary.LittleEndian.AppendUint32(buf, 28) // cbLen
+	buf = binary.LittleEndian.AppendUint32(buf, 1)  // version
+	buf = binary.LittleEndian.AppendUint32(buf, arc.LogonID)
+	mac := hmac.New(md5.New, arc.ServerRandom[:])
+	mac.Write(arc.ClientRandom[:])
+	return mac.Sum(buf)
+}
+
+// encodeUTF16LE encodes a Go string as UTF-16LE bytes without a null
+// terminator.
 func encodeUTF16LE(s string) []byte {
 	if s == "" {
 		return nil
@@ -211,7 +165,8 @@ func encodeUTF16LE(s string) []byte {
 	return buf
 }
 
-// encodeUTF16LENull encodes a Go string as UTF-16LE bytes with a null terminator.
+// encodeUTF16LENull encodes a Go string as UTF-16LE bytes with a null
+// terminator.
 func encodeUTF16LENull(s string) []byte {
 	u16 := utf16.Encode([]rune(s))
 	buf := make([]byte, (len(u16)+1)*2)

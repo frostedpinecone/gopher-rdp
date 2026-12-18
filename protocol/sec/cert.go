@@ -6,11 +6,15 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"math"
 	"math/big"
+	"slices"
 )
 
-// RSAPublicKey holds the server's RSA public key from a proprietary certificate.
+// RSAPublicKey holds the server's RSA public key from a proprietary
+// certificate.
 type RSAPublicKey struct {
 	BitLen  uint32
 	PubExp  uint32
@@ -40,10 +44,14 @@ const (
 	keyAlgRSA         = 0x00000001
 	publicKeyBlobType = 0x0006
 	signatureBlobType = 0x0008
+	// maxRSABits bounds an X.509 server key; RDP servers use 2048 bits or
+	// fewer.
+	maxRSABits = 16384
 )
 
-// DecodeServerSecurityBlob parses the RawData from ServerSecurityData into
-// a ServerSecurityBlob containing the server random and proprietary certificate.
+// DecodeServerSecurityBlob parses the RawData from ServerSecurityData
+// into a ServerSecurityBlob containing the server random and proprietary
+// certificate.
 //
 // RawData layout:
 //
@@ -59,6 +67,9 @@ func DecodeServerSecurityBlob(data []byte) (*ServerSecurityBlob, error) {
 	if uint64(len(data)) < 8+serverRandomLen+serverCertLen {
 		return nil, fmt.Errorf("server security blob truncated: need %d, have %d",
 			8+serverRandomLen+serverCertLen, len(data))
+	}
+	if serverRandomLen != 32 {
+		return nil, fmt.Errorf("server random of %d bytes, want 32", serverRandomLen)
 	}
 
 	blob := &ServerSecurityBlob{
@@ -155,31 +166,39 @@ func decodeX509CertChain(data []byte) (*ServerCertificate, error) {
 		if off+4 > len(data) {
 			return nil, fmt.Errorf("X.509 cert chain truncated at blob %d header", i)
 		}
-		cbCert := int(binary.LittleEndian.Uint32(data[off : off+4]))
+		cbCert := binary.LittleEndian.Uint32(data[off : off+4])
 		off += 4
-
-		if off+cbCert > len(data) {
+		// Compared in 64 bits: a 32-bit int would read 2^31 and more as
+		// negative.
+		if int64(cbCert) > int64(len(data)-off) {
 			return nil, fmt.Errorf("X.509 cert chain truncated at blob %d data (need %d, have %d)",
 				i, cbCert, len(data)-off)
 		}
-
+		end := off + int(cbCert)
 		if i == numCerts-1 {
-			lastCertDER = data[off : off+cbCert]
+			lastCertDER = data[off:end]
 		}
-		off += cbCert
+		off = end
 	}
 
 	// Parse the terminal server certificate. Try standard parsing first;
 	// fall back to raw ASN.1 public key extraction if the certificate has
 	// non-conforming extensions (e.g. authority key identifier marked critical).
-	rsaPub, err := parseX509RSAPublicKey(lastCertDER)
+	n, e, err := parseX509RSAPublicKey(lastCertDER)
 	if err != nil {
 		return nil, err
+	}
+	bits := n.BitLen()
+	if n.Sign() < 0 || bits < 1 || bits > maxRSABits {
+		return nil, fmt.Errorf("X.509 RSA modulus of %d bits is not positive or too large", bits)
+	}
+	if e < 1 || e > math.MaxUint32 {
+		return nil, fmt.Errorf("X.509 RSA exponent %d does not fit 32 bits", e)
 	}
 
 	// Convert from crypto/rsa (big-endian big.Int) to RDP wire format
 	// (little-endian modulus with 8-byte zero padding).
-	modBytes := rsaPub.N.Bytes() // big-endian
+	modBytes := n.Bytes() // big-endian
 	modLen := len(modBytes)
 
 	// Reverse to little-endian + append 8 zero bytes.
@@ -190,8 +209,8 @@ func decodeX509CertChain(data []byte) (*ServerCertificate, error) {
 
 	return &ServerCertificate{
 		PublicKey: RSAPublicKey{
-			BitLen:  uint32(rsaPub.N.BitLen()),
-			PubExp:  uint32(rsaPub.E),
+			BitLen:  uint32(bits),
+			PubExp:  uint32(e),
 			Modulus: modulus,
 		},
 	}, nil
@@ -217,13 +236,21 @@ func decodeRSAPublicKeyBlob(data []byte) (*RSAPublicKey, error) {
 	// datalen at data[12:16] — not needed
 	pubExp := binary.LittleEndian.Uint32(data[16:20])
 
-	if uint32(len(data)) < 20+keyLen {
+	// Compared in 64 bits: 20+keyLen wraps in 32.
+	if int64(keyLen) > int64(len(data)-20) {
 		return nil, fmt.Errorf("RSA public key blob truncated: need %d modulus bytes, have %d",
 			keyLen, len(data)-20)
 	}
-
-	modulus := make([]byte, keyLen)
-	copy(modulus, data[20:20+keyLen])
+	// RSAEncrypt sizes its output from bitLen, so it must fit the modulus.
+	if bitLen == 0 || bitLen/8 > keyLen {
+		return nil, fmt.Errorf("RSA public key of %d bits does not fit its %d-byte modulus", bitLen, keyLen)
+	}
+	modulus := slices.Clone(data[20 : 20+int(keyLen)])
+	// A zero modulus would make RSAEncrypt raise the client random to
+	// the exponent without a modulus, which can exhaust memory.
+	if !slices.ContainsFunc(modulus, func(b byte) bool { return b != 0 }) {
+		return nil, errors.New("RSA public key has a zero modulus")
+	}
 
 	return &RSAPublicKey{
 		BitLen:  bitLen,
@@ -232,18 +259,21 @@ func decodeRSAPublicKeyBlob(data []byte) (*RSAPublicKey, error) {
 	}, nil
 }
 
-// parseX509RSAPublicKey extracts the RSA public key from a DER-encoded X.509
-// certificate. Tries the standard library first; on failure, falls back to raw
-// ASN.1 SubjectPublicKeyInfo extraction (handles certs with non-conforming
-// extensions that Go's strict parser rejects).
-func parseX509RSAPublicKey(der []byte) (*rsa.PublicKey, error) {
+// parseX509RSAPublicKey extracts the RSA public key from a DER-encoded
+// X.509 certificate. It tries [x509.ParseCertificate] first and on
+// failure falls back to raw ASN.1 SubjectPublicKeyInfo extraction, for
+// certificates with non-conforming extensions that Go's parser rejects.
+//
+// The exponent is 64 bits wide, so that 32-bit builds read the same
+// keys as 64-bit builds.
+func parseX509RSAPublicKey(der []byte) (n *big.Int, e int64, err error) {
 	cert, parseErr := x509.ParseCertificate(der)
 	if parseErr == nil {
 		rsaPub, ok := cert.PublicKey.(*rsa.PublicKey)
 		if !ok {
-			return nil, fmt.Errorf("X.509 cert has non-RSA public key (%T)", cert.PublicKey)
+			return nil, 0, fmt.Errorf("X.509 cert has non-RSA public key (%T)", cert.PublicKey)
 		}
-		return rsaPub, nil
+		return rsaPub.N, int64(rsaPub.E), nil
 	}
 
 	// Fallback: extract SubjectPublicKeyInfo directly from raw ASN.1.
@@ -254,21 +284,21 @@ func parseX509RSAPublicKey(der []byte) (*rsa.PublicKey, error) {
 	return extractRSAPublicKeyASN1(der, parseErr)
 }
 
-// extractRSAPublicKeyASN1 extracts an RSA public key from a DER certificate
-// by walking the raw ASN.1 structure. origErr is the original x509.ParseCertificate
-// error, included in returned errors for context.
-func extractRSAPublicKeyASN1(der []byte, origErr error) (*rsa.PublicKey, error) {
+// extractRSAPublicKeyASN1 extracts an RSA public key from a DER
+// certificate by walking the raw ASN.1 structure. origErr is the error
+// of [x509.ParseCertificate], included in returned errors for context.
+func extractRSAPublicKeyASN1(der []byte, origErr error) (*big.Int, int64, error) {
 	var outer asn1.RawValue
 	_, err := asn1.Unmarshal(der, &outer)
 	if err != nil {
-		return nil, fmt.Errorf("X.509 fallback: outer SEQUENCE: %w (original: %w)", err, origErr)
+		return nil, 0, fmt.Errorf("X.509 fallback: outer SEQUENCE: %w (original: %w)", err, origErr)
 	}
 
 	// TBSCertificate is the first element of the Certificate SEQUENCE.
 	var tbsRaw asn1.RawValue
 	_, err = asn1.Unmarshal(outer.Bytes, &tbsRaw)
 	if err != nil {
-		return nil, fmt.Errorf("X.509 fallback: TBSCertificate: %w (original: %w)", err, origErr)
+		return nil, 0, fmt.Errorf("X.509 fallback: TBSCertificate: %w (original: %w)", err, origErr)
 	}
 
 	// Walk 6 fields to reach subjectPublicKeyInfo (index 6).
@@ -277,7 +307,7 @@ func extractRSAPublicKeyASN1(der []byte, origErr error) (*rsa.PublicKey, error) 
 		var field asn1.RawValue
 		rest, err = asn1.Unmarshal(rest, &field)
 		if err != nil {
-			return nil, fmt.Errorf("X.509 fallback: field %d: %w (original: %w)", i, err, origErr)
+			return nil, 0, fmt.Errorf("X.509 fallback: field %d: %w (original: %w)", i, err, origErr)
 		}
 	}
 
@@ -287,17 +317,17 @@ func extractRSAPublicKeyASN1(der []byte, origErr error) (*rsa.PublicKey, error) 
 		PublicKey asn1.BitString
 	}
 	if _, err = asn1.Unmarshal(rest, &pubKeyInfo); err != nil {
-		return nil, fmt.Errorf("X.509 fallback: SubjectPublicKeyInfo: %w (original: %w)", err, origErr)
+		return nil, 0, fmt.Errorf("X.509 fallback: SubjectPublicKeyInfo: %w (original: %w)", err, origErr)
 	}
 
 	// Parse the RSA public key from the bit string payload.
 	var rsaKey struct {
 		N *big.Int
-		E int
+		E int64
 	}
 	if _, err = asn1.Unmarshal(pubKeyInfo.PublicKey.Bytes, &rsaKey); err != nil {
-		return nil, fmt.Errorf("X.509 fallback: RSA key: %w (original: %w)", err, origErr)
+		return nil, 0, fmt.Errorf("X.509 fallback: RSA key: %w (original: %w)", err, origErr)
 	}
 
-	return &rsa.PublicKey{N: rsaKey.N, E: rsaKey.E}, nil
+	return rsaKey.N, rsaKey.E, nil
 }

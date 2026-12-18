@@ -8,6 +8,8 @@ import (
 	"testing"
 )
 
+// TestDeriveSessionKeys_128Bit checks 128-bit session keys against known
+// values.
 func TestDeriveSessionKeys_128Bit(t *testing.T) {
 	clientRandom := make([]byte, 32)
 	serverRandom := make([]byte, 32)
@@ -52,6 +54,7 @@ func TestDeriveSessionKeys_128Bit(t *testing.T) {
 	}
 }
 
+// TestDeriveSessionKeys_40Bit checks the 40-bit salt on every key.
 func TestDeriveSessionKeys_40Bit(t *testing.T) {
 	clientRandom := make([]byte, 32)
 	serverRandom := make([]byte, 32)
@@ -83,6 +86,7 @@ func TestDeriveSessionKeys_40Bit(t *testing.T) {
 	}
 }
 
+// TestDeriveSessionKeys_56Bit checks the 56-bit salt on every key.
 func TestDeriveSessionKeys_56Bit(t *testing.T) {
 	clientRandom := make([]byte, 32)
 	serverRandom := make([]byte, 32)
@@ -108,6 +112,7 @@ func TestDeriveSessionKeys_56Bit(t *testing.T) {
 	}
 }
 
+// TestGenerateMAC checks the MAC against a known value.
 func TestGenerateMAC(t *testing.T) {
 	clientRandom := make([]byte, 32)
 	serverRandom := make([]byte, 32)
@@ -141,6 +146,8 @@ func TestGenerateMAC(t *testing.T) {
 	}
 }
 
+// TestEncryptDecryptRoundTrip decrypts with the server's keys what the
+// client's encrypted.
 func TestEncryptDecryptRoundTrip(t *testing.T) {
 	clientRandom := make([]byte, 32)
 	serverRandom := make([]byte, 32)
@@ -198,6 +205,8 @@ func TestEncryptDecryptRoundTrip(t *testing.T) {
 	}
 }
 
+// TestEncryptDecryptRoundTrip_SameInstance checks that one instance's
+// encrypt and decrypt keys differ.
 func TestEncryptDecryptRoundTrip_SameInstance(t *testing.T) {
 	// For a true round-trip: encrypt, then decrypt with a fresh cipher using same key.
 	clientRandom := make([]byte, 32)
@@ -229,6 +238,7 @@ func TestEncryptDecryptRoundTrip_SameInstance(t *testing.T) {
 	}
 }
 
+// TestKeyUpdateAt4096 updates the encryption key after 4096 messages.
 func TestKeyUpdateAt4096(t *testing.T) {
 	clientRandom := make([]byte, 32)
 	serverRandom := make([]byte, 32)
@@ -264,6 +274,8 @@ func TestKeyUpdateAt4096(t *testing.T) {
 	}
 }
 
+// TestKeyUpdateAt4096_Decrypt updates the decryption key after 4096
+// messages.
 func TestKeyUpdateAt4096_Decrypt(t *testing.T) {
 	clientRandom := make([]byte, 32)
 	serverRandom := make([]byte, 32)
@@ -294,5 +306,19 @@ func TestKeyUpdateAt4096_Decrypt(t *testing.T) {
 
 	if bytes.Equal(rc.decryptKey, rc.initialDecKey) {
 		t.Error("decrypt key should have changed after update")
+	}
+}
+
+// TestNewRDPCryptoShortRandom refuses randoms shorter than the 24 bytes
+// the pre-master secret takes from each.
+func TestNewRDPCryptoShortRandom(t *testing.T) {
+	full, short := make([]byte, 32), make([]byte, 23)
+	for _, tc := range [][2][]byte{{short, full}, {full, short}} {
+		if _, err := NewRDPCrypto(tc[0], tc[1], Method128Bit, slog.New(slog.DiscardHandler)); err == nil {
+			t.Errorf("accepted randoms of %d and %d bytes", len(tc[0]), len(tc[1]))
+		}
+	}
+	if _, err := NewRDPCrypto(make([]byte, 24), make([]byte, 24), Method128Bit, slog.New(slog.DiscardHandler)); err != nil {
+		t.Errorf("24-byte randoms: %v", err)
 	}
 }

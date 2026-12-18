@@ -5,6 +5,7 @@ import (
 	"testing"
 )
 
+// TestRSAEncrypt_KnownAnswer checks textbook RSA against a known value.
 func TestRSAEncrypt_KnownAnswer(t *testing.T) {
 	// Small known key for deterministic testing.
 	// n = 143 (0x8F), e = 7, so we operate mod 143.
@@ -39,6 +40,8 @@ func TestRSAEncrypt_KnownAnswer(t *testing.T) {
 	}
 }
 
+// TestRSAEncrypt_512BitKey encrypts with a 512-bit key so that the
+// private key decrypts it.
 func TestRSAEncrypt_512BitKey(t *testing.T) {
 	// Generate a known 512-bit key pair for validation.
 	// p=0xFFFFFFFFFFFFFFC5, q=0xFFFFFFFFFFFFFFBF (two primes near 2^64)
@@ -93,6 +96,7 @@ func TestRSAEncrypt_512BitKey(t *testing.T) {
 	_ = m // suppress unused
 }
 
+// TestReverseBytes reverses even, odd and empty slices.
 func TestReverseBytes(t *testing.T) {
 	tests := []struct {
 		in   []byte

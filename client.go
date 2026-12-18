@@ -1069,7 +1069,10 @@ func (c *Client) securityExchange() error {
 	encryptedRandom := sec.RSAEncrypt(c.clientRandom[:], &blob.Certificate.PublicKey)
 
 	// Build and send Security Exchange PDU
-	exchangeData := sec.EncodeSecurityExchange(encryptedRandom)
+	exchangeData, err := sec.EncodeSecurityExchange(encryptedRandom)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrSecurityExchangeFailed, err)
+	}
 	if err := c.writeMCSData(c.ioChannelID, exchangeData); err != nil {
 		return fmt.Errorf("%w: sending security exchange: %w", ErrSecurityExchangeFailed, err)
 	}
@@ -1130,7 +1133,10 @@ func (c *Client) sendClientInfo() error {
 		NoAudioPlayback:     c.opts.AudioOut == nil && !c.opts.RemoteAudio,
 		AutoReconnectCookie: c.arcCookie,
 	}
-	infoData := sec.EncodeClientInfo(info)
+	infoData, err := sec.EncodeClientInfo(info)
+	if err != nil {
+		return fmt.Errorf("encoding client info: %w", err)
+	}
 
 	var payload []byte
 	if c.crypto != nil {

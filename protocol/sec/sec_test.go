@@ -6,6 +6,7 @@ import (
 	"testing"
 )
 
+// TestDecodeBasicSecurityHeader reads the flags and returns the rest.
 func TestDecodeBasicSecurityHeader(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -92,6 +93,7 @@ func TestDecodeBasicSecurityHeader(t *testing.T) {
 	}
 }
 
+// TestEncodeDecodeRoundTrip decodes the header it encodes.
 func TestEncodeDecodeRoundTrip(t *testing.T) {
 	original := BasicSecurityHeader{
 		Flags:   LicensePkt | SecureChecksum,

@@ -163,6 +163,13 @@
   through DNS rebinding, and no longer serves `/debug/pprof/cmdline`,
   which showed a password given with `-pass`. Both it and the web
   viewer's server limit the time to read request headers.
+- A server can no longer crash the client or exhaust its memory with the
+  certificate it sends for Standard RDP Security or licensing: an RSA key
+  whose modulus length wraps 32 bits, whose bit length is longer than its
+  modulus, or whose modulus is zero, an X.509 certificate length of 2 GiB
+  or more on 32-bit builds, or a server random shorter than 32 bytes. The
+  Client Info PDU refuses a domain, user name or password too long for
+  its 16-bit length fields instead of sending wrapped lengths.
 - Replaced `build.sh` with a [justfile](justfile): `just` lists the build,
   run, test, lint and smoke-test commands. Builds go to
   `bin/<os>-<arch>/` and keep their debug information; `just package`
