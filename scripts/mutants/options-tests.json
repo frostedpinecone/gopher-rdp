@@ -1,0 +1,394 @@
+[
+  {
+    "name": "Accept a missing host",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif o.Host == \"\" {\n\t\treturn ErrNoHost",
+    "new": "\tif false && o.Host == \"\" {\n\t\treturn ErrNoHost"
+  },
+  {
+    "name": "Keep a zero port",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif o.Port <= 0 || o.Port > 65535 {",
+    "new": "\tif o.Port < 0 || o.Port > 65535 {"
+  },
+  {
+    "name": "Keep a port past 65535",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif o.Port <= 0 || o.Port > 65535 {",
+    "new": "\tif o.Port <= 0 || o.Port > 65536 {"
+  },
+  {
+    "name": "Replace port 65535",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif o.Port <= 0 || o.Port > 65535 {",
+    "new": "\tif o.Port <= 0 || o.Port >= 65535 {"
+  },
+  {
+    "name": "Replace port 1",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif o.Port <= 0 || o.Port > 65535 {",
+    "new": "\tif o.Port <= 1 || o.Port > 65535 {"
+  },
+  {
+    "name": "Keep a zero width",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif o.Width == 0 {\n\t\to.Width = 1024",
+    "new": "\tif false && o.Width == 0 {\n\t\to.Width = 1024"
+  },
+  {
+    "name": "Replace a set width",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif o.Width == 0 {\n\t\to.Width = 1024",
+    "new": "\tif o.Width >= 0 {\n\t\to.Width = 1024"
+  },
+  {
+    "name": "Keep a zero height",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif o.Height == 0 {\n\t\to.Height = 768",
+    "new": "\tif false && o.Height == 0 {\n\t\to.Height = 768"
+  },
+  {
+    "name": "Keep a zero depth",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif o.Depth == 0 {\n\t\to.Depth = 32",
+    "new": "\tif false && o.Depth == 0 {\n\t\to.Depth = 32"
+  },
+  {
+    "name": "Skip the scale check",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif err := o.checkScale(); err != nil {\n\t\treturn err",
+    "new": "\tif err := o.checkScale(); false && err != nil {\n\t\treturn err"
+  },
+  {
+    "name": "Skip the monitor check",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif err := o.checkMonitors(); err != nil {\n\t\treturn err",
+    "new": "\tif err := o.checkMonitors(); false && err != nil {\n\t\treturn err"
+  },
+  {
+    "name": "Skip the redirect check",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif err := o.checkRedirects(); err != nil {\n\t\treturn err",
+    "new": "\tif err := o.checkRedirects(); false && err != nil {\n\t\treturn err"
+  },
+  {
+    "name": "Replace a set smart card socket",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif o.Smartcard != nil && o.Smartcard.SocketPath == \"\" {",
+    "new": "\tif o.Smartcard != nil {"
+  },
+  {
+    "name": "Leave the smart card socket empty",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif o.Smartcard != nil && o.Smartcard.SocketPath == \"\" {",
+    "new": "\tif false && o.Smartcard != nil && o.Smartcard.SocketPath == \"\" {"
+  },
+  {
+    "name": "Leave the logger nil",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif o.Logger == nil {\n\t\to.Logger = slog.New(slog.DiscardHandler)",
+    "new": "\tif false && o.Logger == nil {\n\t\to.Logger = slog.New(slog.DiscardHandler)"
+  },
+  {
+    "name": "Replace a set logger",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif o.Logger == nil {\n\t\to.Logger = slog.New(slog.DiscardHandler)",
+    "new": "\tif o.Logger != nil || true {\n\t\to.Logger = slog.New(slog.DiscardHandler)"
+  },
+  {
+    "name": "Leave the user name empty",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif o.Username == \"\" {\n\t\tif u, err := user.Current(); err == nil {",
+    "new": "\tif false && o.Username == \"\" {\n\t\tif u, err := user.Current(); err == nil {"
+  },
+  {
+    "name": "Replace a set user name",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif o.Username == \"\" {\n\t\tif u, err := user.Current(); err == nil {",
+    "new": "\tif o.Username != \"x\" {\n\t\tif u, err := user.Current(); err == nil {"
+  },
+  {
+    "name": "Refuse no desktop scale",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tcase 0, 100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500:",
+    "new": "\tcase 100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500:"
+  },
+  {
+    "name": "Refuse desktop scale 225",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tcase 0, 100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500:",
+    "new": "\tcase 0, 100, 125, 150, 175, 200, 250, 300, 350, 400, 450, 500:"
+  },
+  {
+    "name": "Accept any desktop scale",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tdefault:\n\t\treturn fmt.Errorf(\"desktop-scale %d",
+    "new": "\tdefault:\n\t\treturn nil\n\t\treturn fmt.Errorf(\"desktop-scale %d"
+  },
+  {
+    "name": "Drop device scale 140",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tcase 0, 100, 140, 180:",
+    "new": "\tcase 0, 100, 180:"
+  },
+  {
+    "name": "Drop device scale 100",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tcase 0, 100, 140, 180:",
+    "new": "\tcase 0, 140, 180:"
+  },
+  {
+    "name": "Drop device scale 180",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tcase 0, 100, 140, 180:",
+    "new": "\tcase 0, 100, 140:"
+  },
+  {
+    "name": "Keep any device scale",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tdefault:\n\t\to.DeviceScaleFactor = 0",
+    "new": "\tdefault:\n\t\to.DeviceScaleFactor += 0"
+  },
+  {
+    "name": "Allow a primary monitor off the origin in y",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\t\t\tif m.X != 0 || m.Y != 0 {",
+    "new": "\t\t\tif m.X != 0 {"
+  },
+  {
+    "name": "Allow a primary monitor off the origin in x",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\t\t\tif m.X != 0 || m.Y != 0 {",
+    "new": "\t\t\tif m.Y != 0 {"
+  },
+  {
+    "name": "Keep odd monitor widths",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\t\tm.Width &^= 1\n",
+    "new": "\t\tm.Width &^= 0\n"
+  },
+  {
+    "name": "Allow two primary monitors",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif primaryCount != 1 {",
+    "new": "\tif primaryCount < 1 {"
+  },
+  {
+    "name": "Allow no primary monitor",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif primaryCount != 1 {",
+    "new": "\tif primaryCount > 1 {"
+  },
+  {
+    "name": "Check only the first drive",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tfor i := range o.Drives {\n\t\tif err := checkDrive(o.Drives[i]); err != nil {",
+    "new": "\tfor i := range o.Drives[:min(len(o.Drives), 1)] {\n\t\tif err := checkDrive(o.Drives[i]); err != nil {"
+  },
+  {
+    "name": "Accept a drive without a name",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif d.Name == \"\" {\n\t\treturn ErrDriveNameRequired",
+    "new": "\tif false && d.Name == \"\" {\n\t\treturn ErrDriveNameRequired"
+  },
+  {
+    "name": "Accept a missing drive",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif err := requireDir(d.LocalPath); err != nil {",
+    "new": "\tif err := requireDir(d.LocalPath); err != nil && false {"
+  },
+  {
+    "name": "Ignore serial errors",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\t\tif err := checkSerial(i, s); err != nil {",
+    "new": "\t\tif err := checkSerial(i, s); err != nil && false {"
+  },
+  {
+    "name": "Accept a serial port without a name",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif s.Name == \"\" {\n\t\treturn fmt.Errorf(\"serial %d",
+    "new": "\tif false && s.Name == \"\" {\n\t\treturn fmt.Errorf(\"serial %d"
+  },
+  {
+    "name": "Skip serial paths",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif runtime.GOOS == \"windows\" {\n\t\treturn nil\n\t}\n\tfi, err := os.Stat(s.Path)",
+    "new": "\tif runtime.GOOS != \"\" {\n\t\treturn nil\n\t}\n\tfi, err := os.Stat(s.Path)"
+  },
+  {
+    "name": "Accept a missing serial port",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tfi, err := os.Stat(s.Path)\n\tif err != nil {",
+    "new": "\tfi, err := os.Stat(s.Path)\n\tif fi == nil {\n\t\tfi, err = os.Stat(\"/dev/null\")\n\t}\n\tif err != nil {"
+  },
+  {
+    "name": "Accept a serial port that is a file",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif fi.Mode()&os.ModeCharDevice == 0 {",
+    "new": "\tif false && fi.Mode()&os.ModeCharDevice == 0 {"
+  },
+  {
+    "name": "Ignore parallel errors",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\t\tif err := checkParallel(i, p); err != nil {",
+    "new": "\t\tif err := checkParallel(i, p); err != nil && false {"
+  },
+  {
+    "name": "Accept a parallel port without a name",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif p.Name == \"\" {\n\t\treturn fmt.Errorf(\"parallel %d",
+    "new": "\tif false && p.Name == \"\" {\n\t\treturn fmt.Errorf(\"parallel %d"
+  },
+  {
+    "name": "Accept a missing parallel port",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif _, err := os.Stat(p.Path); err != nil {",
+    "new": "\tif _, err := os.Stat(p.Path); err != nil && false {"
+  },
+  {
+    "name": "Check only the first printer",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tfor i, pr := range o.Printers {",
+    "new": "\tfor i, pr := range o.Printers[:min(len(o.Printers), 1)] {"
+  },
+  {
+    "name": "Accept a printer without a name",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif pr.Name == \"\" {\n\t\treturn fmt.Errorf(\"printer %d",
+    "new": "\tif false && pr.Name == \"\" {\n\t\treturn fmt.Errorf(\"printer %d"
+  },
+  {
+    "name": "Accept a printer without output",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif pr.OutputDir == \"\" && pr.IPPURL == \"\" {",
+    "new": "\tif false && pr.OutputDir == \"\" && pr.IPPURL == \"\" {"
+  },
+  {
+    "name": "Require an IPP URL",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif pr.OutputDir == \"\" && pr.IPPURL == \"\" {",
+    "new": "\tif pr.IPPURL == \"\" {"
+  },
+  {
+    "name": "Require an output directory",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif pr.OutputDir == \"\" && pr.IPPURL == \"\" {",
+    "new": "\tif pr.OutputDir == \"\" {"
+  },
+  {
+    "name": "Accept a missing printer directory",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif err := requireDir(pr.OutputDir); err != nil {",
+    "new": "\tif err := requireDir(pr.OutputDir); err != nil && false {"
+  },
+  {
+    "name": "Accept a file as a directory",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tif !fi.IsDir() {\n\t\treturn fmt.Errorf(\"%s is not a directory\", path)",
+    "new": "\tif false && !fi.IsDir() {\n\t\treturn fmt.Errorf(\"%s is not a directory\", path)"
+  },
+  {
+    "name": "Accept a missing directory",
+    "file": "options.go",
+    "package": ".",
+    "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
+    "old": "\tfi, err := os.Stat(path)\n\tif err != nil {\n\t\treturn err\n\t}",
+    "new": "\tfi, err := os.Stat(path)\n\tif err != nil {\n\t\treturn nil\n\t}"
+  }
+]

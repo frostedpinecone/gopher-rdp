@@ -233,6 +233,10 @@ The repository includes targeted mutation cases.
   check the order in which [the client](../client_finalization_test.go)
   sends its finalization PDUs and reads the server's, the limit on PDUs
   read per step, channel data and Set Error Info during finalization.
+- [Option cases](../scripts/mutants/options-tests.json) check the
+  defaults `Options.Validate` fills in and what [it refuses](../options_test.go):
+  a missing host, unsupported scales, monitor layouts and redirected
+  devices without a name or a usable path.
 - [Reset cases](../scripts/mutants/client-reset-tests.json) check that a
   reconnect [clears every session value](../client_reset_test.go), keeps
   the auto-reconnect cookie, and closes the handlers that hold devices,

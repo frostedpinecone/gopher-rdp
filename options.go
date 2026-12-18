@@ -16,8 +16,12 @@ const LevelTrace = slog.LevelDebug - 4
 type KeyboardMode int
 
 const (
-	KeyboardScancode KeyboardMode = iota // Send physical scancodes (remote layout determines characters)
-	KeyboardUnicode                      // Send unicode codepoints for printable chars (local layout)
+	// KeyboardScancode sends physical scancodes; the remote layout
+	// determines the characters.
+	KeyboardScancode KeyboardMode = iota
+	// KeyboardUnicode sends Unicode code points for printable characters,
+	// so the local layout determines them.
+	KeyboardUnicode
 )
 
 // Options configures one RDP client. Start with [DefaultOptions] for the
@@ -185,7 +189,12 @@ func DefaultOptions() *Options {
 	}
 }
 
-// Validate checks that required options are set
+// Validate checks the options and fills in defaults for what is left
+// out: the port, screen size and depth, the smart card socket, a
+// silent logger and the local user name. It refuses a missing host, an
+// unsupported desktop scale, a monitor layout without exactly one
+// primary monitor at the origin, and redirected devices without a name
+// or a usable local path.
 func (o *Options) Validate() error {
 	if o.Host == "" {
 		return ErrNoHost
@@ -202,110 +211,17 @@ func (o *Options) Validate() error {
 	if o.Depth == 0 {
 		o.Depth = 32
 	}
-	// Validate DPI scale: only Windows-supported levels are accepted.
-	if o.DesktopScaleFactor != 0 {
-		switch o.DesktopScaleFactor {
-		case 100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500:
-			// valid
-		default:
-			return fmt.Errorf("desktop-scale %d is not supported; use 100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, or 500", o.DesktopScaleFactor)
-		}
+	if err := o.checkScale(); err != nil {
+		return err
 	}
-	if o.DeviceScaleFactor != 0 && o.DeviceScaleFactor != 100 && o.DeviceScaleFactor != 140 && o.DeviceScaleFactor != 180 {
-		o.DeviceScaleFactor = 0
+	if err := o.checkMonitors(); err != nil {
+		return err
 	}
-	// Validate multi-monitor topology
-	if len(o.Monitors) > 0 {
-		primaryCount := 0
-		for i := range o.Monitors {
-			m := &o.Monitors[i]
-			if m.Primary {
-				primaryCount++
-				if m.X != 0 || m.Y != 0 {
-					return ErrMonitorPrimaryPosition
-				}
-			}
-			// Force even width
-			m.Width &^= 1
-		}
-		if primaryCount != 1 {
-			return ErrMonitorPrimaryCount
-		}
+	if err := o.checkRedirects(); err != nil {
+		return err
 	}
-	// Validate drive redirects
-	for i := range o.Drives {
-		d := &o.Drives[i]
-		if d.Name == "" {
-			return ErrDriveNameRequired
-		}
-		// Do not truncate Name to 8 here: the 8-byte limit belongs only to the
-		// PreferredDosName, which the device-announce builder derives separately
-		// (7 ASCII chars + null). Name feeds the variable-length DeviceData
-		// friendly name Windows displays, so it must keep its full length.
-		fi, err := os.Stat(d.LocalPath)
-		if err != nil {
-			return fmt.Errorf("drive %q: %w", d.Name, err)
-		}
-		if !fi.IsDir() {
-			return fmt.Errorf("drive %q: %s is not a directory", d.Name, d.LocalPath)
-		}
-	}
-	// Validate serial redirects
-	for i := range o.Serials {
-		s := &o.Serials[i]
-		if s.Name == "" {
-			return fmt.Errorf("serial %d: name is required", i)
-		}
-		// Not truncated: the 8-byte cap is the PreferredDosName's; s.Name feeds
-		// the full-length DeviceData name (see drive note above).
-		if runtime.GOOS != "windows" {
-			fi, err := os.Stat(s.Path)
-			if err != nil {
-				return fmt.Errorf("serial %q: %w", s.Name, err)
-			}
-			if fi.Mode()&os.ModeCharDevice == 0 {
-				return fmt.Errorf("serial %q: %s is not a character device", s.Name, s.Path)
-			}
-		}
-	}
-	// Validate parallel redirects
-	for i := range o.Parallels {
-		p := &o.Parallels[i]
-		if p.Name == "" {
-			return fmt.Errorf("parallel %d: name is required", i)
-		}
-		// Not truncated: the 8-byte cap is the PreferredDosName's; p.Name feeds
-		// the full-length DeviceData name (see drive note above).
-		if runtime.GOOS != "windows" {
-			if _, err := os.Stat(p.Path); err != nil {
-				return fmt.Errorf("parallel %q: %w", p.Name, err)
-			}
-		}
-	}
-	// Validate printer redirects
-	for i := range o.Printers {
-		pr := &o.Printers[i]
-		if pr.Name == "" {
-			return fmt.Errorf("printer %d: name is required", i)
-		}
-		if pr.OutputDir == "" && pr.IPPURL == "" {
-			return fmt.Errorf("printer %q: at least one of output directory or IPP URL is required", pr.Name)
-		}
-		if pr.OutputDir != "" {
-			fi, err := os.Stat(pr.OutputDir)
-			if err != nil {
-				return fmt.Errorf("printer %q: %w", pr.Name, err)
-			}
-			if !fi.IsDir() {
-				return fmt.Errorf("printer %q: %s is not a directory", pr.Name, pr.OutputDir)
-			}
-		}
-	}
-	// Validate smartcard redirect
-	if o.Smartcard != nil {
-		if o.Smartcard.SocketPath == "" {
-			o.Smartcard.SocketPath = "/var/run/pcscd/pcscd.comm"
-		}
+	if o.Smartcard != nil && o.Smartcard.SocketPath == "" {
+		o.Smartcard.SocketPath = "/var/run/pcscd/pcscd.comm"
 	}
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
@@ -316,6 +232,150 @@ func (o *Options) Validate() error {
 		if u, err := user.Current(); err == nil {
 			o.Username = u.Username
 		}
+	}
+	return nil
+}
+
+// checkScale accepts only the desktop scale factors Windows supports
+// and drops a device scale factor other than 100, 140 or 180.
+func (o *Options) checkScale() error {
+	switch o.DesktopScaleFactor {
+	case 0, 100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500:
+	default:
+		return fmt.Errorf("desktop-scale %d is not supported; use 100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, or 500", o.DesktopScaleFactor)
+	}
+	switch o.DeviceScaleFactor {
+	case 0, 100, 140, 180:
+	default:
+		o.DeviceScaleFactor = 0
+	}
+	return nil
+}
+
+// checkMonitors requires exactly one primary monitor, at the origin,
+// in a multi-monitor layout, and rounds each width down to an even
+// number.
+func (o *Options) checkMonitors() error {
+	if len(o.Monitors) == 0 {
+		return nil
+	}
+	primaryCount := 0
+	for i := range o.Monitors {
+		m := &o.Monitors[i]
+		if m.Primary {
+			primaryCount++
+			if m.X != 0 || m.Y != 0 {
+				return ErrMonitorPrimaryPosition
+			}
+		}
+		m.Width &^= 1
+	}
+	if primaryCount != 1 {
+		return ErrMonitorPrimaryCount
+	}
+	return nil
+}
+
+// checkRedirects requires every redirected drive, port and printer to
+// have a name and a usable local path.
+//
+// Names are not truncated to 8 bytes: that limit belongs only to the
+// PreferredDosName, which the device announcement derives separately
+// (7 ASCII characters and a null). The full name is the DeviceData
+// friendly name that Windows displays.
+func (o *Options) checkRedirects() error {
+	for i := range o.Drives {
+		if err := checkDrive(o.Drives[i]); err != nil {
+			return err
+		}
+	}
+	for i, s := range o.Serials {
+		if err := checkSerial(i, s); err != nil {
+			return err
+		}
+	}
+	for i, p := range o.Parallels {
+		if err := checkParallel(i, p); err != nil {
+			return err
+		}
+	}
+	for i, pr := range o.Printers {
+		if err := checkPrinter(i, pr); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkDrive requires a name and an existing local directory.
+func checkDrive(d DriveRedirect) error {
+	if d.Name == "" {
+		return ErrDriveNameRequired
+	}
+	if err := requireDir(d.LocalPath); err != nil {
+		return fmt.Errorf("drive %q: %w", d.Name, err)
+	}
+	return nil
+}
+
+// checkSerial requires a name and, outside Windows, a character device.
+func checkSerial(i int, s SerialRedirect) error {
+	if s.Name == "" {
+		return fmt.Errorf("serial %d: name is required", i)
+	}
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	fi, err := os.Stat(s.Path)
+	if err != nil {
+		return fmt.Errorf("serial %q: %w", s.Name, err)
+	}
+	if fi.Mode()&os.ModeCharDevice == 0 {
+		return fmt.Errorf("serial %q: %s is not a character device", s.Name, s.Path)
+	}
+	return nil
+}
+
+// checkParallel requires a name and, outside Windows, an existing path.
+func checkParallel(i int, p ParallelRedirect) error {
+	if p.Name == "" {
+		return fmt.Errorf("parallel %d: name is required", i)
+	}
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	if _, err := os.Stat(p.Path); err != nil {
+		return fmt.Errorf("parallel %q: %w", p.Name, err)
+	}
+	return nil
+}
+
+// checkPrinter requires a name and an output directory, an IPP URL or
+// both; an output directory must exist.
+func checkPrinter(i int, pr PrinterRedirect) error {
+	if pr.Name == "" {
+		return fmt.Errorf("printer %d: name is required", i)
+	}
+	if pr.OutputDir == "" && pr.IPPURL == "" {
+		return fmt.Errorf("printer %q: at least one of output directory or IPP URL is required", pr.Name)
+	}
+	if pr.OutputDir == "" {
+		return nil
+	}
+	if err := requireDir(pr.OutputDir); err != nil {
+		return fmt.Errorf("printer %q: %w", pr.Name, err)
+	}
+	return nil
+}
+
+// requireDir reports an error unless path is an existing directory.
+func requireDir(path string) error {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory", path)
 	}
 	return nil
 }
