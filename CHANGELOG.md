@@ -112,6 +112,11 @@
   compression headers. Indexed brushes now use the session palette.
 - Preserved full 256-byte glyph fragments. Invalid glyph indices and
   incomplete glyph batches leave earlier cache entries intact.
+- Fixed drawing after a truncated order. Later updates now reuse the
+  last complete order's fields and clipping rectangle. New sessions and
+  reactivated desktops also handle an implicit first PatBlt correctly.
+- Fixed drawing order alignment after frame markers and GlyphIndex
+  updates that carry the coordinate delta flag.
 
 ## Inherited upstream history
 

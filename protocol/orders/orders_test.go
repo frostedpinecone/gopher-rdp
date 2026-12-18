@@ -1,64 +1,25 @@
 package orders
 
 import (
-	"encoding/binary"
+	"slices"
 	"testing"
 )
 
-// buildSecondaryOrder builds a secondary order with the given type and data.
-func buildSecondaryOrder(orderType byte, data []byte) []byte {
-	// controlFlags | orderLength(i16) | extraFlags(u16) | orderType(u8) | data
-	// MS-RDPEGDI 2.2.2.2.1.2.1.1: total = orderLength + 13 (including controlFlags).
-	// total = 1(controlFlags) + 2(orderLength) + 2(extraFlags) + 1(orderType) + len(data) = 6 + len(data)
-	// orderLength = total - 13 = len(data) - 7
-	orderLength := len(data) - 7
-	var buf []byte
-	buf = append(buf, TSStandard|TSSecondary) // controlFlags
-	var tmp [2]byte
-	binary.LittleEndian.PutUint16(tmp[:], uint16(int16(orderLength)))
-	buf = append(buf, tmp[:]...) // orderLength
-	binary.LittleEndian.PutUint16(tmp[:], 0)
-	buf = append(buf, tmp[:]...) // extraFlags
-	buf = append(buf, orderType) // orderType
-	buf = append(buf, data...)
-	return buf
-}
-
-// buildPrimaryGlyphIndex builds a minimal primary GlyphIndex order.
+// buildPrimaryGlyphIndex sets only cache ID and variable data.
 func buildPrimaryGlyphIndex(cacheID uint8, varData []byte) []byte {
-	// controlFlags: TSStandard | TSTypeChange, all field flags set for fields we encode
-	var buf []byte
-	controlFlags := byte(TSStandard | TSTypeChange)
-	buf = append(buf, controlFlags)
-	buf = append(buf, OrderGlyphIndex) // orderType
-
-	// Field flags: 22 fields → 3 bytes
-	// Set bits 0 (cacheId) and 21 (varBytes)
-	var flags [3]byte
-	flags[0] = 0x01 // bit 0: cacheId
-	flags[2] = 0x20 // bit 21: varBytes (bit 5 of byte 2)
-	buf = append(buf, flags[:]...)
-
-	// Field 0: cacheId
-	buf = append(buf, cacheID)
-
-	// Field 21: varBytes (length-prefixed)
-	buf = append(buf, byte(len(varData)))
-	buf = append(buf, varData...)
-
-	return buf
+	return slices.Concat([]byte{0x09, 0x1b, 1, 0, 0x20, cacheID, byte(len(varData))}, varData)
 }
 
+// TestDecodeOrdersSecondary checks a short signed order length.
 func TestDecodeOrdersSecondary(t *testing.T) {
-	// Build a CacheGlyph secondary order
-	glyphData := []byte{0, 0} // cacheId=0, cGlyphs=0
-	orderData := buildSecondaryOrder(SecondaryCacheGlyph, glyphData)
+	// Eight bytes including the header give a signed length of -5.
+	orderData := []byte{3, 0xfb, 0xff, 0, 0, 3, 0, 0}
 
 	var state DecoderState
 	var called int
 	var gotOrd Order
 
-	DecodeOrders(&state, orderData, 1, func(s *DecoderState, ord *Order) {
+	DecodeOrders(&state, orderData, 1, func(_ *DecoderState, ord *Order) {
 		called++
 		gotOrd = *ord
 	})
@@ -74,6 +35,7 @@ func TestDecodeOrdersSecondary(t *testing.T) {
 	}
 }
 
+// TestDecodeOrdersPrimaryGlyphIndex checks a three-byte field mask.
 func TestDecodeOrdersPrimaryGlyphIndex(t *testing.T) {
 	varData := []byte{0x05} // single glyph index 5
 	orderData := buildPrimaryGlyphIndex(3, varData)
@@ -103,28 +65,19 @@ func TestDecodeOrdersPrimaryGlyphIndex(t *testing.T) {
 	}
 }
 
+// TestDecodeOrdersStateful checks omitted fields across two orders.
 func TestDecodeOrdersStateful(t *testing.T) {
 	// First order sets CacheID=3
 	order1 := buildPrimaryGlyphIndex(3, []byte{0x01})
 
-	// Second order: same type (no TSTypeChange), only updates varBytes
-	var order2 []byte
-	controlFlags := byte(TSStandard) // no TSTypeChange — reuses last order type
-	order2 = append(order2, controlFlags)
-	// Field flags: only bit 21 (varBytes)
-	var flags [3]byte
-	flags[2] = 0x20 // bit 21
-	order2 = append(order2, flags[:]...)
-	order2 = append(order2, 2)          // varLen
-	order2 = append(order2, 0x0A, 0x0B) // var data
-
-	// Concatenate both orders
-	allData := append(order1, order2...)
+	// The second order reuses the type and changes only the glyph list.
+	order2 := []byte{1, 0, 0, 0x20, 2, 0x0a, 0x0b}
+	allData := slices.Concat(order1, order2)
 
 	var state DecoderState
 	calls := 0
 
-	DecodeOrders(&state, allData, 2, func(s *DecoderState, ord *Order) {
+	DecodeOrders(&state, allData, 2, func(s *DecoderState, _ *Order) {
 		calls++
 		if calls == 2 {
 			// CacheID should still be 3 from the first order
@@ -142,10 +95,11 @@ func TestDecodeOrdersStateful(t *testing.T) {
 	}
 }
 
+// TestDecodeOrdersEmptyData checks an empty batch.
 func TestDecodeOrdersEmptyData(t *testing.T) {
 	var state DecoderState
 	called := 0
-	DecodeOrders(&state, nil, 0, func(s *DecoderState, ord *Order) {
+	DecodeOrders(&state, nil, 0, func(*DecoderState, *Order) {
 		called++
 	})
 	if called != 0 {
@@ -153,6 +107,7 @@ func TestDecodeOrdersEmptyData(t *testing.T) {
 	}
 }
 
+// TestBlitGlyph1bpp checks the glyph bitmap's row and bit order.
 func TestBlitGlyph1bpp(t *testing.T) {
 	// 4x2 glyph: row0=0xF0 (1111 0000), row1=0x50 (0101 0000)
 	src := []byte{0xF0, 0x50}
@@ -183,6 +138,7 @@ func TestBlitGlyph1bpp(t *testing.T) {
 	}
 }
 
+// TestRenderGlyphIndexBasic checks a cached glyph in a text box.
 func TestRenderGlyphIndexBasic(t *testing.T) {
 	var cache GlyphCache
 
@@ -218,15 +174,16 @@ func TestRenderGlyphIndexBasic(t *testing.T) {
 	}
 }
 
+// BenchmarkDecodeOrders decodes ten GlyphIndex orders.
 func BenchmarkDecodeOrders(b *testing.B) {
 	// Build 10 GlyphIndex orders
-	var data []byte
+	data := make([]byte, 0, 80)
 	for i := range 10 {
 		data = append(data, buildPrimaryGlyphIndex(0, []byte{byte(i)})...)
 	}
 
 	var state DecoderState
-	noop := func(s *DecoderState, ord *Order) {}
+	noop := func(*DecoderState, *Order) {}
 
 	b.ResetTimer()
 	b.ReportAllocs()
@@ -236,6 +193,7 @@ func BenchmarkDecodeOrders(b *testing.B) {
 	}
 }
 
+// BenchmarkRenderGlyphIndex renders ten cached glyphs.
 func BenchmarkRenderGlyphIndex(b *testing.B) {
 	var cache GlyphCache
 	g := CachedGlyph{X: 0, Y: 0, CX: 8, CY: 16, Data: make([]byte, 16)}

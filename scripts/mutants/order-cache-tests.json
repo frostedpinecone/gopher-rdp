@@ -208,12 +208,12 @@
     "new": "if size < len(data) { data = data[:size] }\n\tif size != len(data) {"
   },
   {
-    "name": "Retain the previous secondary order flags",
+    "name": "Drop the high byte of secondary order flags",
     "file": "protocol/orders/decode.go",
     "package": "./protocol/orders",
     "run": "^TestExtraFlagsThreaded$",
-    "old": "ord.ExtraFlags = extraFlags",
-    "new": "ord.ExtraFlags |= extraFlags"
+    "old": "ExtraFlags: binary.LittleEndian.Uint16(data[2:])",
+    "new": "ExtraFlags: uint16(data[2])"
   },
   {
     "name": "Cache a partial bitmap through Set",

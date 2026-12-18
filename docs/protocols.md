@@ -72,7 +72,14 @@ pass-through independently.
   MemBlt, Mem3Blt, SaveBitmap, OpaqueRect, LineTo, Polyline, PolygonSC,
   PolygonCB, EllipseSC, EllipseCB, GlyphIndex, FastIndex and FastGlyph.
   The renderer uses ROP2 and ROP3 operations.
-  The [bitmap cache](../protocol/orders/bitmapcache.go) keeps bottom-up
+- Start the [order decoder](../protocol/orders/decode.go) with
+  [`orders.InitialState()`](../protocol/orders/state.go) for each new
+  session or reactivation. The first implicit type is PatBlt. Keep the
+  state across batches so omitted fields and relative coordinates use
+  the last complete values. A truncated order stops the batch. The
+  decoder skips frame markers and switches to the main screen. Other
+  alternate orders, including offscreen targets, stop the batch.
+- The [bitmap cache](../protocol/orders/bitmapcache.go) keeps bottom-up
   RGBA rows for MemBlt and Mem3Blt. Revision 2 dimensions, lengths and
   indices use variable-width fields. Indexed bitmaps and
   [brushes](../protocol/orders/brushcache.go) use the session palette.
@@ -97,6 +104,8 @@ pass-through independently.
 - [MS-RDPBCGR core RDP specification](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/)
 - [MPPC history and compression flags](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/18a7c190-a540-43b3-bb55-98846dd5d16d)
 - [RDP 8.0 bulk compression limits](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/2681e919-443d-4689-a1c6-9af4bfcc1d5a)
+- [Primary order state, flags and bounds](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/23f766d4-8343-4e6b-8281-071ddccc0272)
+- [GlyphIndex field widths](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/8e906465-a1da-4d06-91db-54beb7827381)
 - [Cache Bitmap Revision 1](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/c9365b32-0be5-47c9-af1a-feba2ea1ee9f)
 - [Cache Bitmap Revision 2](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/3c76f8fb-fcaa-4ca6-9d2e-3f449bdbed40)
 - [Bitmap row order and alignment](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/84a3d4d2-5523-4e49-9a48-33952c559485)

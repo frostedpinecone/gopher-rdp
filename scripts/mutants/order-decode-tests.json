@@ -1,0 +1,218 @@
+[
+  {
+    "name": "Start the client with an implicit DstBlt",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestInitialDrawingOrder$",
+    "old": "orderState: orders.InitialState(),",
+    "new": "orderState: orders.DecoderState{},"
+  },
+  {
+    "name": "Retain the previous session's order state on reconnect",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestInitialDrawingOrder$",
+    "old": "c.orderState = orders.InitialState()\n\tc.glyphCache",
+    "new": "c.glyphCache"
+  },
+  {
+    "name": "Reuse the previous drawing state during reactivation",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestDrawingOrderReactivation$",
+    "old": "c.orderState = orders.InitialState()\n\tc.framebufMu.Lock()",
+    "new": "c.framebufMu.Lock()"
+  },
+  {
+    "name": "Assume DstBlt for the first omitted type",
+    "file": "protocol/orders/state.go",
+    "package": "./protocol/orders",
+    "run": "^TestOrderHistory$",
+    "old": "LastOrderType: OrderPatBlt",
+    "new": "LastOrderType: OrderDstBlt"
+  },
+  {
+    "name": "Treat a negative coordinate delta as unsigned",
+    "file": "protocol/orders/decode.go",
+    "package": "./protocol/orders",
+    "run": "^TestOrderHistory$",
+    "old": "return int16(v) << 8 >> 8",
+    "new": "return int16(v)"
+  },
+  {
+    "name": "Replace an edge with its delta",
+    "file": "protocol/orders/decode.go",
+    "package": "./protocol/orders",
+    "run": "^TestOrderHistory$",
+    "old": "*edge += signedDelta(p[0])",
+    "new": "*edge = signedDelta(p[0])"
+  },
+  {
+    "name": "Prefer an absolute edge when both bits are present",
+    "file": "protocol/orders/decode.go",
+    "package": "./protocol/orders",
+    "run": "^TestOrderHistory$",
+    "old": "case header[0]&(0x10<<i) != 0:",
+    "new": "case header[0]&(0x11<<i) == 0x10<<i:"
+  },
+  {
+    "name": "Read bounds again when the server reuses them",
+    "file": "protocol/orders/decode.go",
+    "package": "./protocol/orders",
+    "run": "^TestOrderHistory$",
+    "old": "control&(TSBounds|TSZeroBoundsDelta) == TSBounds",
+    "new": "control&TSBounds != 0"
+  },
+  {
+    "name": "Ignore the second omitted flag byte",
+    "file": "protocol/orders/decode.go",
+    "package": "./protocol/orders",
+    "run": "^TestOrderHistory$",
+    "old": "int(control>>6)",
+    "new": "int((control>>6)&1)"
+  },
+  {
+    "name": "Use two field bytes for Mem3Blt",
+    "file": "protocol/orders/decode.go",
+    "package": "./protocol/orders",
+    "run": "^TestPrimaryOrderLengths$",
+    "old": "int(count)/8 + 1",
+    "new": "(int(count)+7)/8"
+  },
+  {
+    "name": "Swap the Mem3Blt brush and cache index bytes",
+    "file": "protocol/orders/primary.go",
+    "package": "./protocol/orders",
+    "run": "^TestMem3BltFields$",
+    "old": "r.brush(&s.BrushOrgX, &s.BrushOrgY, &s.BrushStyle, &s.BrushHatch, &s.BrushExtra)\n\tr.u16(&s.CacheIndex)",
+    "new": "r.u16(&s.CacheIndex)\n\tr.brush(&s.BrushOrgX, &s.BrushOrgY, &s.BrushStyle, &s.BrushHatch, &s.BrushExtra)"
+  },
+  {
+    "name": "Publish partial OpaqueRect fields",
+    "file": "protocol/orders/primary.go",
+    "package": "./protocol/orders",
+    "run": "^TestPrimaryOrderLengths$",
+    "old": "r.u8(&s.ColorB)\n\tif !r.failed {",
+    "new": "r.u8(&s.ColorB)\n\tif true {"
+  },
+  {
+    "name": "Publish clipping bounds before checking order fields",
+    "file": "protocol/orders/decode.go",
+    "package": "./protocol/orders",
+    "run": "^TestTruncatedBatch$",
+    "old": "r.bounds(&bounds)",
+    "new": "r.bounds(&state.Bounds)\n\t\tbounds = state.Bounds"
+  },
+  {
+    "name": "Carry an old diagnostic into a complete batch",
+    "file": "protocol/orders/decode.go",
+    "package": "./protocol/orders",
+    "run": "^TestTruncatedBatch$",
+    "old": "state.DebugBailReason = \"\"",
+    "new": "// keep previous diagnostic"
+  },
+  {
+    "name": "Publish an order type before its fields are complete",
+    "file": "protocol/orders/decode.go",
+    "package": "./protocol/orders",
+    "run": "^FuzzDecodeOrders$",
+    "old": "kind, data = data[0], data[1:]",
+    "new": "kind, data = data[0], data[1:]\n\t\tstate.LastOrderType = kind"
+  },
+  {
+    "name": "Use single-byte deltas for GlyphIndex positions",
+    "file": "protocol/orders/primary.go",
+    "package": "./protocol/orders",
+    "run": "^TestTextOrderFields$",
+    "old": "r.delta = false",
+    "new": "r.delta = true"
+  },
+  {
+    "name": "Share history between FastIndex and FastGlyph",
+    "file": "protocol/orders/primary.go",
+    "package": "./protocol/orders",
+    "run": "^TestTextOrderFields$",
+    "old": "r.fastIndex(&state.FastGlyph)",
+    "new": "r.fastIndex(&state.FastIndex)"
+  },
+  {
+    "name": "Save a position before completing the glyph list",
+    "file": "protocol/orders/primary.go",
+    "package": "./protocol/orders",
+    "run": "^TestTextOrderFields$",
+    "old": "if !r.failed {\n\t\t*id, *x, *y",
+    "new": "if true {\n\t\t*id, *x, *y"
+  },
+  {
+    "name": "Publish a truncated glyph list length",
+    "file": "protocol/orders/decode.go",
+    "package": "./protocol/orders",
+    "run": "^TestTextOrderFields$",
+    "old": "if !r.failed {\n\t\t\t*size = p[0]",
+    "new": "if true {\n\t\t\t*size = p[0]"
+  },
+  {
+    "name": "Consume only one byte of the frame marker",
+    "file": "protocol/orders/decode.go",
+    "package": "./protocol/orders",
+    "run": "^TestOrderFraming$",
+    "old": "return data[4:], true",
+    "new": "return data[1:], true"
+  },
+  {
+    "name": "Expose the following order through secondary payload capacity",
+    "file": "protocol/orders/decode.go",
+    "package": "./protocol/orders",
+    "run": "^TestOrderFraming$",
+    "old": "data[5 : 5+n : 5+n]",
+    "new": "data[5 : 5+n]"
+  },
+  {
+    "name": "Leak the previous field flags into a secondary callback",
+    "file": "protocol/orders/decode.go",
+    "package": "./protocol/orders",
+    "run": "^TestOrderFraming$",
+    "old": "IsSecondary: true, SecondaryType: data[4],",
+    "new": "IsSecondary: true, SecondaryType: data[4], FieldFlags: ord.FieldFlags,"
+  },
+  {
+    "name": "Treat every target as the screen",
+    "file": "protocol/orders/decode.go",
+    "package": "./protocol/orders",
+    "run": "^TestInvalidOrders$",
+    "old": "binary.LittleEndian.Uint16(data) == 0xffff",
+    "new": "true"
+  },
+  {
+    "name": "Clamp negative secondary payload lengths to zero",
+    "file": "protocol/orders/decode.go",
+    "package": "./protocol/orders",
+    "run": "^TestInvalidOrders$",
+    "old": "n := int(signed16(data)) + 7",
+    "new": "n := max(0, int(signed16(data)) + 7)"
+  },
+  {
+    "name": "Accept flags outside the order field mask",
+    "file": "protocol/orders/decode.go",
+    "package": "./protocol/orders",
+    "run": "^TestInvalidOrders$",
+    "old": "if flags>>count != 0 {",
+    "new": "if false && flags>>count != 0 {"
+  },
+  {
+    "name": "Leave the low three RGB bits clear",
+    "file": "protocol/orders/decode.go",
+    "package": "./protocol/orders",
+    "run": "^TestOrderColors$",
+    "old": "return v<<3 | v>>2",
+    "new": "return v<<3"
+  },
+  {
+    "name": "Leave the low two green bits clear in RGB565",
+    "file": "protocol/orders/decode.go",
+    "package": "./protocol/orders",
+    "run": "^TestOrderColors$",
+    "old": "green<<2 | green>>4",
+    "new": "green<<2"
+  }
+]

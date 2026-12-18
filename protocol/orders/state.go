@@ -1,7 +1,6 @@
 package orders
 
-// GlyphIndexState holds the stateful fields for the GlyphIndex primary order
-// (MS-RDPEGDI 2.2.2.2.1.2.5). The server only sends changed fields.
+// GlyphIndexState retains the last GlyphIndex fields.
 type GlyphIndexState struct {
 	CacheID      uint8
 	FlAccel      uint8
@@ -28,8 +27,7 @@ type GlyphIndexState struct {
 	VarLen       uint8
 }
 
-// FastIndexState holds the stateful fields for the FastIndex primary order
-// (MS-RDPEGDI 2.2.2.2.1.2.3).
+// FastIndexState retains the last FastIndex or FastGlyph fields.
 type FastIndexState struct {
 	CacheID   uint8
 	FDrawing  uint16 // low byte=ulCharInc, high byte=flAccel
@@ -49,16 +47,14 @@ type FastIndexState struct {
 	VarLen    uint8
 }
 
-// DstBltState holds stateful fields for DstBlt (MS-RDPEGDI 2.2.2.2.1.1.2.1).
-// 5 fields, 1 flag byte.
+// DstBltState retains the last DstBlt fields.
 type DstBltState struct {
 	Left, Top     int16
 	Width, Height int16
 	Rop           uint8 // ROP3 operation (high byte)
 }
 
-// PatBltState holds stateful fields for PatBlt (MS-RDPEGDI 2.2.2.2.1.1.2.3).
-// 12 fields, 2 flag bytes.
+// PatBltState retains the last PatBlt fields.
 type PatBltState struct {
 	Left, Top              int16
 	Width, Height          int16
@@ -69,8 +65,7 @@ type PatBltState struct {
 	BrushExtra             [7]byte
 }
 
-// ScrBltState holds stateful fields for ScrBlt (MS-RDPEGDI 2.2.2.2.1.1.2.4).
-// 7 fields, 1 flag byte.
+// ScrBltState retains the last ScrBlt fields.
 type ScrBltState struct {
 	Left, Top       int16
 	Width, Height   int16
@@ -78,16 +73,14 @@ type ScrBltState struct {
 	SrcLeft, SrcTop int16
 }
 
-// OpaqueRectState holds stateful fields for OpaqueRect (MS-RDPEGDI 2.2.2.2.1.1.2.5).
-// 7 fields, 1 flag byte.
+// OpaqueRectState retains the last OpaqueRect fields.
 type OpaqueRectState struct {
 	Left, Top              int16
 	Width, Height          int16
 	ColorR, ColorG, ColorB uint8
 }
 
-// MemBltState holds stateful fields for MemBlt (MS-RDPEGDI 2.2.2.2.1.1.2.9).
-// 9 fields, 2 flag bytes.
+// MemBltState retains the last MemBlt fields.
 type MemBltState struct {
 	CacheID         uint16
 	Left, Top       int16
@@ -97,8 +90,7 @@ type MemBltState struct {
 	CacheIndex      uint16
 }
 
-// LineToState holds stateful fields for LineTo (MS-RDPEGDI 2.2.2.2.1.1.2.1).
-// 10 fields, 2 flag bytes.
+// LineToState retains the last LineTo fields.
 type LineToState struct {
 	BackMode       uint16 // 1=TRANSPARENT, 2=OPAQUE
 	StartX, StartY int16
@@ -110,8 +102,7 @@ type LineToState struct {
 	PenColor       uint32
 }
 
-// Mem3BltState holds stateful fields for Mem3Blt (MS-RDPEGDI 2.2.2.2.1.1.2.10).
-// 17 fields (bits 0-16), 3 flag bytes.
+// Mem3BltState retains the last Mem3Blt fields.
 type Mem3BltState struct {
 	CacheID              uint16
 	Left, Top            int16
@@ -124,11 +115,10 @@ type Mem3BltState struct {
 	BrushHatch           uint8
 	BrushExtra           [7]byte
 	CacheIndex           uint16
-	Unknown              uint16 // field 16
+	Unknown              uint16 // retained for compatibility, never sent
 }
 
-// PolylineState holds stateful fields for Polyline (MS-RDPEGDI 2.2.2.2.1.1.2.2).
-// 7 fields, 1 flag byte.
+// PolylineState retains the last Polyline fields.
 type PolylineState struct {
 	StartX, StartY  int16
 	Rop2            uint8
@@ -139,8 +129,7 @@ type PolylineState struct {
 	VarLen          uint8
 }
 
-// EllipseSCState holds stateful fields for EllipseSC (MS-RDPEGDI 2.2.2.2.1.1.2.8).
-// 7 fields, 1 flag byte.
+// EllipseSCState retains the last EllipseSC fields.
 type EllipseSCState struct {
 	Left, Top, Right, Bottom int16
 	Rop2                     uint8
@@ -148,8 +137,7 @@ type EllipseSCState struct {
 	Color                    uint32
 }
 
-// PolygonSCState holds stateful fields for PolygonSC (MS-RDPEGDI 2.2.2.2.1.1.2.16).
-// 7 fields, 1 flag byte.
+// PolygonSCState retains the last PolygonSC fields.
 type PolygonSCState struct {
 	X, Y            int16
 	Rop2            uint8
@@ -160,8 +148,7 @@ type PolygonSCState struct {
 	VarLen          uint8
 }
 
-// PolygonCBState holds stateful fields for PolygonCB (MS-RDPEGDI 2.2.2.2.1.1.2.17).
-// 13 fields, 2 flag bytes.
+// PolygonCBState retains the last PolygonCB fields.
 type PolygonCBState struct {
 	X, Y                   int16
 	Rop2                   uint8
@@ -175,8 +162,7 @@ type PolygonCBState struct {
 	VarLen                 uint8
 }
 
-// EllipseCBState holds stateful fields for EllipseCB (MS-RDPEGDI 2.2.2.2.1.1.2.19).
-// 13 fields, 2 flag bytes.
+// EllipseCBState retains the last EllipseCB fields.
 type EllipseCBState struct {
 	Left, Top, Right, Bottom int16
 	Rop2                     uint8
@@ -187,8 +173,7 @@ type EllipseCBState struct {
 	BrushExtra               [7]byte
 }
 
-// SaveBitmapState holds stateful fields for SaveBitmap/DesktopSave
-// (MS-RDPEGDI 2.2.2.2.1.1.2.11). 6 fields, 1 flag byte.
+// SaveBitmapState retains the last SaveBitmap fields.
 type SaveBitmapState struct {
 	Offset        uint32
 	Left, Top     int16
@@ -218,5 +203,11 @@ type DecoderState struct {
 	EllipseSC       EllipseSCState
 	EllipseCB       EllipseCBState
 	SaveBitmap      SaveBitmapState
-	DebugBailReason string // temporary: why DecodeOrders returned early
+	DebugBailReason string // why DecodeOrders stopped early
+}
+
+// InitialState returns the primary order defaults for a new session.
+// The first order may omit the type when it is a PatBlt.
+func InitialState() DecoderState {
+	return DecoderState{LastOrderType: OrderPatBlt}
 }

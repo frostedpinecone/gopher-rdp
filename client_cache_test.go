@@ -8,6 +8,42 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/protocol/orders"
 )
 
+// TestInitialDrawingOrder checks the implicit order on fresh connections.
+func TestInitialDrawingOrder(t *testing.T) {
+	opts := DefaultOptions()
+	opts.Host = "example.invalid"
+	c, err := NewClient(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.orderState.LastOrderType != 1 {
+		t.Fatalf("new client's order type = %d, want PatBlt", c.orderState.LastOrderType)
+	}
+	c.orderState.LastOrderType = 0x1b
+	c.orderState.PatBlt.Left = 23
+	c.resetForReconnect()
+	if c.orderState.LastOrderType != 1 || c.orderState.PatBlt.Left != 0 {
+		t.Fatalf("reconnected with type %d and left %d", c.orderState.LastOrderType, c.orderState.PatBlt.Left)
+	}
+}
+
+// TestDrawingOrderReactivation checks the reset before the resize
+// callback. The empty in-memory connection ends the exchange at EOF.
+func TestDrawingOrderReactivation(t *testing.T) {
+	c, _ := captureClient()
+	c.opts.AutoReconnect = false
+	c.log, c.logPdu = discardLogger, discardLogger
+	c.done = make(chan struct{})
+	c.orderState.LastOrderType = 0x1b
+	c.orderState.Bounds.Left = 11
+	var atResize orders.DecoderState
+	c.OnResize(func(_, _ int) { atResize = c.orderState })
+	c.handleReactivation()
+	if atResize != (orders.DecoderState{LastOrderType: 1}) {
+		t.Fatalf("order type %d and bounds %v at resize", atResize.LastOrderType, atResize.Bounds)
+	}
+}
+
 // TestCacheOrders checks flag and palette delivery through the client.
 func TestCacheOrders(t *testing.T) {
 	c := &Client{logPdu: discardLogger, framebuf: NewFramebuffer(4, 1)}

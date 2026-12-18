@@ -319,6 +319,8 @@ func NewClient(opts *Options) (*Client, error) {
 		logPtr:    opts.Logger.With("component", "POINTER"),
 		done:      make(chan struct{}),
 		serverBpp: int(opts.Depth), // default to requested depth, updated by server bitmap cap
+
+		orderState: orders.InitialState(),
 	}, nil
 }
 
@@ -2396,7 +2398,7 @@ func (c *Client) resetForReconnect() {
 	c.fragBuf = c.fragBuf[:0]
 	c.fragCode = 0
 	c.mppcDecomp = mppc.Decompressor{}
-	c.orderState = orders.DecoderState{}
+	c.orderState = orders.InitialState()
 	c.glyphCache = orders.GlyphCache{}
 	c.pointerCache = [128]*PointerUpdate{}
 	c.framebuf = nil
@@ -2737,7 +2739,7 @@ func (c *Client) handleReactivation() {
 	// inline — these render the new desktop (taskbar, icons, etc.). If we resize
 	// AFTER finalization, the clear() in Resize wipes everything the server just
 	// drew, and the server won't resend it (it thinks the client already has it).
-	c.orderState = orders.DecoderState{}
+	c.orderState = orders.InitialState()
 	c.framebufMu.Lock()
 	if c.framebuf != nil {
 		c.framebuf.Resize(int(c.opts.Width), int(c.opts.Height))
@@ -3059,7 +3061,6 @@ func (c *Client) handleOrders(data []byte, fastPath bool) {
 		start = time.Now()
 	}
 	c.logPdu.LogAttrs(ctx, slog.LevelDebug, "order batch", slog.Int("numOrders", numOrders), slog.Int("dataLen", len(orderData)))
-	c.orderState.DebugBailReason = ""
 	orders.DecodeOrders(&c.orderState, orderData, numOrders, c.executeOrder)
 	if c.orderState.DebugBailReason != "" {
 		c.logPdu.LogAttrs(ctx, slog.LevelWarn, "order decode bail", slog.String("reason", c.orderState.DebugBailReason), slog.Int("numOrders", numOrders))

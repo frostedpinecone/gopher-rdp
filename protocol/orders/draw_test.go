@@ -5,6 +5,7 @@ import (
 	"testing"
 )
 
+// TestBresenhamHorizontal checks a horizontal line.
 func TestBresenhamHorizontal(t *testing.T) {
 	w, h := 10, 5
 	fb := make([]byte, w*h*4)
@@ -33,6 +34,7 @@ func TestBresenhamHorizontal(t *testing.T) {
 	}
 }
 
+// TestBresenhamVertical checks a vertical line.
 func TestBresenhamVertical(t *testing.T) {
 	w, h := 5, 10
 	fb := make([]byte, w*h*4)
@@ -54,6 +56,7 @@ func TestBresenhamVertical(t *testing.T) {
 	}
 }
 
+// TestBresenhamDiagonal checks a diagonal line.
 func TestBresenhamDiagonal(t *testing.T) {
 	w, h := 10, 10
 	fb := make([]byte, w*h*4)
@@ -73,6 +76,7 @@ func TestBresenhamDiagonal(t *testing.T) {
 	}
 }
 
+// TestBresenhamROP2XOR checks XOR against existing pixels.
 func TestBresenhamROP2XOR(t *testing.T) {
 	w, h := 5, 1
 	fb := make([]byte, w*h*4)
@@ -95,6 +99,7 @@ func TestBresenhamROP2XOR(t *testing.T) {
 	}
 }
 
+// TestApplyROP3 checks ternary raster operations.
 func TestApplyROP3(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -121,6 +126,7 @@ func TestApplyROP3(t *testing.T) {
 	}
 }
 
+// TestDecodeDeltaPoints checks packed coordinate deltas.
 func TestDecodeDeltaPoints(t *testing.T) {
 	// Encode 2 delta entries: (10, -5), (0, 20)
 	// Zero flags: entry0 x=present, y=present; entry1 x=zero, y=present
@@ -168,6 +174,7 @@ func TestDecodeDeltaPoints(t *testing.T) {
 	}
 }
 
+// TestDecodeDeltaPointsTwoByteValue checks extended deltas.
 func TestDecodeDeltaPointsTwoByteValue(t *testing.T) {
 	// Single entry with a 2-byte X delta = 300
 	// 300 = 0x012C. Encoded: first byte = 0x80 | (0x01) = 0x81, second byte = 0x2C
@@ -201,6 +208,7 @@ func TestDecodeDeltaPointsTwoByteValue(t *testing.T) {
 	}
 }
 
+// TestDrawPolyline checks connected line segments.
 func TestDrawPolyline(t *testing.T) {
 	w, h := 20, 20
 	fb := make([]byte, w*h*4)
@@ -250,6 +258,7 @@ func TestDrawPolyline(t *testing.T) {
 	}
 }
 
+// TestDrawEllipseSCFilled checks a solid ellipse.
 func TestDrawEllipseSCFilled(t *testing.T) {
 	w, h := 30, 30
 	fb := make([]byte, w*h*4)
@@ -278,6 +287,7 @@ func TestDrawEllipseSCFilled(t *testing.T) {
 	}
 }
 
+// TestDrawEllipseSCOutline checks an unfilled ellipse.
 func TestDrawEllipseSCOutline(t *testing.T) {
 	w, h := 30, 30
 	fb := make([]byte, w*h*4)
@@ -303,6 +313,7 @@ func TestDrawEllipseSCOutline(t *testing.T) {
 	}
 }
 
+// TestDecodeLineTo checks the ten LineTo fields.
 func TestDecodeLineTo(t *testing.T) {
 	var s LineToState
 	// Build field data: all 10 fields present (flags = 0x03FF)
@@ -333,9 +344,10 @@ func TestDecodeLineTo(t *testing.T) {
 	data[off+2] = 0x00 // penColor R
 	off += 3
 
-	newOff := decodeLineTo(data[:], 0, 0x03FF, false, &s)
-	if newOff != off {
-		t.Errorf("offset = %d, want %d", newOff, off)
+	r := fieldReader{data: data[:], flags: 0x03FF}
+	r.lineTo(&s)
+	if r.failed || len(data)-len(r.data) != off {
+		t.Errorf("consumed %d bytes, want %d", len(data)-len(r.data), off)
 	}
 	if s.BackMode != 2 {
 		t.Errorf("BackMode = %d, want 2", s.BackMode)
@@ -354,6 +366,7 @@ func TestDecodeLineTo(t *testing.T) {
 	}
 }
 
+// TestDecodeEllipseSC checks the seven solid ellipse fields.
 func TestDecodeEllipseSC(t *testing.T) {
 	var s EllipseSCState
 	// All 7 fields present (flags = 0x7F)
@@ -376,9 +389,10 @@ func TestDecodeEllipseSC(t *testing.T) {
 	data[off+2] = 0x00 // color R
 	off += 3
 
-	newOff := decodeEllipseSC(data[:], 0, 0x7F, false, &s)
-	if newOff != off {
-		t.Errorf("offset = %d, want %d", newOff, off)
+	r := fieldReader{data: data[:], flags: 0x7F}
+	r.ellipseSC(&s)
+	if r.failed || len(data)-len(r.data) != off {
+		t.Errorf("consumed %d bytes, want %d", len(data)-len(r.data), off)
 	}
 	if s.Left != 5 || s.Top != 10 || s.Right != 50 || s.Bottom != 40 {
 		t.Errorf("rect = (%d,%d,%d,%d), want (5,10,50,40)", s.Left, s.Top, s.Right, s.Bottom)
@@ -391,6 +405,7 @@ func TestDecodeEllipseSC(t *testing.T) {
 	}
 }
 
+// TestRenderFastGlyphInline checks inline glyph rendering.
 func TestRenderFastGlyphInline(t *testing.T) {
 	var cache GlyphCache
 	s := &FastIndexState{

@@ -195,6 +195,10 @@ The repository includes targeted mutation cases.
   that answers like Windows or like FreeRDP's server library.
 - [Drawing order cache cases](../scripts/mutants/order-cache-tests.json)
   check bitmap lengths, row order, palette selection and glyph updates.
+- [Drawing order decoder cases](../scripts/mutants/order-decode-tests.json)
+  check session resets, field masks, clipping and text coordinates.
+  [Decoder tests](../protocol/orders/decode_test.go) truncate each of
+  the 16 primary order types at every byte boundary.
 - [Packet framing cases](../scripts/mutants/framing-tests.json) check dynamic
   channel fragments, monitor layouts, fast-path updates, TPKT writes and
   X.224 negotiation with in-memory transports.

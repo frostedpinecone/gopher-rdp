@@ -1,5 +1,4 @@
-// Package orders decodes RDP Drawing Orders (MS-RDPEGDI sections 2.2.2)
-// and renders glyph-based text into BGRX pixel buffers.
+// Package orders decodes RDP drawing orders and renders RGBA pixels.
 package orders
 
 // Control flags (controlFlags byte, MS-RDPEGDI 2.2.2.2.1.1.2)
@@ -66,7 +65,7 @@ const (
 	OrderSupportGlyphIndex = 0x1B
 )
 
-// Number of field-flag bits per primary order type.
+// orderFieldCount gives the number of fields in each primary order.
 var orderFieldCount = [0x1C]byte{
 	OrderDstBlt:     5,
 	OrderPatBlt:     12,
@@ -75,7 +74,7 @@ var orderFieldCount = [0x1C]byte{
 	OrderOpaqueRect: 7,
 	OrderSaveBitmap: 6,
 	OrderMemBlt:     9,
-	OrderMem3Blt:    17, // bits 0-16; 3 flag bytes (bit 16 = Unknown field)
+	OrderMem3Blt:    16,
 	OrderFastIndex:  15,
 	OrderPolygonSC:  7,
 	OrderPolygonCB:  13,
@@ -105,5 +104,6 @@ type Order struct {
 	SecData       []byte // sub-slice of input (no copy)
 }
 
-// OrderCallback is called for each decoded order.
+// OrderCallback receives the current decoder state and a borrowed order.
+// Copy the order and its secondary payload before retaining them.
 type OrderCallback func(state *DecoderState, ord *Order)
