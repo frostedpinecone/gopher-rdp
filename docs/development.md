@@ -109,6 +109,8 @@ The repository includes targeted mutation cases.
   in-memory connection captures the client's Confirm Active response.
 - [Audio cases](../scripts/mutants/audio-tests.json) check ADPCM block sizes,
   split microphone samples, format changes during sends and stereo playback.
+- [Bitmap cases](../scripts/mutants/bitmap-tests.json) check surface limits,
+  NSCodec row padding and ClearCodec layers, glyphs and column caches.
 - [Client and protocol cases](../scripts/mutants/client-protocol-tests.json)
   cover profile flags, frame acknowledgements, camera samples and Unix baud rates.
 - [Clipboard cases](../scripts/mutants/cliprdr-tests.json) check request

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/frostedpinecone/gopher-rdp/protocol/internal/bitmap"
 	"github.com/frostedpinecone/gopher-rdp/protocol/rfx"
 	"github.com/frostedpinecone/gopher-rdp/protocol/rle"
 	"github.com/frostedpinecone/gopher-rdp/protocol/zgfx"
@@ -21,8 +22,7 @@ import (
 // levelTrace is a custom log level below Debug for very verbose diagnostics.
 const levelTrace = slog.LevelDebug - 4
 
-// Bound individual pixel buffers and the combined surface/bitmap cache storage.
-const maxSurfaceBytes = 256 * 1024 * 1024
+// maxGraphicsBytes bounds combined surface and bitmap cache storage.
 const maxGraphicsBytes = 512 * 1024 * 1024
 
 // ChannelName is the dynamic virtual channel name for RDPGFX.
@@ -500,33 +500,34 @@ func (h *Handler) handleCommand(cmdId uint16, data []byte) {
 	}
 }
 
+// handleCreateSurface allocates or replaces a surface within both limits.
 func (h *Handler) handleCreateSurface(data []byte) {
 	if len(data) < 7 {
 		return
 	}
-	surfId := binary.LittleEndian.Uint16(data[0:2])
+	surfID := binary.LittleEndian.Uint16(data[0:2])
 	w := binary.LittleEndian.Uint16(data[2:4])
 	hh := binary.LittleEndian.Uint16(data[4:6])
 	// pixFmt := data[6]
-	size := uint64(w) * uint64(hh) * 4
+	size := bitmap.RGBABytes(int(w), int(hh))
 	oldSize := 0
-	if old := h.surfaces[surfId]; old != nil {
+	if old := h.surfaces[surfID]; old != nil {
 		oldSize = len(old.Data)
 	}
-	if size == 0 || size > maxSurfaceBytes || size > uint64(maxGraphicsBytes-h.pixelBytes+oldSize) {
+	if size == 0 || size > maxGraphicsBytes-h.pixelBytes+oldSize {
 		h.log.Warn("surface exceeds pixel memory limit", "width", w, "height", hh)
 		return
 	}
 
 	// Cap surface count to prevent unbounded memory growth.
 	const maxSurfaces = 256
-	if _, exists := h.surfaces[surfId]; !exists && len(h.surfaces) >= maxSurfaces {
+	if _, exists := h.surfaces[surfID]; !exists && len(h.surfaces) >= maxSurfaces {
 		h.log.LogAttrs(context.Background(), slog.LevelWarn, "surface limit reached, ignoring create",
-			slog.Int("limit", maxSurfaces), slog.Int("surfaceId", int(surfId)))
+			slog.Int("limit", maxSurfaces), slog.Int("surfaceId", int(surfID)))
 		return
 	}
 
-	pixBuf := make([]byte, int(size))
+	pixBuf := make([]byte, size)
 	h.pixelBytes += len(pixBuf) - oldSize
 	// Fill with 0xFF (opaque white) per MS-RDPEGFX 3.3.5.2.
 	// Ensures no pixel has alpha=0, which would cause transparency artifacts
@@ -534,13 +535,13 @@ func (h *Handler) handleCreateSurface(data []byte) {
 	for i := range pixBuf {
 		pixBuf[i] = 0xFF
 	}
-	h.surfaces[surfId] = &Surface{
-		ID:     surfId,
+	h.surfaces[surfID] = &Surface{
+		ID:     surfID,
 		Width:  w,
 		Height: hh,
 		Data:   pixBuf,
 	}
-	h.log.LogAttrs(context.Background(), slog.LevelInfo, "surface created", slog.Int("surfaceId", int(surfId)), slog.Int("width", int(w)), slog.Int("height", int(hh)))
+	h.log.LogAttrs(context.Background(), slog.LevelInfo, "surface created", slog.Int("surfaceId", int(surfID)), slog.Int("width", int(w)), slog.Int("height", int(hh)))
 }
 
 func (h *Handler) handleDeleteSurface(data []byte) {
@@ -1157,13 +1158,14 @@ func (h *Handler) blitTile(surf *Surface, dstStride int, surfId uint16, tileX, t
 	h.notifyBitmap(surfId, tileX, tileY, tw, th)
 }
 
+// handleResetGraphics resets surfaces while keeping the bitmap cache.
 func (h *Handler) handleResetGraphics(data []byte) {
 	if len(data) < 12 {
 		return
 	}
 	w := int(binary.LittleEndian.Uint32(data[0:4]))
 	hh := int(binary.LittleEndian.Uint32(data[4:8]))
-	if w <= 0 || hh <= 0 || w > 65535 || hh > 65535 || uint64(w)*uint64(hh)*4 > maxSurfaceBytes {
+	if bitmap.RGBABytes(w, hh) == 0 {
 		h.log.Warn("graphics reset dimensions exceed limit", "width", w, "height", hh)
 		return
 	}

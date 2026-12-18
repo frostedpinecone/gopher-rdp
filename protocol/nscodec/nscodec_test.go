@@ -1,17 +1,21 @@
 package nscodec
 
 import (
+	"bytes"
 	"encoding/binary"
+	"errors"
+	"slices"
 	"testing"
 )
 
+// TestDecodePlaneRLE_Run checks a short repeat and its literal tail.
 func TestDecodePlaneRLE_Run(t *testing.T) {
 	// RLE: value=0x42, duplicate=0x42, factor=3 → run of 5 (3+2)
 	// EndData: 0xAA 0xBB 0xCC 0xDD
 	src := []byte{0x42, 0x42, 3, 0xAA, 0xBB, 0xCC, 0xDD}
 	dstSize := 9 // 5 run + 4 enddata
 	dst := make([]byte, dstSize)
-	if err := decodePlaneRLE(dst, src, dstSize); err != nil {
+	if err := decodePlaneRLE(dst, src); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 5 {
@@ -24,19 +28,14 @@ func TestDecodePlaneRLE_Run(t *testing.T) {
 	}
 }
 
+// TestDecodePlaneRLE_LongRun checks the extended run count.
 func TestDecodePlaneRLE_LongRun(t *testing.T) {
 	// Long run: value=0x10, dup=0x10, factor=0xFF, count(u32)=300
-	var src []byte
-	src = append(src, 0x10, 0x10, 0xFF)
-	var countBuf [4]byte
-	binary.LittleEndian.PutUint32(countBuf[:], 300)
-	src = append(src, countBuf[:]...)
-	// EndData
-	src = append(src, 0x01, 0x02, 0x03, 0x04)
+	src := []byte{0x10, 0x10, 0xff, 0x2c, 1, 0, 0, 1, 2, 3, 4}
 
 	dstSize := 304 // 300 run + 4 enddata
 	dst := make([]byte, dstSize)
-	if err := decodePlaneRLE(dst, src, dstSize); err != nil {
+	if err := decodePlaneRLE(dst, src); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 300 {
@@ -49,13 +48,14 @@ func TestDecodePlaneRLE_LongRun(t *testing.T) {
 	}
 }
 
+// TestDecodePlaneRLE_Literal checks a plane of distinct bytes.
 func TestDecodePlaneRLE_Literal(t *testing.T) {
 	// All distinct bytes — each is a literal
 	// Need dstSize = 8 (4 literals + 4 enddata)
 	src := []byte{0x01, 0x02, 0x03, 0x04, 0xE1, 0xE2, 0xE3, 0xE4}
 	dstSize := 8
 	dst := make([]byte, dstSize)
-	if err := decodePlaneRLE(dst, src, dstSize); err != nil {
+	if err := decodePlaneRLE(dst, src); err != nil {
 		t.Fatal(err)
 	}
 	want := []byte{0x01, 0x02, 0x03, 0x04, 0xE1, 0xE2, 0xE3, 0xE4}
@@ -66,12 +66,13 @@ func TestDecodePlaneRLE_Literal(t *testing.T) {
 	}
 }
 
+// TestDecodePlaneRLE_EndData checks an uncompressed five-byte plane.
 func TestDecodePlaneRLE_EndData(t *testing.T) {
 	// One literal + 4 enddata
 	src := []byte{0xFF, 0xDE, 0xAD, 0xBE, 0xEF}
 	dstSize := 5
 	dst := make([]byte, dstSize)
-	if err := decodePlaneRLE(dst, src, dstSize); err != nil {
+	if err := decodePlaneRLE(dst, src); err != nil {
 		t.Fatal(err)
 	}
 	if dst[0] != 0xFF {
@@ -82,11 +83,12 @@ func TestDecodePlaneRLE_EndData(t *testing.T) {
 	}
 }
 
+// TestDecodePlane_Uncompressed checks a raw plane.
 func TestDecodePlane_Uncompressed(t *testing.T) {
 	// When srcLen == dstSize, raw copy
 	src := []byte{10, 20, 30, 40, 50}
 	dst := make([]byte, 5)
-	if err := decodePlaneRLE(dst, src, 5); err != nil {
+	if err := decodePlaneRLE(dst, src); err != nil {
 		t.Fatal(err)
 	}
 	for i, b := range src {
@@ -96,6 +98,7 @@ func TestDecodePlane_Uncompressed(t *testing.T) {
 	}
 }
 
+// TestDecompress_NoSubsampling checks full-sized color planes.
 func TestDecompress_NoSubsampling(t *testing.T) {
 	// 2x2 image, no subsampling, colorLossLevel=1 (shift=0)
 	width, height := 2, 2
@@ -107,7 +110,6 @@ func TestDecompress_NoSubsampling(t *testing.T) {
 	cg := []byte{0, 0, 0, 0} // cg=0 after int8 cast
 	alpha := []byte{255, 255, 255, 255}
 
-	var src []byte
 	// Header: lumaLen(4) + coLen(4) + cgLen(4) + alphaLen(4) + colorLossLevel(1) + chromaSubLevel(1) + reserved(2)
 	hdr := make([]byte, headerSize)
 	binary.LittleEndian.PutUint32(hdr[0:], uint32(len(luma)))
@@ -116,26 +118,21 @@ func TestDecompress_NoSubsampling(t *testing.T) {
 	binary.LittleEndian.PutUint32(hdr[12:], uint32(len(alpha)))
 	hdr[16] = 1 // colorLossLevel
 	hdr[17] = 0 // chromaSubLevel (no subsampling)
-	src = append(src, hdr...)
-	src = append(src, luma...)
-	src = append(src, co...)
-	src = append(src, cg...)
-	src = append(src, alpha...)
+	src := slices.Concat(hdr, luma, co, cg, alpha)
 
-	dst, planes, err := Decompress(nil, nil, width, height, src, nil)
+	dst, _, err := Decompress(nil, nil, width, height, src, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(dst) != pixelCount*4 {
 		t.Fatalf("dst len = %d, want %d", len(dst), pixelCount*4)
 	}
-	_ = planes
 
 	// Y=128, Co=0, Cg=0 → R=128, G=128, B=128
 	for i := range pixelCount {
 		off := i * 4
 		if dst[off] != 128 || dst[off+1] != 128 || dst[off+2] != 128 {
-			t.Errorf("pixel %d: B=%d G=%d R=%d, want 128/128/128", i, dst[off], dst[off+1], dst[off+2])
+			t.Errorf("pixel %d: R=%d G=%d B=%d, want 128/128/128", i, dst[off], dst[off+1], dst[off+2])
 		}
 		if dst[off+3] != 255 {
 			t.Errorf("pixel %d: A=%d, want 255", i, dst[off+3])
@@ -143,6 +140,7 @@ func TestDecompress_NoSubsampling(t *testing.T) {
 	}
 }
 
+// TestDecompress_WithSubsampling checks compact chroma planes.
 func TestDecompress_WithSubsampling(t *testing.T) {
 	// 4x4 image, chromaSub=1 → chroma is 2x2
 	width, height := 4, 4
@@ -162,7 +160,6 @@ func TestDecompress_WithSubsampling(t *testing.T) {
 		alpha[i] = 200
 	}
 
-	var src []byte
 	hdr := make([]byte, headerSize)
 	binary.LittleEndian.PutUint32(hdr[0:], uint32(len(luma)))
 	binary.LittleEndian.PutUint32(hdr[4:], uint32(len(co)))
@@ -170,11 +167,7 @@ func TestDecompress_WithSubsampling(t *testing.T) {
 	binary.LittleEndian.PutUint32(hdr[12:], uint32(len(alpha)))
 	hdr[16] = 1 // colorLossLevel
 	hdr[17] = 1 // chromaSubLevel
-	src = append(src, hdr...)
-	src = append(src, luma...)
-	src = append(src, co...)
-	src = append(src, cg...)
-	src = append(src, alpha...)
+	src := slices.Concat(hdr, luma, co, cg, alpha)
 
 	dst, _, err := Decompress(nil, nil, width, height, src, nil)
 	if err != nil {
@@ -184,7 +177,7 @@ func TestDecompress_WithSubsampling(t *testing.T) {
 	for i := range pixelCount {
 		off := i * 4
 		if dst[off] != 128 || dst[off+1] != 128 || dst[off+2] != 128 {
-			t.Errorf("pixel %d: B=%d G=%d R=%d, want 128/128/128", i, dst[off], dst[off+1], dst[off+2])
+			t.Errorf("pixel %d: R=%d G=%d B=%d, want 128/128/128", i, dst[off], dst[off+1], dst[off+2])
 		}
 		if dst[off+3] != 200 {
 			t.Errorf("pixel %d: A=%d, want 200", i, dst[off+3])
@@ -192,6 +185,7 @@ func TestDecompress_WithSubsampling(t *testing.T) {
 	}
 }
 
+// TestDecompress_ColorLoss checks chroma scaling.
 func TestDecompress_ColorLoss(t *testing.T) {
 	// colorLossLevel=3 → shift=2
 	// co=0x10 → int8(0x10 << 2) = int8(0x40) = 64
@@ -204,7 +198,6 @@ func TestDecompress_ColorLoss(t *testing.T) {
 	cg := []byte{0x08}
 	alpha := []byte{255}
 
-	var src []byte
 	hdr := make([]byte, headerSize)
 	binary.LittleEndian.PutUint32(hdr[0:], 1)
 	binary.LittleEndian.PutUint32(hdr[4:], 1)
@@ -212,11 +205,7 @@ func TestDecompress_ColorLoss(t *testing.T) {
 	binary.LittleEndian.PutUint32(hdr[12:], 1)
 	hdr[16] = 3 // colorLossLevel
 	hdr[17] = 0 // no subsampling
-	src = append(src, hdr...)
-	src = append(src, luma...)
-	src = append(src, co...)
-	src = append(src, cg...)
-	src = append(src, alpha...)
+	src := slices.Concat(hdr, luma, co, cg, alpha)
 
 	dst, _, err := Decompress(nil, nil, width, height, src, nil)
 	if err != nil {
@@ -229,6 +218,7 @@ func TestDecompress_ColorLoss(t *testing.T) {
 	}
 }
 
+// TestDecompress_Clamp checks positive color saturation.
 func TestDecompress_Clamp(t *testing.T) {
 	// Test clamping: Y=250, co=0x40→int8(0x40<<0)=64, cg=0
 	// R = 250+64-0 = 314 → clamp to 255
@@ -241,7 +231,6 @@ func TestDecompress_Clamp(t *testing.T) {
 	cg := []byte{0}
 	alpha := []byte{255}
 
-	var src []byte
 	hdr := make([]byte, headerSize)
 	binary.LittleEndian.PutUint32(hdr[0:], 1)
 	binary.LittleEndian.PutUint32(hdr[4:], 1)
@@ -249,11 +238,7 @@ func TestDecompress_Clamp(t *testing.T) {
 	binary.LittleEndian.PutUint32(hdr[12:], 1)
 	hdr[16] = 1 // colorLossLevel (shift=0)
 	hdr[17] = 0
-	src = append(src, hdr...)
-	src = append(src, luma...)
-	src = append(src, co...)
-	src = append(src, cg...)
-	src = append(src, alpha...)
+	src := slices.Concat(hdr, luma, co, cg, alpha)
 
 	dst, _, err := Decompress(nil, nil, width, height, src, nil)
 	if err != nil {
@@ -272,6 +257,7 @@ func TestDecompress_Clamp(t *testing.T) {
 	}
 }
 
+// TestDecompress_ClampNegative checks negative color saturation.
 func TestDecompress_ClampNegative(t *testing.T) {
 	// Test negative clamping: Y=10, co=0xC0→int8(0xC0)=-64, cg=0
 	// R = 10+(-64)-0 = -54 → clamp to 0
@@ -284,7 +270,6 @@ func TestDecompress_ClampNegative(t *testing.T) {
 	cg := []byte{0}
 	alpha := []byte{255}
 
-	var src []byte
 	hdr := make([]byte, headerSize)
 	binary.LittleEndian.PutUint32(hdr[0:], 1)
 	binary.LittleEndian.PutUint32(hdr[4:], 1)
@@ -292,11 +277,7 @@ func TestDecompress_ClampNegative(t *testing.T) {
 	binary.LittleEndian.PutUint32(hdr[12:], 1)
 	hdr[16] = 1
 	hdr[17] = 0
-	src = append(src, hdr...)
-	src = append(src, luma...)
-	src = append(src, co...)
-	src = append(src, cg...)
-	src = append(src, alpha...)
+	src := slices.Concat(hdr, luma, co, cg, alpha)
 
 	dst, _, err := Decompress(nil, nil, width, height, src, nil)
 	if err != nil {
@@ -315,6 +296,7 @@ func TestDecompress_ClampNegative(t *testing.T) {
 	}
 }
 
+// TestDecompress_BufferReuse checks both returned backing arrays.
 func TestDecompress_BufferReuse(t *testing.T) {
 	width, height := 2, 2
 
@@ -331,13 +313,7 @@ func TestDecompress_BufferReuse(t *testing.T) {
 		binary.LittleEndian.PutUint32(hdr[12:], 4)
 		hdr[16] = 1
 		hdr[17] = 0
-		var src []byte
-		src = append(src, hdr...)
-		src = append(src, luma...)
-		src = append(src, co...)
-		src = append(src, cg...)
-		src = append(src, alpha...)
-		return src
+		return slices.Concat(hdr, luma, co, cg, alpha)
 	}
 
 	// First call — allocates
@@ -346,7 +322,7 @@ func TestDecompress_BufferReuse(t *testing.T) {
 		t.Fatal(err)
 	}
 	if dst[0] != 100 {
-		t.Fatalf("first call: B = %d, want 100", dst[0])
+		t.Fatalf("first call: R = %d, want 100", dst[0])
 	}
 
 	// Second call — reuses buffers
@@ -355,22 +331,118 @@ func TestDecompress_BufferReuse(t *testing.T) {
 		t.Fatal(err)
 	}
 	if dst2[0] != 200 {
-		t.Fatalf("second call: B = %d, want 200", dst2[0])
+		t.Fatalf("second call: R = %d, want 200", dst2[0])
 	}
 	// Verify it actually reused the slice backing arrays
-	if cap(dst2) != cap(dst) {
+	if &dst2[0] != &dst[0] {
 		t.Errorf("dst buffer was reallocated (cap %d vs %d)", cap(dst2), cap(dst))
 	}
-	if cap(planes2) != cap(planes) {
+	if &planes2[0] != &planes[0] {
 		t.Errorf("planes buffer was reallocated (cap %d vs %d)", cap(planes2), cap(planes))
 	}
 }
 
+// TestDecompress_ShortHeader checks a truncated plane header.
 func TestDecompress_ShortHeader(t *testing.T) {
 	_, _, err := Decompress(nil, nil, 1, 1, make([]byte, 19), nil)
 	if err == nil {
 		t.Fatal("expected error for short header")
 	}
+}
+
+// TestPlaneLengths checks the boundaries before either buffer grows.
+func TestPlaneLengths(t *testing.T) {
+	header := make([]byte, 20)
+	header[16] = 1
+	dst, scratch := []byte{77}, []byte{66}
+	_, _, err := Decompress(dst, scratch, 0, 3, header, nil)
+	if !errors.Is(err, errDimensions) {
+		t.Errorf("empty bitmap: %v", err)
+	}
+	header[0], header[4] = 1, 1
+	pixels, planesBuf, err := Decompress(dst, scratch, 3, 3, append(header, 42), nil)
+	if !errors.Is(err, errTruncatedPayload) || len(pixels) != 1 || len(planesBuf) != 1 ||
+		&pixels[0] != &dst[0] || &planesBuf[0] != &scratch[0] || dst[0] != 77 || scratch[0] != 66 {
+		t.Errorf("short payload: %v, pixels %x, planes %x", err, pixels, planesBuf)
+	}
+}
+
+// TestPaddedPlanes checks row padding, signed chroma and packed alpha.
+func TestPaddedPlanes(t *testing.T) {
+	// Two rows of three pixels, each padded to eight luma bytes.
+	packet := []byte{
+		16, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 6, 0, 0, 0, 2, 1, 0, 0,
+		100, 110, 120, 1, 2, 3, 4, 5, 130, 140, 150, 6, 7, 8, 9, 10,
+		0xfe, 3, 0, 0, 1, 0xff, 0, 0,
+		1, 2, 3, 4, 5, 6,
+	}
+	want := []byte{
+		94, 102, 102, 1, 104, 112, 112, 2, 128, 118, 116, 3,
+		124, 132, 132, 4, 134, 142, 142, 5, 158, 148, 146, 6,
+	}
+	got, _, err := Decompress(nil, nil, 3, 2, packet, nil)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("padded rows = %v, %v, want %v", got, err, want)
+	}
+}
+
+// TestPlaneRuns checks literals next to runs and the four-byte trailer.
+func TestPlaneRuns(t *testing.T) {
+	dst := make([]byte, 12)
+	src := []byte{1, 2, 2, 4, 3, 4, 5, 6, 7}
+	want := []byte{1, 2, 2, 2, 2, 2, 2, 3, 4, 5, 6, 7}
+	if err := decodePlaneRLE(dst, src); err != nil || !bytes.Equal(dst, want) {
+		t.Fatalf("mixed run = %x, %v", dst, err)
+	}
+	for _, tc := range []struct {
+		prefix []byte
+		want   error
+	}{
+		{[]byte{2, 2}, errTruncatedRLE},
+		{[]byte{2, 2, 255, 1, 2, 3}, errTruncatedRLE},
+		{[]byte{2, 2, 5}, errTruncatedRLE},
+		{[]byte{2, 2, 7}, errPlaneSize},
+		{[]byte{2, 2, 255, 255, 255, 255, 255}, errPlaneSize},
+	} {
+		clear(dst)
+		err := decodePlaneRLE(dst, slices.Concat(tc.prefix, []byte{4, 5, 6, 7}))
+		if !errors.Is(err, tc.want) || !bytes.Equal(dst[8:], []byte{0, 0, 0, 0}) {
+			t.Errorf("prefix %x: %v, trailer %x", tc.prefix, err, dst[8:])
+		}
+	}
+}
+
+// FuzzNSCodec checks opaque grayscale runs with an arbitrary literal tail.
+func FuzzNSCodec(f *testing.F) {
+	f.Add(uint16(300), byte(77), uint32(0x04030201))
+	f.Add(uint16(4), byte(99), uint32(0))
+	f.Fuzz(func(t *testing.T, run uint16, value byte, tail uint32) {
+		n := int(run%4096) + 4
+		header := make([]byte, headerSize)
+		header[16] = 1
+		body := []byte{value, value}
+		if n <= 256 {
+			body = append(body, byte(n-2))
+		} else {
+			body = append(body, 255)
+			body = binary.LittleEndian.AppendUint32(body, uint32(n))
+		}
+		body = binary.LittleEndian.AppendUint32(body, tail)
+		binary.LittleEndian.PutUint32(header, uint32(len(body)))
+		got, _, err := Decompress(nil, nil, n+4, 1, slices.Concat(header, body), nil)
+		if err != nil || len(got) != (n+4)*4 {
+			t.Fatalf("run %d: got %d bytes, %v", n, len(got), err)
+		}
+		for i := range n + 4 {
+			want := value
+			if i >= n {
+				want = byte(tail >> (8 * (i - n)))
+			}
+			if !bytes.Equal(got[i*4:i*4+4], []byte{want, want, want, 255}) {
+				t.Fatalf("pixel %d after run %d: %x", i, n, got[i*4:i*4+4])
+			}
+		}
+	})
 }
 
 // buildBenchSrc creates an NSCodec-encoded buffer for benchmarking.
@@ -396,15 +468,10 @@ func buildBenchSrc(width, height int) []byte {
 	hdr[16] = 1 // colorLossLevel
 	hdr[17] = 0 // no subsampling
 
-	var src []byte
-	src = append(src, hdr...)
-	src = append(src, luma...)
-	src = append(src, co...)
-	src = append(src, cg...)
-	src = append(src, alpha...)
-	return src
+	return slices.Concat(hdr, luma, co, cg, alpha)
 }
 
+// BenchmarkDecompress_64x64 measures small tiles with reusable buffers.
 func BenchmarkDecompress_64x64(b *testing.B) {
 	src := buildBenchSrc(64, 64)
 	var dst, planes []byte
@@ -419,6 +486,7 @@ func BenchmarkDecompress_64x64(b *testing.B) {
 	}
 }
 
+// BenchmarkDecompress_1920x1080 measures a full HD frame.
 func BenchmarkDecompress_1920x1080(b *testing.B) {
 	src := buildBenchSrc(1920, 1080)
 	var dst, planes []byte

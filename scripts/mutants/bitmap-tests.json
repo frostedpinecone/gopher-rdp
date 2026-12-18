@@ -1,0 +1,290 @@
+[
+  {
+    "name": "Reject the largest permitted RGBA surface",
+    "file": "protocol/internal/bitmap/bitmap.go",
+    "package": "./protocol/internal/bitmap",
+    "run": "^TestRGBABytes$",
+    "old": "width > maxBytes/4/height",
+    "new": "width >= maxBytes/4/height"
+  },
+  {
+    "name": "Allow a surface over the pixel budget",
+    "file": "protocol/internal/bitmap/bitmap.go",
+    "package": "./protocol/internal/bitmap",
+    "run": "^TestRGBABytes$",
+    "old": "width > maxBytes/4/height",
+    "new": "false && width > maxBytes/4/height"
+  },
+  {
+    "name": "Ignore the 16-bit dimension limit",
+    "file": "protocol/internal/bitmap/bitmap.go",
+    "package": "./protocol/internal/bitmap",
+    "run": "^TestRGBABytes$",
+    "old": " || width > math.MaxUint16 || height > math.MaxUint16",
+    "new": " || width > math.MaxInt || height > math.MaxInt"
+  },
+  {
+    "name": "Let a plane append into the next one",
+    "file": "protocol/internal/bitmap/bitmap.go",
+    "package": "./protocol/internal/bitmap",
+    "run": "^TestSplitPayload$",
+    "old": "payload[:n:n]",
+    "new": "payload[:n]"
+  },
+  {
+    "name": "Accept an incomplete length table",
+    "file": "protocol/internal/bitmap/bitmap.go",
+    "package": "./protocol/internal/bitmap",
+    "run": "^TestSplitPayload$",
+    "old": "if len(lengths)/4 < len(parts) {\n\t\treturn false",
+    "new": "if len(lengths)/4 < len(parts) {\n\t\treturn true"
+  },
+  {
+    "name": "Accept a truncated final plane",
+    "file": "protocol/internal/bitmap/bitmap.go",
+    "package": "./protocol/internal/bitmap",
+    "run": "^TestSplitPayload$",
+    "old": "if uint64(n) > uint64(len(payload)) {\n\t\t\treturn false",
+    "new": "if uint64(n) > uint64(len(payload)) {\n\t\t\treturn true"
+  },
+  {
+    "name": "Clear reusable planes on an incomplete header payload",
+    "file": "protocol/nscodec/nscodec.go",
+    "package": "./protocol/nscodec",
+    "run": "^TestPlaneLengths$",
+    "old": "return dst, planesBuf, errTruncatedPayload",
+    "new": "clear(planesBuf)\n\t\treturn dst, planesBuf, errTruncatedPayload"
+  },
+  {
+    "name": "Treat empty dimensions as an empty image",
+    "file": "protocol/nscodec/nscodec.go",
+    "package": "./protocol/nscodec",
+    "run": "^TestPlaneLengths$",
+    "old": "return dst, planesBuf, errDimensions",
+    "new": "return dst, planesBuf, nil"
+  },
+  {
+    "name": "Read padded luma rows with the visible width",
+    "file": "protocol/nscodec/nscodec.go",
+    "package": "./protocol/nscodec",
+    "run": "^TestPaddedPlanes$",
+    "old": "luma[row*stride+col]",
+    "new": "luma[row*width+col]"
+  },
+  {
+    "name": "Lose the sign of the recovered chroma",
+    "file": "protocol/nscodec/nscodec.go",
+    "package": "./protocol/nscodec",
+    "run": "^TestPaddedPlanes$",
+    "old": "return (int16(sample) * scale) << 8 >> 8",
+    "new": "return (int16(sample) * scale) & 255"
+  },
+  {
+    "name": "Reject tightly packed subsampled planes",
+    "file": "protocol/nscodec/nscodec.go",
+    "package": "./protocol/nscodec",
+    "run": "^TestDecompress_WithSubsampling$",
+    "old": "err != nil && stride != width",
+    "new": "false && err != nil && stride != width"
+  },
+  {
+    "name": "Fill a gap before the trailer",
+    "file": "protocol/nscodec/nscodec.go",
+    "package": "./protocol/nscodec",
+    "run": "^TestPlaneRuns$",
+    "old": "if len(body) != 0 {",
+    "new": "if false && len(body) != 0 {"
+  },
+  {
+    "name": "Clip an oversized repeat to the remaining plane",
+    "file": "protocol/nscodec/nscodec.go",
+    "package": "./protocol/nscodec",
+    "run": "^TestPlaneRuns$",
+    "old": "if count == 0 || uint64(count) > uint64(len(body)) {",
+    "new": "count = min(count, uint32(len(body)))\n\t\tif count == 0 || uint64(count) > uint64(len(body)) {"
+  },
+  {
+    "name": "Change a literal adjacent to a run",
+    "file": "protocol/nscodec/nscodec.go",
+    "package": "./protocol/nscodec",
+    "run": "^TestPlaneRuns$",
+    "old": "run[0] = value",
+    "new": "run[0] = value+1"
+  },
+  {
+    "name": "Leave absent alpha transparent",
+    "file": "protocol/nscodec/nscodec.go",
+    "package": "./protocol/nscodec",
+    "run": "^FuzzNSCodec$",
+    "old": "dst[j] = 0xff",
+    "new": "dst[j] = 0"
+  },
+  {
+    "name": "Store a borrowed glyph instead of a snapshot",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestGlyphCacheHit$",
+    "old": "append(d.glyphCache[index][:0], dst...)",
+    "new": "dst"
+  },
+  {
+    "name": "Allow a partial glyph hit",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestGlyphCacheHit$",
+    "old": "if len(glyph) != size {",
+    "new": "if len(glyph) < size {"
+  },
+  {
+    "name": "Look up a hit without a glyph index",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestGlyphHitWithoutIndex$",
+    "old": "if flags&flagGlyphIndex == 0 {",
+    "new": "if false && flags&flagGlyphIndex == 0 {"
+  },
+  {
+    "name": "Report the received sequence as the expected one",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestSequenceNumberMismatch$",
+    "old": "expected, seq)",
+    "new": "d.seqNumber-1, seq)"
+  },
+  {
+    "name": "Wrap an out-of-range glyph slot to zero",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestTileLimits$",
+    "old": "if index >= glyphCacheSize || size > maxGlyphPixels*4 {",
+    "new": "index %= glyphCacheSize\n\t\tif index >= glyphCacheSize || size > maxGlyphPixels*4 {"
+  },
+  {
+    "name": "Ignore the maximum glyph area",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestTileLimits$",
+    "old": "size > maxGlyphPixels*4",
+    "new": "size > maxGlyphPixels*8"
+  },
+  {
+    "name": "Exclude a 1024-pixel glyph",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestTileLimits$",
+    "old": "size > maxGlyphPixels*4",
+    "new": "size >= maxGlyphPixels*4"
+  },
+  {
+    "name": "Clear the previous tile before checking layer sizes",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestTileLimits$",
+    "old": "var layers [3][]byte",
+    "new": "clear(dst)\n\tvar layers [3][]byte"
+  },
+  {
+    "name": "Ignore the placement of a reused short column",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestBandCache$",
+    "old": "int(src[0]), src[1:], nil",
+    "new": "1, src[1:], nil"
+  },
+  {
+    "name": "Clip the full cached column permanently",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestBandCache$",
+    "old": "return d.vbarStorage[idx], src, nil",
+    "new": "d.vbarStorage[idx] = d.vbarStorage[idx][:min(len(d.vbarStorage[idx]), height*4)]\n\t\treturn d.vbarStorage[idx], src, nil"
+  },
+  {
+    "name": "Leave the full column cursor at slot zero",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestBandCache$",
+    "old": "(d.vbarCursor + 1) % vbarCacheSize",
+    "new": "0"
+  },
+  {
+    "name": "Let a raw subrectangle spill into the next row",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestSubrectBounds$",
+    "old": "w > width-x",
+    "new": "w > width"
+  },
+  {
+    "name": "Silently skip a truncated BGR rectangle",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestSubrectBounds$",
+    "old": "if len(src) < rect.width*rect.height*3 {\n\t\t\treturn errTruncated",
+    "new": "if len(src) < rect.width*rect.height*3 {\n\t\t\treturn nil"
+  },
+  {
+    "name": "Invert NSCodec rows inside ClearCodec",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestNSCodecRect$",
+    "old": "d.nscBuf[row*rowBytes:(row+1)*rowBytes]",
+    "new": "d.nscBuf[(rect.height-row-1)*rowBytes : (rect.height-row)*rowBytes]"
+  },
+  {
+    "name": "Use a constant palette entry throughout the sweep",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestRLEX$",
+    "old": "start + max(i-int(n), 0)",
+    "new": "start + max(i-int(n), 0)*0"
+  },
+  {
+    "name": "Remove row padding when painting an offset rectangle",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestRLEX$",
+    "old": "r.pixels[r.stride-r.width*4:]",
+    "new": "r.pixels[0:]"
+  },
+  {
+    "name": "Use a zero count for the extended replacement",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestRunBounds$",
+    "old": "return binary.LittleEndian.Uint32(src[3:]), src[7:], nil",
+    "new": "return 0, src[7:], nil"
+  },
+  {
+    "name": "Silently skip an overlong residual run",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestRunBounds$",
+    "old": "if uint64(n) > uint64(len(dst)/4) {\n\t\t\treturn errOverflow",
+    "new": "if uint64(n) > uint64(len(dst)/4) {\n\t\t\treturn nil"
+  },
+  {
+    "name": "Paint a partial run before rejecting an oversized sweep",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestRunBounds$",
+    "old": "if int64(n)+int64(sweep) > int64(remaining) {\n\t\t\treturn errOverflow",
+    "new": "if int64(n)+int64(sweep) > int64(remaining) {\n\t\t\tcopy(r.pixels, palette[:4])\n\t\t\treturn errOverflow"
+  },
+  {
+    "name": "Skip the final subcodec overlay",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^FuzzClearCodec$",
+    "old": "return dst, d.decodeSubcodec(dst, width, height, layers[2])",
+    "new": "return dst, nil"
+  },
+  {
+    "name": "Accept an unfinished palette rectangle",
+    "file": "protocol/clearcodec/clearcodec.go",
+    "package": "./protocol/clearcodec",
+    "run": "^TestIncompleteRLEX$",
+    "old": "if remaining != 0 {\n\t\treturn errTruncated",
+    "new": "if remaining != 0 {\n\t\treturn nil"
+  }
+]

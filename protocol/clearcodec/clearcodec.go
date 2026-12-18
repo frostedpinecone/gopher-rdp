@@ -1,61 +1,50 @@
-// Package clearcodec implements the ClearCodec bitmap decoder (MS-RDPEGFX 2.2.4).
-//
-// ClearCodec uses three composited layers (residual, bands, subcodec) with
-// vbar caching for efficient encoding of repeated vertical column patterns.
-// Output is top-down RGBA 32bpp.
-//
-// Implements MS-RDPEGFX 2.2.4.
+// Package clearcodec decodes ClearCodec bitmaps (MS-RDPEGFX 2.2.4).
+// Residual colors, vertical bands and subrectangles are composited
+// into a top-down RGBA buffer.
 package clearcodec
 
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"log/slog"
+	"math/bits"
 
+	"github.com/frostedpinecone/gopher-rdp/protocol/internal/bitmap"
 	"github.com/frostedpinecone/gopher-rdp/protocol/nscodec"
 )
 
+// levelTrace logs layer sizes below debug level.
 const levelTrace = slog.LevelDebug - 4
 
-// Glyph flags.
+// Glyph and cache flags.
 const (
 	flagGlyphIndex = 0x01
 	flagGlyphHit   = 0x02
 	flagCacheReset = 0x04
 )
 
-// Cache sizes per MS-RDPEGFX 2.2.4.1.
+// Cache limits from MS-RDPEGFX 2.2.4.1.
 const (
 	vbarCacheSize      = 32768
 	shortVBarCacheSize = 16384
 	glyphCacheSize     = 4000
+	maxGlyphPixels     = 1024
 	maxVBarHeight      = 52
 )
 
-type vbarEntry struct {
-	pixels []byte // BGRX column data (4 bytes per pixel)
-	count  int    // pixel count (height)
-}
-
-type glyphEntry struct {
-	data   []byte
-	width  int
-	height int
-}
-
-// Decoder maintains ClearCodec decompression state including the vbar caches.
+// Decoder maintains ClearCodec sequence numbers and cached RGBA pixels.
 type Decoder struct {
 	log              *slog.Logger
 	seqNumber        byte
-	vbarStorage      [vbarCacheSize]vbarEntry
-	vbarCursor       uint32
-	shortVBarStorage [shortVBarCacheSize]vbarEntry
-	shortVBarCursor  uint32
-	glyphCache       [glyphCacheSize]glyphEntry
-	nscBuf           []byte // reusable NSCodec pixel output buffer
-	nscPlanesBuf     []byte // reusable NSCodec planes buffer
-	vbarTmpPixels    []byte // reusable buffer for constructFullVBar temporary pixels
+	vbarStorage      [vbarCacheSize][]byte
+	vbarCursor       int
+	shortVBarStorage [shortVBarCacheSize][]byte
+	shortVBarCursor  int
+	glyphCache       [glyphCacheSize][]byte
+	nscBuf           []byte
+	nscPlanesBuf     []byte
 }
 
 // New creates a ClearCodec decoder with the given logger.
@@ -63,641 +52,382 @@ func New(log *slog.Logger) *Decoder {
 	return &Decoder{log: log}
 }
 
-// ResetState resets the ClearCodec sequence number.
-// Called on ResetGraphics per MS-RDPEGFX 3.1.8.1.1.
+// ResetState resets the sequence number on ResetGraphics.
 func (d *Decoder) ResetState() {
 	d.seqNumber = 0
 }
 
-// Decompress decodes ClearCodec-compressed data into top-down BGRX pixels.
-// dst is a reusable buffer that is grown as needed.
+// Decompress decodes a top-down RGBA bitmap, reusing dst when possible.
 func (d *Decoder) Decompress(dst []byte, width, height int, src []byte) ([]byte, error) {
 	if len(src) < 2 {
 		return dst, errShortHeader
 	}
-
-	glyphFlags := src[0]
-	seqNumber := src[1]
-	off := 2
-
-	// Parse optional glyph index
-	var glyphIndex uint16
-	if glyphFlags&flagGlyphIndex != 0 {
-		if off+2 > len(src) {
+	size := bitmap.RGBABytes(width, height)
+	if size == 0 {
+		return dst, errDimensions
+	}
+	flags, seq := src[0], src[1]
+	src = src[2:]
+	var index uint16
+	if flags&flagGlyphIndex != 0 {
+		if len(src) < 2 {
 			return dst, errShortHeader
 		}
-		glyphIndex = binary.LittleEndian.Uint16(src[off : off+2])
-		off += 2
+		index = binary.LittleEndian.Uint16(src)
+		src = src[2:]
+		if index >= glyphCacheSize || size > maxGlyphPixels*4 {
+			return dst, errBadGlyph
+		}
 	}
 
-	// Validate sequence number. On mismatch, abort the tile (matching
-	// FreeRDP clear.c). We still advance seqNumber so subsequent tiles
-	// can re-sync.
-	if d.seqNumber != 0 && seqNumber != d.seqNumber {
-		d.log.LogAttrs(context.Background(), slog.LevelWarn, "sequence number mismatch",
-			slog.Int("expected", int(d.seqNumber)), slog.Int("got", int(seqNumber)))
-		d.seqNumber = (seqNumber + 1) & 0xFF
-		return dst, fmt.Errorf("clearcodec: sequence number mismatch (expected %d, got %d)", d.seqNumber-1, seqNumber)
+	// Advance even after a mismatch so the next tile can resynchronize.
+	expected := d.seqNumber
+	d.seqNumber = seq + 1
+	if expected != 0 && seq != expected {
+		return dst, fmt.Errorf("clearcodec: sequence number mismatch (expected %d, got %d)", expected, seq)
 	}
-	d.seqNumber = (seqNumber + 1) & 0xFF
-
-	// Handle cache reset
-	if glyphFlags&flagCacheReset != 0 {
+	if flags&flagCacheReset != 0 {
 		d.vbarCursor = 0
 		d.shortVBarCursor = 0
 	}
-
-	// Prepare output buffer
-	dstSize := width * height * 4
-	if cap(dst) >= dstSize {
-		dst = dst[:dstSize]
-		clear(dst)
-	} else {
-		dst = make([]byte, dstSize)
+	if flags&flagGlyphHit != 0 {
+		return d.loadGlyph(dst, flags, index, size)
 	}
 
-	// Glyph hit — copy from cache
-	if glyphFlags&flagGlyphHit != 0 {
-		if glyphFlags&flagGlyphIndex == 0 {
-			return dst, errBadGlyphFlags
-		}
-		if int(glyphIndex) >= glyphCacheSize {
-			return dst, fmt.Errorf("clearcodec: glyph index %d out of range", glyphIndex)
-		}
-		g := &d.glyphCache[glyphIndex]
-		if g.data == nil {
-			return dst, fmt.Errorf("clearcodec: glyph cache miss at index %d", glyphIndex)
-		}
-		copy(dst, g.data)
-		d.log.LogAttrs(context.Background(), slog.LevelDebug, "glyph hit", slog.Int("idx", int(glyphIndex)), slog.Int("width", int(g.width)), slog.Int("height", int(g.height)))
-		return dst, nil
+	dst, err := d.decodeLayers(dst, width, height, size, src)
+	if err == nil && flags&flagGlyphIndex != 0 {
+		d.glyphCache[index] = append(d.glyphCache[index][:0], dst...)
 	}
+	return dst, err
+}
 
-	if off+12 > len(src) {
-		return dst, errShortHeader
+// loadGlyph copies a cached linear pixel stream into a new rectangle.
+func (d *Decoder) loadGlyph(dst []byte, flags byte, index uint16, size int) ([]byte, error) {
+	if flags&flagGlyphIndex == 0 {
+		return dst, errBadGlyphFlags
 	}
-
-	residualLen := int(binary.LittleEndian.Uint32(src[off : off+4]))
-	bandsLen := int(binary.LittleEndian.Uint32(src[off+4 : off+8]))
-	subcodecLen := int(binary.LittleEndian.Uint32(src[off+8 : off+12]))
-	off += 12
-
-	totalPayload := residualLen + bandsLen + subcodecLen
-	if off+totalPayload > len(src) {
-		return dst, errTruncated
+	// Glyphs can be reshaped, but all their pixels must be used.
+	glyph := d.glyphCache[index]
+	if len(glyph) != size {
+		return dst, fmt.Errorf("clearcodec: no matching glyph at index %d", index)
 	}
-
-	d.log.Log(context.Background(), levelTrace, "decompress",
-		"width", width, "height", height,
-		"glyph", fmt.Sprintf("0x%02X", glyphFlags), "seq", seqNumber,
-		"residual", residualLen, "bands", bandsLen, "subcodec", subcodecLen)
-
-	// Decode residual layer
-	if residualLen > 0 {
-		if err := d.decodeResidual(dst, width, height, src[off:off+residualLen]); err != nil {
-			return dst, err
-		}
-	}
-	off += residualLen
-
-	// Decode band layer
-	if bandsLen > 0 {
-		if err := d.decodeBands(dst, width, height, src[off:off+bandsLen]); err != nil {
-			return dst, err
-		}
-	}
-	off += bandsLen
-
-	// Decode subcodec layer
-	if subcodecLen > 0 {
-		if err := d.decodeSubcodec(dst, width, src[off:off+subcodecLen]); err != nil {
-			return dst, err
-		}
-	}
-
-	// Cache glyph if glyph index was provided
-	if glyphFlags&flagGlyphIndex != 0 && int(glyphIndex) < glyphCacheSize {
-		g := &d.glyphCache[glyphIndex]
-		if cap(g.data) >= len(dst) {
-			g.data = g.data[:len(dst)]
-		} else {
-			g.data = make([]byte, len(dst))
-		}
-		copy(g.data, dst)
-		g.width = width
-		g.height = height
-	}
-
+	dst = bitmap.Resize(dst, size)
+	copy(dst, glyph)
 	return dst, nil
 }
 
-// decodeResidual decodes the residual layer.
-// Residual layer: B, G, R bytes + cascading runLengthFactor (u8 → u16 → u32 replacement).
-func (d *Decoder) decodeResidual(dst []byte, width, height int, src []byte) error {
-	totalPixels := width * height
-	di := 0 // pixel index
-	si := 0
+// decodeLayers checks the composition header before allocating the tile.
+// Each successive layer can overwrite pixels painted by the previous one.
+func (d *Decoder) decodeLayers(dst []byte, width, height, size int, src []byte) ([]byte, error) {
+	if len(src) < 12 {
+		return dst, errShortHeader
+	}
+	var layers [3][]byte
+	if !bitmap.SplitPayload(src[:12], src[12:], layers[:]) {
+		return dst, errTruncated
+	}
+	if d.log != nil {
+		d.log.Log(context.Background(), levelTrace, "decompress",
+			"width", width, "height", height, "residual", len(layers[0]),
+			"bands", len(layers[1]), "subcodec", len(layers[2]))
+	}
+	dst = bitmap.Resize(dst, size)
+	clear(dst)
+	if err := decodeResidual(dst, layers[0]); err != nil {
+		return dst, err
+	}
+	if err := d.decodeBands(dst, width, height, layers[1]); err != nil {
+		return dst, err
+	}
+	return dst, d.decodeSubcodec(dst, width, height, layers[2])
+}
 
-	for si < len(src) && di < totalPixels {
-		if si+4 > len(src) {
+// readRun decodes the cascading 8-, 16- or 32-bit run length used by
+// both the residual layer and the RLEX subcodec.
+func readRun(src []byte) (uint32, []byte, error) {
+	if len(src) < 1 {
+		return 0, nil, errTruncated
+	}
+	if src[0] != 0xff {
+		return uint32(src[0]), src[1:], nil
+	}
+	if len(src) < 3 {
+		return 0, nil, errTruncated
+	}
+	if n := binary.LittleEndian.Uint16(src[1:]); n != 0xffff {
+		return uint32(n), src[3:], nil
+	}
+	if len(src) < 7 {
+		return 0, nil, errTruncated
+	}
+	return binary.LittleEndian.Uint32(src[3:]), src[7:], nil
+}
+
+// decodeResidual paints runs of a single BGR color.
+func decodeResidual(dst, src []byte) error {
+	for len(src) > 0 {
+		if len(src) < 4 {
 			return errTruncated
 		}
-		b := src[si]
-		g := src[si+1]
-		r := src[si+2]
-
-		// Cascading run-length factor (replace semantics)
-		runLen := uint32(src[si+3])
-		si += 4
-
-		if runLen >= 0xFF {
-			if si+2 > len(src) {
-				return errTruncated
-			}
-			runLen = uint32(binary.LittleEndian.Uint16(src[si : si+2]))
-			si += 2
-			if runLen >= 0xFFFF {
-				if si+4 > len(src) {
-					return errTruncated
-				}
-				runLen = binary.LittleEndian.Uint32(src[si : si+4])
-				si += 4
-			}
+		color := [4]byte{src[2], src[1], src[0], 0xff}
+		n, rest, err := readRun(src[3:])
+		if err != nil {
+			return err
 		}
-
-		if di+int(runLen) > totalPixels {
+		if uint64(n) > uint64(len(dst)/4) {
 			return errOverflow
 		}
-
-		for j := uint32(0); j < runLen; j++ {
-			off := di * 4
-			dst[off] = r
-			dst[off+1] = g
-			dst[off+2] = b
-			dst[off+3] = 0xFF
-			di++
+		for range n {
+			copy(dst[:4], color[:])
+			dst = dst[4:]
 		}
+		src = rest
 	}
 	return nil
 }
 
-// decodeBands decodes the band layer with vbar caching.
-// Decodes the band layer with vbar caching (MS-RDPEGFX 2.2.4.1.1).
-func (d *Decoder) decodeBands(dst []byte, dstWidth, dstHeight int, src []byte) error {
-	si := 0
-	dstStride := dstWidth * 4
-
-	for si < len(src) {
-		// Band header: xStart(2) + xEnd(2) + yStart(2) + yEnd(2) + bgB(1) + bgG(1) + bgR(1) = 11
-		if si+11 > len(src) {
+// decodeBands reads inclusive band coordinates and paints each column.
+// Clipping affects only the output, so later references see full columns.
+func (d *Decoder) decodeBands(dst []byte, width, height int, src []byte) error {
+	le := binary.LittleEndian
+	for len(src) > 0 {
+		if len(src) < 11 {
 			return errTruncated
 		}
-		xStart := int(binary.LittleEndian.Uint16(src[si : si+2]))
-		xEnd := int(binary.LittleEndian.Uint16(src[si+2 : si+4]))
-		yStart := int(binary.LittleEndian.Uint16(src[si+4 : si+6]))
-		yEnd := int(binary.LittleEndian.Uint16(src[si+6 : si+8]))
-		bgB := src[si+8]
-		bgG := src[si+9]
-		bgR := src[si+10]
-		si += 11
-
-		if xEnd < xStart || yEnd < yStart {
+		left, right := int(le.Uint16(src)), int(le.Uint16(src[2:]))
+		top, bottom := int(le.Uint16(src[4:])), int(le.Uint16(src[6:]))
+		background := [4]byte{src[10], src[9], src[8], 0xff}
+		src = src[11:]
+		if left > right || top > bottom {
 			return errBadBandRect
 		}
-
-		vBarCount := (xEnd - xStart) + 1
-		vBarHeight := (yEnd - yStart) + 1
-
-		if vBarHeight > maxVBarHeight {
+		rows := bottom - top + 1
+		if rows > maxVBarHeight {
 			return errBadVBarHeight
 		}
-
-		for col := range vBarCount {
-			if si+2 > len(src) {
-				return errTruncated
+		for x := left; x <= right; x++ {
+			column, rest, err := d.readColumn(src, rows, background)
+			if err != nil {
+				return err
 			}
-			vBarHeader := binary.LittleEndian.Uint16(src[si : si+2])
-			si += 2
-
-			var vbar *vbarEntry
-			vBarUpdate := false
-			var vBarYOn int
-			var vBarShortPixelCount int
-
-			if vBarHeader&0xC000 == 0x4000 {
-				// SHORT_VBAR_CACHE_HIT
-				idx := vBarHeader & 0x3FFF
-				if int(idx) >= shortVBarCacheSize {
-					return errBadVBarIndex
-				}
-				shortEntry := &d.shortVBarStorage[idx]
-
-				if si >= len(src) {
-					return errTruncated
-				}
-				vBarYOn = int(src[si])
-				si++
-				vBarShortPixelCount = shortEntry.count
-				vBarUpdate = true
-				vbar = d.constructFullVBar(vBarHeight, vBarYOn, vBarShortPixelCount,
-					shortEntry, bgB, bgG, bgR)
-
-			} else if vBarHeader&0xC000 == 0x0000 {
-				// SHORT_VBAR_CACHE_MISS
-				// vBarYOn = low byte, vBarYOff = bits 8-13
-				vBarYOn = int(vBarHeader & 0xFF)
-				vBarYOff := int((vBarHeader >> 8) & 0x3F)
-
-				if vBarYOff < vBarYOn {
-					return errBadVBarYOff
-				}
-
-				vBarShortPixelCount = vBarYOff - vBarYOn
-				if vBarShortPixelCount > maxVBarHeight {
-					return errBadVBarHeight
-				}
-
-				// Read BGR pixels for the short vbar
-				pixBytes := vBarShortPixelCount * 3
-				if si+pixBytes > len(src) {
-					return errTruncated
-				}
-
-				if d.shortVBarCursor >= shortVBarCacheSize {
-					return errCacheFull
-				}
-
-				shortEntry := &d.shortVBarStorage[d.shortVBarCursor]
-				shortEntry.count = vBarShortPixelCount
-				need := vBarShortPixelCount * 4
-				if cap(shortEntry.pixels) >= need {
-					shortEntry.pixels = shortEntry.pixels[:need]
-				} else {
-					shortEntry.pixels = make([]byte, need)
-				}
-
-				for i := 0; i < vBarShortPixelCount; i++ {
-					off := i * 4
-					shortEntry.pixels[off] = src[si+2]   // R
-					shortEntry.pixels[off+1] = src[si+1] // G
-					shortEntry.pixels[off+2] = src[si]   // B
-					shortEntry.pixels[off+3] = 0xFF
-					si += 3
-				}
-
-				d.shortVBarCursor = (d.shortVBarCursor + 1) % shortVBarCacheSize
-				vBarUpdate = true
-				vbar = d.constructFullVBar(vBarHeight, vBarYOn, vBarShortPixelCount,
-					shortEntry, bgB, bgG, bgR)
-
-			} else if vBarHeader&0x8000 == 0x8000 {
-				// VBAR_CACHE_HIT
-				idx := vBarHeader & 0x7FFF
-				if int(idx) >= vbarCacheSize {
-					return errBadVBarIndex
-				}
-				vbar = &d.vbarStorage[idx]
-
-				// Fill dummy data if entry is empty (after cache reset)
-				if vbar.count == 0 {
-					vbar.count = vBarHeight
-					need := vBarHeight * 4
-					if cap(vbar.pixels) >= need {
-						vbar.pixels = vbar.pixels[:need]
-					} else {
-						vbar.pixels = make([]byte, need)
-					}
-				}
-			} else {
-				return errBadVBarHeader
-			}
-
-			// Store newly constructed full vbar in the VBar cache
-			if vBarUpdate {
-				if d.vbarCursor >= vbarCacheSize {
-					return errCacheFull
-				}
-				entry := &d.vbarStorage[d.vbarCursor]
-				entry.count = vbar.count
-				if cap(entry.pixels) >= len(vbar.pixels) {
-					entry.pixels = entry.pixels[:len(vbar.pixels)]
-				} else {
-					entry.pixels = make([]byte, len(vbar.pixels))
-				}
-				copy(entry.pixels, vbar.pixels)
-				vbar = entry // point to the stored entry for painting
-				d.vbarCursor = (d.vbarCursor + 1) % vbarCacheSize
-			}
-
-			// Paint the vbar column into the output.
-			// Use the minimum of vbar height and band height to avoid
-			// reading past the vbar data or writing past the band.
-			// Do NOT mutate the cached vbar entry — it may be referenced
-			// again from bands with different heights.
-			x := xStart + col
-			if x >= dstWidth {
-				continue
-			}
-			count := vBarHeight
-			if vbar.count != vBarHeight {
-				d.log.LogAttrs(context.Background(), slog.LevelWarn, "vbar count mismatch",
-					slog.Int("vbarCount", vbar.count), slog.Int("vBarHeight", vBarHeight))
-			}
-			if vbar.count < count {
-				count = vbar.count
-			}
-			if count > dstHeight-yStart {
-				count = dstHeight - yStart
-			}
-			for row := 0; row < count; row++ {
-				dstOff := (yStart+row)*dstStride + x*4
-				srcOff := row * 4
-				if dstOff+4 <= len(dst) && srcOff+4 <= len(vbar.pixels) {
-					copy(dst[dstOff:dstOff+4], vbar.pixels[srcOff:srcOff+4])
-				}
-			}
+			src = rest
+			paintColumn(dst, width, height, x, top, rows, column)
 		}
 	}
 	return nil
 }
 
-// constructFullVBar builds a full vbar from a short vbar entry with background fill.
-// Returns a temporary vbarEntry (caller stores it in VBarStorage).
-func (d *Decoder) constructFullVBar(height, yOn, shortCount int,
-	shortEntry *vbarEntry, bgB, bgG, bgR byte) *vbarEntry {
-
-	need := height * 4
-	if cap(d.vbarTmpPixels) < need {
-		d.vbarTmpPixels = make([]byte, need)
+// paintColumn clips a cached column without changing its stored height.
+func paintColumn(dst []byte, width, height, x, top, rows int, column []byte) {
+	if x >= width {
+		return
 	}
-	d.vbarTmpPixels = d.vbarTmpPixels[:need]
-	entry := &vbarEntry{count: height, pixels: d.vbarTmpPixels}
-
-	// Fill background rows before yOn
-	for row := 0; row < yOn && row < height; row++ {
-		off := row * 4
-		entry.pixels[off] = bgR
-		entry.pixels[off+1] = bgG
-		entry.pixels[off+2] = bgB
-		entry.pixels[off+3] = 0xFF
-	}
-
-	// Copy short vbar pixels
-	count := shortCount
-	if yOn+count > height {
-		count = max(height-yOn, 0)
-	}
-	for row := 0; row < count; row++ {
-		dstOff := (yOn + row) * 4
-		srcOff := row * 4
-		if srcOff+4 <= len(shortEntry.pixels) {
-			copy(entry.pixels[dstOff:dstOff+4], shortEntry.pixels[srcOff:srcOff+4])
-		}
-	}
-
-	// Fill background rows after short vbar
-	for row := yOn + shortCount; row < height; row++ {
-		off := row * 4
-		entry.pixels[off] = bgR
-		entry.pixels[off+1] = bgG
-		entry.pixels[off+2] = bgB
-		entry.pixels[off+3] = 0xFF
-	}
-
-	return entry
-}
-
-// decodeSubcodec decodes the subcodec layer (raw BGR, RLEX, or NSCodec rects).
-func (d *Decoder) decodeSubcodec(dst []byte, dstWidth int, src []byte) error {
-	si := 0
-	dstStride := dstWidth * 4
-
-	for si < len(src) {
-		// Subcodec rect header: x(2) + y(2) + w(2) + h(2) + dataLen(4) + subcodecId(1) = 13
-		if si+13 > len(src) {
-			return errTruncated
-		}
-		x := int(binary.LittleEndian.Uint16(src[si : si+2]))
-		y := int(binary.LittleEndian.Uint16(src[si+2 : si+4]))
-		w := int(binary.LittleEndian.Uint16(src[si+4 : si+6]))
-		h := int(binary.LittleEndian.Uint16(src[si+6 : si+8]))
-		dataLen := int(binary.LittleEndian.Uint32(src[si+8 : si+12]))
-		subcodecId := src[si+12]
-		si += 13
-
-		if si+dataLen > len(src) {
-			return errTruncated
-		}
-		rectData := src[si : si+dataLen]
-		si += dataLen
-
-		switch subcodecId {
-		case 0: // Raw BGR24
-			d.decodeRawBGR(dst, dstStride, x, y, w, h, rectData)
-		case 1: // NSCodec
-			if err := d.decodeNSCodec(dst, dstStride, x, y, w, h, rectData); err != nil {
-				return err
-			}
-		case 2: // RLEX
-			if err := d.decodeRLEX(dst, dstStride, x, y, w, h, rectData); err != nil {
-				return err
-			}
-		default:
-			// Unknown subcodec
-		}
-	}
-	return nil
-}
-
-// decodeRawBGR writes raw BGR24 data to the output buffer.
-func (d *Decoder) decodeRawBGR(dst []byte, dstStride, x, y, w, h int, src []byte) {
-	si := 0
-	for row := range h {
-		for col := range w {
-			if si+3 > len(src) {
-				return
-			}
-			dstOff := (y+row)*dstStride + (x+col)*4
-			if dstOff+4 <= len(dst) {
-				dst[dstOff] = src[si+2]   // R
-				dst[dstOff+1] = src[si+1] // G
-				dst[dstOff+2] = src[si]   // B
-				dst[dstOff+3] = 0xFF
-			}
-			si += 3
-		}
+	count := min(rows, len(column)/4, height-top)
+	for y := range count {
+		off := ((top+y)*width + x) * 4
+		copy(dst[off:off+4], column[y*4:y*4+4])
 	}
 }
 
-// decodeNSCodec decodes an NSCodec-compressed subrect and writes it to the output buffer.
-// No row flip — NSCodec output within ClearCodec
-// is already top-down, matching ClearCodec's output format.
-func (d *Decoder) decodeNSCodec(dst []byte, dstStride, x, y, w, h int, src []byte) error {
-	var err error
-	d.nscBuf, d.nscPlanesBuf, err = nscodec.Decompress(d.nscBuf[:0], d.nscPlanesBuf, w, h, src, d.log)
+// readColumn retrieves a full column or constructs one in the next cache
+// slot by overlaying a short column on the band's background color.
+func (d *Decoder) readColumn(src []byte, height int, background [4]byte) ([]byte, []byte, error) {
+	if len(src) < 2 {
+		return nil, nil, errTruncated
+	}
+	header := binary.LittleEndian.Uint16(src)
+	src = src[2:]
+	if header&0x8000 != 0 {
+		idx := header & 0x7fff
+		if d.vbarStorage[idx] == nil {
+			// Preserve the transparent fallback for an empty cache slot.
+			d.vbarStorage[idx] = make([]byte, height*4)
+		}
+		return d.vbarStorage[idx], src, nil
+	}
+
+	short, y, rest, err := d.readShortColumn(header, src)
 	if err != nil {
-		return fmt.Errorf("clearcodec: NSCodec subcodec: %w", err)
+		return nil, nil, err
 	}
-	srcStride := w * 4
-	for row := range h {
-		srcOff := row * srcStride
-		dstOff := (y+row)*dstStride + x*4
-		if srcOff+srcStride <= len(d.nscBuf) && dstOff+srcStride <= len(dst) {
-			copy(dst[dstOff:dstOff+srcStride], d.nscBuf[srcOff:srcOff+srcStride])
+	column := bitmap.Resize(d.vbarStorage[d.vbarCursor], height*4)
+	for row := range height {
+		copy(column[row*4:], background[:])
+	}
+	copy(column[min(y, height)*4:], short)
+	d.vbarStorage[d.vbarCursor] = column
+	d.vbarCursor = (d.vbarCursor + 1) % vbarCacheSize
+	return column, rest, nil
+}
+
+// readShortColumn returns the foreground pixels, their vertical offset
+// and the bytes following the column.
+func (d *Decoder) readShortColumn(header uint16, src []byte) ([]byte, int, []byte, error) {
+	if header&0x4000 != 0 {
+		if len(src) == 0 {
+			return nil, 0, nil, errTruncated
 		}
+		return d.shortVBarStorage[header&0x3fff], int(src[0]), src[1:], nil
+	}
+
+	start, end := int(header&0xff), int(header>>8)
+	count := end - start
+	switch {
+	case count < 0:
+		return nil, 0, nil, errBadVBarYOff
+	case count > maxVBarHeight:
+		return nil, 0, nil, errBadVBarHeight
+	case count*3 > len(src):
+		return nil, 0, nil, errTruncated
+	}
+
+	short := bitmap.Resize(d.shortVBarStorage[d.shortVBarCursor], count*4)
+	putBGR(short, src[:count*3])
+	d.shortVBarStorage[d.shortVBarCursor] = short
+	d.shortVBarCursor = (d.shortVBarCursor + 1) % shortVBarCacheSize
+	return short, start, src[count*3:], nil
+}
+
+// putBGR expands a row or column of BGR triples to opaque RGBA.
+func putBGR(dst, src []byte) {
+	for len(src) >= 3 {
+		dst[0], dst[1], dst[2], dst[3] = src[2], src[1], src[0], 0xff
+		dst, src = dst[4:], src[3:]
+	}
+}
+
+// subrect describes a validated rectangle within a larger RGBA tile.
+type subrect struct {
+	pixels        []byte
+	stride        int
+	width, height int
+}
+
+// decodeSubcodec validates each rectangle before selecting a decoder.
+func (d *Decoder) decodeSubcodec(dst []byte, width, height int, src []byte) error {
+	le := binary.LittleEndian
+	for len(src) > 0 {
+		if len(src) < 13 {
+			return errTruncated
+		}
+		x, y := int(le.Uint16(src)), int(le.Uint16(src[2:]))
+		w, h := int(le.Uint16(src[4:])), int(le.Uint16(src[6:]))
+		size, codec := le.Uint32(src[8:]), src[12]
+		src = src[13:]
+		if uint64(size) > uint64(len(src)) {
+			return errTruncated
+		}
+		if w == 0 || h == 0 || w > width-x || h > height-y {
+			return errBadSubrect
+		}
+		rect := subrect{pixels: dst[(y*width+x)*4:], stride: width * 4, width: w, height: h}
+		if err := d.decodeRect(rect, codec, src[:size]); err != nil {
+			return err
+		}
+		src = src[size:]
 	}
 	return nil
 }
 
-// RLEX bit masks for extracting stopIndex from packed byte.
-// CLEAR_8BIT_MASKS[n] = (1 << n) - 1
-var clear8BitMasks = [9]byte{0x00, 0x01, 0x03, 0x07, 0x0F, 0x1F, 0x3F, 0x7F, 0xFF}
-
-// CLEAR_LOG2_FLOOR[n] = floor(log2(n)) for n >= 1
-var clearLog2Floor [128]byte
-
-func init() {
-	for i := 1; i < 128; i++ {
-		v := i
-		for v > 1 {
-			v >>= 1
-			clearLog2Floor[i]++
+// decodeRect paints a raw, NSCodec or RLEX rectangle in wire row order.
+func (d *Decoder) decodeRect(rect subrect, codec byte, src []byte) error {
+	rowBytes := rect.width * 4
+	switch codec {
+	case 0: // Raw BGR24.
+		if len(src) < rect.width*rect.height*3 {
+			return errTruncated
 		}
+		for row := range rect.height {
+			putBGR(rect.pixels[row*rect.stride:], src[:rect.width*3])
+			src = src[rect.width*3:]
+		}
+	case 1: // NSCodec data in ClearCodec is already top-down.
+		var err error
+		d.nscBuf, d.nscPlanesBuf, err = nscodec.Decompress(d.nscBuf, d.nscPlanesBuf, rect.width, rect.height, src, d.log)
+		if err != nil {
+			return fmt.Errorf("clearcodec: NSCodec subcodec: %w", err)
+		}
+		for row := range rect.height {
+			copy(rect.pixels[row*rect.stride:], d.nscBuf[row*rowBytes:(row+1)*rowBytes])
+		}
+	case 2:
+		return rect.decodeRLEX(src)
+	default:
+		// The payload length lets us skip unrecognized subcodecs.
 	}
+	return nil
 }
 
-// decodeRLEX decodes RLEX-compressed data (palette + suite sweep run-length encoding).
-// Decodes RLEX-compressed subcodec data (MS-RDPEGFX 2.2.4.1.3).
-func (d *Decoder) decodeRLEX(dst []byte, dstStride, rectX, rectY, rectW, rectH int, src []byte) error {
-	if len(src) < 1 {
-		return fmt.Errorf("clearcodec: RLEX data empty")
-	}
-
-	paletteCount := int(src[0])
-	si := 1
-
-	if paletteCount < 1 || paletteCount > 127 {
-		return fmt.Errorf("clearcodec: RLEX paletteCount %d out of range [1,127]", paletteCount)
-	}
-
-	// Read palette (BGR on wire → RGBA output order)
-	if si+paletteCount*3 > len(src) {
+// decodeRLEX reads the palette, then paints each run followed by an
+// inclusive sweep through the specified range of palette entries.
+func (r subrect) decodeRLEX(src []byte) error {
+	if len(src) == 0 {
 		return errTruncated
 	}
-	type color struct{ r, g, b byte }
-	palette := make([]color, paletteCount)
-	for i := range paletteCount {
-		palette[i] = color{src[si+2], src[si+1], src[si]}
-		si += 3
+	count := int(src[0])
+	if count < 1 || count > 127 {
+		return errBadPalette
 	}
+	if len(src) < 1+count*3 {
+		return errTruncated
+	}
+	var palette [127 * 4]byte
+	putBGR(palette[:], src[1:1+count*3])
+	return r.paintRLEX(src[1+count*3:], palette[:count*4])
+}
 
-	// Determine bits per index: floor(log2(paletteCount - 1)) + 1
-	numBits := int(clearLog2Floor[paletteCount-1]) + 1
+// paintRLEX advances over the row padding between palette runs.
+func (r subrect) paintRLEX(src, palette []byte) error {
+	count := len(palette) / 4
+	indexBits := max(1, bits.Len(uint(count-1)))
+	mask := (1 << indexBits) - 1
+	remaining := r.width * r.height
+	col := 0
 
-	totalPixels := rectW * rectH
-	pixelIndex := 0
-	x, y := 0, 0
-
-	for si < len(src) && pixelIndex < totalPixels {
-		// Read 2 bytes per entry: packed tmp + runLengthFactor
-		if si+2 > len(src) {
-			return errTruncated
+	for len(src) > 0 {
+		stop := int(src[0]) & mask
+		start := stop - (int(src[0]) >> indexBits)
+		if start < 0 || stop >= count {
+			return errBadPalette
 		}
-		tmp := src[si]
-		runLengthFactor := uint32(src[si+1])
-		si += 2
-
-		// Extract suiteDepth and stopIndex from tmp
-		suiteDepth := int((tmp >> uint(numBits)) & clear8BitMasks[8-numBits])
-		stopIndex := int(tmp & clear8BitMasks[numBits])
-		startIndex := stopIndex - suiteDepth
-
-		// Cascading run length factor (replace semantics, same as residual)
-		if runLengthFactor >= 0xFF {
-			if si+2 > len(src) {
-				return errTruncated
-			}
-			runLengthFactor = uint32(binary.LittleEndian.Uint16(src[si : si+2]))
-			si += 2
-			if runLengthFactor >= 0xFFFF {
-				if si+4 > len(src) {
-					return errTruncated
-				}
-				runLengthFactor = binary.LittleEndian.Uint32(src[si : si+4])
-				si += 4
-			}
+		n, rest, err := readRun(src[1:])
+		if err != nil {
+			return err
 		}
-
-		if startIndex < 0 || startIndex >= paletteCount || stopIndex >= paletteCount {
-			return fmt.Errorf("clearcodec: RLEX palette index out of range (start=%d stop=%d count=%d)", startIndex, stopIndex, paletteCount)
-		}
-
-		// Paint runLengthFactor pixels at palette[startIndex]
-		c := palette[startIndex]
-		rlf := int(runLengthFactor)
-		if pixelIndex+rlf > totalPixels {
+		src = rest
+		sweep := stop - start + 1
+		if int64(n)+int64(sweep) > int64(remaining) {
 			return errOverflow
 		}
-		for range rlf {
-			dstOff := (rectY+y)*dstStride + (rectX+x)*4
-			if dstOff+4 <= len(dst) {
-				dst[dstOff] = c.r
-				dst[dstOff+1] = c.g
-				dst[dstOff+2] = c.b
-				dst[dstOff+3] = 0xFF
-			}
-			x++
-			if x >= rectW {
-				x = 0
-				y++
+		for i := range int(n) + sweep {
+			idx := start + max(i-int(n), 0)
+			copy(r.pixels[:4], palette[idx*4:idx*4+4])
+			r.pixels = r.pixels[4:]
+			col++
+			remaining--
+			if col == r.width && remaining > 0 {
+				r.pixels = r.pixels[r.stride-r.width*4:]
+				col = 0
 			}
 		}
-		pixelIndex += rlf
-
-		// Suite sweep: paint suiteDepth+1 pixels sweeping palette[startIndex..stopIndex]
-		suiteLen := suiteDepth + 1
-		if pixelIndex+suiteLen > totalPixels {
-			return errOverflow
-		}
-		suiteIdx := startIndex
-		for range suiteLen {
-			if suiteIdx >= paletteCount {
-				return fmt.Errorf("clearcodec: RLEX suite index %d out of range (count=%d)", suiteIdx, paletteCount)
-			}
-			sc := palette[suiteIdx]
-			suiteIdx++
-			dstOff := (rectY+y)*dstStride + (rectX+x)*4
-			if dstOff+4 <= len(dst) {
-				dst[dstOff] = sc.r
-				dst[dstOff+1] = sc.g
-				dst[dstOff+2] = sc.b
-				dst[dstOff+3] = 0xFF
-			}
-			x++
-			if x >= rectW {
-				x = 0
-				y++
-			}
-		}
-		pixelIndex += suiteLen
+	}
+	if remaining != 0 {
+		return errTruncated
 	}
 	return nil
 }
 
-// Error sentinels
+// ClearCodec packet errors.
 var (
-	errShortHeader   = clearcodecError("clearcodec: header too short")
-	errTruncated     = clearcodecError("clearcodec: data truncated")
-	errBadVBarIndex  = clearcodecError("clearcodec: vbar index out of range")
-	errBadVBarHeader = clearcodecError("clearcodec: invalid vbar header")
-	errBadVBarYOff   = clearcodecError("clearcodec: vBarYOff < vBarYOn")
-	errBadVBarHeight = clearcodecError("clearcodec: vbar height exceeds limit")
-	errBadBandRect   = clearcodecError("clearcodec: invalid band rectangle")
-	errBadGlyphFlags = clearcodecError("clearcodec: GLYPH_HIT without GLYPH_INDEX")
-	errOverflow      = clearcodecError("clearcodec: pixel count overflow")
-	errCacheFull     = clearcodecError("clearcodec: cache cursor overflow")
+	errShortHeader   = errors.New("clearcodec: header too short")
+	errDimensions    = errors.New("clearcodec: invalid bitmap dimensions")
+	errTruncated     = errors.New("clearcodec: data truncated")
+	errBadVBarYOff   = errors.New("clearcodec: vBarYOff < vBarYOn")
+	errBadVBarHeight = errors.New("clearcodec: vbar height exceeds limit")
+	errBadBandRect   = errors.New("clearcodec: invalid band rectangle")
+	errBadSubrect    = errors.New("clearcodec: invalid subcodec rectangle")
+	errBadPalette    = errors.New("clearcodec: invalid RLEX palette or index")
+	errBadGlyphFlags = errors.New("clearcodec: GLYPH_HIT without GLYPH_INDEX")
+	errBadGlyph      = errors.New("clearcodec: invalid glyph index or size")
+	errOverflow      = errors.New("clearcodec: pixel count overflow")
 )
-
-type clearcodecError string
-
-func (e clearcodecError) Error() string { return string(e) }

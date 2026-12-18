@@ -60,6 +60,11 @@
   Confirm Active packets larger than 65,535 bytes.
 - Checked redirection field lengths before slicing the packet on 32-bit
   systems.
+- Fixed NSCodec colors on padded rows and kept support for tightly packed
+  images. NSCodec and ClearCodec now apply the graphics pipeline's 256 MiB
+  limit to each decoded RGBA bitmap and reject invalid run lengths.
+- Fixed ClearCodec subrectangles spilling into the next row. Cached glyphs
+  can change shape only when the pixel count stays the same.
 
 ## Inherited upstream history
 
