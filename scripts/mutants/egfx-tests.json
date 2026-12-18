@@ -1,0 +1,138 @@
+[
+  {
+    "name": "Let a copy wrap into the next row",
+    "file": "protocol/egfx/surface.go",
+    "package": "./protocol/egfx",
+    "run": "^TestCopyDestinations$",
+    "old": "if !dst.contains(rect) {",
+    "new": "if rect.Max.Y > int(dst.Height) {"
+  },
+  {
+    "name": "Notify the display of skipped destinations",
+    "file": "protocol/egfx/surface.go",
+    "package": "./protocol/egfx",
+    "run": "^TestCopyDestinations$",
+    "old": "if !dst.contains(rect) {",
+    "new": "if !dst.contains(rect) {\n\t\t\th.notifyBitmap(dst.ID, rect)"
+  },
+  {
+    "name": "Read each destination from the changing surface",
+    "file": "protocol/egfx/surface.go",
+    "package": "./protocol/egfx",
+    "run": "^TestCopySnapshot$",
+    "old": "if src == dst {",
+    "new": "if false && src == dst {"
+  },
+  {
+    "name": "Read a second fill rectangle beyond the received bytes",
+    "file": "protocol/egfx/surface.go",
+    "package": "./protocol/egfx",
+    "run": "^TestTruncatedDrawLists$",
+    "old": "count > len(data[8:])/8",
+    "new": "count > cap(data[8:])/8"
+  },
+  {
+    "name": "Use spare capacity for missing destination bytes",
+    "file": "protocol/egfx/surface.go",
+    "package": "./protocol/egfx",
+    "run": "^TestTruncatedDrawLists$",
+    "old": "count > len(points)/4",
+    "new": "count > cap(points)/4"
+  },
+  {
+    "name": "Dispatch the available prefix of an incomplete command",
+    "file": "protocol/egfx/egfx.go",
+    "package": "./protocol/egfx",
+    "run": "^TestCommandLengths$",
+    "old": "break\n\t\t}\n\t\tpduData :=",
+    "new": "h.handleCommand(cmdID, buf[8:])\n\t\t\tbreak\n\t\t}\n\t\tpduData :="
+  },
+  {
+    "name": "Lose the high bit of the AVC region count",
+    "file": "protocol/egfx/avc.go",
+    "package": "./protocol/egfx",
+    "run": "^FuzzAVC420Metablock$",
+    "old": "count := binary.LittleEndian.Uint32(data)",
+    "new": "count := binary.LittleEndian.Uint32(data) & 0x7fffffff"
+  },
+  {
+    "name": "Reuse the receive buffer until frame delivery",
+    "file": "protocol/egfx/avc.go",
+    "package": "./protocol/egfx",
+    "run": "^TestAVC444Batch$",
+    "old": "frame.NALData = slices.Clone(nal)",
+    "new": "frame.NALData = slices.Clip(nal)"
+  },
+  {
+    "name": "Lose the sign of negative screen origins",
+    "file": "protocol/egfx/egfx.go",
+    "package": "./protocol/egfx",
+    "run": "^TestAVC444Batch$",
+    "old": "v -= 1 << 32",
+    "new": "v -= 1 << 31"
+  },
+  {
+    "name": "Report a chroma-only update as luma",
+    "file": "protocol/egfx/avc.go",
+    "package": "./protocol/egfx",
+    "run": "^TestAVC444Streams$",
+    "old": "parseAVCFrame(data, base, mode)",
+    "new": "parseAVCFrame(data, base, 1)"
+  },
+  {
+    "name": "Deliver luma after chroma parsing fails",
+    "file": "protocol/egfx/avc.go",
+    "package": "./protocol/egfx",
+    "run": "^TestAVC444Streams$",
+    "old": "return nil, fmt.Errorf(\"avc444 chroma: %w\", err)",
+    "new": "return []*H264Frame{luma}, nil"
+  },
+  {
+    "name": "Leave red and blue in BGRX wire order",
+    "file": "protocol/egfx/wire.go",
+    "package": "./protocol/egfx",
+    "run": "^FuzzWireBitmap$",
+    "old": "data[2], data[1], data[0], 0xff",
+    "new": "data[0], data[1], data[2], 0xff"
+  },
+  {
+    "name": "Use payload bytes past the declared bitmap length",
+    "file": "protocol/egfx/wire.go",
+    "package": "./protocol/egfx",
+    "run": "^FuzzWireBitmap$",
+    "old": "return pixels[:size:size], true",
+    "new": "return pixels, true"
+  },
+  {
+    "name": "Key progressive history by encoding context",
+    "file": "protocol/egfx/wire.go",
+    "package": "./protocol/egfx",
+    "run": "^TestProgressiveRegions$",
+    "old": "h.progressive.Decode(payload, uint32(surfID))",
+    "new": "h.progressive.Decode(payload, ctxID)"
+  },
+  {
+    "name": "Repaint a freshly decoded tile from cache",
+    "file": "protocol/egfx/wire.go",
+    "package": "./protocol/egfx",
+    "run": "^TestProgressiveRegions$",
+    "old": "if _, ok := decoded[image.Pt(tile.X, tile.Y)]; !ok {",
+    "new": "if _, ok := decoded[image.Pt(tile.X, tile.Y)]; true || !ok {"
+  },
+  {
+    "name": "Paint the whole tile outside its region",
+    "file": "protocol/egfx/wire.go",
+    "package": "./protocol/egfx",
+    "run": "^TestProgressiveRegions$",
+    "old": "rect := regionRect(r).Intersect(bounds)",
+    "new": "rect := regionRect(r).Union(bounds).Intersect(bounds)"
+  },
+  {
+    "name": "Use the packed stride for the destination surface",
+    "file": "protocol/egfx/wire.go",
+    "package": "./protocol/egfx",
+    "run": "^TestCompressedRows$",
+    "old": "int(surf.Width)*4, h.codecBuf, rect.Dx()*4",
+    "new": "rect.Dx()*4, h.codecBuf, rect.Dx()*4"
+  }
+]

@@ -169,6 +169,8 @@ The repository includes targeted mutation cases.
 - [Display cases](../scripts/mutants/display-tests.json) cover pixel conversion,
   monitor clipping and WebSocket frames. Clipboard tests on Linux and macOS
   use temporary helper programs and leave the system clipboard untouched.
+- [EGFX cases](../scripts/mutants/egfx-tests.json) check surface and cache
+  copies, bitmap row strides, progressive tile reuse and H.264 frame delivery.
 - [GUI form cases](../scripts/mutants/gui-form-tests.json) check the
   connection form's editing and selection, click positions, focus order,
   address parsing, size limits, password masking, layout and messages.

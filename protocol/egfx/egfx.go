@@ -8,13 +8,13 @@ package egfx
 import (
 	"context"
 	"encoding/binary"
-	"fmt"
+	"image"
 	"log/slog"
+	"math"
 	"time"
 
 	"github.com/frostedpinecone/gopher-rdp/protocol/internal/bitmap"
 	"github.com/frostedpinecone/gopher-rdp/protocol/rfx"
-	"github.com/frostedpinecone/gopher-rdp/protocol/rle"
 	"github.com/frostedpinecone/gopher-rdp/protocol/zgfx"
 	sloghex "github.com/frostedpinecone/gopher-rdp/util"
 )
@@ -100,7 +100,7 @@ type ClearCodecDecoder interface {
 	ResetState() // reset sequence number on ResetGraphics (MS-RDPEGFX 3.1.8.1.1)
 }
 
-// H264Region describes a quality region for an H.264 frame (MS-RDPEGFX 2.2.4.4).
+// H264Region describes an H.264 quality region (MS-RDPEGFX 2.2.4.4).
 type H264Region struct {
 	Left, Top, Right, Bottom uint16
 	QPVal, QualityVal        byte
@@ -134,8 +134,8 @@ type cacheEntry struct {
 
 // dirtyRect represents a single dirty rectangle on a surface.
 type dirtyRect struct {
-	surfID                   uint16
-	left, top, right, bottom int
+	surfID uint16
+	rect   image.Rectangle
 }
 
 // Handler manages RDPGFX protocol state.
@@ -184,7 +184,6 @@ type Handler struct {
 	codecBuf    []byte // codec decompression output
 	blitTmpBuf  []byte // temporary buffer for overlap-safe surface-to-surface blit
 	callbackBuf []byte // reusable buffer for onBitmap callback data
-
 }
 
 // NewHandler creates an RDPGFX handler.
@@ -228,7 +227,7 @@ func (h *Handler) Close() {
 	}
 }
 
-// SetClearCodecDecoder sets the ClearCodec decoder used for CodecClearCodec payloads.
+// SetClearCodecDecoder sets the decoder for CodecClearCodec payloads.
 func (h *Handler) SetClearCodecDecoder(d ClearCodecDecoder) {
 	h.clearcodec = d
 }
@@ -240,7 +239,7 @@ func (h *Handler) OnBitmap(fn func(surfID uint16, x, y, w, h int, data []byte)) 
 }
 
 // OnStridedBitmap sets the callback for strided bitmap updates.
-// Data points directly into the surface buffer with the given stride (bytes per row).
+// Data points into the surface buffer. The stride is in bytes per row.
 // This avoids an intermediate copy compared to OnBitmap.
 func (h *Handler) OnStridedBitmap(fn func(surfID uint16, x, y, w, h int, data []byte, stride int)) {
 	h.onStridedBitmap = fn
@@ -264,74 +263,53 @@ func (h *Handler) OnEndPaint(fn func()) {
 }
 
 // OnH264Frame sets the callback for H.264 pass-through frames.
-// When set, AVC420/AVC444 data is forwarded as raw NAL units instead of decoded.
+// The handler forwards raw AVC420 and AVC444 NAL units to this callback.
 func (h *Handler) OnH264Frame(fn func(*H264Frame)) {
 	h.onH264Frame = fn
 }
 
-// SetAVCEnabled controls whether AVC (H.264) codecs are advertised in CAPS_ADVERTISE.
+// SetAVCEnabled controls whether the client advertises AVC support.
 func (h *Handler) SetAVCEnabled(v bool) {
 	h.avcEnabled = v
 }
 
-// notifyBitmap records a display-dirty region. During a frame (between
-// StartFrame and EndFrame), dirty rects are accumulated individually and
-// flushed at EndFrame. Each rect is emitted independently, preventing
-// bounding-box inflation when source and destination regions are far apart
-// (MS-RDPEGFX 3.3.5 — per-rect invalidation). Outside of frames, the
-// callback fires immediately so interactive updates are not delayed.
-func (h *Handler) notifyBitmap(surfID uint16, x, y, w, hh int) {
+// notifyBitmap queues each update separately so disjoint updates in a
+// frame never repaint the pixels between them. Outside a frame, deliver
+// the update immediately.
+func (h *Handler) notifyBitmap(surfID uint16, rect image.Rectangle) {
 	if h.onBitmap == nil && h.onStridedBitmap == nil {
 		return
 	}
-	r := x + w
-	b := y + hh
 	if !h.inFrame {
-		h.emitBitmapRect(surfID, x, y, r, b)
+		h.emitBitmapRect(surfID, rect)
 		return
 	}
-	h.frameDirtyRects = append(h.frameDirtyRects, dirtyRect{surfID, x, y, r, b})
+	h.frameDirtyRects = append(h.frameDirtyRects, dirtyRect{surfID, rect})
 }
 
-// emitBitmapRect sends a rectangle of surface pixels to the display callback.
-func (h *Handler) emitBitmapRect(surfID uint16, left, top, right, bottom int) {
+// emitBitmapRect sends a rectangle of surface pixels to the display.
+func (h *Handler) emitBitmapRect(surfID uint16, rect image.Rectangle) {
 	surf := h.surfaces[surfID]
 	if surf == nil {
 		return
 	}
-	// Clamp to surface bounds
-	if right > int(surf.Width) {
-		right = int(surf.Width)
-	}
-	if bottom > int(surf.Height) {
-		bottom = int(surf.Height)
-	}
-	w := right - left
-	hh := bottom - top
-	if w <= 0 || hh <= 0 {
+	// A surface can change size between queuing and flushing a frame.
+	rect = rect.Intersect(surf.bounds())
+	if rect.Empty() {
 		return
 	}
 	origin := h.outputMap[surfID]
-	dstStride := int(surf.Width) * 4
-
-	// Strided path: pass surface data directly, no intermediate copy.
+	x, y := origin[0]+rect.Min.X, origin[1]+rect.Min.Y
+	w, height := rect.Dx(), rect.Dy()
+	pixels := surf.pixelsAt(rect.Min)
+	stride := int(surf.Width) * 4
 	if h.onStridedBitmap != nil {
-		srcOff := top*dstStride + left*4
-		h.onStridedBitmap(surfID, origin[0]+left, origin[1]+top, w, hh, surf.Data[srcOff:], dstStride)
+		h.onStridedBitmap(surfID, x, y, w, height, pixels, stride)
 	}
-
-	// Legacy path: copy into contiguous buffer for callers that need it.
 	if h.onBitmap != nil {
-		rectSize := w * hh * 4
-		if cap(h.callbackBuf) < rectSize {
-			h.callbackBuf = make([]byte, rectSize)
-		}
-		h.callbackBuf = h.callbackBuf[:rectSize]
-		for row := range hh {
-			srcOff := (top+row)*dstStride + left*4
-			copy(h.callbackBuf[row*w*4:(row+1)*w*4], surf.Data[srcOff:srcOff+w*4])
-		}
-		h.onBitmap(surfID, origin[0]+left, origin[1]+top, w, hh, h.callbackBuf)
+		h.callbackBuf = bitmap.Resize(h.callbackBuf, w*height*4)
+		copyRows(h.callbackBuf, w*4, pixels, stride, rect.Size())
+		h.onBitmap(surfID, x, y, w, height, h.callbackBuf)
 	}
 }
 
@@ -340,9 +318,8 @@ const (
 	CapsFlagAVCDisabled = 0x00000020 // No H.264 support (v10.0+)
 )
 
-// SendCapsAdvertise sends a CAPS_ADVERTISE PDU advertising supported RDPGFX versions.
-// Advertises v10.7 through v8.0 (highest first) so the server picks the best it supports.
-// When avcEnabled is true, v10.x sets omit AVC_DISABLED and v8.1 sets AVC420_ENABLED.
+// SendCapsAdvertise offers RDPGFX versions from 10.7 down to 8.0.
+// Enabling AVC clears AVC_DISABLED for v10 and sets AVC420_ENABLED for v8.1.
 func (h *Handler) SendCapsAdvertise() error {
 	type capEntry struct {
 		version uint32
@@ -356,7 +333,7 @@ func (h *Handler) SendCapsAdvertise() error {
 		v81flags = FlagAVC420Enabled
 	}
 
-	caps := []capEntry{
+	caps := [...]capEntry{
 		{CapVersion107, v10flags},
 		{CapVersion106, v10flags},
 		{CapVersion105, v10flags},
@@ -399,22 +376,22 @@ func (h *Handler) ProcessPDU(data []byte) {
 	// Parse one or more RDPGFX PDUs from the decompressed buffer
 	buf := h.decompBuf
 	for len(buf) >= 8 {
-		cmdId := binary.LittleEndian.Uint16(buf[0:2])
+		cmdID := binary.LittleEndian.Uint16(buf[0:2])
 		// flags := binary.LittleEndian.Uint16(buf[2:4])
 		pduLen := binary.LittleEndian.Uint32(buf[4:8])
-		if pduLen < 8 || int(pduLen) > len(buf) {
-			h.log.LogAttrs(context.Background(), slog.LevelWarn, "PDU length invalid", slog.Int("pduLen", int(pduLen)), slog.Int("bufLen", len(buf)))
+		if pduLen < 8 || uint64(pduLen) > uint64(len(buf)) {
+			h.log.LogAttrs(context.Background(), slog.LevelWarn, "PDU length invalid", slog.Uint64("pduLen", uint64(pduLen)), slog.Int("bufLen", len(buf)))
 			break
 		}
-		pduData := buf[8:pduLen] // payload after 8-byte header
-		h.handleCommand(cmdId, pduData)
+		pduData := buf[8:pduLen:pduLen] // payload after 8-byte header
+		h.handleCommand(cmdID, pduData)
 		buf = buf[pduLen:]
 	}
 }
 
 // egfxCmdName returns a human-readable name for an RDPGFX command ID.
-func egfxCmdName(cmdId uint16) string {
-	switch cmdId {
+func egfxCmdName(cmdID uint16) string {
+	switch cmdID {
 	case CmdWireToSurface1:
 		return "WireToSurface1"
 	case CmdWireToSurface2:
@@ -460,9 +437,10 @@ func egfxCmdName(cmdId uint16) string {
 	}
 }
 
-func (h *Handler) handleCommand(cmdId uint16, data []byte) {
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "command received", slog.String("cmd", egfxCmdName(cmdId)), sloghex.Hex4("cmdId", cmdId), slog.Int("len", len(data)))
-	switch cmdId {
+// handleCommand dispatches one complete RDPGFX command.
+func (h *Handler) handleCommand(cmdID uint16, data []byte) {
+	h.log.LogAttrs(context.Background(), slog.LevelDebug, "command received", slog.String("cmd", egfxCmdName(cmdID)), sloghex.Hex4("cmdId", cmdID), slog.Int("len", len(data)))
+	switch cmdID {
 	case CmdCreateSurface:
 		h.handleCreateSurface(data)
 	case CmdDeleteSurface:
@@ -496,7 +474,7 @@ func (h *Handler) handleCommand(cmdId uint16, data []byte) {
 	case CmdDeleteEncodingCtx:
 		h.handleDeleteEncodingCtx(data)
 	default:
-		h.log.LogAttrs(context.Background(), slog.LevelWarn, "unhandled command", sloghex.Hex4("cmdId", cmdId), slog.Int("len", len(data)))
+		h.log.LogAttrs(context.Background(), slog.LevelWarn, "unhandled command", sloghex.Hex4("cmdId", cmdID), slog.Int("len", len(data)))
 	}
 }
 
@@ -544,163 +522,55 @@ func (h *Handler) handleCreateSurface(data []byte) {
 	h.log.LogAttrs(context.Background(), slog.LevelInfo, "surface created", slog.Int("surfaceId", int(surfID)), slog.Int("width", int(w)), slog.Int("height", int(hh)))
 }
 
+// handleDeleteSurface releases pixels, mappings and tile state.
 func (h *Handler) handleDeleteSurface(data []byte) {
 	if len(data) < 2 {
 		return
 	}
-	surfId := binary.LittleEndian.Uint16(data[0:2])
-	if surf := h.surfaces[surfId]; surf != nil {
+	surfID := binary.LittleEndian.Uint16(data[0:2])
+	if surf := h.surfaces[surfID]; surf != nil {
 		h.pixelBytes -= len(surf.Data)
 	}
-	delete(h.surfaces, surfId)
-	delete(h.outputMap, surfId)
-	h.progressive.ClearContext(uint32(surfId))
-	h.log.LogAttrs(context.Background(), slog.LevelInfo, "surface deleted", slog.Int("surfaceId", int(surfId)))
+	delete(h.surfaces, surfID)
+	delete(h.outputMap, surfID)
+	h.progressive.ClearContext(uint32(surfID))
+	h.log.LogAttrs(context.Background(), slog.LevelInfo, "surface deleted", slog.Int("surfaceId", int(surfID)))
 }
 
+// outputCoordinate sign-extends a 32-bit origin on both word sizes.
+func outputCoordinate(data []byte) int {
+	v := int64(binary.LittleEndian.Uint32(data))
+	if v > math.MaxInt32 {
+		v -= 1 << 32
+	}
+	return int(v)
+}
+
+// handleMapSurfaceToOutput records the screen origin of a surface.
 func (h *Handler) handleMapSurfaceToOutput(data []byte) {
 	if len(data) < 12 {
 		return
 	}
-	surfId := binary.LittleEndian.Uint16(data[0:2])
-	// reserved := binary.LittleEndian.Uint16(data[2:4])
-	outputOriginX := int(int32(binary.LittleEndian.Uint32(data[4:8])))
-	outputOriginY := int(int32(binary.LittleEndian.Uint32(data[8:12])))
-	h.outputMap[surfId] = [2]int{outputOriginX, outputOriginY}
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "map surface to output", slog.Int("surfaceId", int(surfId)), slog.Int("x", outputOriginX), slog.Int("y", outputOriginY))
+	surfID := binary.LittleEndian.Uint16(data)
+	x, y := outputCoordinate(data[4:8]), outputCoordinate(data[8:12])
+	h.outputMap[surfID] = [2]int{x, y}
+	h.log.Debug("map surface to output", "surfaceId", surfID, "x", x, "y", y)
 }
 
+// handleMapSurfaceToScaledOutput reads the same origin and a target size.
+// The display currently uses the surface's native resolution.
 func (h *Handler) handleMapSurfaceToScaledOutput(data []byte) {
-	// MS-RDPEGFX 2.2.2.18: RDPGFX_MAP_SURFACE_TO_SCALED_OUTPUT_PDU
-	// surfaceId(2) + reserved(2) + outputOriginX(4) + outputOriginY(4) + targetWidth(4) + targetHeight(4) = 20
 	if len(data) < 20 {
 		return
 	}
-	surfId := binary.LittleEndian.Uint16(data[0:2])
-	outputOriginX := int(int32(binary.LittleEndian.Uint32(data[4:8])))
-	outputOriginY := int(int32(binary.LittleEndian.Uint32(data[8:12])))
-	targetWidth := binary.LittleEndian.Uint32(data[12:16])
-	targetHeight := binary.LittleEndian.Uint32(data[16:20])
-	h.outputMap[surfId] = [2]int{outputOriginX, outputOriginY}
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "map surface to scaled output",
-		slog.Int("surfaceId", int(surfId)),
-		slog.Int("x", outputOriginX), slog.Int("y", outputOriginY),
-		slog.Uint64("targetWidth", uint64(targetWidth)),
-		slog.Uint64("targetHeight", uint64(targetHeight)),
-	)
+	h.handleMapSurfaceToOutput(data[:12])
+	h.log.Debug("map surface to scaled output",
+		"surfaceId", binary.LittleEndian.Uint16(data),
+		"targetWidth", binary.LittleEndian.Uint32(data[12:16]),
+		"targetHeight", binary.LittleEndian.Uint32(data[16:20]))
 }
 
-// parseAVC420Metablock parses an RDPGFX_AVC420_BITMAP_STREAM (MS-RDPEGFX 2.2.4.4).
-// Returns region rects, quant/quality values, and remaining NAL unit data.
-// If dst is non-nil and has sufficient capacity, it is reused to avoid allocation.
-func parseAVC420Metablock(dst []H264Region, data []byte) ([]H264Region, []byte, error) {
-	if len(data) < 4 {
-		return nil, nil, fmt.Errorf("AVC420 metablock too short: %d", len(data))
-	}
-	numRegions := binary.LittleEndian.Uint32(data[0:4])
-	off := 4
-
-	// Each region rect: 8 bytes (left/top/right/bottom as u16 LE)
-	// Each quant/quality: 2 bytes (qpVal:u8, qualityVal:u8)
-	need := int(numRegions)*8 + int(numRegions)*2
-	if len(data)-off < need {
-		return nil, nil, fmt.Errorf("AVC420 metablock truncated: need %d, have %d", need, len(data)-off)
-	}
-
-	n := int(numRegions)
-	if cap(dst) >= n {
-		dst = dst[:n]
-	} else {
-		dst = make([]H264Region, n)
-	}
-	for i := range dst {
-		dst[i].Left = binary.LittleEndian.Uint16(data[off:])
-		dst[i].Top = binary.LittleEndian.Uint16(data[off+2:])
-		dst[i].Right = binary.LittleEndian.Uint16(data[off+4:])
-		dst[i].Bottom = binary.LittleEndian.Uint16(data[off+6:])
-		off += 8
-	}
-	for i := range dst {
-		dst[i].QPVal = data[off]
-		dst[i].QualityVal = data[off+1]
-		off += 2
-	}
-
-	return dst, data[off:], nil
-}
-
-// parseAVC444 parses an RDPGFX_AVC444_BITMAP_STREAM (MS-RDPEGFX 2.2.4.5).
-// Returns one or two H264Frames depending on the LC field.
-func parseAVC444(data []byte, surfID uint16, left, top, right, bottom int, v2 bool) ([]*H264Frame, error) {
-	if len(data) < 4 {
-		return nil, fmt.Errorf("AVC444 data too short: %d", len(data))
-	}
-	tmp := binary.LittleEndian.Uint32(data[0:4])
-	cbAvc420First := int(tmp & 0x3FFFFFFF)
-	lc := (tmp >> 30) & 0x03
-
-	if lc == 3 {
-		return nil, fmt.Errorf("AVC444 invalid LC value 3")
-	}
-
-	rest := data[4:]
-
-	switch lc {
-	case 0: // both luma + chroma
-		if cbAvc420First < 4 {
-			return nil, fmt.Errorf("AVC444 LC=0 cbAvc420First too small: %d", cbAvc420First)
-		}
-		// cbAvc420EncodedBitstream1 measures the entire first AVC420 stream
-		// (metablock headers + NAL data) from the byte after the uint32 header.
-		// Stream 2 follows immediately after (MS-RDPEGFX 2.2.4.5).
-		if len(rest) < cbAvc420First {
-			return nil, fmt.Errorf("AVC444 LC=0 first stream truncated")
-		}
-		stream1 := rest[:cbAvc420First]
-		stream2 := rest[cbAvc420First:]
-
-		regions1, nal1, err := parseAVC420Metablock(nil, stream1)
-		if err != nil {
-			return nil, fmt.Errorf("AVC444 luma metablock: %w", err)
-		}
-		regions2, nal2, err := parseAVC420Metablock(nil, stream2)
-		if err != nil {
-			return nil, fmt.Errorf("AVC444 chroma metablock: %w", err)
-		}
-		nal1Copy := make([]byte, len(nal1))
-		copy(nal1Copy, nal1)
-		nal2Copy := make([]byte, len(nal2))
-		copy(nal2Copy, nal2)
-		return []*H264Frame{
-			{SurfaceID: surfID, CodecMode: 1, AVC444v2: v2, Left: left, Top: top, Right: right, Bottom: bottom, Regions: regions1, NALData: nal1Copy},
-			{SurfaceID: surfID, CodecMode: 2, AVC444v2: v2, Left: left, Top: top, Right: right, Bottom: bottom, Regions: regions2, NALData: nal2Copy},
-		}, nil
-
-	case 1: // luma only
-		regions, nal, err := parseAVC420Metablock(nil, rest)
-		if err != nil {
-			return nil, fmt.Errorf("AVC444 luma-only metablock: %w", err)
-		}
-		nalCopy := make([]byte, len(nal))
-		copy(nalCopy, nal)
-		return []*H264Frame{
-			{SurfaceID: surfID, CodecMode: 1, AVC444v2: v2, Left: left, Top: top, Right: right, Bottom: bottom, Regions: regions, NALData: nalCopy},
-		}, nil
-
-	case 2: // chroma only
-		regions, nal, err := parseAVC420Metablock(nil, rest)
-		if err != nil {
-			return nil, fmt.Errorf("AVC444 chroma-only metablock: %w", err)
-		}
-		nalCopy := make([]byte, len(nal))
-		copy(nalCopy, nal)
-		return []*H264Frame{
-			{SurfaceID: surfID, CodecMode: 2, AVC444v2: v2, Left: left, Top: top, Right: right, Bottom: bottom, Regions: regions, NALData: nalCopy},
-		}, nil
-	}
-	return nil, nil
-}
-
+// handleStartFrame starts a new batch of display updates.
 func (h *Handler) handleStartFrame(data []byte) {
 	if len(data) < 8 {
 		return
@@ -716,6 +586,7 @@ func (h *Handler) handleStartFrame(data []byte) {
 	h.frameH264 = h.frameH264[:0]
 }
 
+// handleEndFrame acknowledges the frame and flushes its updates.
 func (h *Handler) handleEndFrame(data []byte) {
 	if len(data) < 4 {
 		return
@@ -753,7 +624,7 @@ func (h *Handler) handleEndFrame(data []byte) {
 		h.onBeginPaint()
 	}
 	for _, dr := range h.frameDirtyRects {
-		h.emitBitmapRect(dr.surfID, dr.left, dr.top, dr.right, dr.bottom)
+		h.emitBitmapRect(dr.surfID, dr.rect)
 	}
 	for _, f := range h.frameH264 {
 		if h.onH264Frame != nil {
@@ -778,7 +649,7 @@ func (h *Handler) handleEndFrame(data []byte) {
 }
 
 // sendQoEFrameAck builds and dispatches a RDPGFX_QOE_FRAME_ACKNOWLEDGE_PDU.
-// Layout: header(8) + frameId(4) + timestamp(4) + timeDiffSE(2) + timeDiffEDR(2) = 20.
+// The eight-byte header and frame ID precede these timing fields.
 //
 //	timestamp:    low 32 bits of frameStartMs (matches FreeRDP semantics)
 //	timeDiffSE:   total ms from handleStartFrame to now (decode + display)
@@ -795,7 +666,7 @@ func (h *Handler) sendQoEFrameAck(frameID uint32, displayMs int64) {
 	binary.LittleEndian.PutUint16(qoeBuf[0:2], CmdQoEFrameAcknowledge)
 	binary.LittleEndian.PutUint32(qoeBuf[4:8], 20) // pduLength
 	binary.LittleEndian.PutUint32(qoeBuf[8:12], frameID)
-	binary.LittleEndian.PutUint32(qoeBuf[12:16], uint32(h.frameStartMs))
+	binary.LittleEndian.PutUint32(qoeBuf[12:16], uint32(h.frameStartMs&math.MaxUint32))
 	binary.LittleEndian.PutUint16(qoeBuf[16:18], uint16(diffSE))
 	binary.LittleEndian.PutUint16(qoeBuf[18:20], uint16(displayMs))
 	h.log.LogAttrs(context.Background(), slog.LevelDebug, "QoE frame ack",
@@ -809,353 +680,6 @@ func (h *Handler) sendQoEFrameAck(frameID uint32, displayMs int64) {
 			h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send QoE frame ack", slog.Any("err", err))
 		}
 	}
-}
-
-func (h *Handler) handleWireToSurface1(data []byte) {
-	// RDPGFX_WIRE_TO_SURFACE_PDU_1:
-	//   surfaceId(2) + codecId(2) + pixelFormat(1) + destRect(8: left,top,right,bottom as u16)
-	//   + bitmapDataLength(4) + bitmapData(...)
-	if len(data) < 17 {
-		return
-	}
-	surfId := binary.LittleEndian.Uint16(data[0:2])
-	codecId := binary.LittleEndian.Uint16(data[2:4])
-	// pixFmt := data[4]
-	left := int(binary.LittleEndian.Uint16(data[5:7]))
-	top := int(binary.LittleEndian.Uint16(data[7:9]))
-	right := int(binary.LittleEndian.Uint16(data[9:11]))
-	bottom := int(binary.LittleEndian.Uint16(data[11:13]))
-	bitmapLen := binary.LittleEndian.Uint32(data[13:17])
-	if uint64(bitmapLen) > uint64(len(data)-17) {
-		h.log.LogAttrs(context.Background(), slog.LevelWarn, "WireToSurface1 bitmap data truncated")
-		return
-	}
-	bitmapData := data[17 : 17+bitmapLen]
-
-	w := right - left
-	hh := bottom - top
-	if w <= 0 || hh <= 0 {
-		return
-	}
-
-	surf := h.surfaces[surfId]
-	if surf == nil {
-		h.log.LogAttrs(context.Background(), slog.LevelWarn, "WireToSurface1 unknown surface", slog.Int("surfaceId", int(surfId)))
-		return
-	}
-	if right > int(surf.Width) || bottom > int(surf.Height) {
-		return
-	}
-
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "WireToSurface1", slog.Int("surfaceId", int(surfId)), sloghex.Hex4("codecId", codecId),
-		slog.Int("left", left), slog.Int("top", top), slog.Int("right", right), slog.Int("bottom", bottom), slog.Int("width", w), slog.Int("height", hh), slog.Int("bitmapLen", int(bitmapLen)))
-
-	var pixels []byte
-
-	switch codecId {
-	case CodecUncompressed:
-		// Wire format is BGRX; convert to RGBA in-place using codecBuf.
-		need := w * hh * 4
-		if len(bitmapData) < need {
-			return
-		}
-		if cap(h.codecBuf) >= need {
-			h.codecBuf = h.codecBuf[:need]
-		} else {
-			h.codecBuf = make([]byte, need)
-		}
-		for i := 0; i < need; i += 4 {
-			h.codecBuf[i] = bitmapData[i+2]   // R
-			h.codecBuf[i+1] = bitmapData[i+1] // G
-			h.codecBuf[i+2] = bitmapData[i]   // B
-			h.codecBuf[i+3] = 0xFF
-		}
-		pixels = h.codecBuf
-
-	case CodecPlanar:
-		// RDP 6.0 Planar Codec. In EGFX, planar wire data is already
-		// top-down (FreeRDP gfx.c passes vFlip=FALSE). DecompressPlanar
-		// preserves wire order, so no flip is needed here. The bottom-up
-		// flip is only required for legacy bitmap updates (client.go).
-		var err error
-		h.codecBuf, err = rle.DecompressPlanar(h.codecBuf[:0], w, hh, bitmapData)
-		if err != nil {
-			h.log.LogAttrs(context.Background(), slog.LevelError, "planar decompress error", slog.Any("err", err))
-			return
-		}
-		pixels = h.codecBuf
-
-	case CodecClearCodec:
-		if h.clearcodec == nil {
-			h.log.LogAttrs(context.Background(), slog.LevelWarn, "ClearCodec data but no decoder set")
-			return
-		}
-		var err error
-		h.codecBuf, err = h.clearcodec.Decompress(h.codecBuf[:0], w, hh, bitmapData)
-		if err != nil {
-			h.log.LogAttrs(context.Background(), slog.LevelError, "ClearCodec decompress error", slog.Any("err", err))
-			return
-		}
-		pixels = h.codecBuf
-
-		// Sample pixels for color diagnostics
-		if w > 0 && hh > 0 {
-			midY := hh / 2
-			midX := w / 2
-			midOff := midY*w*4 + midX*4
-			if midOff+4 <= len(pixels) {
-				h.log.Log(context.Background(), levelTrace, "ClearCodec output midPixel",
-					"width", w, "height", hh,
-					"r", pixels[midOff], "g", pixels[midOff+1], "b", pixels[midOff+2], "a", pixels[midOff+3])
-			}
-		}
-
-	case CodecAVC420:
-		if h.onH264Frame == nil {
-			h.log.LogAttrs(context.Background(), slog.LevelWarn, "AVC420 data but no H.264 callback set")
-			return
-		}
-		regions, nalData, err := parseAVC420Metablock(nil, bitmapData)
-		if err != nil {
-			h.log.LogAttrs(context.Background(), slog.LevelError, "AVC420 parse error", slog.Any("err", err))
-			return
-		}
-		// Make a copy of the NAL data since bitmapData references the decompression buffer.
-		nalCopy := make([]byte, len(nalData))
-		copy(nalCopy, nalData)
-		origin := h.outputMap[surfId]
-		frame := &H264Frame{
-			SurfaceID:     surfId,
-			CodecMode:     0, // AVC420
-			Left:          left,
-			Top:           top,
-			Right:         right,
-			Bottom:        bottom,
-			OutputOriginX: origin[0],
-			OutputOriginY: origin[1],
-			Regions:       regions,
-			NALData:       nalCopy,
-		}
-		if h.inFrame {
-			h.frameH264 = append(h.frameH264, frame)
-		} else {
-			h.onH264Frame(frame)
-		}
-		return
-
-	case CodecAVC444, CodecAVC444v2:
-		if h.onH264Frame == nil {
-			h.log.LogAttrs(context.Background(), slog.LevelWarn, "AVC444 data but no H.264 callback set")
-			return
-		}
-		frames, err := parseAVC444(bitmapData, surfId, left, top, right, bottom, codecId == CodecAVC444v2)
-		if err != nil {
-			h.log.LogAttrs(context.Background(), slog.LevelError, "AVC444 parse error", slog.Any("err", err))
-			return
-		}
-		avc444Origin := h.outputMap[surfId]
-		for _, f := range frames {
-			f.OutputOriginX = avc444Origin[0]
-			f.OutputOriginY = avc444Origin[1]
-			h.log.LogAttrs(context.Background(), slog.LevelDebug, "AVC444 frame",
-				slog.Int("codecMode", int(f.CodecMode)),
-				slog.Bool("v2", f.AVC444v2),
-				slog.Int("nalLen", len(f.NALData)),
-				slog.Int("regions", len(f.Regions)))
-		}
-		if h.inFrame {
-			h.frameH264 = append(h.frameH264, frames...)
-		} else {
-			for _, f := range frames {
-				h.onH264Frame(f)
-			}
-		}
-		return
-
-	default:
-		h.log.LogAttrs(context.Background(), slog.LevelWarn, "unsupported codec", sloghex.Hex4("codecId", codecId))
-		return
-	}
-
-	// Write decoded pixels to surface (top-down RGBA)
-	srcStride := w * 4
-	dstStride := int(surf.Width) * 4
-
-	if len(pixels) < srcStride*hh {
-		return
-	}
-
-	for row := range hh {
-		dstOff := (top+row)*dstStride + left*4
-		srcOff := row * srcStride
-		if dstOff+srcStride <= len(surf.Data) {
-			copy(surf.Data[dstOff:dstOff+w*4], pixels[srcOff:srcOff+w*4])
-		}
-	}
-
-	h.notifyBitmap(surfId, left, top, w, hh)
-}
-
-func (h *Handler) handleWireToSurface2(data []byte) {
-	// RDPGFX_WIRE_TO_SURFACE_PDU_2 (MS-RDPEGFX 2.2.2.2):
-	//   surfaceId(2) + codecId(2) + codecContextId(4) + pixelFormat(1)
-	//   + bitmapDataLength(4) + bitmapData(...)
-	if len(data) < 13 {
-		return
-	}
-	surfId := binary.LittleEndian.Uint16(data[0:2])
-	codecId := binary.LittleEndian.Uint16(data[2:4])
-	ctxId := binary.LittleEndian.Uint32(data[4:8])
-	// pixFmt := data[8]
-	bitmapLen := binary.LittleEndian.Uint32(data[9:13])
-
-	if codecId != CodecProgressive {
-		h.log.LogAttrs(context.Background(), slog.LevelWarn, "WireToSurface2 unsupported codec", sloghex.Hex4("codecId", codecId),
-			slog.Int("surfaceId", int(surfId)), slog.Int("ctxId", int(ctxId)), slog.Int("bitmapLen", int(bitmapLen)))
-		return
-	}
-
-	if uint64(bitmapLen) > uint64(len(data)-13) {
-		h.log.LogAttrs(context.Background(), slog.LevelWarn, "WireToSurface2 bitmap data truncated")
-		return
-	}
-	bitmapData := data[13 : 13+bitmapLen]
-
-	surf := h.surfaces[surfId]
-	if surf == nil {
-		h.log.LogAttrs(context.Background(), slog.LevelWarn, "WireToSurface2 unknown surface", slog.Int("surfaceId", int(surfId)))
-		return
-	}
-
-	// Progressive tile state is stored per surface (not per codecContextId).
-	// The server increments codecContextId per PDU, but coeffDiff tiles reference
-	// prior state within the same surface.
-	regions, err := h.progressive.Decode(bitmapData, uint32(surfId))
-	if err != nil {
-		h.log.LogAttrs(context.Background(), slog.LevelError, "progressive decode error", slog.Int("surfaceId", int(surfId)), slog.Int("ctxId", int(ctxId)), slog.Any("err", err))
-		return
-	}
-
-	// Log decoded regions and tile coordinates for diagnostics.
-	for ri, region := range regions {
-		for _, r := range region.Rects {
-			h.log.LogAttrs(context.Background(), slog.LevelDebug, "WireToSurface2 region rect",
-				slog.Int("surfaceId", int(surfId)), slog.Int("region", ri),
-				slog.Int("left", int(r[0])), slog.Int("top", int(r[1])),
-				slog.Int("right", int(r[2])), slog.Int("bottom", int(r[3])))
-		}
-		for _, tile := range region.Tiles {
-			h.log.LogAttrs(context.Background(), slog.LevelDebug, "WireToSurface2 tile",
-				slog.Int("surfaceId", int(surfId)), slog.Int("region", ri),
-				slog.Int("tileX", tile.X), slog.Int("tileY", tile.Y))
-		}
-	}
-
-	// Write decoded tiles to surface, clipped to region rects.
-	// Region rects define the valid output area — tiles on boundaries must be
-	// clipped to avoid overwriting adjacent content (e.g. window pixels placed
-	// by a prior SurfaceToSurface).
-	//
-	// Per MS-RDPEGFX 3.3.8.1, ALL cached tiles overlapping region rects must
-	// be rendered — not only tiles decoded in this PDU. The server may split
-	// a progressive region across multiple WTS2 PDUs within a frame, sending
-	// each tile once but expecting the client to blit cached tiles from prior
-	// decodes against later region rects (e.g. tile at tileX=832 decoded in
-	// the first WTS2 must also be blitted for the second WTS2's region rect
-	// that covers x=852..896).
-	dstStride := int(surf.Width) * 4
-	for _, region := range regions {
-		// Blit freshly decoded tiles and track which tile positions were decoded.
-		decodedSet := make(map[[2]int]struct{}, len(region.Tiles))
-		for _, tile := range region.Tiles {
-			decodedSet[[2]int{tile.X / 64, tile.Y / 64}] = struct{}{}
-			tileRight := tile.X + 64
-			tileBottom := tile.Y + 64
-			for _, r := range region.Rects {
-				rl, rt, rr, rb := int(r[0]), int(r[1]), int(r[2]), int(r[3])
-				cl := max(rl, tile.X)
-				ct := max(rt, tile.Y)
-				cr := min(rr, tileRight)
-				cb := min(rb, tileBottom)
-				if cl < cr && ct < cb {
-					h.blitTileClipped(surf, dstStride, surfId, tile.X, tile.Y, tile.Data,
-						cl, ct, cr, cb)
-				}
-			}
-			rfx.ReleaseTileBuffer(tile.Data)
-		}
-
-		// Blit cached tiles that overlap region rects but weren't decoded above.
-		// Compute bounding box of all region rects to limit cache lookup scope.
-		var bbL, bbT, bbR, bbB int
-		for i, r := range region.Rects {
-			rl, rt, rr, rb := int(r[0]), int(r[1]), int(r[2]), int(r[3])
-			if i == 0 {
-				bbL, bbT, bbR, bbB = rl, rt, rr, rb
-			} else {
-				if rl < bbL {
-					bbL = rl
-				}
-				if rt < bbT {
-					bbT = rt
-				}
-				if rr > bbR {
-					bbR = rr
-				}
-				if rb > bbB {
-					bbB = rb
-				}
-			}
-		}
-		cached := h.progressive.GetCachedTiles(uint32(surfId), bbL, bbT, bbR, bbB)
-		for _, ct := range cached {
-			key := [2]int{ct.X / 64, ct.Y / 64}
-			if _, ok := decodedSet[key]; ok {
-				continue // already blitted from freshly decoded tiles
-			}
-			ctRight := ct.X + 64
-			ctBottom := ct.Y + 64
-			for _, r := range region.Rects {
-				rl, rt, rr, rb := int(r[0]), int(r[1]), int(r[2]), int(r[3])
-				cl := max(rl, ct.X)
-				ctp := max(rt, ct.Y)
-				cr := min(rr, ctRight)
-				cb := min(rb, ctBottom)
-				if cl < cr && ctp < cb {
-					h.blitTileClipped(surf, dstStride, surfId, ct.X, ct.Y, ct.Data,
-						cl, ctp, cr, cb)
-				}
-			}
-		}
-	}
-}
-
-// blitTile writes a 64x64 RGBA tile to the surface at (tileX, tileY) and emits the bitmap callback.
-func (h *Handler) blitTile(surf *Surface, dstStride int, surfId uint16, tileX, tileY int, tileData []byte) {
-	tw := 64
-	th := 64
-	// Clamp to surface bounds
-	if tileX+tw > int(surf.Width) {
-		tw = int(surf.Width) - tileX
-	}
-	if tileY+th > int(surf.Height) {
-		th = int(surf.Height) - tileY
-	}
-	if tw <= 0 || th <= 0 {
-		return
-	}
-
-	srcStride := 64 * 4
-	for row := 0; row < th; row++ {
-		dstOff := (tileY+row)*dstStride + tileX*4
-		srcOff := row * srcStride
-		copyLen := tw * 4
-		if dstOff+copyLen <= len(surf.Data) && srcOff+copyLen <= len(tileData) {
-			copy(surf.Data[dstOff:dstOff+copyLen], tileData[srcOff:srcOff+copyLen])
-		}
-	}
-
-	h.notifyBitmap(surfId, tileX, tileY, tw, th)
 }
 
 // handleResetGraphics resets surfaces while keeping the bitmap cache.
@@ -1199,6 +723,7 @@ func (h *Handler) handleResetGraphics(data []byte) {
 	}
 }
 
+// handleCapsConfirm records the negotiated protocol version.
 func (h *Handler) handleCapsConfirm(data []byte) {
 	if len(data) < 12 {
 		return
@@ -1210,294 +735,20 @@ func (h *Handler) handleCapsConfirm(data []byte) {
 	h.log.LogAttrs(context.Background(), slog.LevelInfo, "caps confirmed", sloghex.Hex8("version", version))
 }
 
-func (h *Handler) handleSolidFill(data []byte) {
-	// RDPGFX_SOLID_FILL_PDU:
-	//   surfaceId(2) + fillPixel(4: B,G,R,A) + fillRectCount(2) + rects(8 each)
-	if len(data) < 8 {
-		return
-	}
-	surfId := binary.LittleEndian.Uint16(data[0:2])
-	b := data[2]
-	g := data[3]
-	r := data[4]
-	// a := data[5]
-	rectCount := binary.LittleEndian.Uint16(data[6:8])
-
-	surf := h.surfaces[surfId]
-	if surf == nil {
-		return
-	}
-
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "SolidFill", slog.Int("surfaceId", int(surfId)), slog.Int("b", int(b)), slog.Int("g", int(g)), slog.Int("r", int(r)), slog.Int("rectCount", int(rectCount)))
-
-	dstStride := int(surf.Width) * 4
-	off := 8
-	for i := 0; i < int(rectCount); i++ {
-		if off+8 > len(data) {
-			break
-		}
-		left := int(binary.LittleEndian.Uint16(data[off : off+2]))
-		top := int(binary.LittleEndian.Uint16(data[off+2 : off+4]))
-		right := int(binary.LittleEndian.Uint16(data[off+4 : off+6]))
-		bottom := int(binary.LittleEndian.Uint16(data[off+6 : off+8]))
-		off += 8
-		if right > int(surf.Width) || bottom > int(surf.Height) {
-			continue
-		}
-
-		w := right - left
-		hh := bottom - top
-		h.log.LogAttrs(context.Background(), slog.LevelDebug, "SolidFill rect", slog.Int("index", i), slog.Int("left", left), slog.Int("top", top), slog.Int("right", right), slog.Int("bottom", bottom), slog.Int("width", w), slog.Int("height", hh))
-		for row := range hh {
-			rowOff := (top+row)*dstStride + left*4
-			for col := range w {
-				px := rowOff + col*4
-				if px+4 <= len(surf.Data) {
-					surf.Data[px] = r
-					surf.Data[px+1] = g
-					surf.Data[px+2] = b
-					surf.Data[px+3] = 0xFF
-				}
-			}
-		}
-
-		h.notifyBitmap(surfId, left, top, w, hh)
-	}
-}
-
-func (h *Handler) handleSurfaceToSurface(data []byte) {
-	// RDPGFX_SURFACE_TO_SURFACE_PDU:
-	//   surfIdSrc(2) + surfIdDst(2) + srcRect(8) + destPtsCount(2) + destPts(4 each)
-	if len(data) < 14 {
-		return
-	}
-	srcSurfId := binary.LittleEndian.Uint16(data[0:2])
-	dstSurfId := binary.LittleEndian.Uint16(data[2:4])
-	srcLeft := int(binary.LittleEndian.Uint16(data[4:6]))
-	srcTop := int(binary.LittleEndian.Uint16(data[6:8]))
-	srcRight := int(binary.LittleEndian.Uint16(data[8:10]))
-	srcBottom := int(binary.LittleEndian.Uint16(data[10:12]))
-	destPtsCount := binary.LittleEndian.Uint16(data[12:14])
-
-	srcSurf := h.surfaces[srcSurfId]
-	dstSurf := h.surfaces[dstSurfId]
-	if srcSurf == nil || dstSurf == nil {
-		return
-	}
-	if srcRight > int(srcSurf.Width) || srcBottom > int(srcSurf.Height) {
-		return
-	}
-
-	w := srcRight - srcLeft
-	hh := srcBottom - srcTop
-	if w <= 0 || hh <= 0 {
-		return
-	}
-
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "SurfaceToSurface",
-		slog.Int("srcSurf", int(srcSurfId)), slog.Int("dstSurf", int(dstSurfId)),
-		slog.Int("srcLeft", srcLeft), slog.Int("srcTop", srcTop),
-		slog.Int("srcRight", srcRight), slog.Int("srcBottom", srcBottom),
-		slog.Int("width", w), slog.Int("height", hh),
-		slog.Int("destPtsCount", int(destPtsCount)))
-
-	sameSurface := srcSurfId == dstSurfId
-	srcStride := int(srcSurf.Width) * 4
-	dstStride := int(dstSurf.Width) * 4
-	rowBytes := w * 4
-
-	// For same-surface blits, copy source rect to temp buffer first to handle overlap.
-	var srcData []byte
-	var tmpStride int
-	if sameSurface {
-		need := rowBytes * hh
-		if cap(h.blitTmpBuf) < need {
-			h.blitTmpBuf = make([]byte, need)
-		}
-		h.blitTmpBuf = h.blitTmpBuf[:need]
-		clear(h.blitTmpBuf)
-		for row := range hh {
-			srcOff := (srcTop+row)*srcStride + srcLeft*4
-			if srcOff+rowBytes <= len(srcSurf.Data) {
-				copy(h.blitTmpBuf[row*rowBytes:], srcSurf.Data[srcOff:srcOff+rowBytes])
-			}
-		}
-		srcData = h.blitTmpBuf
-		tmpStride = rowBytes
-	} else {
-		srcData = srcSurf.Data
-		tmpStride = srcStride
-	}
-
-	off := 14
-	for i := 0; i < int(destPtsCount); i++ {
-		if off+4 > len(data) {
-			break
-		}
-		dstX := int(binary.LittleEndian.Uint16(data[off : off+2]))
-		dstY := int(binary.LittleEndian.Uint16(data[off+2 : off+4]))
-		off += 4
-
-		h.log.LogAttrs(context.Background(), slog.LevelDebug, "SurfaceToSurface dest",
-			slog.Int("dstX", dstX), slog.Int("dstY", dstY),
-			slog.Int("dstRight", dstX+w), slog.Int("dstBottom", dstY+hh))
-
-		for row := range hh {
-			var srcOff int
-			if sameSurface {
-				srcOff = row * tmpStride
-			} else {
-				srcOff = (srcTop+row)*tmpStride + srcLeft*4
-			}
-			dOff := (dstY+row)*dstStride + dstX*4
-			if srcOff+rowBytes <= len(srcData) && dOff+rowBytes <= len(dstSurf.Data) {
-				copy(dstSurf.Data[dOff:dOff+rowBytes], srcData[srcOff:srcOff+rowBytes])
-			}
-		}
-
-		h.notifyBitmap(dstSurfId, dstX, dstY, w, hh)
-	}
-	// The server repaints exposed source areas via WTS1/WTS2/CacheToSurface
-	// commands in this frame; each calls notifyBitmap for its own region.
-	// No source marking needed — per-rect dirty tracking prevents the
-	// bounding box inflation that caused ghost artifacts with the old
-	// single-bounding-box approach.
-}
-
-func (h *Handler) handleSurfaceToCache(data []byte) {
-	// RDPGFX_SURFACE_TO_CACHE_PDU:
-	//   surfaceId(2) + cacheKey(8) + cacheSlot(2) + rectSrc(8: left,top,right,bottom as u16)
-	if len(data) < 20 {
-		return
-	}
-	surfId := binary.LittleEndian.Uint16(data[0:2])
-	// cacheKey at data[2:10] — not needed for cache storage
-	cacheSlot := binary.LittleEndian.Uint16(data[10:12])
-	left := int(binary.LittleEndian.Uint16(data[12:14]))
-	top := int(binary.LittleEndian.Uint16(data[14:16]))
-	right := int(binary.LittleEndian.Uint16(data[16:18]))
-	bottom := int(binary.LittleEndian.Uint16(data[18:20]))
-
-	surf := h.surfaces[surfId]
-	if surf == nil {
-		return
-	}
-
-	w := right - left
-	hh := bottom - top
-	if w <= 0 || hh <= 0 {
-		return
-	}
-
-	srcStride := int(surf.Width) * 4
-	rowBytes := w * 4
-	if right > int(surf.Width) || bottom > int(surf.Height) {
-		return
-	}
-	need := rowBytes * hh
-	oldSize := 0
-	if old := h.cache[cacheSlot]; old != nil {
-		oldSize = len(old.data)
-	}
-	if need > maxGraphicsBytes-h.pixelBytes+oldSize {
-		h.log.Warn("bitmap cache exceeds pixel memory limit")
-		return
-	}
-	pixBuf := make([]byte, need)
-	for row := range hh {
-		srcOff := (top+row)*srcStride + left*4
-		if srcOff+rowBytes <= len(surf.Data) {
-			copy(pixBuf[row*rowBytes:], surf.Data[srcOff:srcOff+rowBytes])
-		}
-	}
-
-	// Cap cache entries to prevent unbounded memory growth.
-	const maxCacheEntries = 8192
-	if _, exists := h.cache[cacheSlot]; !exists && len(h.cache) >= maxCacheEntries {
-		h.log.LogAttrs(context.Background(), slog.LevelWarn, "cache limit reached, evicting oldest",
-			slog.Int("limit", maxCacheEntries))
-		// Evict an arbitrary entry to make room.
-		for k := range h.cache {
-			h.pixelBytes -= len(h.cache[k].data)
-			delete(h.cache, k)
-			break
-		}
-	}
-	h.cache[cacheSlot] = &cacheEntry{data: pixBuf, width: w, height: hh}
-	h.pixelBytes += need - oldSize
-
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "SurfaceToCache",
-		slog.Int("surfaceId", int(surfId)), slog.Int("cacheSlot", int(cacheSlot)),
-		slog.Int("left", left), slog.Int("top", top), slog.Int("right", right), slog.Int("bottom", bottom),
-		slog.Int("width", w), slog.Int("height", hh))
-}
-
-func (h *Handler) handleCacheToSurface(data []byte) {
-	// RDPGFX_CACHE_TO_SURFACE_PDU:
-	//   cacheSlot(2) + surfaceId(2) + destPtsCount(2) + destPts(4 each)
-	if len(data) < 6 {
-		return
-	}
-	cacheSlot := binary.LittleEndian.Uint16(data[0:2])
-	surfId := binary.LittleEndian.Uint16(data[2:4])
-	destPtsCount := int(binary.LittleEndian.Uint16(data[4:6]))
-
-	entry := h.cache[cacheSlot]
-	if entry == nil || entry.data == nil {
-		h.log.LogAttrs(context.Background(), slog.LevelWarn, "CacheToSurface cache slot is nil", slog.Int("cacheSlot", int(cacheSlot)))
-		return
-	}
-
-	surf := h.surfaces[surfId]
-	if surf == nil {
-		h.log.LogAttrs(context.Background(), slog.LevelWarn, "CacheToSurface surface not found", slog.Int("surfaceId", int(surfId)))
-		return
-	}
-
-	w := entry.width
-	hh := entry.height
-	dstStride := int(surf.Width) * 4
-	rowBytes := w * 4
-
-	off := 6
-	for range destPtsCount {
-		if off+4 > len(data) {
-			break
-		}
-		dstX := int(binary.LittleEndian.Uint16(data[off : off+2]))
-		dstY := int(binary.LittleEndian.Uint16(data[off+2 : off+4]))
-		off += 4
-		h.log.LogAttrs(context.Background(), slog.LevelDebug, "CacheToSurface",
-			slog.Int("cacheSlot", int(cacheSlot)),
-			slog.Int("surfaceId", int(surfId)),
-			slog.Int("width", w), slog.Int("height", hh),
-			slog.Int("dstX", dstX), slog.Int("dstY", dstY))
-
-		for row := range hh {
-			srcOff := row * rowBytes
-			dOff := (dstY+row)*dstStride + dstX*4
-			if dOff+rowBytes <= len(surf.Data) && srcOff+rowBytes <= len(entry.data) {
-				copy(surf.Data[dOff:dOff+rowBytes], entry.data[srcOff:srcOff+rowBytes])
-			}
-		}
-
-		h.notifyBitmap(surfId, dstX, dstY, w, hh)
-	}
-}
-
+// handleDeleteEncodingCtx retains coefficients shared by a surface.
 func (h *Handler) handleDeleteEncodingCtx(data []byte) {
 	// RDPGFX_DELETE_ENCODING_CONTEXT_PDU:
 	//   surfaceId(2) + codecContextId(4)
 	if len(data) < 6 {
 		return
 	}
-	surfId := binary.LittleEndian.Uint16(data[0:2])
-	ctxId := binary.LittleEndian.Uint32(data[2:6])
+	surfID := binary.LittleEndian.Uint16(data[0:2])
+	ctxID := binary.LittleEndian.Uint32(data[2:6])
 	// Progressive tile state is keyed by surfaceId; we cannot selectively
 	// clear by codecContextId. This is intentionally a no-op to avoid
 	// destroying tile coefficients needed by other encoding contexts.
 	h.log.LogAttrs(context.Background(), slog.LevelDebug, "encoding context deleted",
-		slog.Int("surfaceId", int(surfId)), slog.Int("ctxId", int(ctxId)))
+		slog.Int("surfaceId", int(surfID)), slog.Uint64("ctxId", uint64(ctxID)))
 }
 
 // DumpSurfaces returns a snapshot of all surfaces as top-down RGBA pixel data.
@@ -1523,47 +774,7 @@ func (h *Handler) DumpSurfaces() map[uint16]struct {
 	return result
 }
 
-// blitTileClipped writes a 64x64 RGBA tile to the surface, clipped to the given rect,
-// and emits the bitmap callback for the clipped region.
-func (h *Handler) blitTileClipped(surf *Surface, dstStride int, surfId uint16,
-	tileX, tileY int, tileData []byte, clipLeft, clipTop, clipRight, clipBottom int) {
-	// Tile covers [tileX, tileX+64) x [tileY, tileY+64)
-	tileRight := tileX + 64
-	tileBottom := tileY + 64
-
-	// Intersect tile rect with clip rect
-	x1 := max(clipLeft, tileX)
-	y1 := max(clipTop, tileY)
-	x2 := min(clipRight, tileRight)
-	y2 := min(clipBottom, tileBottom)
-
-	// Clamp to surface bounds
-	if x2 > int(surf.Width) {
-		x2 = int(surf.Width)
-	}
-	if y2 > int(surf.Height) {
-		y2 = int(surf.Height)
-	}
-
-	w := x2 - x1
-	hh := y2 - y1
-	if w <= 0 || hh <= 0 {
-		return
-	}
-
-	srcStride := 64 * 4
-	for row := range hh {
-		srcOff := (y1-tileY+row)*srcStride + (x1-tileX)*4
-		dstOff := (y1+row)*dstStride + x1*4
-		copyLen := w * 4
-		if dstOff+copyLen <= len(surf.Data) && srcOff+copyLen <= len(tileData) {
-			copy(surf.Data[dstOff:dstOff+copyLen], tileData[srcOff:srcOff+copyLen])
-		}
-	}
-
-	h.notifyBitmap(surfId, x1, y1, w, hh)
-}
-
+// handleEvictCacheEntry releases a cached bitmap and its budget.
 func (h *Handler) handleEvictCacheEntry(data []byte) {
 	if len(data) < 2 {
 		return

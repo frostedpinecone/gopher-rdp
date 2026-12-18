@@ -76,6 +76,11 @@
 - ZGFX now writes both single and multipart messages from the start of
   the destination buffer. It checks the declared multipart size before
   each write and rejects incomplete tokens and invalid padding counts.
+- Fixed EGFX surface and cache copies that could spill into the next row
+  or paint only part of a destination. Truncated fill and copy commands
+  now leave the surface unchanged.
+- EGFX checks command lengths and AVC region counts before converting
+  them to native integers on 32-bit systems.
 - Fixed a data race when resizing a desktop viewer window. Each delayed
   resize request now sends the size it was started for.
 - Added a connection form to the desktop viewer. Started with `-gui` and

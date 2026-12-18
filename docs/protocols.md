@@ -44,6 +44,12 @@ acknowledgements, cache eviction and codec dispatch. The CLI enables
 this pipeline by default. `-no-gfx` disables it. `-no-avc` disables H.264
 pass-through independently.
 
+- [Surface copies](../protocol/egfx/surface.go) use the original pixels for
+  every destination, even when the first copy overlaps the source.
+  [Uncompressed bitmaps](../protocol/egfx/wire.go) convert from BGRX to
+  RGBA as the handler writes each surface row.
+  [H.264 updates](../protocol/egfx/avc.go) carry their own copy of the
+  encoded data so the handler can reuse the receive buffer before EndFrame.
 - [RemoteFX](../protocol/rfx/) includes progressive tile caching and
   wavelet reconstruction. [ClearCodec](../protocol/clearcodec/) can
   invoke [NSCodec](../protocol/nscodec/) for subregions.

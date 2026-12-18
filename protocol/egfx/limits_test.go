@@ -6,6 +6,7 @@ import (
 	"testing"
 )
 
+// TestPixelAllocationLimits checks surface and bitmap size limits.
 func TestPixelAllocationLimits(t *testing.T) {
 	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
 	defer h.Close()
@@ -84,6 +85,7 @@ func TestPixelAllocationLimits(t *testing.T) {
 	}
 }
 
+// TestPixelMemoryAccounting tracks replacement, reset and eviction.
 func TestPixelMemoryAccounting(t *testing.T) {
 	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
 	defer h.Close()

@@ -9,6 +9,7 @@ import (
 	"time"
 )
 
+// TestSendCapsAdvertise checks version order and default codec flags.
 func TestSendCapsAdvertise(t *testing.T) {
 	var sent []byte
 	h := NewHandler(func(data []byte) error {
@@ -29,9 +30,9 @@ func TestSendCapsAdvertise(t *testing.T) {
 		t.Fatalf("sent %d bytes, want %d", len(sent), wantLen)
 	}
 
-	cmdId := binary.LittleEndian.Uint16(sent[0:2])
-	if cmdId != CmdCapsAdvertise {
-		t.Fatalf("cmdId = 0x%04X, want 0x%04X", cmdId, CmdCapsAdvertise)
+	cmdID := binary.LittleEndian.Uint16(sent[0:2])
+	if cmdID != CmdCapsAdvertise {
+		t.Fatalf("cmdID = 0x%04X, want 0x%04X", cmdID, CmdCapsAdvertise)
 	}
 
 	pduLen := binary.LittleEndian.Uint32(sent[4:8])
@@ -77,6 +78,7 @@ func TestSendCapsAdvertise(t *testing.T) {
 	}
 }
 
+// TestCreateAndDeleteSurface checks surface and mapping lifetimes.
 func TestCreateAndDeleteSurface(t *testing.T) {
 	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
 	t.Cleanup(h.Close)
@@ -171,9 +173,9 @@ func TestFrameAcknowledge(t *testing.T) {
 		t.Fatalf("frame ack = %d bytes, want 20", len(sent))
 	}
 
-	cmdId := binary.LittleEndian.Uint16(sent[0:2])
-	if cmdId != CmdFrameAcknowledge {
-		t.Fatalf("cmdId = 0x%04X, want 0x%04X", cmdId, CmdFrameAcknowledge)
+	cmdID := binary.LittleEndian.Uint16(sent[0:2])
+	if cmdID != CmdFrameAcknowledge {
+		t.Fatalf("cmdID = 0x%04X, want 0x%04X", cmdID, CmdFrameAcknowledge)
 	}
 
 	queueDepth := binary.LittleEndian.Uint32(sent[8:12])
@@ -181,9 +183,9 @@ func TestFrameAcknowledge(t *testing.T) {
 		t.Fatalf("queueDepth = 0x%08X, want 0x00000000 (QUEUE_DEPTH_UNAVAILABLE); 0xFFFFFFFF would be SUSPEND_FRAME_ACKNOWLEDGEMENT and disables adaptive throttling", queueDepth)
 	}
 
-	frameId := binary.LittleEndian.Uint32(sent[12:16])
-	if frameId != 42 {
-		t.Fatalf("frameId = %d, want 42", frameId)
+	frameID := binary.LittleEndian.Uint32(sent[12:16])
+	if frameID != 42 {
+		t.Fatalf("frameID = %d, want 42", frameID)
 	}
 
 	totalDecoded := binary.LittleEndian.Uint32(sent[16:20])
@@ -222,7 +224,7 @@ func TestQoEFrameAcknowledge(t *testing.T) {
 		t.Errorf("pduLength = %d, want 20", got)
 	}
 	if got := binary.LittleEndian.Uint32(qoe[8:12]); got != 99 {
-		t.Errorf("frameId = %d, want 99", got)
+		t.Errorf("frameID = %d, want 99", got)
 	}
 	if got := binary.LittleEndian.Uint32(qoe[12:16]); got == 0 {
 		t.Errorf("timestamp = 0, want non-zero")
@@ -241,6 +243,7 @@ func TestQoEFrameAcknowledgeOnV81Suppressed(t *testing.T) {
 	}
 }
 
+// TestSolidFill checks color conversion inside a fill.
 func TestSolidFill(t *testing.T) {
 	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
 	t.Cleanup(h.Close)
@@ -286,6 +289,7 @@ func TestSolidFill(t *testing.T) {
 	}
 }
 
+// TestResetGraphics checks surface removal and resize delivery.
 func TestResetGraphics(t *testing.T) {
 	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
 	t.Cleanup(h.Close)
@@ -319,6 +323,7 @@ func TestResetGraphics(t *testing.T) {
 	}
 }
 
+// TestSurfaceToSurfaceOverlap checks a copy over its own source.
 func TestSurfaceToSurfaceOverlap(t *testing.T) {
 	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
 	t.Cleanup(h.Close)
@@ -364,6 +369,7 @@ func TestSurfaceToSurfaceOverlap(t *testing.T) {
 	}
 }
 
+// TestWireToSurface1Uncompressed checks BGRX conversion and delivery.
 func TestWireToSurface1Uncompressed(t *testing.T) {
 	var gotX, gotY, gotW, gotH int
 	var gotData []byte
@@ -423,6 +429,7 @@ func TestWireToSurface1Uncompressed(t *testing.T) {
 	}
 }
 
+// TestParseAVC420Metablock checks separate rect and quality arrays.
 func TestParseAVC420Metablock(t *testing.T) {
 	// Build a metablock with 2 regions + some NAL data
 	numRegions := uint32(2)
@@ -455,7 +462,7 @@ func TestParseAVC420Metablock(t *testing.T) {
 	off += 2
 	copy(data[off:], nalPayload)
 
-	regions, nal, err := parseAVC420Metablock(nil, data)
+	regions, nal, err := parseAVC420Metablock(data)
 	if err != nil {
 		t.Fatalf("parseAVC420Metablock error: %v", err)
 	}
@@ -481,6 +488,7 @@ func TestParseAVC420Metablock(t *testing.T) {
 	}
 }
 
+// TestSendCapsAdvertiseAVCEnabled checks the AVC capability flags.
 func TestSendCapsAdvertiseAVCEnabled(t *testing.T) {
 	var sent []byte
 	h := NewHandler(func(data []byte) error {
@@ -524,6 +532,7 @@ func TestSendCapsAdvertiseAVCEnabled(t *testing.T) {
 	}
 }
 
+// TestWireToSurface1AVC420 checks H.264 metadata and NAL delivery.
 func TestWireToSurface1AVC420(t *testing.T) {
 	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
 	t.Cleanup(h.Close)
@@ -596,6 +605,7 @@ func TestWireToSurface1AVC420(t *testing.T) {
 	}
 }
 
+// TestAVC420FrameBatching checks that EndFrame delivers queued frames.
 func TestAVC420FrameBatching(t *testing.T) {
 	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
 	t.Cleanup(h.Close)
@@ -618,7 +628,7 @@ func TestAVC420FrameBatching(t *testing.T) {
 
 	// Start frame
 	startData := make([]byte, 8)
-	binary.LittleEndian.PutUint32(startData[4:8], 1) // frameId
+	binary.LittleEndian.PutUint32(startData[4:8], 1) // frameID
 	h.handleStartFrame(startData)
 
 	// Send two AVC420 WTS1 PDUs within the frame
