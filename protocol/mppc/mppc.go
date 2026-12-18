@@ -1,350 +1,162 @@
-// Package mppc implements MPPC bulk data decompression (MS-RDPBCGR 3.1.8.4.1/3.1.8.4.2).
-//
-// MPPC uses a sliding-window dictionary (8 KB for RDP4, 64 KB for RDP5) with
-// Huffman-coded literals and LZ77 offset/length pairs. The server compresses
-// slow-path Share Data PDU payloads and fast-path update data when the client
-// advertises compression support in its Client Info PDU.
+// Package mppc decompresses RDP 4.0 and 5.0 bulk data (MS-RDPBCGR 3.1.8.4).
 package mppc
 
-import "errors"
+import (
+	"errors"
+	"slices"
 
-// Compression type flags (MS-RDPBCGR 2.2.9.1.1.3.1.2.1).
-const (
-	TypeRDP4  = 0x00 // 8 KB dictionary (RDP 4.0)
-	TypeRDP5  = 0x01 // 64 KB dictionary (RDP 5.0)
-	TypeRDP6  = 0x02 // not supported
-	TypeRDP61 = 0x03 // not supported
+	"github.com/frostedpinecone/gopher-rdp/protocol/internal/bulk"
 )
 
-// Compression flags within the compressionFlags / compressedType byte.
+// Compression types in the low nibble of compressedType.
 const (
-	FlagBig        = 0x01 // 64 KB dictionary (RDP5)
-	FlagCompressed = 0x20 // payload is compressed
-	FlagReset      = 0x40 // reset history offset
-	FlagFlush      = 0x80 // flush (zero) entire history
+	// TypeRDP4 uses an 8 KiB history.
+	TypeRDP4 = 0x00
+	// TypeRDP5 uses a 64 KiB history.
+	TypeRDP5 = 0x01
+	// TypeRDP6 identifies unsupported RDP 6.0 compression.
+	TypeRDP6 = 0x02
+	// TypeRDP61 identifies unsupported RDP 6.1 compression.
+	TypeRDP61 = 0x03
 )
 
-const dictSize = 65536 // 64 KB history buffer
+// Compression flags in the compressionFlags or compressedType byte.
+const (
+	// FlagBig selects RDP 5.0 offsets and the larger history.
+	FlagBig = TypeRDP5
+	// FlagCompressed indicates a compressed payload.
+	FlagCompressed = 0x20
+	// FlagReset moves the history cursor back to the start.
+	FlagReset = 0x40
+	// FlagFlush clears the history and resets the cursor.
+	FlagFlush = 0x80
+)
 
+// dictSize is the largest MPPC history window.
+const dictSize = 64 << 10
+
+// errDecompress indicates invalid MPPC data or a history overflow.
 var errDecompress = errors.New("mppc: decompression error")
 
-// Decompressor maintains the MPPC decompression state (history buffer).
+// Decompressor maintains one MPPC history across successive packets.
 type Decompressor struct {
 	hist [dictSize]byte
-	off  uint32 // current write position in history
+	off  int
 }
 
-// Decompress expands MPPC-compressed data. ctype is the compressedType byte
-// containing both the compression type (bits 0-3) and flags (bits 4-7).
-// Returns the decompressed data or an error.
+// Decompress expands one MPPC packet according to its compression flags.
+// An uncompressed payload is returned unchanged. Compressed output is a
+// separate slice that remains valid after subsequent calls.
 func (d *Decompressor) Decompress(data []byte, ctype byte) ([]byte, error) {
-	if ctype&FlagCompressed == 0 {
-		// Not compressed — return data as-is but still handle reset/flush.
-		if ctype&FlagReset != 0 {
-			d.off = 0
-		}
-		if ctype&FlagFlush != 0 {
-			clear(d.hist[:])
-			d.off = 0
-		}
-		return data, nil
-	}
-
-	big := ctype&FlagBig != 0
-
-	if ctype&FlagReset != 0 {
-		d.off = 0
-	}
 	if ctype&FlagFlush != 0 {
 		clear(d.hist[:])
+	}
+	if ctype&(FlagReset|FlagFlush) != 0 {
 		d.off = 0
 	}
-
-	nextOffset := int32(d.off)
-	oldOffset := nextOffset
-
-	clen := uint32(len(data))
-	if clen == 0 {
-		d.off = uint32(nextOffset)
+	if ctype&FlagCompressed == 0 {
+		return data, nil
+	}
+	if ctype&0x0f > TypeRDP5 {
+		return nil, errDecompress
+	}
+	if len(data) == 0 {
 		return nil, nil
 	}
 
-	var (
-		walkerLen int32
-		walker    int32
-		i         uint32
-	)
+	window := d.hist[:]
+	if ctype&FlagBig == 0 {
+		window = window[:8<<10]
+	}
+	if d.off > len(window) {
+		return nil, errDecompress
+	}
+	start := d.off
+	end, ok := decode(window, start, data)
+	if !ok {
+		return nil, errDecompress
+	}
+	d.off = end
+	return slices.Clone(window[start:end]), nil
+}
 
-	for {
-		if walkerLen == 0 {
-			if i >= clen {
-				break
-			}
-			walker = int32(data[i]) << 24
-			i++
-			walkerLen = 8
+// decode appends literals and matches without wrapping the write cursor.
+// At most seven zero padding bits may follow the final token.
+func decode(window []byte, pos int, data []byte) (int, bool) {
+	// Leading low literals are already byte-aligned.
+	n := 0
+	for n < min(len(data), len(window)-pos) && data[n] < 0x80 {
+		n++
+	}
+	pos += copy(window[pos:], data[:n])
+	r, ok := bulk.NewReader(data[n:], 0)
+	if !ok {
+		return 0, false
+	}
+	for r.Remaining() >= 8 {
+		if pos >= len(window) {
+			return 0, false
 		}
-		if walker >= 0 {
-			// Literal byte (high bit 0): value is next 8 bits with high bit = 0.
-			if walkerLen < 8 {
-				if i >= clen {
-					if walker != 0 {
-						return nil, errDecompress
-					}
-					break
-				}
-				walker |= int32(data[i]&0xff) << (24 - uint(walkerLen))
-				i++
-				walkerLen += 8
+		word := r.Peek()
+		switch {
+		case word>>31 == 0:
+			window[pos] = byte(word >> 24)
+			pos++
+			r.Advance(8)
+		case word>>30 == 2:
+			if !r.Advance(9) {
+				return 0, false
 			}
-			if nextOffset >= dictSize {
-				return nil, errDecompress
+			window[pos] = 0x80 | byte(word>>23&0x7f)
+			pos++
+		default:
+			count, valid := copyMatch(window, pos, &r, word)
+			if !valid {
+				return 0, false
 			}
-			d.hist[nextOffset] = byte(uint32(walker) >> 24)
-			nextOffset++
-			walker <<= 8
-			walkerLen -= 8
-			continue
-		}
-		walker <<= 1
-		walkerLen--
-		if walkerLen == 0 {
-			if i >= clen {
-				return nil, errDecompress
-			}
-			walker = int32(data[i]) << 24
-			i++
-			walkerLen = 8
-		}
-		// Literal byte (high bit 1): value is next 8 bits OR'd with 0x80.
-		if walker >= 0 {
-			if walkerLen < 8 {
-				if i >= clen {
-					return nil, errDecompress
-				}
-				walker |= int32(data[i]&0xff) << (24 - uint(walkerLen))
-				i++
-				walkerLen += 8
-			}
-			if nextOffset >= dictSize {
-				return nil, errDecompress
-			}
-			d.hist[nextOffset] = byte(walker>>24) | 0x80
-			nextOffset++
-			walker <<= 8
-			walkerLen -= 8
-			continue
-		}
-
-		// Decode offset/length pair.
-		walker <<= 1
-		walkerLen--
-		minBits := int32(2)
-		if big {
-			minBits = 3
-		}
-		if walkerLen < minBits {
-			if i >= clen {
-				return nil, errDecompress
-			}
-			walker |= int32(data[i]&0xff) << (24 - uint(walkerLen))
-			i++
-			walkerLen += 8
-		}
-
-		var matchOff int32
-		if big {
-			switch uint32(walker) >> 29 {
-			case 7: // 0-63
-				for walkerLen < 9 {
-					if i >= clen {
-						return nil, errDecompress
-					}
-					walker |= int32(data[i]&0xff) << (24 - uint(walkerLen))
-					i++
-					walkerLen += 8
-				}
-				walker <<= 3
-				matchOff = int32(uint32(walker) >> 26)
-				walker <<= 6
-				walkerLen -= 9
-
-			case 6: // 64-319
-				for walkerLen < 11 {
-					if i >= clen {
-						return nil, errDecompress
-					}
-					walker |= int32(data[i]&0xff) << (24 - uint(walkerLen))
-					i++
-					walkerLen += 8
-				}
-				walker <<= 3
-				matchOff = int32(uint32(walker)>>24) + 64
-				walker <<= 8
-				walkerLen -= 11
-
-			case 5, 4: // 320-2367
-				for walkerLen < 13 {
-					if i >= clen {
-						return nil, errDecompress
-					}
-					walker |= int32(data[i]&0xff) << (24 - uint(walkerLen))
-					i++
-					walkerLen += 8
-				}
-				walker <<= 2
-				matchOff = int32(uint32(walker)>>21) + 320
-				walker <<= 11
-				walkerLen -= 13
-
-			default: // 2368-65535
-				for walkerLen < 17 {
-					if i >= clen {
-						return nil, errDecompress
-					}
-					walker |= int32(data[i]&0xff) << (24 - uint(walkerLen))
-					i++
-					walkerLen += 8
-				}
-				walker <<= 1
-				matchOff = int32(uint32(walker)>>16) + 2368
-				walker <<= 16
-				walkerLen -= 17
-			}
-		} else {
-			switch uint32(walker) >> 30 {
-			case 3: // 0-63
-				if walkerLen < 8 {
-					if i >= clen {
-						return nil, errDecompress
-					}
-					walker |= int32(data[i]&0xff) << (24 - uint(walkerLen))
-					i++
-					walkerLen += 8
-				}
-				walker <<= 2
-				matchOff = int32(uint32(walker) >> 26)
-				walker <<= 6
-				walkerLen -= 8
-
-			case 2: // 64-319
-				for walkerLen < 10 {
-					if i >= clen {
-						return nil, errDecompress
-					}
-					walker |= int32(data[i]&0xff) << (24 - uint(walkerLen))
-					i++
-					walkerLen += 8
-				}
-				walker <<= 2
-				matchOff = int32(uint32(walker)>>24) + 64
-				walker <<= 8
-				walkerLen -= 10
-
-			default: // 320-8191
-				for walkerLen < 14 {
-					if i >= clen {
-						return nil, errDecompress
-					}
-					walker |= int32(data[i]&0xff) << (24 - uint(walkerLen))
-					i++
-					walkerLen += 8
-				}
-				matchOff = int32(walker>>18) + 320
-				walker <<= 14
-				walkerLen -= 14
-			}
-		}
-
-		if walkerLen == 0 {
-			if i >= clen {
-				return nil, errDecompress
-			}
-			walker = int32(data[i]) << 24
-			i++
-			walkerLen = 8
-		}
-
-		// Decode length of match.
-		var matchLen int32
-		if walker >= 0 {
-			// Special case — length of 3 is in bit 0.
-			matchLen = 3
-			walker <<= 1
-			walkerLen--
-		} else {
-			matchBits := int32(11)
-			if big {
-				matchBits = 14
-			}
-			for {
-				walker <<= 1
-				walkerLen--
-				if walkerLen == 0 {
-					if i >= clen {
-						return nil, errDecompress
-					}
-					walker = int32(data[i]) << 24
-					i++
-					walkerLen = 8
-				}
-				if walker >= 0 {
-					break
-				}
-				matchBits--
-				if matchBits == 0 {
-					return nil, errDecompress
-				}
-			}
-			if big {
-				matchLen = 16 - matchBits
-			} else {
-				matchLen = 13 - matchBits
-			}
-			walker <<= 1
-			walkerLen--
-			for walkerLen < matchLen {
-				if i >= clen {
-					return nil, errDecompress
-				}
-				walker |= int32(data[i]&0xff) << (24 - uint(walkerLen))
-				i++
-				walkerLen += 8
-			}
-
-			bits := matchLen
-			matchLen = walker >> (32 - uint(bits))
-			matchLen &= (1 << uint(bits)) - 1
-			matchLen |= 1 << uint(bits)
-			walker <<= uint(bits)
-			walkerLen -= bits
-		}
-
-		if nextOffset+matchLen >= dictSize {
-			return nil, errDecompress
-		}
-
-		// Copy match — areas can overlap, so copy byte by byte.
-		mask := int32(65535)
-		if !big {
-			mask = 8191
-		}
-		k := (nextOffset - matchOff) & mask
-		for matchLen > 0 {
-			d.hist[nextOffset] = d.hist[k]
-			nextOffset++
-			k = (k + 1) & mask
-			matchLen--
+			pos += count
 		}
 	}
+	return pos, r.Remaining() == 0 || r.Peek() == 0
+}
 
-	d.off = uint32(nextOffset)
+// copyMatch reads an offset and a length. Source bytes wrap inside the
+// chosen dictionary, including matches that refer to their own output.
+func copyMatch(window []byte, pos int, r *bulk.Reader, word uint32) (int, bool) {
+	prefix, width, base := offsetCode(word, len(window) == dictSize)
+	distance := base + int(word<<prefix>>(32-width))
+	if distance >= len(window) || !r.Advance(prefix+width) {
+		return 0, false
+	}
+	count, ok := r.MatchLength()
+	if !ok || count >= len(window) || count > len(window)-pos {
+		return 0, false
+	}
+	bulk.CopyMatch(window[pos:pos+count], window, pos, distance)
+	return count, true
+}
 
-	roff := uint32(oldOffset)
-	rlen := uint32(nextOffset - oldOffset)
-
-	// Return a copy so the caller owns the slice.
-	out := make([]byte, rlen)
-	copy(out, d.hist[roff:roff+rlen])
-	return out, nil
+// offsetCode returns the prefix width, suffix width and offset bias.
+// RDP 5.0 adds a fourth distance range (MS-RDPBCGR 3.1.8.4.2.2.1).
+func offsetCode(word uint32, big bool) (int, int, int) {
+	if big {
+		switch {
+		case word>>27 == 0b11111:
+			return 5, 6, 0
+		case word>>27 == 0b11110:
+			return 5, 8, 64
+		case word>>28 == 0b1110:
+			return 4, 11, 320
+		default:
+			return 3, 16, 2368
+		}
+	}
+	switch word >> 28 {
+	case 0b1111:
+		return 4, 6, 0
+	case 0b1110:
+		return 4, 8, 64
+	default:
+		return 3, 13, 320
+	}
 }

@@ -1,0 +1,410 @@
+[
+  {
+    "name": "Start a wrapped match one byte early",
+    "file": "protocol/internal/bulk/history.go",
+    "package": "./protocol/internal/bulk",
+    "run": "^TestCopyMatch$",
+    "old": "start += len(history)",
+    "new": "start += len(history)\n\t\tif start>0 {start--}"
+  },
+  {
+    "name": "Skip the wrapped part of a history read",
+    "file": "protocol/internal/bulk/history.go",
+    "package": "./protocol/internal/bulk",
+    "run": "^TestCopyMatch$",
+    "old": "copy(seed[first:], history)",
+    "new": "clear(seed[first:])"
+  },
+  {
+    "name": "Repeat only one byte for overlapping matches",
+    "file": "protocol/internal/bulk/history.go",
+    "package": "./protocol/internal/bulk",
+    "run": "^TestCopyMatch$",
+    "old": "copy(dst[written:], dst[:written])",
+    "new": "copy(dst[written:], dst[:1])"
+  },
+  {
+    "name": "Consume a second bit for length three",
+    "file": "protocol/internal/bulk/reader.go",
+    "package": "./protocol/internal/bulk",
+    "run": "^TestMatchLength$",
+    "old": "return 3, r.Advance(1)",
+    "new": "return 3, r.Advance(2)"
+  },
+  {
+    "name": "Ignore the tail bit offset",
+    "file": "protocol/internal/bulk/reader.go",
+    "package": "./protocol/internal/bulk",
+    "run": "^TestMatchLength$",
+    "old": "binary.BigEndian.Uint64(tail[:]) << shift",
+    "new": "binary.BigEndian.Uint64(tail[:]) << 0"
+  },
+  {
+    "name": "Ignore the bit offset in a full word",
+    "file": "protocol/internal/bulk/reader.go",
+    "package": "./protocol/internal/bulk",
+    "run": "^TestMatchLength$",
+    "old": "binary.BigEndian.Uint64(src) << shift",
+    "new": "binary.BigEndian.Uint64(src) << 0"
+  },
+  {
+    "name": "Use the wrong length suffix width",
+    "file": "protocol/internal/bulk/reader.go",
+    "package": "./protocol/internal/bulk",
+    "run": "^TestMatchLength$",
+    "old": "int(word<<k>>(32-k))",
+    "new": "int(word<<k>>(33-k))"
+  },
+  {
+    "name": "Reject the largest legal length",
+    "file": "protocol/internal/bulk/reader.go",
+    "package": "./protocol/internal/bulk",
+    "run": "^TestMatchLength$",
+    "old": "k > 15",
+    "new": "k >= 15"
+  },
+  {
+    "name": "Permit a 16-bit length suffix",
+    "file": "protocol/internal/bulk/reader.go",
+    "package": "./protocol/internal/bulk",
+    "run": "^TestShortLength$",
+    "old": "k > 15",
+    "new": "k > 16"
+  },
+  {
+    "name": "Consume incomplete length fields",
+    "file": "protocol/internal/bulk/reader.go",
+    "package": "./protocol/internal/bulk",
+    "run": "^TestShortLength$",
+    "old": "!r.Advance(2*k)",
+    "new": "!r.Advance(2*k-1)"
+  },
+  {
+    "name": "Allow padding on missing data",
+    "file": "protocol/internal/bulk/reader.go",
+    "package": "./protocol/internal/bulk",
+    "run": "^TestBitBoundaries$",
+    "old": "(len(src) == 0 && padding != 0)",
+    "new": "(false && len(src) == 0 && padding != 0)"
+  },
+  {
+    "name": "Accept eight padding bits",
+    "file": "protocol/internal/bulk/reader.go",
+    "package": "./protocol/internal/bulk",
+    "run": "^TestBitBoundaries$",
+    "old": "padding > 7",
+    "new": "padding > 8"
+  },
+  {
+    "name": "Allow the bit cursor to move backwards",
+    "file": "protocol/internal/bulk/reader.go",
+    "package": "./protocol/internal/bulk",
+    "run": "^TestBitBoundaries$",
+    "old": "if n < 0 || n > r.Remaining()",
+    "new": "if n > r.Remaining()"
+  },
+  {
+    "name": "Count padding as raw bytes",
+    "file": "protocol/internal/bulk/reader.go",
+    "package": "./protocol/internal/bulk",
+    "run": "^TestBitBoundaries$",
+    "old": "n > (r.Remaining()-skip)/8",
+    "new": "n > (r.Remaining()-skip+7)/8"
+  },
+  {
+    "name": "Ignore byte alignment for raw runs",
+    "file": "protocol/internal/bulk/reader.go",
+    "package": "./protocol/internal/bulk",
+    "run": "^TestBitBoundaries$",
+    "old": "skip := -r.pos & 7",
+    "new": "skip := 0"
+  },
+  {
+    "name": "Lose the high bit of a nine-bit literal",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestPacketHistory$",
+    "old": "0x80 | byte(word>>23&0x7f)",
+    "new": "byte(word>>23&0x7f)"
+  },
+  {
+    "name": "Clear the window on a cursor reset",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestPacketHistory$",
+    "old": "if ctype&FlagFlush != 0",
+    "new": "if ctype&(FlagReset|FlagFlush) != 0"
+  },
+  {
+    "name": "Keep old bytes at flush",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestPacketHistory$",
+    "old": "clear(d.hist[:])",
+    "new": "_ = d.hist[0]"
+  },
+  {
+    "name": "Return borrowed history from MPPC",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestPacketHistory$",
+    "old": "return slices.Clone(window[start:end]), nil",
+    "new": "return slices.Clip(window[start:end]), nil"
+  },
+  {
+    "name": "Shift the RDP 4.0 medium offset bias",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestOffsetRanges$",
+    "old": "return 4, 8, 64",
+    "new": "return 4, 8, 65"
+  },
+  {
+    "name": "Shift the RDP 4.0 long offset bias",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestOffsetRanges$",
+    "old": "return 3, 13, 320",
+    "new": "return 3, 13, 321"
+  },
+  {
+    "name": "Shift the RDP 5.0 short offset bias",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestOffsetRanges$",
+    "old": "return 5, 6, 0",
+    "new": "return 5, 6, 1"
+  },
+  {
+    "name": "Shift the RDP 5.0 medium offset bias",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestOffsetRanges$",
+    "old": "return 5, 8, 64",
+    "new": "return 5, 8, 65"
+  },
+  {
+    "name": "Shift the RDP 5.0 long offset bias",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestOffsetRanges$",
+    "old": "return 4, 11, 320",
+    "new": "return 4, 11, 321"
+  },
+  {
+    "name": "Shift the RDP 5.0 extended offset bias",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestOffsetRanges$",
+    "old": "return 3, 16, 2368",
+    "new": "return 3, 16, 2369"
+  },
+  {
+    "name": "Use the large dictionary for RDP 4.0",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestLiteralLimit$",
+    "old": "window = window[:8<<10]",
+    "new": "window = window[:64<<10]"
+  },
+  {
+    "name": "Reject an exact match at the end of the 64 KiB window",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestWindowEnd$",
+    "old": "count > len(window)-pos",
+    "new": "count > len(window)-pos || pos+count >= dictSize"
+  },
+  {
+    "name": "Overwrite the cursor before rejecting a long match",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestWindowEnd$",
+    "old": "count > len(window)-pos {\n\t\treturn 0, false",
+    "new": "count > len(window)-pos {\n\t\twindow[pos] = 0\n\t\treturn 0, false"
+  },
+  {
+    "name": "Accept unsupported compressed packet types",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestInvalidPacket$",
+    "old": "if ctype&0x0f > TypeRDP5 {",
+    "new": "if false && ctype&0x0f > TypeRDP5 {"
+  },
+  {
+    "name": "Accept nonzero MPPC padding",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestInvalidPacket$",
+    "old": "r.Remaining() == 0 || r.Peek() == 0",
+    "new": "true"
+  },
+  {
+    "name": "Allow an offset beyond the last dictionary index",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestInvalidPacket$",
+    "old": "distance >= len(window)",
+    "new": "distance > len(window)"
+  },
+  {
+    "name": "Allow a match as long as the small dictionary",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestInvalidPacket$",
+    "old": "count >= len(window) || ",
+    "new": ""
+  },
+  {
+    "name": "Advance the MPPC cursor past the decoded bytes",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^FuzzDecompress$",
+    "old": "d.off = end",
+    "new": "d.off = end+1"
+  },
+  {
+    "name": "Append a single message after stale buffer contents",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestWrappedHistory$",
+    "old": "dst = dst[:0]",
+    "new": "// keep the old output length"
+  },
+  {
+    "name": "Drop wrapped history writes",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestWrappedHistory$",
+    "old": "copy(d.history[:], data[n:])",
+    "new": "clear(d.history[:len(data)-n])"
+  },
+  {
+    "name": "Leave old bytes in the reset ring",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestWrappedHistory$",
+    "old": "clear(d.history[:])",
+    "new": "d.history[0] = 0"
+  },
+  {
+    "name": "Ignore an uncompressed segment in history",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestSegmentHistory$",
+    "old": "d.historyWrite(seg[1:])",
+    "new": "_ = seg[1:]"
+  },
+  {
+    "name": "Skip recording expanded matches",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestSegmentHistory$",
+    "old": "d.historyWrite(out)",
+    "new": "_ = out"
+  },
+  {
+    "name": "Forget the ring between messages",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestSegmentHistory$",
+    "old": "dst = dst[:0]",
+    "new": "dst = dst[:0]\n\td.Reset()"
+  },
+  {
+    "name": "Reject the largest legal distance",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestDistanceLimit$",
+    "old": "case value > historySize:",
+    "new": "case value >= historySize:"
+  },
+  {
+    "name": "Accept the first invalid distance",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestDistanceLimit$",
+    "old": "case value > historySize:",
+    "new": "case value > historySize+1:"
+  },
+  {
+    "name": "Enforce only the segment limit before writing",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestDeclaredLimit$",
+    "old": "min(len(dst)+maxSegmentSize, int(size))",
+    "new": "len(dst)+maxSegmentSize"
+  },
+  {
+    "name": "Allow raw data to exceed a multipart budget",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestDeclaredLimit$",
+    "old": "if len(seg)-1 > limit-len(dst) {",
+    "new": "if false && len(seg)-1 > limit-len(dst) {"
+  },
+  {
+    "name": "Write a literal past the packet budget",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestDeclaredLimit$",
+    "old": "if remaining == 0 {",
+    "new": "if false && remaining == 0 {"
+  },
+  {
+    "name": "Write a match past the packet budget",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestDeclaredLimit$",
+    "old": "if n > remaining {\n\t\t\treturn",
+    "new": "if false && n > remaining {\n\t\t\treturn"
+  },
+  {
+    "name": "Write an aligned run past the packet budget",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestDeclaredLimit$",
+    "old": "if n > remaining {\n\t\treturn",
+    "new": "if false && n > remaining {\n\t\treturn"
+  },
+  {
+    "name": "Use padding as a fixed literal prefix",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestInvalidSegments$",
+    "old": "if !r.Advance(int(token.prefixBits)) {",
+    "new": "if !r.Advance(min(int(token.prefixBits),r.Remaining())) {"
+  },
+  {
+    "name": "Allow an incomplete literal field",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestInvalidSegments$",
+    "old": "if !r.Advance(int(token.valueBits)) {",
+    "new": "if !r.Advance(min(int(token.valueBits),r.Remaining())) {"
+  },
+  {
+    "name": "Ignore an extra byte after multipart segments",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestInvalidSegments$",
+    "old": " || len(src) != 0 {",
+    "new": " {"
+  },
+  {
+    "name": "Emit part of a truncated raw run",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestInvalidSegments$",
+    "old": "data, ok := r.AlignedBytes(n)\n\tif !ok {",
+    "new": "data, ok := r.AlignedBytes(n)\n\tif !ok {\n\t\td.historyWrite([]byte{1})"
+  },
+  {
+    "name": "Skip the literal history write",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^FuzzDecompress$",
+    "old": "d.history[d.historyIdx] = b",
+    "new": "d.history[d.historyIdx] = 0"
+  }
+]

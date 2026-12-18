@@ -1,13 +1,41 @@
 package zgfx
 
-import "testing"
+import (
+	"encoding/binary"
+	"testing"
+)
 
-// FuzzDecompress checks that arbitrary server data never panics. Inputs that
-// once did are kept under testdata/fuzz/FuzzDecompress.
+// FuzzDecompress checks the segment limit, declared size and ring history.
 func FuzzDecompress(f *testing.F) {
-	f.Add([]byte{0xe0, 0x04, 0, 0})
+	f.Add([]byte{0xe0, 0x04, 1, 2})
+	f.Add([]byte{0xe0, 0x24, 0x20, 0x80, 7})
+	f.Add([]byte{0xe0, 0x24, 0x88, 0x7f, 0xf8, 0, 0, 6})
+	f.Add([]byte{0xe1, 1, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 10, 20})
 	f.Fuzz(func(t *testing.T, src []byte) {
 		var d Decompressor
-		d.Decompress(nil, src)
+		got, err := d.Decompress(nil, src)
+		if err != nil {
+			return
+		}
+		if len(src) < 2 || len(got) > 64<<20 || d.historyIdx != len(got)%len(d.history) {
+			t.Fatalf("decoded %d bytes, history cursor %d", len(got), d.historyIdx)
+		}
+		switch src[0] {
+		case 0xe0:
+			if len(got) > 65535 {
+				t.Fatalf("decoded %d bytes in one segment", len(got))
+			}
+		case 0xe1:
+			if len(src) < 7 || uint64(len(got)) != uint64(binary.LittleEndian.Uint32(src[3:])) {
+				t.Fatalf("incorrect multipart size %d", len(got))
+			}
+		default:
+			t.Fatalf("accepted descriptor %x", src[0])
+		}
+		for i := max(0, len(got)-len(d.history)); i < len(got); i++ {
+			if got[i] != d.history[i%len(d.history)] {
+				t.Fatalf("output byte %d differs from history", i)
+			}
+		}
 	})
 }

@@ -3,10 +3,12 @@ package zgfx
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"strings"
 	"testing"
 )
 
+// TestDecompressOutputLimits checks segment and message limits.
 func TestDecompressOutputLimits(t *testing.T) {
 	for _, size := range []uint32{32 << 20, maxDecompressedSize + 1, 0xffffffff} {
 		src := make([]byte, 12)
@@ -46,6 +48,7 @@ func TestDecompressOutputLimits(t *testing.T) {
 	}
 }
 
+// TestDecompressUncompressedSingle checks raw history.
 func TestDecompressUncompressedSingle(t *testing.T) {
 	// Single segment, uncompressed: descriptor=0xE0, flags=0x00 (no COMPRESSED bit)
 	payload := []byte{0x48, 0x65, 0x6C, 0x6C, 0x6F} // "Hello"
@@ -71,6 +74,7 @@ func TestDecompressUncompressedSingle(t *testing.T) {
 	}
 }
 
+// TestDecompressMultipartUncompressed joins raw segments.
 func TestDecompressMultipartUncompressed(t *testing.T) {
 	// Multipart with 2 uncompressed segments
 	seg1 := []byte{0x00, 0x41, 0x42} // flags=0x00 uncompressed, "AB"
@@ -100,6 +104,7 @@ func TestDecompressMultipartUncompressed(t *testing.T) {
 	}
 }
 
+// TestDecompressCompressedLiteral checks a nine-bit literal.
 func TestDecompressCompressedLiteral(t *testing.T) {
 	// Compressed segment with a single literal byte 'A' (0x41).
 	// Token 0: prefix=0 (1 bit), 8 extra bits for byte value
@@ -114,8 +119,7 @@ func TestDecompressCompressedLiteral(t *testing.T) {
 		7, // padding bits
 	}
 
-	src := []byte{0xE0} // single segment
-	src = append(src, seg...)
+	src := append([]byte{0xE0}, seg...)
 
 	d := &Decompressor{}
 	got, err := d.Decompress(nil, src)
@@ -127,6 +131,7 @@ func TestDecompressCompressedLiteral(t *testing.T) {
 	}
 }
 
+// TestDecompressCompressedShortcutLiteral checks a fixed byte.
 func TestDecompressCompressedShortcutLiteral(t *testing.T) {
 	// Test a shortcut literal: token 6 (prefix=11000, 5 bits) → literal 0x00
 	// Binary: 11000 = 5 bits
@@ -139,8 +144,7 @@ func TestDecompressCompressedShortcutLiteral(t *testing.T) {
 		3,    // padding bits
 	}
 
-	src := []byte{0xE0}
-	src = append(src, seg...)
+	src := append([]byte{0xE0}, seg...)
 
 	d := &Decompressor{}
 	got, err := d.Decompress(nil, src)
@@ -152,10 +156,10 @@ func TestDecompressCompressedShortcutLiteral(t *testing.T) {
 	}
 }
 
+// TestDecompressBufferReuse checks caller storage.
 func TestDecompressBufferReuse(t *testing.T) {
 	seg := []byte{0x00, 0x48, 0x49} // uncompressed "HI"
-	src := []byte{0xE0}
-	src = append(src, seg...)
+	src := append([]byte{0xE0}, seg...)
 
 	d := &Decompressor{}
 	dst := make([]byte, 0, 100)
@@ -172,6 +176,7 @@ func TestDecompressBufferReuse(t *testing.T) {
 	}
 }
 
+// TestDecompressErrors checks malformed headers.
 func TestDecompressErrors(t *testing.T) {
 	d := &Decompressor{}
 
@@ -192,6 +197,7 @@ func TestDecompressErrors(t *testing.T) {
 	}
 }
 
+// TestPrefixLookupTable checks short prefix coverage.
 func TestPrefixLookupTable(t *testing.T) {
 	// Verify token 0 (literal with 8 extra bits): prefix bit 0 → indices 0..255
 	for i := range 256 {
@@ -239,5 +245,148 @@ func TestPrefixLookupTable(t *testing.T) {
 	// 40 tokens cover most of the 512 space; a few 9-bit patterns are unused
 	if populated < 480 {
 		t.Fatalf("too few populated entries = %d, expected >= 480", populated)
+	}
+}
+
+// TestWrappedHistory crosses the ring boundary in a raw run and then
+// copies a match that wraps and repeats three times.
+func TestWrappedHistory(t *testing.T) {
+	var d Decompressor
+	d.historyIdx = len(d.history) - 2
+	src := []byte{
+		0xe0, 0x24,
+		0x88, 0, 1, 0x80, 'A', 'B', 'C', // raw run, 3 bytes
+		0x88, 0xf1, 0, // distance 3, length 9, no padding
+	}
+	buf := bytes.Repeat([]byte{0x77}, 13)
+	got, err := d.Decompress(buf, src)
+	if err != nil || string(got) != "ABCABCABCABC" {
+		t.Fatalf("wrapped match %q, %v", got, err)
+	}
+	if &got[0] != &buf[0] || buf[12] != 0x77 {
+		t.Fatal("wrong output region")
+	}
+	if d.historyIdx != 10 || string(d.history[len(d.history)-2:]) != "AB" || string(d.history[:10]) != "CABCABCABC" {
+		t.Fatalf("unexpected ring contents at %d", d.historyIdx)
+	}
+	d.Reset()
+	if d.historyIdx != 0 || d.history[0] != 0 || d.history[len(d.history)-1] != 0 {
+		t.Fatal("reset left history behind")
+	}
+}
+
+// TestSegmentHistory checks that a later segment can use raw bytes from
+// the previous one, and that the next message can use the match output.
+func TestSegmentHistory(t *testing.T) {
+	var d Decompressor
+	src := []byte{
+		0xe1, 2, 0, 8, 0, 0, 0,
+		3, 0, 0, 0, 4, 'A', 'B',
+		4, 0, 0, 0, 0x24, 0x88, 0xa8, 2, // distance 2, length 6
+	}
+	got, err := d.Decompress(nil, src)
+	if err != nil || string(got) != "ABABABAB" || d.historyIdx != 8 {
+		t.Fatalf("multipart %q, %v, cursor %d", got, err, d.historyIdx)
+	}
+	out, err := d.Decompress(got, []byte{0xe0, 0x24, 0x88, 0x80, 5})
+	if err != nil || string(out) != "ABA" || d.historyIdx != 11 {
+		t.Fatalf("next message %q, %v, cursor %d", out, err, d.historyIdx)
+	}
+}
+
+// TestDistanceLimit checks both sides of the 2,500,000-byte limit.
+func TestDistanceLimit(t *testing.T) {
+	var d Decompressor
+	copy(d.history[:], "XYZ")
+	got, err := d.Decompress(nil, []byte{0xe0, 0x24, 0xbd, 0x0a, 0x78, 0, 2})
+	if err != nil || string(got) != "XYZ" || d.historyIdx != 3 {
+		t.Fatalf("maximum distance %q, %v, cursor %d", got, err, d.historyIdx)
+	}
+	out, err := d.Decompress(nil, []byte{0xe0, 0x24, 0xbd, 0x0a, 0x78, 8, 2})
+	if !errors.Is(err, errBadDistance) || len(out) != 0 || d.historyIdx != 3 {
+		t.Fatalf("excess distance %q, %v, cursor %d", out, err, d.historyIdx)
+	}
+}
+
+// TestDeclaredLimit checks the multipart budget before the next write.
+func TestDeclaredLimit(t *testing.T) {
+	for _, tc := range []struct {
+		seg  []byte
+		size byte
+		want string
+	}{
+		{[]byte{2, 0, 0, 0, 4, 'B'}, 2, "AB"},
+		{[]byte{4, 0, 0, 0, 0x24, 0x21, 0, 7}, 2, "AB"},
+		{[]byte{9, 0, 0, 0, 0x24, 0x88, 0, 1, 0x80, 'B', 'C', 'D', 0}, 4, "ABCD"},
+		{[]byte{4, 0, 0, 0, 0x24, 0x88, 0x40, 5}, 4, "AAAA"},
+	} {
+		src := []byte{0xe1, 2, 0, tc.size, 0, 0, 0, 2, 0, 0, 0, 4, 'A'}
+		src = append(src, tc.seg...)
+		var d Decompressor
+		got, err := d.Decompress(nil, src)
+		if err != nil || string(got) != tc.want {
+			t.Fatalf("complete packet %x: %q, %v", src, got, err)
+		}
+		d.Reset()
+		src[3] = 1
+		buf := []byte{0x77, 0x77, 0x77, 0x77}
+		got, err = d.Decompress(buf[:0], src)
+		if !errors.Is(err, errOutputSize) || string(got) != "A" || buf[1] != 0x77 || d.historyIdx != 1 || d.history[1] != 0 {
+			t.Fatalf("segment %x: output %x, cursor %d, error %v", tc.seg, got, d.historyIdx, err)
+		}
+	}
+}
+
+// TestInvalidSegments checks truncated fields and invalid padding.
+func TestInvalidSegments(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  []byte
+		want error
+	}{
+		{"missing padding count", []byte{0xe0, 0x24}, errShortInput},
+		{"whole byte of padding", []byte{0xe0, 0x24, 0, 8}, errBadPadding},
+		{"short fixed prefix", []byte{0xe0, 0x24, 0xc0, 4}, errBitsExhausted},
+		{"short literal", []byte{0xe0, 0x24, 0x20, 0}, errBitsExhausted},
+		{"short match", []byte{0xe0, 0x24, 0x88, 0x40, 6}, errBadLength},
+		{"short count", []byte{0xe0, 0x24, 0x88, 0, 0, 0}, errBitsExhausted},
+		{"short raw run", []byte{0xe0, 0x24, 0x88, 0, 1, 0x80, 'A', 'B', 0}, errBitsExhausted},
+		{"raw uses padding", []byte{0xe0, 0x24, 0x88, 0, 1, 0x80, 'A', 'B', 'C', 1}, errBitsExhausted},
+		{"segment length", []byte{0xe1, 1, 0, 1, 0, 0, 0, 255, 255, 255, 255, 4}, errTruncated},
+		{"trailing data", []byte{0xe1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 4, 0}, errOutputSize},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var d Decompressor
+			got, err := d.Decompress(nil, tc.src)
+			if !errors.Is(err, tc.want) || len(got) != 0 || d.historyIdx != 0 {
+				t.Fatalf("got %x, %v, cursor %d, want %v", got, err, d.historyIdx, tc.want)
+			}
+		})
+	}
+}
+
+// BenchmarkDecompress measures 4096-byte segments with a reusable buffer.
+func BenchmarkDecompress(b *testing.B) {
+	for _, tc := range []struct {
+		name string
+		src  []byte
+	}{
+		{"literals", append([]byte{0xe0, 0x24}, make([]byte, 4096*9/8+1)...)},
+		{"match", []byte{0xe0, 0x24, 0x88, 0x7f, 0xf8, 0, 0, 6}}, // distance 1
+		{"raw run", append([]byte{0xe0, 0x24, 0x88, 8, 0, 0}, make([]byte, 4097)...)},
+		{"uncompressed", append([]byte{0xe0, 4}, make([]byte, 4096)...)},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			var d Decompressor
+			dst := make([]byte, 0, 4096)
+			b.SetBytes(4096)
+			b.ReportAllocs()
+			for b.Loop() {
+				got, err := d.Decompress(dst[:0], tc.src)
+				if err != nil || len(got) != 4096 {
+					b.Fatalf("got %d bytes, %v", len(got), err)
+				}
+			}
+		})
 	}
 }

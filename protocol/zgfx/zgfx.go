@@ -1,479 +1,271 @@
-// Package zgfx implements the RDP8 bulk compression codec (MS-RDPEGFX 3.1).
-//
-// All RDPGFX data from the server arrives wrapped in RDP_SEGMENTED_DATA.
-// This package handles both single-segment and multipart messages, applying
-// Huffman + LZ77 decompression with a persistent 2.5MB history buffer.
-//
-// Implements MS-RDPEGFX 3.1.
+// Package zgfx decompresses RDP 8.0 bulk data (MS-RDPEGFX 3.1.9.1).
 package zgfx
 
 import (
 	"context"
 	"encoding/binary"
 	"log/slog"
+	"slices"
+
+	"github.com/frostedpinecone/gopher-rdp/protocol/internal/bulk"
 )
 
+// historySize is the maximum RDP 8.0 match distance.
 const historySize = 2_500_000
 
-// MS-RDPEGFX 3.1.9.1.2 limits each segment to 65,535 decoded bytes.
+// maxSegmentSize bounds one decoded segment (MS-RDPEGFX 3.1.9.1.2).
 const maxSegmentSize = 65535
-const maxDecompressedSize = 64 * 1024 * 1024
 
-// Decompressor maintains ZGFX decompression state including the history buffer.
+// maxDecompressedSize caps the combined output of one graphics message.
+const maxDecompressedSize = 64 << 20
+
+// Decompressor keeps a circular history across segments and messages.
 type Decompressor struct {
 	history    [historySize]byte
-	historyIdx uint32
-
-	// Bit reader state (reset per segment)
-	bits       []byte
-	bitPos     uint32 // current bit position in the segment
-	bitsRemain uint32 // total available bits
+	historyIdx int
 	log        *slog.Logger
 }
 
-// Reset reinitializes the history buffer to all zeros and resets the write
-// position, as required by MS-RDPEGFX 3.1.8.1.1 when a Reset Graphics PDU
-// is processed.
+// Reset clears the history and returns the write cursor to the start.
 func (d *Decompressor) Reset() {
 	clear(d.history[:])
 	d.historyIdx = 0
 }
 
-// Decompress decompresses RDP_SEGMENTED_DATA from src into dst.
-// dst is a reusable buffer that is grown as needed; the (possibly reallocated)
-// slice is returned for reuse by the caller.
-
 // SetLogger sets the logger for debug output.
 func (d *Decompressor) SetLogger(log *slog.Logger) { d.log = log }
 
+// Decompress expands one RDP_SEGMENTED_DATA message, reusing dst's storage.
+// On error, discard the output, which may contain a partial message.
 func (d *Decompressor) Decompress(dst, src []byte) ([]byte, error) {
-	if len(src) < 1 {
+	dst = dst[:0]
+	if len(src) == 0 {
 		return dst, errShortInput
 	}
 
-	descriptor := src[0]
-	switch descriptor {
-	case 0xE0: // Single segment
-		if len(src) < 2 {
-			return dst, errShortInput
-		}
+	switch src[0] {
+	case 0xe0:
 		if d.log != nil {
 			d.log.LogAttrs(context.Background(), slog.LevelDebug, "zgfx decompress single", slog.Int("srcLen", len(src)))
 		}
-		return d.decompressSegment(dst, src[1:])
-
-	case 0xE1: // Multipart
-		if len(src) < 7 {
-			return dst, errShortInput
-		}
-		segCount := binary.LittleEndian.Uint16(src[1:3])
-		uncompSize := binary.LittleEndian.Uint32(src[3:7])
-		if segCount == 0 || int(segCount) > (len(src)-7)/5 || uncompSize > maxDecompressedSize {
-			return dst, errOutputSize
-		}
-		if d.log != nil {
-			d.log.LogAttrs(context.Background(), slog.LevelDebug, "zgfx decompress multi", slog.Int("segments", int(segCount)), slog.Int("uncompSize", int(uncompSize)), slog.Int("srcLen", len(src)))
-		}
-		off := 7
-
-		// Grow only as bytes are decoded; the advertised size is untrusted.
-		dst = dst[:0]
-
-		for i := 0; i < int(segCount); i++ {
-			if off+4 > len(src) {
-				return dst, errTruncated
-			}
-			segSize := binary.LittleEndian.Uint32(src[off : off+4])
-			off += 4
-			if uint64(segSize) > uint64(len(src)-off) {
-				return dst, errTruncated
-			}
-			var err error
-			dst, err = d.decompressSegment(dst, src[off:off+int(segSize)])
-			if err != nil {
-				return dst, err
-			}
-			if len(dst) > int(uncompSize) {
-				return dst, errOutputSize
-			}
-			off += int(segSize)
-		}
-		if len(dst) != int(uncompSize) || off != len(src) {
-			return dst, errOutputSize
-		}
-		return dst, nil
-
+		return d.decompressSegment(dst, src[1:], maxSegmentSize)
+	case 0xe1:
+		return d.multipart(dst, src)
 	default:
 		return dst, errBadDescriptor
 	}
 }
 
-func (d *Decompressor) decompressSegment(dst, seg []byte) ([]byte, error) {
-	if len(seg) < 1 {
+// multipart checks the envelope, limiting growth to actual output.
+// Each length includes the segment header but excludes the length itself.
+func (d *Decompressor) multipart(dst, src []byte) ([]byte, error) {
+	if len(src) < 7 {
 		return dst, errShortInput
 	}
-	if len(dst) > maxDecompressedSize {
+	count := int(binary.LittleEndian.Uint16(src[1:]))
+	size := binary.LittleEndian.Uint32(src[3:])
+	if count == 0 || count > (len(src)-7)/5 || size > maxDecompressedSize {
 		return dst, errOutputSize
 	}
-	limit := min(len(dst)+maxSegmentSize, maxDecompressedSize)
-
-	flags := seg[0]
-	if flags&0x20 == 0 {
-		// Uncompressed segment — copy directly and add to history
-		data := seg[1:]
-		if len(data) > limit-len(dst) {
-			return dst, errOutputSize
+	if d.log != nil {
+		d.log.LogAttrs(context.Background(), slog.LevelDebug, "zgfx decompress multi",
+			slog.Int("segments", count), slog.Int("uncompSize", int(size)), slog.Int("srcLen", len(src)))
+	}
+	src = src[7:]
+	for range count {
+		if len(src) < 4 {
+			return dst, errTruncated
 		}
-		dst = append(dst, data...)
-		d.historyWrite(data)
-		return dst, nil
-	}
-
-	// Compressed segment: last byte = number of padding bits
-	if len(seg) < 2 {
-		return dst, errShortInput
-	}
-	lastByte := seg[len(seg)-1]
-	d.bits = seg[1 : len(seg)-1] // strip flags byte and tail padding byte
-	if uint32(lastByte) > uint32(len(d.bits))*8 {
-		// More padding than data would underflow bitsRemain and read past d.bits.
-		return dst, errBadPadding
-	}
-	d.bitPos = 0
-	d.bitsRemain = uint32(len(d.bits))*8 - uint32(lastByte)
-
-	// Use direct indexing when dst has sufficient capacity (common after first frame).
-	// pos tracks the write position within dst; we re-slice at the end.
-	pos := len(dst)
-
-	for d.bitPos < d.bitsRemain {
-		// Huffman decode via prefix lookup
-		token, err := d.readToken()
+		n := binary.LittleEndian.Uint32(src)
+		src = src[4:]
+		if uint64(n) > uint64(len(src)) {
+			return dst, errTruncated
+		}
+		var err error
+		limit := min(len(dst)+maxSegmentSize, int(size))
+		dst, err = d.decompressSegment(dst, src[:n], limit)
 		if err != nil {
-			dst = dst[:pos]
 			return dst, err
 		}
-
-		if token.tokenType == 0 {
-			// Literal byte
-			if pos >= limit {
-				return dst, errOutputSize
-			}
-			val, err := d.readBits(int(token.valueBits))
-			if err != nil {
-				dst = dst[:pos]
-				return dst, err
-			}
-			b := byte(token.valueBase + val)
-			if pos < cap(dst) {
-				dst = dst[:pos+1]
-				dst[pos] = b
-			} else {
-				dst = append(dst, b)
-			}
-			pos++
-			d.history[d.historyIdx] = b
-			d.historyIdx++
-			if d.historyIdx >= historySize {
-				d.historyIdx = 0
-			}
-		} else {
-			// Match token
-			extra, err := d.readBits(int(token.valueBits))
-			if err != nil {
-				dst = dst[:pos]
-				return dst, err
-			}
-			distance := int(token.valueBase) + int(extra)
-
-			if distance == 0 {
-				// Unencoded run: 15-bit count, byte-align, then raw bytes
-				count, err := d.readBits(15)
-				if err != nil {
-					dst = dst[:pos]
-					return dst, err
-				}
-				d.byteAlign()
-				// Read raw bytes directly from bit stream
-				n := int(count)
-				if n > limit-pos {
-					return dst, errOutputSize
-				}
-				for range n {
-					val, err := d.readBits(8)
-					if err != nil {
-						dst = dst[:pos]
-						return dst, err
-					}
-					b := byte(val)
-					if pos < cap(dst) {
-						dst = dst[:pos+1]
-						dst[pos] = b
-					} else {
-						dst = append(dst, b)
-					}
-					pos++
-					d.history[d.historyIdx] = b
-					d.historyIdx++
-					if d.historyIdx >= historySize {
-						d.historyIdx = 0
-					}
-				}
-			} else {
-				// LZ77 match: decode length, copy from history
-				length, err := d.readMatchLength()
-				if err != nil {
-					dst = dst[:pos]
-					return dst, err
-				}
-
-				// A match cannot reach further back than the history holds.
-				if length > limit-pos {
-					return dst, errOutputSize
-				}
-				if distance > historySize {
-					dst = dst[:pos]
-					return dst, errBadDistance
-				}
-
-				// Copy from history ring buffer (byte-at-a-time for overlap)
-				srcIdx := int(d.historyIdx) - distance
-				if srcIdx < 0 {
-					srcIdx += historySize
-				}
-				for range length {
-					b := d.history[srcIdx%historySize]
-					if pos < cap(dst) {
-						dst = dst[:pos+1]
-						dst[pos] = b
-					} else {
-						dst = append(dst, b)
-					}
-					pos++
-					d.history[d.historyIdx] = b
-					d.historyIdx++
-					if d.historyIdx >= historySize {
-						d.historyIdx = 0
-					}
-					srcIdx++
-				}
-			}
-		}
+		src = src[n:]
 	}
-
-	dst = dst[:pos]
+	if len(dst) != int(size) || len(src) != 0 {
+		return dst, errOutputSize
+	}
 	return dst, nil
 }
 
-// historyWrite adds data to the history ring buffer.
-func (d *Decompressor) historyWrite(data []byte) {
-	for _, b := range data {
-		d.history[d.historyIdx] = b
-		d.historyIdx++
-		if d.historyIdx >= historySize {
-			d.historyIdx = 0
+// decompressSegment appends a segment without exceeding the caller's
+// cumulative byte limit. The final compressed byte counts padding bits.
+func (d *Decompressor) decompressSegment(dst, seg []byte, limit int) ([]byte, error) {
+	if len(seg) == 0 {
+		return dst, errShortInput
+	}
+	if seg[0]&0x20 == 0 {
+		if len(seg)-1 > limit-len(dst) {
+			return dst, errOutputSize
 		}
+		d.historyWrite(seg[1:])
+		return append(dst, seg[1:]...), nil
 	}
-}
-
-// readMatchLength reads a variable-length match length.
-// Read 1 bit; if 0 → length=3.
-// Otherwise count=4, extra=2, then for each additional 1-bit: count*=2, extra++.
-// Finally read extra bits and add to count.
-func (d *Decompressor) readMatchLength() (int, error) {
-	bit, err := d.readBits(1)
-	if err != nil {
-		return 0, err
+	if len(seg) < 2 {
+		return dst, errShortInput
 	}
-	if bit == 0 {
-		return 3, nil
+	last := len(seg) - 1
+	r, ok := bulk.NewReader(seg[1:last], seg[last])
+	if !ok {
+		return dst, errBadPadding
 	}
-
-	count := 4
-	extra := 2
-	for {
-		bit, err := d.readBits(1)
+	for r.Remaining() > 0 {
+		var err error
+		dst, err = d.decodeToken(dst, &r, limit-len(dst))
 		if err != nil {
-			return 0, err
-		}
-		if bit == 0 {
-			break
-		}
-		count *= 2
-		extra++
-		if count > maxSegmentSize {
-			return 0, errOutputSize
+			return dst, err
 		}
 	}
-
-	extraVal, err := d.readBits(extra)
-	if err != nil {
-		return 0, err
-	}
-	return count + int(extraVal), nil
+	return dst, nil
 }
 
-// readBits reads n bits from the compressed stream (MSB first).
-func (d *Decompressor) readBits(n int) (uint32, error) {
-	if d.bitPos+uint32(n) > d.bitsRemain {
-		return 0, errBitsExhausted
+// decodeToken expands one literal, byte-aligned raw run or history match.
+func (d *Decompressor) decodeToken(dst []byte, r *bulk.Reader, remaining int) ([]byte, error) {
+	token := prefixLookup[r.Peek()>>23]
+	if token.prefixBits == 0 {
+		return dst, errBadToken
+	}
+	if !r.Advance(int(token.prefixBits)) {
+		return dst, errBitsExhausted
+	}
+	value := token.valueBase
+	if token.valueBits != 0 {
+		extra := r.Peek() >> (32 - token.valueBits)
+		if !r.Advance(int(token.valueBits)) {
+			return dst, errBitsExhausted
+		}
+		value += extra
 	}
 
-	var val uint32
-	for range n {
-		byteIdx := d.bitPos >> 3
-		bitIdx := 7 - (d.bitPos & 7) // MSB first
-		val = (val << 1) | uint32((d.bits[byteIdx]>>bitIdx)&1)
-		d.bitPos++
+	switch {
+	case token.tokenType == 0:
+		if remaining == 0 {
+			return dst, errOutputSize
+		}
+		// Literal tokens encode either a fixed byte or eight extra bits.
+		b := byte(value & 0xff)
+		d.history[d.historyIdx] = b
+		d.historyIdx = (d.historyIdx + 1) % historySize
+		return append(dst, b), nil
+	case value == 0:
+		return d.rawRun(dst, r, remaining)
+	case value > historySize:
+		return dst, errBadDistance
+	default:
+		n, ok := r.MatchLength()
+		if !ok {
+			return dst, errBadLength
+		}
+		if n > remaining {
+			return dst, errOutputSize
+		}
+		return d.match(dst, int(value), n), nil
 	}
-	return val, nil
 }
 
-// byteAlign advances bitPos to the next byte boundary.
-func (d *Decompressor) byteAlign() {
-	rem := d.bitPos & 7
-	if rem != 0 {
-		d.bitPos += 8 - rem
+// rawRun reads a 15-bit byte count followed by byte-aligned data.
+func (d *Decompressor) rawRun(dst []byte, r *bulk.Reader, remaining int) ([]byte, error) {
+	n := int(r.Peek() >> 17)
+	if !r.Advance(15) {
+		return dst, errBitsExhausted
 	}
+	if n > remaining {
+		return dst, errOutputSize
+	}
+	data, ok := r.AlignedBytes(n)
+	if !ok {
+		return dst, errBitsExhausted
+	}
+	d.historyWrite(data)
+	return append(dst, data...), nil
 }
 
-// readToken reads a Huffman token using the prefix lookup table.
-func (d *Decompressor) readToken() (zgfxToken, error) {
-	if d.bitPos >= d.bitsRemain {
-		return zgfxToken{}, errBitsExhausted
-	}
-
-	// Peek at up to 9 bits for O(1) lookup
-	avail := int(d.bitsRemain - d.bitPos)
-	lookBits := min(avail, 9)
-
-	var prefix uint32
-	for i := range lookBits {
-		byteIdx := (d.bitPos + uint32(i)) >> 3
-		bitIdx := 7 - ((d.bitPos + uint32(i)) & 7)
-		prefix = (prefix << 1) | uint32((d.bits[byteIdx]>>bitIdx)&1)
-	}
-	// Left-justify to 9 bits
-	prefix <<= uint(9 - lookBits)
-
-	entry := prefixLookup[prefix]
-	if entry.prefixBits == 0 {
-		return zgfxToken{}, errBadToken
-	}
-
-	// Advance past the prefix bits
-	d.bitPos += uint32(entry.prefixBits)
-	return entry, nil
+// match expands a history reference before recording the new bytes.
+func (d *Decompressor) match(dst []byte, distance, n int) []byte {
+	dst = slices.Grow(dst, n)
+	out := dst[len(dst) : len(dst)+n]
+	bulk.CopyMatch(out, d.history[:], d.historyIdx, distance)
+	d.historyWrite(out)
+	return dst[:len(dst)+n]
 }
 
-// zgfxToken represents one entry in the ZGFX Huffman table.
+// historyWrite adds at most one segment to the history ring.
+func (d *Decompressor) historyWrite(data []byte) {
+	n := copy(d.history[d.historyIdx:], data)
+	copy(d.history[:], data[n:])
+	d.historyIdx = (d.historyIdx + len(data)) % historySize
+}
+
+// zgfxToken describes a prefix and the field immediately after it.
 type zgfxToken struct {
-	prefixBits uint8  // number of bits in the prefix code
-	tokenType  uint8  // 0 = literal, 1 = match
-	valueBase  uint32 // base value for literal byte or match distance
-	valueBits  uint8  // extra bits to read after prefix
+	code       uint16
+	prefixBits uint8
+	tokenType  uint8 // 0 for literal, 1 for match
+	valueBase  uint32
+	valueBits  uint8
 }
 
-// ZGFX Huffman token table (MS-RDPEGFX 3.1.8.1.1).
-// Fields: {prefixBits, tokenType, valueBase, valueBits}
-var tokenTable = [40]zgfxToken{
-	// idx  prefix           type  description
-	{1, 0, 0x00, 8},      // 0:  0          literal (8 extra bits → any byte)
-	{5, 1, 0, 5},         // 1:  10001      match, distance base=0
-	{5, 1, 32, 7},        // 2:  10010      match, distance base=32
-	{5, 1, 160, 9},       // 3:  10011      match, distance base=160
-	{5, 1, 672, 10},      // 4:  10100      match, distance base=672
-	{5, 1, 1696, 12},     // 5:  10101      match, distance base=1696
-	{5, 0, 0x00, 0},      // 6:  11000      literal byte 0x00
-	{5, 0, 0x01, 0},      // 7:  11001      literal byte 0x01
-	{6, 1, 5792, 14},     // 8:  101100     match, distance base=5792
-	{6, 1, 22176, 15},    // 9:  101101     match, distance base=22176
-	{6, 0, 0x02, 0},      // 10: 110100     literal byte 0x02
-	{6, 0, 0x03, 0},      // 11: 110101     literal byte 0x03
-	{6, 0, 0xFF, 0},      // 12: 110110     literal byte 0xFF
-	{7, 1, 54944, 18},    // 13: 1011100    match, distance base=54944
-	{7, 1, 317088, 20},   // 14: 1011101    match, distance base=317088
-	{7, 0, 0x04, 0},      // 15: 1101110    literal byte 0x04
-	{7, 0, 0x05, 0},      // 16: 1101111    literal byte 0x05
-	{7, 0, 0x06, 0},      // 17: 1110000    literal byte 0x06
-	{7, 0, 0x07, 0},      // 18: 1110001    literal byte 0x07
-	{7, 0, 0x08, 0},      // 19: 1110010    literal byte 0x08
-	{7, 0, 0x09, 0},      // 20: 1110011    literal byte 0x09
-	{7, 0, 0x0A, 0},      // 21: 1110100    literal byte 0x0A
-	{7, 0, 0x0B, 0},      // 22: 1110101    literal byte 0x0B
-	{7, 0, 0x3A, 0},      // 23: 1110110    literal byte 0x3A
-	{7, 0, 0x3B, 0},      // 24: 1110111    literal byte 0x3B
-	{7, 0, 0x3C, 0},      // 25: 1111000    literal byte 0x3C
-	{7, 0, 0x3D, 0},      // 26: 1111001    literal byte 0x3D
-	{7, 0, 0x3E, 0},      // 27: 1111010    literal byte 0x3E
-	{7, 0, 0x3F, 0},      // 28: 1111011    literal byte 0x3F
-	{7, 0, 0x40, 0},      // 29: 1111100    literal byte 0x40
-	{7, 0, 0x80, 0},      // 30: 1111101    literal byte 0x80
-	{8, 1, 1365664, 20},  // 31: 10111100   match, distance base=1365664
-	{8, 1, 2414240, 21},  // 32: 10111101   match, distance base=2414240
-	{8, 0, 0x0C, 0},      // 33: 11111100   literal byte 0x0C
-	{8, 0, 0x38, 0},      // 34: 11111101   literal byte 0x38
-	{8, 0, 0x39, 0},      // 35: 11111110   literal byte 0x39
-	{8, 0, 0x66, 0},      // 36: 11111111   literal byte 0x66
-	{9, 1, 4511392, 22},  // 37: 101111100  match, distance base=4511392
-	{9, 1, 8705696, 23},  // 38: 101111101  match, distance base=8705696
-	{9, 1, 17094304, 24}, // 39: 101111110  match, distance base=17094304
-}
-
-// Prefix codes matching ZGFX_TOKEN_TABLE.prefixCode values.
-var tokenPrefixCodes = [40]uint32{
-	0,   // 0:  0
-	17,  // 1:  10001
-	18,  // 2:  10010
-	19,  // 3:  10011
-	20,  // 4:  10100
-	21,  // 5:  10101
-	24,  // 6:  11000
-	25,  // 7:  11001
-	44,  // 8:  101100
-	45,  // 9:  101101
-	52,  // 10: 110100
-	53,  // 11: 110101
-	54,  // 12: 110110
-	92,  // 13: 1011100
-	93,  // 14: 1011101
-	110, // 15: 1101110
-	111, // 16: 1101111
-	112, // 17: 1110000
-	113, // 18: 1110001
-	114, // 19: 1110010
-	115, // 20: 1110011
-	116, // 21: 1110100
-	117, // 22: 1110101
-	118, // 23: 1110110
-	119, // 24: 1110111
-	120, // 25: 1111000
-	121, // 26: 1111001
-	122, // 27: 1111010
-	123, // 28: 1111011
-	124, // 29: 1111100
-	125, // 30: 1111101
-	188, // 31: 10111100
-	189, // 32: 10111101
-	252, // 33: 11111100
-	253, // 34: 11111101
-	254, // 35: 11111110
-	255, // 36: 11111111
-	380, // 37: 101111100
-	381, // 38: 101111101
-	382, // 39: 101111110
+// tokenTable lists the RDP 8.0 literal and distance codes. The final two
+// fields specify the base value and the number of additional bits.
+var tokenTable = [...]zgfxToken{
+	{0b0, 1, 0, 0x00, 8},
+	{0b10001, 5, 1, 0, 5},
+	{0b10010, 5, 1, 32, 7},
+	{0b10011, 5, 1, 160, 9},
+	{0b10100, 5, 1, 672, 10},
+	{0b10101, 5, 1, 1696, 12},
+	{0b11000, 5, 0, 0x00, 0},
+	{0b11001, 5, 0, 0x01, 0},
+	{0b101100, 6, 1, 5792, 14},
+	{0b101101, 6, 1, 22176, 15},
+	{0b110100, 6, 0, 0x02, 0},
+	{0b110101, 6, 0, 0x03, 0},
+	{0b110110, 6, 0, 0xFF, 0},
+	{0b1011100, 7, 1, 54944, 18},
+	{0b1011101, 7, 1, 317088, 20},
+	{0b1101110, 7, 0, 0x04, 0},
+	{0b1101111, 7, 0, 0x05, 0},
+	{0b1110000, 7, 0, 0x06, 0},
+	{0b1110001, 7, 0, 0x07, 0},
+	{0b1110010, 7, 0, 0x08, 0},
+	{0b1110011, 7, 0, 0x09, 0},
+	{0b1110100, 7, 0, 0x0A, 0},
+	{0b1110101, 7, 0, 0x0B, 0},
+	{0b1110110, 7, 0, 0x3A, 0},
+	{0b1110111, 7, 0, 0x3B, 0},
+	{0b1111000, 7, 0, 0x3C, 0},
+	{0b1111001, 7, 0, 0x3D, 0},
+	{0b1111010, 7, 0, 0x3E, 0},
+	{0b1111011, 7, 0, 0x3F, 0},
+	{0b1111100, 7, 0, 0x40, 0},
+	{0b1111101, 7, 0, 0x80, 0},
+	{0b10111100, 8, 1, 1365664, 20},
+	{0b10111101, 8, 1, 2414240, 21},
+	{0b11111100, 8, 0, 0x0C, 0},
+	{0b11111101, 8, 0, 0x38, 0},
+	{0b11111110, 8, 0, 0x39, 0},
+	{0b11111111, 8, 0, 0x66, 0},
+	{0b101111100, 9, 1, 4511392, 22},
+	{0b101111101, 9, 1, 8705696, 23},
+	{0b101111110, 9, 1, 17094304, 24},
 }
 
 // prefixLookup is a 512-entry table for O(1) Huffman prefix lookup.
 // Indexed by the first 9 bits of the stream (MSB-first, left-justified).
 var prefixLookup [512]zgfxToken
 
+// init fills all nine-bit lookahead values for each prefix.
 func init() {
-	for i := range tokenTable {
-		tk := tokenTable[i]
-		prefix := tokenPrefixCodes[i]
+	for _, tk := range tokenTable {
 		padBits := 9 - int(tk.prefixBits)
-		base := int(prefix) << padBits
+		base := int(tk.code) << padBits
 		count := 1 << padBits
 		for j := range count {
 			prefixLookup[base+j] = tk
@@ -488,11 +280,14 @@ var (
 	errBadDescriptor = zgfxError("zgfx: invalid descriptor byte")
 	errBitsExhausted = zgfxError("zgfx: bits exhausted")
 	errBadToken      = zgfxError("zgfx: invalid Huffman token")
-	errBadPadding    = zgfxError("zgfx: padding exceeds segment data")
+	errBadPadding    = zgfxError("zgfx: invalid segment padding")
+	errBadLength     = zgfxError("zgfx: invalid match length")
 	errBadDistance   = zgfxError("zgfx: match distance exceeds history")
 	errOutputSize    = zgfxError("zgfx: invalid or excessive decompressed size")
 )
 
+// zgfxError is a comparable decoder error.
 type zgfxError string
 
+// Error describes the failed ZGFX operation.
 func (e zgfxError) Error() string { return string(e) }

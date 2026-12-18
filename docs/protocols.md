@@ -47,9 +47,17 @@ pass-through independently.
 - [RemoteFX](../protocol/rfx/) includes progressive tile caching and
   wavelet reconstruction. [ClearCodec](../protocol/clearcodec/) can
   invoke [NSCodec](../protocol/nscodec/) for subregions.
-- [Bitmap decoding](../protocol/rle/) includes interleaved RLE and planar
-  decoding. [ZGFX](../protocol/zgfx/) and [MPPC](../protocol/mppc/) handle
-  bulk compression.
+- [MPPC](../protocol/mppc/) expands RDP 4.0 and 5.0 compressed payloads
+  on the slow and fast paths. The [client](../client.go) shares one
+  compression history across both paths.
+- [ZGFX](../protocol/zgfx/) expands single and multipart RDP 8.0 messages
+  before the [graphics handler](../protocol/egfx/egfx.go) reads individual
+  graphics commands. Both decoders use the
+  [bulk compression helpers](../protocol/internal/bulk/) to read match
+  lengths and copy overlapping runs.
+- [Bitmap decoding](../protocol/rle/) handles interleaved RLE for 8-, 15-,
+  16- and 24-bit updates. The 32-bit planar decoder supports RGB and YCoCg
+  and preserves the row order supplied by each graphics path.
 - [Drawing orders](../protocol/orders/) include DstBlt, PatBlt, ScrBlt,
   MemBlt, Mem3Blt, SaveBitmap, OpaqueRect, LineTo, Polyline, PolygonSC,
   PolygonCB, EllipseSC, EllipseCB, GlyphIndex, FastIndex and FastGlyph.
@@ -71,4 +79,7 @@ pass-through independently.
 
 - [Microsoft Windows protocol specifications](https://learn.microsoft.com/en-us/openspecs/windows_protocols/)
 - [MS-RDPBCGR core RDP specification](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/)
+- [MPPC history and compression flags](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/18a7c190-a540-43b3-bb55-98846dd5d16d)
+- [RDP 8.0 bulk compression limits](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/2681e919-443d-4689-a1c6-9af4bfcc1d5a)
+- [Planar bitmap format](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/9b422f69-8e05-4c6d-b6fb-fa02ef75a8f2)
 - [ClearCodec compression in MS-RDPEGFX](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/6fa49bae-192f-4e25-888a-7cacfae303cf)

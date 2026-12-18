@@ -70,6 +70,12 @@
 - Interleaved RLE now rejects incomplete and oversized pixel runs at every
   supported color depth. Both RLE decoders apply the 256 MiB surface limit
   based on the RGBA image size.
+- MPPC now accepts matches that fill the history window exactly and
+  enforces the correct limit for each version, 8 KiB for RDP 4.0 and
+  64 KiB for RDP 5.0.
+- ZGFX now writes both single and multipart messages from the start of
+  the destination buffer. It checks the declared multipart size before
+  each write and rejects incomplete tokens and invalid padding counts.
 
 ## Inherited upstream history
 

@@ -111,6 +111,8 @@ The repository includes targeted mutation cases.
   split microphone samples, format changes during sends and stereo playback.
 - [Bitmap cases](../scripts/mutants/bitmap-tests.json) check surface limits,
   NSCodec row padding and ClearCodec layers, glyphs and column caches.
+- [Bulk compression cases](../scripts/mutants/bulk-tests.json) check MPPC
+  dictionary limits, ZGFX segment sizes, bit counts and overlapping matches.
 - [Client and protocol cases](../scripts/mutants/client-protocol-tests.json)
   cover profile flags, frame acknowledgements, camera samples and Unix baud rates.
 - [Clipboard cases](../scripts/mutants/cliprdr-tests.json) check request
