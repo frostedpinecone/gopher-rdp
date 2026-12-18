@@ -17,3 +17,8 @@ func runGUIChild() {}
 func runGUI(_ *rdp.Client, _ *rdp.Options, _ []rdp.MonitorConfig, _, _ int) error {
 	return fmt.Errorf("GUI not available (build without -tags gui)")
 }
+
+// runGUIForm reports that this build has no GUI.
+func runGUIForm(_ *rdp.Options, _, _ int, _ func(*rdp.Options) (*rdp.Client, error)) (*rdp.Client, error) {
+	return nil, fmt.Errorf("GUI not available (build without -tags gui)")
+}

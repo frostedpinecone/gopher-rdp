@@ -30,6 +30,8 @@ const (
 	windowTestEnv = "GOPHER_RDP_WINDOW_TEST"
 	// windowChildEnv makes the test binary run as a child viewer.
 	windowChildEnv = "GOPHER_RDP_WINDOW_TEST_CHILD"
+	// windowFormEnv makes the test binary run the connection form.
+	windowFormEnv = "GOPHER_RDP_WINDOW_TEST_FORM"
 	// windowTitle matches the title of the primary child window.
 	windowTitle = `^gopher-rdp \[display 0\] \(primary\)$`
 	// windowW is the child viewer's initial width in pixels.
@@ -64,6 +66,12 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		os.Exit(0)
+	}
+	switch os.Getenv(windowFormEnv) {
+	case "1":
+		os.Exit(runFormChild(false))
+	case "succeed":
+		os.Exit(runFormChild(true))
 	}
 	m.Run()
 }
@@ -206,7 +214,7 @@ func checkResize(c *windowChild) {
 func checkDisconnect(c *windowChild) {
 	c.t.Helper()
 	c.send(MsgDisconnect, nil)
-	if err := c.wait(msgTimeout); err != nil {
+	if err := c.wait(); err != nil {
 		c.t.Fatalf("after disconnect: %v", err)
 	}
 }
@@ -229,9 +237,20 @@ type windowChild struct {
 }
 
 // startWindowChild starts this test binary as a child viewer and waits
-// for its window. Cleanup stops the child and logs its output if the
-// test failed.
+// for its window.
 func startWindowChild(t *testing.T) *windowChild {
+	t.Helper()
+	c := startTestProcess(t, windowChildEnv+"=1")
+	c.send(MsgInit, EncodeInit(0, 0, 0, windowW, windowH,
+		uint8(rdp.KeyboardScancode), true))
+	c.window = c.findWindow(windowTitle)
+	return c
+}
+
+// startTestProcess starts this test binary with the given NAME=value
+// setting and reads the messages it writes to stdout. Cleanup stops the
+// process and logs its output if the test failed.
+func startTestProcess(t *testing.T, setting string) *windowChild {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -250,7 +269,7 @@ func startWindowChild(t *testing.T) *windowChild {
 	defer logFile.Close()
 
 	cmd := exec.CommandContext(t.Context(), exe)
-	cmd.Env = append(os.Environ(), windowChildEnv+"=1",
+	cmd.Env = append(os.Environ(), setting,
 		"GOPHER_RDP_LOG_LEVEL=info", "HOME="+dir,
 		"XDG_RUNTIME_DIR="+runtimeDir,
 		"DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null")
@@ -271,10 +290,6 @@ func startWindowChild(t *testing.T) *windowChild {
 		messages: make(chan childMessage, 1024)}
 	go c.read(stdout)
 	t.Cleanup(func() { c.cleanup(logPath) })
-
-	c.send(MsgInit, EncodeInit(0, 0, 0, windowW, windowH,
-		uint8(rdp.KeyboardScancode), true))
-	c.window = c.findWindow()
 	return c
 }
 
@@ -282,7 +297,7 @@ func startWindowChild(t *testing.T) *windowChild {
 // context has already killed, and logs its output if the test failed.
 func (c *windowChild) cleanup(logPath string) {
 	if !c.waited {
-		if err := c.wait(msgTimeout); err != nil {
+		if err := c.wait(); err != nil {
 			c.t.Logf("stopping child: %v", err)
 		}
 	}
@@ -307,16 +322,16 @@ func (c *windowChild) read(r io.Reader) {
 	}
 }
 
-// wait waits up to timeout for the child to close its stdout, then
+// wait waits up to msgTimeout for the child to close its stdout, then
 // reaps it and returns its exit error.
-func (c *windowChild) wait(timeout time.Duration) error {
-	timer := time.NewTimer(timeout)
+func (c *windowChild) wait() error {
+	timer := time.NewTimer(msgTimeout)
 	defer timer.Stop()
 	for open := true; open; {
 		select {
 		case _, open = <-c.messages:
 		case <-timer.C:
-			return fmt.Errorf("child still running after %v", timeout)
+			return fmt.Errorf("child still running after %v", msgTimeout)
 		}
 	}
 	c.waited = true
@@ -414,16 +429,16 @@ func (c *windowChild) run(args ...string) string {
 	return out
 }
 
-// findWindow waits for the window the child process owns and returns
-// its X window ID.
-func (c *windowChild) findWindow() string {
+// findWindow waits for the window with a title matching the regular
+// expression that the child process owns, and returns its X window ID.
+func (c *windowChild) findWindow(title string) string {
 	c.t.Helper()
 	pid := strconv.Itoa(c.cmd.Process.Pid)
 	deadline := time.Now().Add(msgTimeout)
 	for {
 		// xdotool search fails while no window matches.
 		out, err := c.xdotool("search", "--all", "--pid", pid,
-			"--name", windowTitle)
+			"--name", title)
 		ids := strings.Fields(out)
 		switch {
 		case len(ids) == 1:

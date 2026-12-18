@@ -10,9 +10,38 @@ Build the [GUI variant](../REQUIREMENTS.md) and choose a
 must include the `gui` tag. Adding `-gui` at launch only selects a
 viewer already present in the binary.
 
-The client connects to the server before opening the window. Check the
-terminal if the window never appears. Close a single viewer window to
-disconnect. Sign out in the remote OS first if you need to end the login.
+With a host and password, the client connects to the server before
+opening the window. Check the terminal if the window never appears.
+Close a single viewer window to disconnect. Sign out in the remote OS
+first if you need to end the login.
+
+## Connection form
+
+Start a single-window viewer with `-gui` and no host or no password,
+and the window opens with a connection form instead. Flags and the
+`-config` profile fill in what they provide, and the form waits for you.
+Type the computer as a name or address, adding `:port` for a port other
+than 3389. Press Enter or click **Connect**. An error appears under the
+form, so you can correct it and try again. Once connected, the form
+says so for two seconds, and then the session fills the same window at
+the window's current size.
+
+Tab and Shift+Tab move between fields and select the text of the field
+they reach, so typing replaces it. Ctrl+A selects a field's text, Shift
+with the arrow keys, Home or End extends a selection, and Ctrl+V pastes.
+A click places the cursor, and a double click selects the field's text.
+Escape or **Quit** closes the window. The form only asks for the
+connection itself; scaling, redirection and other settings still come
+from flags or the profile. Nothing typed into the form is saved.
+
+You can leave the password empty to sign in on the remote screen, if
+the server allows it. Most servers require Network Level Authentication
+and refuse an empty password, and each refusal may count as a failed
+sign-in. The form never connects until you submit it.
+
+The form is drawn by the viewer itself, so screen readers cannot read
+it. With `-display` for several monitors, give the host and password as
+flags or in the profile as before.
 
 ## Size and scaling
 

@@ -94,5 +94,125 @@
     "run": "^TestChildWindow$",
     "old": "w, h := physW, physH",
     "new": "w, h := g.pendingW, g.pendingH"
+  },
+  {
+    "name": "Ignore typed characters in the form",
+    "file": "display/gui/launcher.go",
+    "package": "./display/gui",
+    "run": "^TestConnectFormWindow$",
+    "old": "if chars := ebiten.AppendInputChars(nil); len(chars) > 0 {",
+    "new": "if chars := ebiten.AppendInputChars(nil); false && len(chars) > 0 {"
+  },
+  {
+    "name": "Ignore clicks in the form",
+    "file": "display/gui/launcher.go",
+    "package": "./display/gui",
+    "run": "^TestConnectFormWindow$",
+    "old": "if !inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) {",
+    "new": "if true || !inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) {"
+  },
+  {
+    "name": "Request the window size transposed",
+    "file": "display/gui/launcher.go",
+    "package": "./display/gui",
+    "run": "^TestConnectFormWindow$",
+    "old": "opts, err := l.form.request(l.base, l.size.X, l.size.Y)",
+    "new": "opts, err := l.form.request(l.base, l.size.Y, l.size.X)"
+  },
+  {
+    "name": "Stay busy after a failed attempt",
+    "file": "display/gui/launcher.go",
+    "package": "./display/gui",
+    "run": "^TestConnectFormWindow$",
+    "old": "\tl.form.busy = false\n",
+    "new": "\tl.form.busy = r.err != nil\n"
+  },
+  {
+    "name": "Hide the failure",
+    "file": "display/gui/launcher.go",
+    "package": "./display/gui",
+    "run": "^TestConnectFormWindow$",
+    "old": "l.form.err = failureMessage(r.err)",
+    "new": "l.form.err = \"\""
+  },
+  {
+    "name": "Map Escape to another key",
+    "file": "display/gui/launcher.go",
+    "package": "./display/gui",
+    "run": "^TestConnectFormWindow$",
+    "old": "{ebiten.KeyEscape, keyEscape, false},",
+    "new": "{ebiten.KeyF24, keyEscape, false},"
+  },
+  {
+    "name": "Map Enter to another key",
+    "file": "display/gui/launcher.go",
+    "package": "./display/gui",
+    "run": "^TestConnectFormWindow$",
+    "old": "{ebiten.KeyEnter, keyEnter, false},",
+    "new": "{ebiten.KeyF23, keyEnter, false},"
+  },
+  {
+    "name": "Ignore Ctrl+A in the form",
+    "file": "display/gui/launcher.go",
+    "package": "./display/gui",
+    "run": "^TestConnectFormWindow$",
+    "old": "if inpututil.IsKeyJustPressed(ebiten.KeyA) {",
+    "new": "if false && inpututil.IsKeyJustPressed(ebiten.KeyA) {"
+  },
+  {
+    "name": "Ignore Shift in the form",
+    "file": "display/gui/launcher.go",
+    "package": "./display/gui",
+    "run": "^TestConnectFormWindow$",
+    "old": "\t\tif ebiten.IsKeyPressed(ebiten.KeyShift) {\n\t\t\tkey = shifted(key)",
+    "new": "\t\tif false && ebiten.IsKeyPressed(ebiten.KeyShift) {\n\t\t\tkey = shifted(key)"
+  },
+  {
+    "name": "Put clicked cursors at the end of the field",
+    "file": "display/gui/launcher.go",
+    "package": "./display/gui",
+    "run": "^TestConnectFormWindow$",
+    "old": "at = runeIndexAt(l.form, id, &l.layout, l.faces.text, x)",
+    "new": "at = len(l.form.fields[id].value) + 0*x"
+  },
+  {
+    "name": "Ignore double clicks in the form",
+    "file": "display/gui/launcher.go",
+    "package": "./display/gui",
+    "run": "^TestConnectFormWindow$",
+    "old": "\t\tid < focusConnect {\n\t\tl.form.press(keySelectAll)",
+    "new": "\t\tfalse && id < focusConnect {\n\t\tl.form.press(keySelectAll)"
+  },
+  {
+    "name": "Show the session at once",
+    "file": "display/gui/launcher.go",
+    "package": "./display/gui",
+    "run": "^TestConnectFormSuccessWindow$",
+    "old": "if !time.Now().Before(l.showAt) {",
+    "new": "if true || !time.Now().Before(l.showAt) {"
+  },
+  {
+    "name": "Never show the session",
+    "file": "display/gui/launcher.go",
+    "package": "./display/gui",
+    "run": "^TestConnectFormSuccessWindow$",
+    "old": "l.showAt = time.Now().Add(sessionDelay)",
+    "new": "l.showAt = time.Now().Add(1000 * sessionDelay)"
+  },
+  {
+    "name": "Skip the success notice",
+    "file": "display/gui/launcher.go",
+    "package": "./display/gui",
+    "run": "^TestConnectFormSuccessWindow$",
+    "old": "\tl.form.connected = true\n",
+    "new": "\tl.form.connected = false\n"
+  },
+  {
+    "name": "Keep the form title in the session",
+    "file": "display/gui/launcher.go",
+    "package": "./display/gui",
+    "run": "^TestConnectFormSuccessWindow$",
+    "old": "ebiten.SetWindowTitle(\"gopher-rdp\")",
+    "new": "ebiten.SetWindowTitle(formTitleBar)"
   }
 ]

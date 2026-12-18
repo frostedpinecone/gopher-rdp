@@ -78,6 +78,10 @@
   each write and rejects incomplete tokens and invalid padding counts.
 - Fixed a data race when resizing a desktop viewer window. Each delayed
   resize request now sends the size it was started for.
+- Added a connection form to the desktop viewer. Started with `-gui` and
+  no host or password, the window asks for the computer, user name,
+  password and domain, shows connection errors and turns into the
+  session once connected.
 
 ## Inherited upstream history
 

@@ -17,7 +17,7 @@ for full commands.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-host` | required | RDP server hostname or IP |
+| `-host` | required | RDP server hostname or IP. Without it, `-gui` opens the [connection form](gui-viewer.md#connection-form) |
 | `-port` | 3389 | RDP server port |
 | `-user` | OS user | Username, defaults to the local user when available |
 | `-pass` | none | Password. Prefer a [private profile](configuration.md#private-session-file) |

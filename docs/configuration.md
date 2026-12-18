@@ -38,7 +38,8 @@ no-clipboard true
 
 If the server requires Network Level Authentication (NLA), add the `pass`
 key followed by a space and your password **in that private file**.
-The value is plaintext. There is no interactive password prompt. Check the
+The value is plaintext. Alternatively, leave it out and type it into the
+desktop viewer's [connection form](gui-viewer.md#connection-form). Check the
 [server identity limitations](security.md#server-identity) first. Never put
 sign-in details in the tracked [sample](../gopher-rdp.conf).
 

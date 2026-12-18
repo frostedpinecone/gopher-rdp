@@ -63,6 +63,13 @@ encoder and your permission to use the camera.
 These examples require the [GUI build](docs/gui-viewer.md). Close the
 window to end a single-window session.
 
+Open the [connection form](docs/gui-viewer.md#connection-form) and enter
+the computer and sign-in details there.
+
+```bash
+"bin/$(go env GOOS)-$(go env GOARCH)/gopher-rdp$(go env GOEXE)" -gui
+```
+
 Use the default logical window size.
 
 ```bash

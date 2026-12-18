@@ -1,0 +1,434 @@
+[
+  {
+    "name": "Insert typed characters at the end",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormEditing$",
+    "old": "t.value = slices.Insert(t.value, t.cursor, r)",
+    "new": "t.value = slices.Insert(t.value, len(t.value), r)"
+  },
+  {
+    "name": "Keep control characters",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormEditing$",
+    "old": "if r < ' ' || r == 0x7f {",
+    "new": "if false && (r < ' ' || r == 0x7f) {"
+  },
+  {
+    "name": "Paste every line",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormEditing$",
+    "old": "line, _, _ := strings.Cut(s, \"\\n\")",
+    "new": "line, _, _ := strings.Cut(s, \"\\x00\")"
+  },
+  {
+    "name": "Delete after the cursor on Backspace",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormEditing$",
+    "old": "t.value = slices.Delete(t.value, t.cursor-1, t.cursor)",
+    "new": "t.value = slices.Delete(t.value, t.cursor, min(t.cursor+1, len(t.value)))"
+  },
+  {
+    "name": "Extend the selection past the end",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormSelection$",
+    "old": "t.cursor = min(t.cursor+1, len(t.value))",
+    "new": "t.cursor = t.cursor + 1"
+  },
+  {
+    "name": "Step Shift+Tab back two controls",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormFocusCycle$",
+    "old": "f.moveFocus(focusCount - 1)",
+    "new": "f.moveFocus(focusCount - 2)"
+  },
+  {
+    "name": "Submit with Enter on Quit",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormActions$",
+    "old": "\tcase keyEnter:\n\t\tif f.focus >= focusConnect {",
+    "new": "\tcase keyEnter:\n\t\tif f.focus > focusQuit {"
+  },
+  {
+    "name": "Ignore a space on a button",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormActions$",
+    "old": "if len(rs) > 0 && rs[0] == ' ' {",
+    "new": "if false && len(rs) > 0 && rs[0] == ' ' {"
+  },
+  {
+    "name": "Focus the password field without a user name",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestNewConnectForm$",
+    "old": "\tcase opts.Username == \"\":",
+    "new": "\tcase false && opts.Username == \"\":"
+  },
+  {
+    "name": "Accept a signed port",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestParseComputer$",
+    "old": "strings.Trim(s, \"0123456789\") != \"\"",
+    "new": "strings.Trim(s, \"+0123456789\") != \"\""
+  },
+  {
+    "name": "Accept port 0",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestParseComputer$",
+    "old": "n < 1 || n > 65535",
+    "new": "n < 0 || n > 65535"
+  },
+  {
+    "name": "Keep the brackets of an IPv6 address",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestParseComputer$",
+    "old": "s = s[1 : len(s)-1]",
+    "new": "s = s[0:len(s)]"
+  },
+  {
+    "name": "Write the default port",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormatComputer$",
+    "old": "if port <= 0 || port == defaultRDPPort {",
+    "new": "if port <= 0 {"
+  },
+  {
+    "name": "Request sessions narrower than 200 pixels",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormRequest$",
+    "old": "if n <= minSessionSize {",
+    "new": "if n <= 0 {"
+  },
+  {
+    "name": "Leave the cleared password in memory",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormPassword$",
+    "old": "\tclear(t.value)\n",
+    "new": "\t_ = t.value\n"
+  },
+  {
+    "name": "Show the password",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormPassword$",
+    "old": "\tif t.secret {",
+    "new": "\tif false && t.secret {"
+  },
+  {
+    "name": "Prefix every failure",
+    "file": "display/gui/formdraw.go",
+    "package": "./display/gui",
+    "run": "^TestFailureMessage$",
+    "old": "if !strings.HasPrefix(strings.ToLower(msg), \"connection failed\") {",
+    "new": "if true {"
+  },
+  {
+    "name": "Leave out the full stop",
+    "file": "display/gui/formdraw.go",
+    "package": "./display/gui",
+    "run": "^TestSentence$",
+    "old": "if !strings.HasSuffix(s, \".\") {",
+    "new": "if false && !strings.HasSuffix(s, \".\") {"
+  },
+  {
+    "name": "Show the focus while connecting",
+    "file": "display/gui/formdraw.go",
+    "package": "./display/gui",
+    "run": "^TestRenderFormFocus$",
+    "old": "focused := f.focus == id && !f.busy",
+    "new": "focused := f.focus == id"
+  },
+  {
+    "name": "Mark errors like status messages",
+    "file": "display/gui/formdraw.go",
+    "package": "./display/gui",
+    "run": "^TestRenderFormMessage$",
+    "old": "\t\t\tmark = formError\n",
+    "new": "\t\t\tmark = formAccent\n"
+  },
+  {
+    "name": "Hit-test buttons as fields",
+    "file": "display/gui/formdraw.go",
+    "package": "./display/gui",
+    "run": "^TestLayoutHit$",
+    "old": "return focusConnect + formFocus(i), true",
+    "new": "return formFocus(i), true"
+  },
+  {
+    "name": "Shorten text without an ellipsis",
+    "file": "display/gui/formdraw.go",
+    "package": "./display/gui",
+    "run": "^TestWrapText$",
+    "old": "strings.TrimRightFunc(string(last), unicode.IsSpace) + \"…\"",
+    "new": "strings.TrimRightFunc(string(last), unicode.IsSpace)"
+  },
+  {
+    "name": "Keep a long word on one line",
+    "file": "display/gui/formdraw.go",
+    "package": "./display/gui",
+    "run": "^TestWrapText$",
+    "old": "for !fits(line) && utf8.RuneCountInString(line) > 1 {",
+    "new": "for false && !fits(line) && utf8.RuneCountInString(line) > 1 {"
+  },
+  {
+    "name": "Draw the default button without an accent",
+    "file": "display/gui/formdraw.go",
+    "package": "./display/gui",
+    "run": "^TestRenderFormFocus$",
+    "old": "\tcase id == focusConnect:",
+    "new": "\tcase false && id == focusConnect:"
+  },
+  {
+    "name": "Pin the panel to the left edge",
+    "file": "display/gui/formdraw.go",
+    "package": "./display/gui",
+    "run": "^TestLayoutHit$",
+    "old": "off := image.Pt(max((size.X-width)/2, 0), max((size.Y-height)/2, 0))",
+    "new": "off := image.Pt(0, max((size.Y-height)/2, 0))"
+  },
+  {
+    "name": "Ignore the display scale for the panel width",
+    "file": "display/gui/formdraw.go",
+    "package": "./display/gui",
+    "run": "^TestLayoutHit$",
+    "old": "width := max(min(l.px(460), size.X-2*l.px(8)), l.px(320))",
+    "new": "width := max(min(460, size.X-2*l.px(8)), 320)"
+  },
+  {
+    "name": "Outline the focused field one pixel wide",
+    "file": "display/gui/formdraw.go",
+    "package": "./display/gui",
+    "run": "^TestRenderFormFocus$",
+    "old": "\t\toutline(dst, box, l.px(2), formAccent)",
+    "new": "\t\toutline(dst, box, 1, formAccent)"
+  },
+  {
+    "name": "Move the cursor right past the end",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormEditing$",
+    "old": "hi = min(t.cursor+1, len(t.value))",
+    "new": "hi = t.cursor + 1"
+  },
+  {
+    "name": "Leave a field's text unselected on Tab",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormSelection$",
+    "old": "\tf.focus = (f.focus + step) % focusCount\n\tif t := f.focused(); t != nil {\n\t\tt.selectAll()",
+    "new": "\tf.focus = (f.focus + step) % focusCount\n\tif t := f.focused(); t != nil {\n\t\tt.moveTo(len(t.value))"
+  },
+  {
+    "name": "Start without a selection",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormSelection$",
+    "old": "\tf.focused().selectAll()\n",
+    "new": "\t_ = f.focused()\n"
+  },
+  {
+    "name": "Insert instead of replacing the selection",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormSelection$",
+    "old": "\t\tt.deleteSelection()\n\t\tt.value = slices.Insert",
+    "new": "\t\tt.value = slices.Insert"
+  },
+  {
+    "name": "Backspace keeps the selection",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormSelection$",
+    "old": "if !t.deleteSelection() && t.cursor > 0 {",
+    "new": "if t.cursor > 0 {"
+  },
+  {
+    "name": "Delete keeps the selection",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormSelection$",
+    "old": "if !t.deleteSelection() && t.cursor < len(t.value) {",
+    "new": "if t.cursor < len(t.value) {"
+  },
+  {
+    "name": "Left ignores the selection",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormSelection$",
+    "old": "\tcase keyLeft:\n\t\tif lo == hi {",
+    "new": "\tcase keyLeft:\n\t\tif true {"
+  },
+  {
+    "name": "Right ignores the selection",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormSelection$",
+    "old": "\tcase keyRight:\n\t\tif lo == hi {",
+    "new": "\tcase keyRight:\n\t\tif true {"
+  },
+  {
+    "name": "Shift+Home clears the selection",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormSelection$",
+    "old": "\tcase keySelectHome:\n\t\tt.cursor = 0",
+    "new": "\tcase keySelectHome:\n\t\tt.moveTo(0)"
+  },
+  {
+    "name": "Ctrl+A selects nothing",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormSelection$",
+    "old": "\tcase keySelectAll:\n\t\tt.selectAll()",
+    "new": "\tcase keySelectAll:\n\t\tt.moveTo(len(t.value))"
+  },
+  {
+    "name": "Shift leaves Left unchanged",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestShifted$",
+    "old": "\tcase keyLeft:\n\t\treturn keySelectLeft",
+    "new": "\tcase keyLeft:\n\t\treturn keyLeft"
+  },
+  {
+    "name": "Click keeps the old selection",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormActions$",
+    "old": "t.moveTo(min(max(at, 0), len(t.value)))",
+    "new": "t.cursor = min(max(at, 0), len(t.value))"
+  },
+  {
+    "name": "Click ignores its position",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormActions$",
+    "old": "t.moveTo(min(max(at, 0), len(t.value)))",
+    "new": "t.moveTo(len(t.value) + 0*at)"
+  },
+  {
+    "name": "Draw the selection in an unfocused field",
+    "file": "display/gui/formdraw.go",
+    "package": "./display/gui",
+    "run": "^TestRenderFormSelection$",
+    "old": "if lo, hi := t.selection(); focused && lo < hi {",
+    "new": "if lo, hi := t.selection(); lo < hi {"
+  },
+  {
+    "name": "Never draw the selection",
+    "file": "display/gui/formdraw.go",
+    "package": "./display/gui",
+    "run": "^TestRenderFormSelection$",
+    "old": "if lo, hi := t.selection(); focused && lo < hi {",
+    "new": "if lo, hi := t.selection(); false && focused && lo < hi {"
+  },
+  {
+    "name": "Map clicks without the scroll",
+    "file": "display/gui/formdraw.go",
+    "package": "./display/gui",
+    "run": "^TestRuneIndexAt$",
+    "old": "return box.Min.X + inset - scroll",
+    "new": "return box.Min.X + inset + 0*scroll"
+  },
+  {
+    "name": "Choose the farthest edge",
+    "file": "display/gui/formdraw.go",
+    "package": "./display/gui",
+    "run": "^TestRuneIndexAt$",
+    "old": "if d := abs(x - edge); d < bestDist {",
+    "new": "if d := abs(x - edge); d > bestDist {"
+  },
+  {
+    "name": "Put the password hint under the last field",
+    "file": "display/gui/formdraw.go",
+    "package": "./display/gui",
+    "run": "^TestLayoutHit$",
+    "old": "\t\tif formFocus(i) == focusPassword {",
+    "new": "\t\tif formFocus(i) == focusDomain {"
+  },
+  {
+    "name": "Pair clicks on different controls",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestClickTracker$",
+    "old": "double := c.armed && id == c.id && tick-c.tick <= doubleClickTicks &&",
+    "new": "double := c.armed && tick-c.tick <= doubleClickTicks &&"
+  },
+  {
+    "name": "Allow one more tick between clicks",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestClickTracker$",
+    "old": "tick-c.tick <= doubleClickTicks &&",
+    "new": "tick-c.tick <= doubleClickTicks+1 &&"
+  },
+  {
+    "name": "Ignore horizontal distance",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestClickTracker$",
+    "old": "max(d.X, -d.X) <= slop && max(d.Y, -d.Y) <= slop",
+    "new": "max(d.X, -d.X) <= slop+999 && max(d.Y, -d.Y) <= slop"
+  },
+  {
+    "name": "Ignore vertical distance",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestClickTracker$",
+    "old": "max(d.X, -d.X) <= slop && max(d.Y, -d.Y) <= slop",
+    "new": "max(d.X, -d.X) <= slop && max(d.Y, -d.Y) <= slop+999"
+  },
+  {
+    "name": "Count a third click as another double",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestClickTracker$",
+    "old": "armed: !double}",
+    "new": "armed: true}"
+  },
+  {
+    "name": "Pair a click without a first one",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestClickTracker$",
+    "old": "double := c.armed && id == c.id",
+    "new": "double := id == c.id"
+  },
+  {
+    "name": "Mark a success like a status",
+    "file": "display/gui/formdraw.go",
+    "package": "./display/gui",
+    "run": "^TestRenderFormMessage$",
+    "old": "\t\tcase f.connected:\n\t\t\tmark = formSuccess",
+    "new": "\t\tcase f.connected:\n\t\t\tmark = formAccent"
+  },
+  {
+    "name": "Let a message grow the panel",
+    "file": "display/gui/formdraw.go",
+    "package": "./display/gui",
+    "run": "^TestLayoutStable$",
+    "old": "\theight := y + fieldH + pad\n",
+    "new": "\theight := y + fieldH + pad + len(l.message)*lineH\n"
+  },
+  {
+    "name": "Put the message box inside the panel",
+    "file": "display/gui/formdraw.go",
+    "package": "./display/gui",
+    "run": "^Test(RenderFormMessage|LayoutStable)$",
+    "old": "top := l.panel.Max.Y + l.px(12)",
+    "new": "top := l.panel.Max.Y - l.px(60)"
+  }
+]

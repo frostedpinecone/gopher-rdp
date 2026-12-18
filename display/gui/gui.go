@@ -239,6 +239,15 @@ type game struct {
 
 // Run launches the graphical desktop viewer using Ebiten.
 func Run(client *rdp.Client, opts *rdp.Options, width, height int) error {
+	g := newGame(client, opts, width, height)
+	setWindow(width, height, g.noDPR)
+	ebiten.SetWindowTitle("gopher-rdp")
+	return ebiten.RunGame(g)
+}
+
+// newGame returns the viewer for a connected client and registers its
+// callbacks. width and height are the session size in pixels.
+func newGame(client *rdp.Client, opts *rdp.Options, width, height int) *game {
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
@@ -501,20 +510,23 @@ func Run(client *rdp.Client, opts *rdp.Options, width, height int) error {
 		}
 	})
 
-	// Set window to the logical size the user requested (e.g. -gui 1800x1000).
-	// The RDP resolution (width x height) is already scaled by DPR in main.go,
-	// so the logical window size is width/DPR — matching web client behavior
-	// where the browser viewport is the logical size and RDP renders at viewport*DPR.
+	return g
+}
+
+// setWindow sets the window to the logical size the user requested (e.g.
+// -gui 1800x1000) and makes it resizable. The RDP resolution (width x
+// height) is already scaled by DPR in main.go, so the logical window size
+// is width/DPR — matching web client behavior where the browser viewport
+// is the logical size and RDP renders at viewport*DPR.
+func setWindow(width, height int, noDPR bool) {
 	scale := ebiten.Monitor().DeviceScaleFactor()
-	if g.noDPR {
+	if noDPR {
 		scale = 1.0
 	}
 	logW := int(math.Round(float64(width) / scale))
 	logH := int(math.Round(float64(height) / scale))
 	ebiten.SetWindowSize(logW, logH)
-	ebiten.SetWindowTitle("gopher-rdp")
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
-	return ebiten.RunGame(g)
 }
 
 // hotkeySet contains keys intercepted as local hotkeys (not forwarded to remote).

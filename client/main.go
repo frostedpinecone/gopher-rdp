@@ -857,12 +857,6 @@ func main() {
 
 	flag.Parse()
 
-	// cliLog prints a timestamped CLI message to stderr.
-	cliLog := func(format string, args ...any) {
-		msg := fmt.Sprintf(format, args...)
-		fmt.Fprintf(os.Stderr, "%s [GOPHER-RDP CLI] %s\n", time.Now().Format("2006-01-02 15:04:05"), msg)
-	}
-
 	// Start pprof server for profiling (go tool pprof http://localhost:6060/debug/pprof/heap)
 	go http.ListenAndServe("localhost:6060", nil)
 
@@ -926,7 +920,10 @@ func main() {
 		logger = slog.New(handler)
 	}
 
-	if *host == "" {
+	// A single-window GUI asks for a missing host or password in a form.
+	useForm := guiFlag.set && !webFlag.set && (!displays.set || displays.count <= 1) &&
+		(*host == "" || *pass == "")
+	if *host == "" && !useForm {
 		cliLog("Error: -host is required (set in config file or pass -host)")
 		os.Exit(1)
 	}
@@ -1156,57 +1153,31 @@ func main() {
 		}
 	}
 
-	// Create client
-	client, err := rdp.NewClient(opts)
-	if err != nil {
-		cliLog("Failed to create client: %v", err)
-		os.Exit(1)
-	}
-
-	// In log-only mode, show bitmap update summary
-	if !guiFlag.set {
-		client.OnBitmap(func(update *rdp.BitmapUpdate) {
-			logger.Debug("bitmap update",
-				"component", "BITMAP",
-				"width", update.Width,
-				"height", update.Height,
-				"x", update.X,
-				"y", update.Y,
-			)
-		})
-	}
-
-	// Handle disconnection and reconnection
 	disconnectCh := make(chan struct{}, 1)
-	client.OnDisconnect(func(err error) {
-		if err != nil {
-			cliLog("Disconnected: %v", err)
-		} else {
-			cliLog("Disconnected")
-		}
-		select {
-		case disconnectCh <- struct{}{}:
-		default:
-		}
-	})
-	client.OnReconnecting(func() {
-		cliLog("Disconnected, reconnecting...")
-	})
-	client.OnReconnected(func() {
-		cliLog("Reconnected")
-	})
 
-	// Connect
-	cliLog("Connecting to %s:%d as %s...", *host, *port, *user)
-	if err := client.Connect(); err != nil {
-		cliLog("Connection failed: %v", err)
-		if (*user == "" || *pass == "") && strings.Contains(strings.ToLower(err.Error()), "credssp") {
-			cliLog("Hint: server requires NLA (CredSSP) — provide -user and -pass, or disable NLA on the server")
+	// Connection form: the window opens first and connects when the user
+	// submits the form.
+	if useForm {
+		client, err := runGUIForm(opts, int(opts.Width), int(opts.Height),
+			func(o *rdp.Options) (*rdp.Client, error) {
+				return connectClient(o, logger, false, disconnectCh)
+			})
+		if err != nil {
+			cliLog("GUI error: %v", err)
+			os.Exit(1)
 		}
-		os.Exit(1)
+		if client != nil {
+			if err := client.Close(); err != nil {
+				cliLog("Close failed: %v", err)
+			}
+		}
+		return
 	}
 
-	cliLog("Connected")
+	client, err := connectClient(opts, logger, !guiFlag.set, disconnectCh)
+	if err != nil {
+		os.Exit(1)
+	}
 
 	// GUI viewer mode
 	if guiFlag.set {
@@ -1230,4 +1201,69 @@ func main() {
 	case <-disconnectCh:
 	}
 	client.Close()
+}
+
+// cliLog prints a timestamped CLI message to stderr.
+func cliLog(format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	fmt.Fprintf(os.Stderr, "%s [GOPHER-RDP CLI] %s\n", time.Now().Format("2006-01-02 15:04:05"), msg)
+}
+
+// connectClient creates a client for opts, reports its connection events
+// on the terminal and connects it. With logBitmaps it also logs bitmap
+// updates, for runs without a viewer. disconnected receives a value when
+// the session ends.
+func connectClient(opts *rdp.Options, logger *slog.Logger, logBitmaps bool, disconnected chan<- struct{}) (*rdp.Client, error) {
+	// NewClient fills in defaults such as the user name; the hint below
+	// depends on what was given.
+	user, pass := opts.Username, opts.Password
+	client, err := rdp.NewClient(opts)
+	if err != nil {
+		cliLog("Failed to create client: %v", err)
+		return nil, err
+	}
+
+	// In log-only mode, show bitmap update summary
+	if logBitmaps {
+		client.OnBitmap(func(update *rdp.BitmapUpdate) {
+			logger.Debug("bitmap update",
+				"component", "BITMAP",
+				"width", update.Width,
+				"height", update.Height,
+				"x", update.X,
+				"y", update.Y,
+			)
+		})
+	}
+
+	// Handle disconnection and reconnection
+	client.OnDisconnect(func(err error) {
+		if err != nil {
+			cliLog("Disconnected: %v", err)
+		} else {
+			cliLog("Disconnected")
+		}
+		select {
+		case disconnected <- struct{}{}:
+		default:
+		}
+	})
+	client.OnReconnecting(func() {
+		cliLog("Disconnected, reconnecting...")
+	})
+	client.OnReconnected(func() {
+		cliLog("Reconnected")
+	})
+
+	cliLog("Connecting to %s:%d as %s...", opts.Host, opts.Port, user)
+	if err := client.Connect(); err != nil {
+		cliLog("Connection failed: %v", err)
+		if (user == "" || pass == "") && strings.Contains(strings.ToLower(err.Error()), "credssp") {
+			cliLog("Hint: server requires NLA (CredSSP) — provide -user and -pass, or disable NLA on the server")
+			return nil, fmt.Errorf("%w; the server requires a user name and password", err)
+		}
+		return nil, err
+	}
+	cliLog("Connected")
+	return client, nil
 }

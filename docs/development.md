@@ -81,9 +81,9 @@ go test -count=1 -tags gui ./client ./display/gui && \
 echo OK;
 ```
 
-The window test opens a child viewer window on a private Xvfb display,
-draws into it and sends key, mouse and resize events with xdotool. A
-plain `go test` skips it. Run it with the
+The window tests open a child viewer window and the connection form on
+a private Xvfb display, draw into them and send key, mouse and resize
+events with xdotool. A plain `go test` skips them. Run them with the
 [window test script](../scripts/gui-window-test.sh), which needs Xvfb,
 xdotool and ImageMagick. Extra arguments such as `-v` go to `go test`.
 
@@ -92,10 +92,25 @@ scripts/gui-window-test.sh && \
 echo OK;
 ```
 
-Check the child viewer window for data races.
+Check the child viewer window and the connection form for data races.
 
 ```bash
 scripts/gui-window-test.sh -race && \
+echo OK;
+```
+
+The [form smoke test](../scripts/gui-form-smoke.py) runs a GUI build
+against FreeRDP's shadow server on 127.0.0.1. It checks that the form
+reports a refused connection and then turns into the session. It needs
+Xvfb, xdotool, ImageMagick and `freerdp-shadow-cli3`, and prints
+where it saved its screenshots. The shadow server sends gopher-rdp
+no frames, so this checks the handover, not the remote picture.
+
+```bash
+out="$(mktemp -d)" && \
+client="bin/$(go env GOOS)-$(go env GOARCH)/gopher-rdp" && \
+go build -tags gui -o "$client" ./client && \
+python3 -B scripts/gui-form-smoke.py --out "$out" --client "$client" && \
 echo OK;
 ```
 
@@ -139,10 +154,16 @@ The repository includes targeted mutation cases.
 - [Display cases](../scripts/mutants/display-tests.json) cover pixel conversion,
   monitor clipping and WebSocket frames. Clipboard tests on Linux and macOS
   use temporary helper programs and leave the system clipboard untouched.
+- [GUI form cases](../scripts/mutants/gui-form-tests.json) check the
+  connection form's editing and selection, click positions, focus order,
+  address parsing, size limits, password masking, layout and messages.
+  Add `-tags gui` to `go test`.
 - [GUI window cases](../scripts/mutants/gui-window-tests.json) check bitmap
   placement and clipping, key and mouse flags, resize requests and
-  disconnects in a child viewer window. Run the window test script with
-  `-race` in place of `go test` for these.
+  disconnects in a child viewer window, and typing over selections,
+  clicks and double clicks, Ctrl+A, Shift+Tab, retries, the success
+  notice and Escape in the connection form. Run the window test script
+  with `-race` in place of `go test` for these.
 - [MCS cases](../scripts/mutants/mcs-tests.json) check BER and GCC lengths,
   UTF-16 fields, monitor coordinates, channel IDs and packet framing.
   An in-memory connection captures plain and encrypted writes.

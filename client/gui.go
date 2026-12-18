@@ -41,3 +41,9 @@ func runGUI(client *rdp.Client, opts *rdp.Options, monitors []rdp.MonitorConfig,
 	}
 	return gui.Run(client, opts, w, h)
 }
+
+// runGUIForm shows the connection form in a viewer window and connects
+// with connect when the user submits it; see gui.RunForm.
+func runGUIForm(opts *rdp.Options, w, h int, connect func(*rdp.Options) (*rdp.Client, error)) (*rdp.Client, error) {
+	return gui.RunForm(opts, w, h, connect)
+}
