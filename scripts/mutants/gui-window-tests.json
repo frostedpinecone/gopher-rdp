@@ -86,5 +86,13 @@
     "run": "^TestChildWindow$",
     "old": "\t\t\tg.disconnected.Store(true)\n\t\t\tg.terminated.Store(true)",
     "new": "\t\t\tg.disconnected.Store(true)"
+  },
+  {
+    "name": "Read the pending size when the resize timer fires",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "w, h := physW, physH",
+    "new": "w, h := g.pendingW, g.pendingH"
   }
 ]

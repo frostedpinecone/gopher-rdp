@@ -583,7 +583,9 @@ func (g *childGame) LayoutF(outsideWidth, outsideHeight float64) (float64, float
 				g.resizeTimer.Stop()
 			}
 			g.resizeTimer = time.AfterFunc(200*time.Millisecond, func() {
-				w, h := g.pendingW, g.pendingH
+				// The timer runs on its own goroutine, so it sends the size
+				// it was started for instead of reading pendingW/pendingH.
+				w, h := physW, physH
 				g.log.LogAttrs(context.Background(), slog.LevelInfo, "window resized, requesting resize",
 					slog.Int("width", w), slog.Int("height", h))
 				g.sendMsg(MsgChildResize, EncodeResize(uint16(w), uint16(h)))

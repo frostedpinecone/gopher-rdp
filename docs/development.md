@@ -92,6 +92,13 @@ scripts/gui-window-test.sh && \
 echo OK;
 ```
 
+Check the child viewer window for data races.
+
+```bash
+scripts/gui-window-test.sh -race && \
+echo OK;
+```
+
 Inspect coverage without creating a report file.
 
 ```bash
@@ -134,8 +141,8 @@ The repository includes targeted mutation cases.
   use temporary helper programs and leave the system clipboard untouched.
 - [GUI window cases](../scripts/mutants/gui-window-tests.json) check bitmap
   placement and clipping, key and mouse flags, resize requests and
-  disconnects in a child viewer window. Run the window test script in
-  place of `go test` for these.
+  disconnects in a child viewer window. Run the window test script with
+  `-race` in place of `go test` for these.
 - [MCS cases](../scripts/mutants/mcs-tests.json) check BER and GCC lengths,
   UTF-16 fields, monitor coordinates, channel IDs and packet framing.
   An in-memory connection captures plain and encrypted writes.

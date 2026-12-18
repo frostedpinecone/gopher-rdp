@@ -76,6 +76,8 @@
 - ZGFX now writes both single and multipart messages from the start of
   the destination buffer. It checks the declared multipart size before
   each write and rejects incomplete tokens and invalid padding counts.
+- Fixed a data race when resizing a desktop viewer window. Each delayed
+  resize request now sends the size it was started for.
 
 ## Inherited upstream history
 

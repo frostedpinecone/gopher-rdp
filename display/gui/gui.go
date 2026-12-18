@@ -808,7 +808,9 @@ func (g *game) LayoutF(outsideWidth, outsideHeight float64) (float64, float64) {
 				g.resizeTimer.Stop()
 			}
 			g.resizeTimer = time.AfterFunc(200*time.Millisecond, func() {
-				w, h := g.pendingW, g.pendingH
+				// The timer runs on its own goroutine, so it sends the size
+				// it was started for instead of reading pendingW/pendingH.
+				w, h := physW, physH
 				g.log.LogAttrs(context.Background(), slog.LevelInfo, "window resized, requesting RDP resize", slog.Int("width", w), slog.Int("height", h))
 				if err := g.client.Resize(w, h); err != nil {
 					g.log.LogAttrs(context.Background(), slog.LevelError, "Resize failed", slog.Any("error", err))
