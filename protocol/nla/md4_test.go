@@ -5,6 +5,7 @@ import (
 	"testing"
 )
 
+// TestMD4RFC1320Vectors checks the test suite of RFC 1320 A.5.
 func TestMD4RFC1320Vectors(t *testing.T) {
 	tests := []struct {
 		input string
@@ -28,6 +29,7 @@ func TestMD4RFC1320Vectors(t *testing.T) {
 	}
 }
 
+// TestMD4NTHash checks the NT hash of "Password" against MS-NLMP.
 func TestMD4NTHash(t *testing.T) {
 	// NT hash = MD4(UTF16LE("Password"))
 	// Known value from MS-NLMP spec and online NT hash calculators
@@ -37,5 +39,27 @@ func TestMD4NTHash(t *testing.T) {
 	gotHex := hex.EncodeToString(got[:])
 	if gotHex != want {
 		t.Errorf("NT hash of 'Password' = %s, want %s", gotHex, want)
+	}
+}
+
+// TestMD4PaddingBoundaries checks messages whose padding fills a block
+// exactly, spills into a second one, or starts a third. The digests come
+// from OpenSSL's legacy provider (openssl dgst -md4 -provider legacy).
+func TestMD4PaddingBoundaries(t *testing.T) {
+	for n, want := range map[int]string{
+		55: "cc8a7f2bd608e3eeecb7f121d13bea55", 56: "b8e94b6408bbfa6ec9805bf21bc05cbd",
+		63: "54ba4472fcd03e99cf28f90eed9f2ae0", 64: "2de6578f0e7898fa17acd84b79685d3a",
+		65: "3a4f2ca37eebdf6dc99a6155517b74fc", 119: "9c1067170940ce8f8e4745d362675fab",
+		120: "c5bb35660e3d0a286a96ea3aa4922b3c", 128: "e1275970eb67d2d996e6e658270aa149",
+	} {
+		data := make([]byte, n, n+64)
+		for i := range data {
+			data[i] = byte(i)
+		}
+		spare := data[:n+64]
+		spare[n] = 0xaa
+		if got := md4Sum(data); hex.EncodeToString(got[:]) != want || spare[n] != 0xaa {
+			t.Errorf("md4Sum of %d bytes = %x, want %s; spare capacity %#x", n, got, want, spare[n])
+		}
 	}
 }

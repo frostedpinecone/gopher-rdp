@@ -1,11 +1,18 @@
 package nla
 
 import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/md5"
+	"encoding/binary"
 	"encoding/hex"
 	"log/slog"
+	"slices"
+	"strings"
 	"testing"
 )
 
+// TestNTOWFv2 checks the NTLMv2 response key of MS-NLMP 4.2.4.1.1.
 func TestNTOWFv2(t *testing.T) {
 	// MS-NLMP section 4.2.4.1.1
 	// User="User", Domain="Domain", Password="Password"
@@ -17,6 +24,8 @@ func TestNTOWFv2(t *testing.T) {
 	}
 }
 
+// TestNegotiateMessage checks the Negotiate message's signature, type, flags
+// and version.
 func TestNegotiateMessage(t *testing.T) {
 	n := &ntlmClient{
 		log:      slog.Default(),
@@ -47,6 +56,9 @@ func TestNegotiateMessage(t *testing.T) {
 	}
 }
 
+// TestChallengeParseAndAuthenticate checks the Authenticate message
+// built for the MS-NLMP 4.2.4.3 challenge: its header, the server
+// challenge, a random session key and a MIC.
 func TestChallengeParseAndAuthenticate(t *testing.T) {
 	// Build CHALLENGE_MESSAGE from MS-NLMP section 4.2.4.3 using raw bytes
 	challengeBytes2 := make([]byte, 0, 104)
@@ -131,6 +143,8 @@ func TestChallengeParseAndAuthenticate(t *testing.T) {
 	}
 }
 
+// TestModifyTargetInfo adds MsvAvFlags with the MIC bit and the channel
+// bindings to a list without them.
 func TestModifyTargetInfo(t *testing.T) {
 	// Build a simple AV_PAIR list: NbDomainName + NbComputerName + EOL
 	avPairs := []byte{
@@ -142,7 +156,10 @@ func TestModifyTargetInfo(t *testing.T) {
 	}
 
 	cbHash := [16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
-	modified := modifyTargetInfo(avPairs, cbHash, "TERMSRV/testhost")
+	modified, err := modifyTargetInfo(avPairs, cbHash, "TERMSRV/testhost")
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// Should have MsvAvFlags=0x02 inserted before EOL
 	// Find the MsvAvFlags AV_PAIR
@@ -180,6 +197,8 @@ func TestModifyTargetInfo(t *testing.T) {
 	}
 }
 
+// TestGetAVTimestamp finds MsvAvTimestamp in an AV_PAIR list and returns
+// zero without one.
 func TestGetAVTimestamp(t *testing.T) {
 	// AV_PAIR list with timestamp
 	avPairs := []byte{
@@ -193,8 +212,37 @@ func TestGetAVTimestamp(t *testing.T) {
 	if ts != want {
 		t.Errorf("timestamp = %x, want %x", ts, want)
 	}
+	// A timestamp after MsvAvEOL, or of the wrong length, does not count.
+	for _, pairs := range [][]byte{
+		slices.Concat([]byte{0, 0, 0, 0}, avPairs[:12]),
+		{0x07, 0x00, 0x04, 0x00, 1, 2, 3, 4, 0, 0, 0, 0},
+	} {
+		if ts := getAVTimestamp(pairs); ts != [8]byte{} {
+			t.Errorf("getAVTimestamp(%x) = %x, want zero", pairs, ts)
+		}
+	}
 }
 
+// TestParseChallengeErrors refuses a challenge that is too short, has
+// another signature or is another message type.
+func TestParseChallengeErrors(t *testing.T) {
+	good := slices.Concat(ntlmSignature[:], []byte{2, 0, 0, 0}, make([]byte, 20))
+	n := &ntlmClient{log: slog.New(slog.DiscardHandler)}
+	if _, _, err := n.parseChallenge(good); err != nil {
+		t.Fatalf("parseChallenge of a minimal challenge: %v", err)
+	}
+	for name, msg := range map[string][]byte{
+		"short":     good[:31],
+		"signature": slices.Concat([]byte("NTLMSSQ\x00"), good[8:]),
+		"type":      slices.Concat(good[:8], []byte{3, 0, 0, 0}, good[12:]),
+	} {
+		if _, _, err := n.parseChallenge(msg); err == nil {
+			t.Errorf("%s: accepted %x", name, msg)
+		}
+	}
+}
+
+// TestEncodeUTF16LE encodes ASCII, non-ASCII and empty strings.
 func TestEncodeUTF16LE(t *testing.T) {
 	tests := []struct {
 		input string
@@ -213,6 +261,7 @@ func TestEncodeUTF16LE(t *testing.T) {
 	}
 }
 
+// TestEncodeUTF16LE_User matches the user name bytes of MS-NLMP 4.2.1.
 func TestEncodeUTF16LE_User(t *testing.T) {
 	// Verify the exact bytes from MS-NLMP 4.2.1
 	got := encodeUTF16LE("User")
@@ -224,5 +273,134 @@ func TestEncodeUTF16LE_User(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("byte %d: got 0x%02x, want 0x%02x", i, got[i], want[i])
 		}
+	}
+}
+
+// TestModifyTargetInfoBytes checks the exact list the client sends: the
+// server's pairs, its MsvAvFlags replaced or MsvAvFlags added, then the
+// SPN, the channel bindings and MsvAvEOL. A list without MsvAvEOL is
+// copied without additions.
+func TestModifyTargetInfoBytes(t *testing.T) {
+	domain := []byte{0x02, 0x00, 0x02, 0x00, 'D', 0}
+	flags := []byte{0x06, 0x00, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00}
+	eol := []byte{0x00, 0x00, 0x00, 0x00}
+	micFlags := []byte{0x06, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x00}
+	spn := []byte{0x09, 0x00, 0x04, 0x00, 'T', 0, '/', 0}
+	cb := [16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+	cbPair := append([]byte{0x0a, 0x00, 0x10, 0x00}, cb[:]...)
+	trailing := []byte{0x01, 0x00, 0x00, 0x00}
+	for _, tc := range []struct {
+		name string
+		in   []byte
+		cb   [16]byte
+		spn  string
+		want []byte
+	}{
+		{"flags added", slices.Concat(domain, eol, trailing), cb, "T/", slices.Concat(domain, micFlags, spn, cbPair, eol)},
+		{"flags replaced", slices.Concat(flags, domain, eol), cb, "T/", slices.Concat(micFlags, domain, spn, cbPair, eol)},
+		{"no SPN or bindings", slices.Concat(domain, eol), [16]byte{}, "", slices.Concat(domain, micFlags, eol)},
+		{"no EOL", slices.Concat(flags, domain), cb, "T/", slices.Concat(micFlags, domain)},
+		{"truncated pair", slices.Concat(domain, []byte{0x01, 0x00, 0x09, 0x00, 'x'}), cb, "T/", domain},
+	} {
+		got, err := modifyTargetInfo(tc.in, tc.cb, tc.spn)
+		if err != nil || !bytes.Equal(got, tc.want) {
+			t.Errorf("%s: modifyTargetInfo = %x, %v; want %x", tc.name, got, err, tc.want)
+		}
+	}
+	if _, err := modifyTargetInfo(eol, cb, strings.Repeat("a", 32768)); err == nil {
+		t.Error("accepted a target name longer than 65535 bytes")
+	}
+	if _, err := modifyTargetInfo(eol, cb, strings.Repeat("a", 32767)); err != nil {
+		t.Errorf("refused a target name of 65534 bytes: %v", err)
+	}
+}
+
+// TestAuthenticateLayout reads every field of the Authenticate message
+// back from its header: the payload follows the header in the order
+// domain, user, workstation, LM response, NT response, session key, and
+// the MIC covers all three messages.
+func TestAuthenticateLayout(t *testing.T) {
+	challenge := slices.Concat(ntlmSignature[:], []byte{2, 0, 0, 0}, make([]byte, 8),
+		binary.LittleEndian.AppendUint32(nil, ntlmFlagTargetInfo|ntlmFlagKeyExch),
+		[]byte{1, 2, 3, 4, 5, 6, 7, 8}, make([]byte, 8),
+		[]byte{16, 0, 16, 0, 48, 0, 0, 0},
+		[]byte{0x07, 0x00, 0x08, 0x00, 9, 9, 9, 9, 9, 9, 9, 9}, []byte{0, 0, 0, 0})
+	n := &ntlmClient{log: slog.New(slog.DiscardHandler), domain: "Dom", username: "Üser", password: "pw", targetSPN: "T/h"}
+	n.negotiate()
+	msg, err := n.authenticate(challenge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := func(header int) []byte {
+		size := int(binary.LittleEndian.Uint16(msg[header:]))
+		off := int(binary.LittleEndian.Uint32(msg[header+4:]))
+		if binary.LittleEndian.Uint16(msg[header+2:]) != uint16(size) || off+size > len(msg) {
+			t.Fatalf("field at %d: length %d, offset %d", header, size, off)
+		}
+		return msg[off : off+size]
+	}
+	offset := 88
+	for _, tc := range []struct {
+		header int
+		want   []byte
+	}{
+		{28, encodeUTF16LE("Dom")}, {36, encodeUTF16LE("Üser")}, {44, nil}, {12, make([]byte, 24)},
+		{20, nil}, {52, nil},
+	} {
+		got := field(tc.header)
+		if int(binary.LittleEndian.Uint32(msg[tc.header+4:])) != offset || tc.want != nil && !bytes.Equal(got, tc.want) {
+			t.Errorf("field at %d: %x at %d, want %x at %d", tc.header, got, binary.LittleEndian.Uint32(msg[tc.header+4:]), tc.want, offset)
+		}
+		offset += len(got)
+	}
+	// NTProofStr, the blob header with the server's timestamp and a
+	// random client challenge, then the modified TargetInfo: the
+	// timestamp, MsvAvFlags, the SPN and MsvAvEOL.
+	nt := field(20)
+	if len(nt) != 16+28+12+8+10+4 || len(field(52)) != 16 || offset != len(msg) {
+		t.Fatalf("NT response of %d bytes, key of %d, message of %d bytes ends at %d", len(nt), len(field(52)), len(msg), offset)
+	}
+	blob := nt[16:]
+	ntowf := ntowfv2("pw", "Üser", "Dom")
+	proof := hmac.New(md5.New, ntowf[:])
+	proof.Write([]byte{1, 2, 3, 4, 5, 6, 7, 8})
+	proof.Write(blob)
+	if !bytes.Equal(blob[:8], []byte{1, 1, 0, 0, 0, 0, 0, 0}) || !bytes.Equal(blob[8:16], bytes.Repeat([]byte{9}, 8)) ||
+		bytes.Equal(blob[16:24], make([]byte, 8)) || !bytes.Equal(proof.Sum(nil), nt[:16]) {
+		t.Fatalf("blob %x, proof %x", blob[:28], nt[:16])
+	}
+	flags := binary.LittleEndian.Uint32(msg[60:])
+	if flags&ntlmFlagKeyExch == 0 || flags&ntlmFlagTargetInfo == 0 || !bytes.Equal(msg[64:72], []byte{10, 0, 0x61, 0x4a, 0, 0, 0, 15}) {
+		t.Fatalf("flags %#x, version %x", flags, msg[64:72])
+	}
+	zeroMIC := slices.Clone(msg)
+	clear(zeroMIC[72:88])
+	mac := hmac.New(md5.New, n.exportedSessionKey[:])
+	mac.Write(n.negotiateMsg)
+	mac.Write(challenge)
+	mac.Write(zeroMIC)
+	if !bytes.Equal(mac.Sum(nil), msg[72:88]) || !bytes.Equal(n.authenticateMsg, msg) {
+		t.Fatal("MIC does not cover the three messages")
+	}
+
+	n.username = strings.Repeat("a", 32767)
+	if _, err := n.authenticate(challenge); err != nil {
+		t.Fatalf("refused a user name of 65534 bytes: %v", err)
+	}
+	n.username = strings.Repeat("a", 32768)
+	if _, err := n.authenticate(challenge); err == nil {
+		t.Fatal("accepted a user name longer than 65535 bytes")
+	}
+
+	// Without key exchange or the TargetInfo flag in the challenge, the
+	// client offers no key exchange and ignores the TargetInfo fields.
+	binary.LittleEndian.PutUint32(challenge[20:], 0)
+	n.username = "u"
+	msg, err = n.authenticate(challenge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binary.LittleEndian.Uint32(msg[60:])&ntlmFlagKeyExch != 0 || binary.LittleEndian.Uint16(msg[20:]) != 16+28 {
+		t.Fatalf("flags %#x, NT response of %d bytes", binary.LittleEndian.Uint32(msg[60:]), binary.LittleEndian.Uint16(msg[20:]))
 	}
 }

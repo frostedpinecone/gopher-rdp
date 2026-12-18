@@ -163,6 +163,11 @@
   through DNS rebinding, and no longer serves `/debug/pprof/cmdline`,
   which showed a password given with `-pass`. Both it and the web
   viewer's server limit the time to read request headers.
+- NLA refuses a user name, domain or server name whose UTF-16 form
+  passes 65,535 bytes, and an NT response that a server's TargetInfo
+  makes that long, instead of sending an NTLM message whose lengths
+  wrapped around. 32-bit builds now read a server's error code in the
+  same encodings as 64-bit builds.
 - The CLI writes its CPU and memory profiles also when it exits with an
   error. It refuses `-depth`, `-desktop-scale` and `-device-scale` values
   outside 0–65535 and audio sample rates that are negative or past 32

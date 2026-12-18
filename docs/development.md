@@ -66,6 +66,15 @@ go test -count=1 ./... && \
 echo OK;
 ```
 
+Run all packages as a 32-bit build. It catches constants and values
+that overflow a 32-bit `int`, such as an NTSTATUS above 0x7FFFFFFF,
+which a 64-bit build hides.
+
+```bash
+GOARCH=386 CGO_ENABLED=0 go test -count=1 ./... && \
+echo OK;
+```
+
 Check concurrent behavior on a platform with Go race detector support.
 
 ```bash
@@ -216,9 +225,13 @@ The repository includes targeted mutation cases.
 - [MCS cases](../scripts/mutants/mcs-tests.json) check BER and GCC lengths,
   UTF-16 fields, monitor coordinates, channel IDs and packet framing.
   An in-memory connection captures plain and encrypted writes.
-- [NLA cases](../scripts/mutants/nla-tests.json) check when the client
-  sends `pubKeyAuth` again during CredSSP, against an in-memory server
-  that answers like Windows or like FreeRDP's server library.
+- [NLA cases](../scripts/mutants/nla-tests.json) check CredSSP version
+  negotiation, pubKeyAuth in both directions and when the client sends
+  it again, the mechListMIC, server errors, the sealed credentials, the
+  NTLM Authenticate layout and its length limits, the client's AV_PAIRs
+  and MD4. [A fake server](../protocol/nla/credssp_server_test.go)
+  checks each client message, answering like Windows or like FreeRDP's
+  server library.
 - [Drawing order cache cases](../scripts/mutants/order-cache-tests.json)
   check bitmap lengths, row order, palette selection and glyph updates.
 - [Drawing order decoder cases](../scripts/mutants/order-decode-tests.json)

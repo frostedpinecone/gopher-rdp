@@ -51,6 +51,29 @@ const (
 	// replyOwnWithoutToken answers with its own pubKeyAuth and no
 	// negotiation token.
 	replyOwnWithoutToken
+	// replyLogonFailure refuses the password with STATUS_LOGON_FAILURE.
+	replyLogonFailure
+	// replyWrongKey answers like Windows with a correctly sealed
+	// pubKeyAuth for another public key, as a relay with its own TLS
+	// key would.
+	replyWrongKey
+)
+
+// challengeStyle chooses the fake server's reply to the Negotiate
+// message.
+type challengeStyle int
+
+// Fake server challenge styles.
+const (
+	// challengeNormal sends an NTLM challenge in an accept-incomplete
+	// NegTokenResp.
+	challengeNormal challengeStyle = iota
+	// challengeError sends SEC_E_INVALID_TOKEN as its errorCode.
+	challengeError
+	// challengeRejected sends a NegTokenResp with negState reject.
+	challengeRejected
+	// challengeWithoutToken sends a TSRequest without negoTokens.
+	challengeWithoutToken
 )
 
 // NTLM challenge flags the fake server offers, as FreeRDP 3.33.1's
@@ -79,7 +102,9 @@ const (
 type fakeCredSSPServer struct {
 	mode          credsspServerMode
 	mic           mechListMICStyle
-	version       int
+	challenge     challengeStyle
+	version       int // 0 sends no usable version
+	negotiated    int // the lower of the client's and the server's version
 	user          string
 	domain        string
 	password      string
@@ -105,23 +130,27 @@ type ntlmKeys struct {
 	seal [16]byte
 }
 
-// run performs the exchange and returns the password from the client's
-// sealed credentials.
+// run performs the exchange and returns the domain, user and password
+// from the client's sealed credentials, as DOMAIN\user:password.
 func (s *fakeCredSSPServer) run(conn io.ReadWriter) (string, error) {
-	if _, err := readTSRequest(conn); err != nil {
+	negotiate, err := readTSRequest(conn)
+	if err != nil {
 		return "", fmt.Errorf("reading negotiate: %w", err)
 	}
-	challenge := serverNegTokenResp(spnegoAcceptIncomplete, fakeChallenge(), nil)
-	if err := sendTSRequest(conn, &tsRequest{Version: s.version, NegoTokens: []negoToken{{Data: challenge}}}); err != nil {
-		return "", fmt.Errorf("sending challenge: %w", err)
+	s.negotiated = negotiate.Version
+	if s.version > 0 && s.version < s.negotiated {
+		s.negotiated = s.version
+	}
+	if err := s.sendChallenge(conn); err != nil || s.challenge != challengeNormal {
+		return "", err
 	}
 
 	req, err := readTSRequest(conn)
 	if err != nil {
 		return "", fmt.Errorf("reading authenticate: %w", err)
 	}
-	if len(req.NegoTokens) != 1 {
-		return "", fmt.Errorf("authenticate carries %d negotiation tokens", len(req.NegoTokens))
+	if len(req.NegoTokens) != 1 || req.Version != s.negotiated {
+		return "", fmt.Errorf("authenticate carries %d negotiation tokens and version %d", len(req.NegoTokens), req.Version)
 	}
 	authMsg, clientMIC, err := parseClientNegTokenResp(req.NegoTokens[0].Data)
 	if err != nil {
@@ -154,20 +183,46 @@ func (s *fakeCredSSPServer) run(conn io.ReadWriter) (string, error) {
 	if s.mic == micUnreadable {
 		final = []byte{0x04, 0x02, 0xFF, 0xFF}
 	}
-	own := sealWith(server, rc4Handle(server.seal), 1, s.pubKeyAuthPlain("Server-To-Client", req.ClientNonce, true))
+	ownPlain := s.pubKeyAuthPlain("Server-To-Client", req.ClientNonce, true)
+	if s.mode == replyWrongKey {
+		ownPlain[len(ownPlain)-1] ^= 1
+	}
+	own := sealWith(server, rc4Handle(server.seal), 1, ownPlain)
 	if err := s.reply(conn, req, final, own); err != nil {
 		return "", err
 	}
 
+	if s.mode == replyLogonFailure {
+		return "", nil
+	}
 	credsReq, err := readTSRequest(conn)
 	if err != nil {
 		return "", fmt.Errorf("reading credentials: %w", err)
 	}
 	credsBytes, err := unsealWith(client, clientSeal, 2, credsReq.AuthInfo)
-	if err != nil {
-		return "", fmt.Errorf("credentials: %w", err)
+	if err != nil || credsReq.Version != s.negotiated {
+		return "", fmt.Errorf("credentials with version %d: %w", credsReq.Version, err)
 	}
-	return passwordFromCredentials(credsBytes)
+	return credentialsFromTS(credsBytes)
+}
+
+// sendChallenge answers the Negotiate message in the server's challenge
+// style.
+func (s *fakeCredSSPServer) sendChallenge(conn io.Writer) error {
+	reply := &tsRequest{Version: s.version}
+	switch s.challenge {
+	case challengeNormal:
+		reply.NegoTokens = []negoToken{{Data: serverNegTokenResp(spnegoAcceptIncomplete, fakeChallenge(), nil)}}
+	case challengeError:
+		reply.ErrorCode = -2146893048 // SEC_E_INVALID_TOKEN
+	case challengeRejected:
+		reply.NegoTokens = []negoToken{{Data: serverNegTokenResp(spnegoReject, nil, nil)}}
+	case challengeWithoutToken:
+	}
+	if err := sendTSRequest(conn, reply); err != nil {
+		return fmt.Errorf("sending challenge: %w", err)
+	}
+	return nil
 }
 
 // reply answers the Authenticate message in the server's mode, and for
@@ -175,7 +230,7 @@ func (s *fakeCredSSPServer) run(conn io.ReadWriter) (string, error) {
 func (s *fakeCredSSPServer) reply(conn io.ReadWriter, req *tsRequest, final, own []byte) error {
 	tokens := []negoToken{{Data: final}}
 	switch s.mode {
-	case replyLikeWindows:
+	case replyLikeWindows, replyWrongKey:
 		return sendTSRequest(conn, &tsRequest{Version: s.version, NegoTokens: tokens, PubKeyAuth: own})
 	case replyEchoAlways:
 		if err := sendTSRequest(conn, &tsRequest{Version: s.version, NegoTokens: tokens, PubKeyAuth: req.PubKeyAuth}); err != nil {
@@ -191,6 +246,8 @@ func (s *fakeCredSSPServer) reply(conn io.ReadWriter, req *tsRequest, final, own
 		return sendTSRequest(conn, &tsRequest{Version: s.version, PubKeyAuth: own})
 	case replyEmpty:
 		return sendTSRequest(conn, &tsRequest{Version: s.version})
+	case replyLogonFailure:
+		return sendTSRequest(conn, &tsRequest{Version: s.version, ErrorCode: -1073741715})
 	case replyEchoLikeFreeRDP, replyWithoutPubKeyAuth:
 	}
 	first := &tsRequest{Version: s.version, NegoTokens: tokens}
@@ -226,6 +283,12 @@ func (s *fakeCredSSPServer) exportedSessionKey(auth []byte) ([16]byte, error) {
 		return exported, errors.New("short NT response or session key")
 	}
 	ntowf := ntowfv2(s.password, s.user, s.domain)
+	proof := hmac.New(md5.New, ntowf[:])
+	proof.Write([]byte("chlng-08"))
+	proof.Write(ntResponse[16:])
+	if !hmac.Equal(proof.Sum(nil), ntResponse[:16]) {
+		return exported, errors.New("NTProofStr does not verify")
+	}
 	h := hmac.New(md5.New, ntowf[:])
 	h.Write(ntResponse[:16])
 	c, err := rc4.NewCipher(h.Sum(nil))
@@ -240,7 +303,7 @@ func (s *fakeCredSSPServer) exportedSessionKey(auth []byte) ([16]byte, error) {
 // direction: a SHA-256 binding hash from CredSSP 5, or before that the
 // public key, with its first byte incremented in the server's reply.
 func (s *fakeCredSSPServer) pubKeyAuthPlain(direction string, nonce []byte, fromServer bool) []byte {
-	if s.version >= 5 {
+	if s.negotiated >= 5 {
 		in := append([]byte("CredSSP "+direction+" Binding Hash\x00"), nonce...)
 		sum := sha256.Sum256(append(in, s.subjectPubKey...))
 		return sum[:]
@@ -256,8 +319,8 @@ func (s *fakeCredSSPServer) pubKeyAuthPlain(direction string, nonce []byte, from
 // key (MS-NLMP 3.4.5.2 and 3.4.5.3).
 func directionKeys(exported [16]byte, direction string) ntlmKeys {
 	return ntlmKeys{
-		sign: signKey(exported[:], "session key to "+direction+" signing key magic constant\x00"),
-		seal: sealKey(exported[:], "session key to "+direction+" sealing key magic constant\x00"),
+		sign: deriveKey(exported[:], "session key to "+direction+" signing key magic constant\x00"),
+		seal: deriveKey(exported[:], "session key to "+direction+" sealing key magic constant\x00"),
 	}
 }
 
@@ -389,21 +452,25 @@ func parseClientNegTokenResp(data []byte) (token, mic []byte, err error) {
 	return token, mic, nil
 }
 
-// passwordFromCredentials decodes the password from TSCredentials.
-func passwordFromCredentials(data []byte) (string, error) {
+// credentialsFromTS decodes TSCredentials holding TSPasswordCreds as
+// DOMAIN\user:password.
+func credentialsFromTS(data []byte) (string, error) {
 	var creds tsCredentials
 	if _, err := asn1.Unmarshal(data, &creds); err != nil {
 		return "", err
 	}
 	var pass tsPasswordCreds
-	if _, err := asn1.Unmarshal(creds.Credentials, &pass); err != nil {
-		return "", err
+	if _, err := asn1.Unmarshal(creds.Credentials, &pass); err != nil || creds.CredType != 1 {
+		return "", fmt.Errorf("credentials of type %d: %w", creds.CredType, err)
 	}
-	units := make([]uint16, len(pass.Password)/2)
-	for i := range units {
-		units[i] = binary.LittleEndian.Uint16(pass.Password[2*i:])
+	text := func(b []byte) string {
+		units := make([]uint16, len(b)/2)
+		for i := range units {
+			units[i] = binary.LittleEndian.Uint16(b[2*i:])
+		}
+		return string(utf16.Decode(units))
 	}
-	return string(utf16.Decode(units)), nil
+	return text(pass.DomainName) + `\` + text(pass.UserName) + ":" + text(pass.Password), nil
 }
 
 // tlsPair returns the two ends of a TLS connection over an in-memory
@@ -487,8 +554,9 @@ func TestAuthenticateServerReplies(t *testing.T) {
 		{"FreeRDP echo wrong mechListMIC", replyEchoLikeFreeRDP, micWrong, "mechListMIC does not verify"},
 		{"Windows unreadable final token", replyLikeWindows, micUnreadable, "decoding the server's final SPNEGO token"},
 		{"own pubKeyAuth without a token", replyOwnWithoutToken, micValid, ""},
+		{"pubKeyAuth for another key", replyWrongKey, micValid, "possible MITM"},
 	}
-	for _, version := range []int{MaxCredSSPVersion, 3} {
+	for _, version := range []int{MaxCredSSPVersion, 5, 3} {
 		for _, tt := range tests {
 			t.Run(fmt.Sprintf("%s v%d", tt.name, version), func(t *testing.T) {
 				defer func() {
@@ -507,10 +575,13 @@ func TestAuthenticateServerReplies(t *testing.T) {
 				done := make(chan serverResult, 1)
 				go func() {
 					password, err := srv.run(server)
+					// Closing the pipe, not TLS, ends a client read at once.
+					server.NetConn().Close()
 					done <- serverResult{password, err}
 				}()
 				err := Authenticate(client, slog.New(slog.DiscardHandler), "server.test",
 					"CORP", "alice", "s3cret", MaxCredSSPVersion)
+				client.NetConn().Close()
 				if tt.wantErr != "" {
 					if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 						t.Fatalf("Authenticate error = %v, want one containing %q", err, tt.wantErr)
@@ -522,13 +593,80 @@ func TestAuthenticateServerReplies(t *testing.T) {
 				}
 				select {
 				case r := <-done:
-					if r.err != nil || r.password != "s3cret" {
-						t.Fatalf("server got password %q, error %v", r.password, r.err)
+					if r.err != nil || r.password != `CORP\alice:s3cret` {
+						t.Fatalf("server got credentials %q, error %v", r.password, r.err)
 					}
 				case <-time.After(5 * time.Second):
 					t.Fatal("server did not finish")
 				}
 			})
+		}
+	}
+}
+
+// runFakeServer runs Authenticate, advertising clientVersion, against
+// srv, and returns the server's result and the client's error.
+func runFakeServer(t *testing.T, srv *fakeCredSSPServer, clientVersion int) (serverResult, error) {
+	t.Helper()
+	client, server, subjectPubKey := tlsPair(t)
+	srv.user, srv.domain, srv.password, srv.subjectPubKey = "alice", "CORP", "s3cret", subjectPubKey
+	if err := client.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan serverResult, 1)
+	go func() {
+		credentials, err := srv.run(server)
+		// Closing the pipe, not TLS, ends a client read at once.
+		server.NetConn().Close()
+		done <- serverResult{credentials, err}
+	}()
+	err := Authenticate(client, slog.New(slog.DiscardHandler), "server.test", "CORP", "alice", "s3cret", clientVersion)
+	client.NetConn().Close()
+	select {
+	case r := <-done:
+		return r, err
+	case <-time.After(5 * time.Second):
+		t.Fatal("server did not finish")
+		return serverResult{}, err
+	}
+}
+
+// TestAuthenticateVersions uses the lower of the client's and the
+// server's CredSSP version, and the client's when the server sends 0.
+// The server checks the version of every later request and expects the
+// binding hash from version 5 and the plain public key before.
+func TestAuthenticateVersions(t *testing.T) {
+	for _, tc := range []struct{ client, server int }{
+		{6, 6}, {6, 5}, {5, 6}, {6, 4}, {3, 6}, {6, 0}, {4, 0}, {6, 2},
+	} {
+		r, err := runFakeServer(t, &fakeCredSSPServer{version: tc.server}, tc.client)
+		if err != nil || r.err != nil || r.password != `CORP\alice:s3cret` {
+			t.Errorf("client %d, server %d: %v; server got %q, %v", tc.client, tc.server, err, r.password, r.err)
+		}
+	}
+}
+
+// TestAuthenticateRefusals ends the handshake on a server error or a
+// refusal. Before the client sends the NTLM Authenticate message the
+// error is not marked as sent; a logon failure after it is, and is
+// fatal.
+func TestAuthenticateRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		srv         fakeCredSSPServer
+		want        string
+		fatal, sent bool
+	}{
+		{"challenge error", fakeCredSSPServer{challenge: challengeError}, "0x80090308 SEC_E_INVALID_TOKEN", false, false},
+		{"rejected", fakeCredSSPServer{challenge: challengeRejected}, "SPNEGO negotiation rejected", false, false},
+		{"no token", fakeCredSSPServer{challenge: challengeWithoutToken}, "no nego tokens", false, false},
+		{"logon failure", fakeCredSSPServer{mode: replyLogonFailure}, "0xC000006D STATUS_LOGON_FAILURE", true, true},
+	} {
+		tc.srv.version = MaxCredSSPVersion
+		r, err := runFakeServer(t, &tc.srv, MaxCredSSPVersion)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || errors.Is(err, ErrCredentialsFatal) != tc.fatal ||
+			errors.Is(err, ErrCredentialsSent) != tc.sent || r.err != nil {
+			t.Errorf("%s: %v (fatal %v, sent %v); server: %v", tc.name, err, tc.fatal, tc.sent, r.err)
 		}
 	}
 }

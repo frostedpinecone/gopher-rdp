@@ -3,6 +3,7 @@ package nla
 import (
 	"encoding/asn1"
 	"errors"
+	"slices"
 )
 
 // SPNEGO OIDs
@@ -32,11 +33,11 @@ type negTokenResp struct {
 	MechListMIC   []byte                `asn1:"explicit,optional,tag:3"`
 }
 
-// encodeNegTokenInit wraps an NTLM Negotiate message in SPNEGO NegTokenInit
-// with GSSAPI Application[0] wrapper.
-// It returns both the complete SPNEGO token and the raw DER-encoded MechTypeList
-// (SEQUENCE OF MechType), which is needed later for mechListMIC computation
-// per RFC 4178 Section 5.
+// encodeNegTokenInit wraps an NTLM Negotiate message in SPNEGO
+// NegTokenInit with GSSAPI Application[0] wrapper. It returns both the
+// complete SPNEGO token and the raw DER-encoded MechTypeList (SEQUENCE
+// OF MechType), which is needed later for mechListMIC computation per
+// RFC 4178 Section 5.
 func encodeNegTokenInit(ntlmNegotiate []byte) (spnegoToken []byte, mechTypeList []byte) {
 	token := negTokenInit{
 		MechTypes: []asn1.ObjectIdentifier{oidNTLMSSP},
@@ -55,9 +56,7 @@ func encodeNegTokenInit(ntlmNegotiate []byte) (spnegoToken []byte, mechTypeList 
 	// Build GSSAPI Application[0] wrapper:
 	// Application[0] IMPLICIT SEQUENCE { OID, NegTokenInit }
 	oidBytes, _ := asn1.Marshal(oidSPNEGO)
-	innerSeq := append(oidBytes, taggedInner...)
-
-	spnegoToken = asn1WrapExplicit(0x60, innerSeq)
+	spnegoToken = asn1WrapExplicit(0x60, slices.Concat(oidBytes, taggedInner))
 	return
 }
 
@@ -119,26 +118,15 @@ func encodeNegTokenResp(ntlmAuthenticate []byte, mechListMIC []byte) []byte {
 	return asn1WrapExplicit(0xa1, seq)        // context [1] (NegTokenResp CHOICE)
 }
 
-// asn1WrapExplicit wraps data in an ASN.1 tag with definite-length encoding.
+// asn1WrapExplicit wraps data in the one-byte ASN.1 identifier tag (class,
+// constructed bit and a tag number below 31) with a definite length in
+// its shortest form, as DER requires.
 func asn1WrapExplicit(tag byte, data []byte) []byte {
-	lenBytes := asn1EncodeLength(len(data))
-	result := make([]byte, 1+len(lenBytes)+len(data))
-	result[0] = tag
-	copy(result[1:], lenBytes)
-	copy(result[1+len(lenBytes):], data)
-	return result
-}
-
-// asn1EncodeLength produces DER length encoding.
-func asn1EncodeLength(length int) []byte {
-	if length < 0x80 {
-		return []byte{byte(length)}
-	}
-	if length < 0x100 {
-		return []byte{0x81, byte(length)}
-	}
-	if length < 0x10000 {
-		return []byte{0x82, byte(length >> 8), byte(length)}
-	}
-	return []byte{0x83, byte(length >> 16), byte(length >> 8), byte(length)}
+	wrapped, _ := asn1.Marshal(asn1.RawValue{
+		Class:      int(tag >> 6),
+		Tag:        int(tag & 0x1f),
+		IsCompound: tag&0x20 != 0,
+		Bytes:      data,
+	})
+	return wrapped
 }

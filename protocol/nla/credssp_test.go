@@ -6,10 +6,15 @@ import (
 	"crypto/sha256"
 	"encoding/asn1"
 	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
 
+// TestTSRequestMarshalUnmarshal round-trips a TSRequest with a negotiation
+// token.
 func TestTSRequestMarshalUnmarshal(t *testing.T) {
 	req := tsRequest{
 		Version:    6,
@@ -37,6 +42,8 @@ func TestTSRequestMarshalUnmarshal(t *testing.T) {
 	}
 }
 
+// TestTSRequestWithPubKeyAuth round-trips a TSRequest with pubKeyAuth and a
+// client nonce.
 func TestTSRequestWithPubKeyAuth(t *testing.T) {
 	req := tsRequest{
 		Version:     6,
@@ -62,6 +69,7 @@ func TestTSRequestWithPubKeyAuth(t *testing.T) {
 	}
 }
 
+// TestTSRequestWithAuthInfo round-trips a TSRequest with authInfo.
 func TestTSRequestWithAuthInfo(t *testing.T) {
 	req := tsRequest{
 		Version:  6,
@@ -83,6 +91,8 @@ func TestTSRequestWithAuthInfo(t *testing.T) {
 	}
 }
 
+// TestTSCredentialsMarshal encodes TSCredentials with TSPasswordCreds and
+// reads them back.
 func TestTSCredentialsMarshal(t *testing.T) {
 	passCreds := tsPasswordCreds{
 		DomainName: encodeUTF16LE("Domain"),
@@ -124,6 +134,7 @@ func TestTSCredentialsMarshal(t *testing.T) {
 	}
 }
 
+// TestReadWriteTSRequest sends a TSRequest and reads it back from a stream.
 func TestReadWriteTSRequest(t *testing.T) {
 	req := &tsRequest{
 		Version:    6,
@@ -153,27 +164,7 @@ func TestReadWriteTSRequest(t *testing.T) {
 	}
 }
 
-func TestDERLengthEncoding(t *testing.T) {
-	tests := []struct {
-		length int
-		want   []byte
-	}{
-		{0, []byte{0}},
-		{127, []byte{127}},
-		{128, []byte{0x81, 128}},
-		{255, []byte{0x81, 255}},
-		{256, []byte{0x82, 1, 0}},
-		{1000, []byte{0x82, 3, 232}},
-	}
-
-	for _, tt := range tests {
-		got := encodeDERLength(tt.length)
-		if !bytes.Equal(got, tt.want) {
-			t.Errorf("encodeDERLength(%d) = %v, want %v", tt.length, got, tt.want)
-		}
-	}
-}
-
+// TestReadDERLength reads short and long form DER lengths.
 func TestReadDERLength(t *testing.T) {
 	tests := []struct {
 		input []byte
@@ -200,6 +191,8 @@ func TestReadDERLength(t *testing.T) {
 	}
 }
 
+// TestReadTSRequestRejectsOversizedLength refuses lengths past the TSRequest
+// limit and indefinite lengths before allocating.
 func TestReadTSRequestRejectsOversizedLength(t *testing.T) {
 	for _, header := range [][]byte{
 		{0x30, 0x84, 0xff, 0xff, 0xff, 0xff},
@@ -212,7 +205,14 @@ func TestReadTSRequestRejectsOversizedLength(t *testing.T) {
 	}
 }
 
+// TestComputeChannelBindingsHash checks that the channel bindings hash
+// depends on the certificate and is stable for one certificate.
 func TestComputeChannelBindingsHash(t *testing.T) {
+	// MD5 of the five little-endian words 0, 0, 0, 0, 53, the prefix and
+	// the certificate's SHA-256, computed with Python's hashlib.
+	if got := computeChannelBindingsHash([]byte("gopher-rdp test certificate")); hex.EncodeToString(got[:]) != "11dc577c523deff6ea21520bc04d93ed" {
+		t.Errorf("channel bindings hash %x", got)
+	}
 	fakeCert := []byte("test certificate DER")
 	hash := computeChannelBindingsHash(fakeCert)
 
@@ -264,23 +264,51 @@ func TestComputeChannelBindingsHash(t *testing.T) {
 	}
 }
 
+// TestTSRequestErrorCode reads an NTSTATUS in errorCode encoded as a
+// negative 32-bit INTEGER, as Windows and FreeRDP send it, and as the
+// positive five-byte INTEGER of the same bits, on 32-bit builds too.
 func TestTSRequestErrorCode(t *testing.T) {
-	req := tsRequest{
-		Version:   6,
-		ErrorCode: 0x80090308, // SEC_E_INVALID_TOKEN
+	for _, tc := range []struct {
+		integer []byte // the errorCode INTEGER's content
+		want    uint32
+	}{
+		{[]byte{0x80, 0x09, 0x03, 0x08}, 0x80090308},
+		{[]byte{0x00, 0x80, 0x09, 0x03, 0x08}, 0x80090308},
+		{[]byte{0x00, 0xc0, 0x00, 0x00, 0x6d}, 0xC000006D},
+		{[]byte{0x01}, 1},
+		{[]byte{0x01, 0x00, 0x00, 0x00, 0x00}, 0xFFFFFFFF},
+		{[]byte{0xff, 0x7f, 0xff, 0xff, 0xff}, 0xFFFFFFFF},
+	} {
+		integer := asn1WrapExplicit(0x02, tc.integer)
+		body := slices.Concat(asn1WrapExplicit(0xa0, []byte{0x02, 0x01, 0x06}), asn1WrapExplicit(0xa4, integer))
+		req, err := readTSRequest(bytes.NewReader(asn1WrapExplicit(0x30, body)))
+		if err != nil || ntstatus(req.ErrorCode) != tc.want {
+			t.Errorf("errorCode %x: %+v, %v; want %#x", tc.integer, req, err, tc.want)
+		}
 	}
+	if err := serverError(&tsRequest{ErrorCode: -1073741715}); !errors.Is(err, ErrCredentialsFatal) ||
+		!strings.Contains(err.Error(), "0xC000006D STATUS_LOGON_FAILURE") {
+		t.Errorf("logon failure: %v", err)
+	}
+	if err := serverError(&tsRequest{ErrorCode: -2146893048}); err == nil || errors.Is(err, ErrCredentialsFatal) {
+		t.Errorf("invalid token: %v", err)
+	}
+	if err := serverError(&tsRequest{}); err != nil {
+		t.Errorf("no error code: %v", err)
+	}
+}
 
-	data, err := asn1.Marshal(req)
+// TestReadTSRequestNonMinimalLength accepts a TSRequest whose outer
+// length uses more bytes than needed, as BER allows.
+func TestReadTSRequestNonMinimalLength(t *testing.T) {
+	data, err := asn1.Marshal(tsRequest{Version: 6})
 	if err != nil {
-		t.Fatalf("marshal error: %v", err)
+		t.Fatal(err)
 	}
-
-	var decoded tsRequest
-	if _, err := asn1.Unmarshal(data, &decoded); err != nil {
-		t.Fatalf("unmarshal error: %v", err)
-	}
-
-	if decoded.ErrorCode != 0x80090308 {
-		t.Errorf("errorCode = 0x%08X, want 0x80090308", decoded.ErrorCode)
+	// Rewrite the one-byte length as 0x82 0x00 len.
+	padded := append([]byte{data[0], 0x82, 0x00}, data[1:]...)
+	req, err := readTSRequest(bytes.NewReader(padded))
+	if err != nil || req.Version != 6 {
+		t.Fatalf("readTSRequest = %+v, %v", req, err)
 	}
 }

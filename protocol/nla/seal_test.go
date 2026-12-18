@@ -7,6 +7,8 @@ import (
 	"testing"
 )
 
+// TestSignKeyDerivation derives the client signing key from the exported
+// session key and the magic text.
 func TestSignKeyDerivation(t *testing.T) {
 	// MS-NLMP section 4.2.4.4 — known session key
 	// ExportedSessionKey for the spec example:
@@ -14,7 +16,7 @@ func TestSignKeyDerivation(t *testing.T) {
 	exportedKey := [16]byte{0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
 		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55}
 
-	clientSignKey := signKey(exportedKey[:],
+	clientSignKey := deriveKey(exportedKey[:],
 		"session key to client-to-server signing key magic constant\x00")
 
 	// Verify manually: MD5(exportedKey || magic)
@@ -28,6 +30,8 @@ func TestSignKeyDerivation(t *testing.T) {
 	}
 }
 
+// TestSealUnsealRoundTrip unseals with the server's keys what the client's
+// keys sealed.
 func TestSealUnsealRoundTrip(t *testing.T) {
 	// Use a fixed exported session key
 	var key [16]byte
@@ -51,6 +55,8 @@ func TestSealUnsealRoundTrip(t *testing.T) {
 	}
 }
 
+// TestSealDeterminism gives the same sealed bytes for the same key and
+// message from a fresh state.
 func TestSealDeterminism(t *testing.T) {
 	// Same key + same plaintext should produce same sealed output
 	// (RC4 is deterministic given same key, and we're sealing from init state)
@@ -72,6 +78,8 @@ func TestSealDeterminism(t *testing.T) {
 	}
 }
 
+// TestSealSequenceNumbers advances the sequence number with each message, so
+// equal messages seal differently.
 func TestSealSequenceNumbers(t *testing.T) {
 	var key [16]byte
 	seal := newNTLMSeal(key, slog.Default())

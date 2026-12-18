@@ -30,14 +30,14 @@ func newNTLMSeal(exportedSessionKey [16]byte, log *slog.Logger) *ntlmSeal {
 
 	// Derive keys per MS-NLMP 3.4.4
 	// ClientSigningKey = MD5(ExportedSessionKey || "session key to client-to-server signing key magic constant\0")
-	s.clientSignKey = signKey(exportedSessionKey[:],
+	s.clientSignKey = deriveKey(exportedSessionKey[:],
 		"session key to client-to-server signing key magic constant\x00")
-	s.serverSignKey = signKey(exportedSessionKey[:],
+	s.serverSignKey = deriveKey(exportedSessionKey[:],
 		"session key to server-to-client signing key magic constant\x00")
 
-	clientSealKey := sealKey(exportedSessionKey[:],
+	clientSealKey := deriveKey(exportedSessionKey[:],
 		"session key to client-to-server sealing key magic constant\x00")
-	serverSealKey := sealKey(exportedSessionKey[:],
+	serverSealKey := deriveKey(exportedSessionKey[:],
 		"session key to server-to-client sealing key magic constant\x00")
 
 	s.clientSeal, _ = rc4.NewCipher(clientSealKey[:])
@@ -46,8 +46,9 @@ func newNTLMSeal(exportedSessionKey [16]byte, log *slog.Logger) *ntlmSeal {
 }
 
 // seal encrypts a message and produces signature(16) || ciphertext.
-// Per MS-NLMP 3.4.4, the message is encrypted first, then the MAC is computed.
-// Both operations share the same RC4 handle, so order affects keystream offsets.
+// Per MS-NLMP 3.4.4, the message is encrypted first, then the MAC is
+// computed. Both operations share the same RC4 handle, so order affects
+// keystream offsets.
 func (s *ntlmSeal) seal(plaintext []byte) []byte {
 	// Encrypt first (consumes len(plaintext) bytes of RC4 keystream)
 	ciphertext := make([]byte, len(plaintext))
@@ -78,7 +79,7 @@ func (s *ntlmSeal) unseal(data []byte) ([]byte, error) {
 	expected := s.mac(s.serverSignKey[:], s.serverSeal, s.seqNumServer, plaintext)
 	s.seqNumServer++
 
-	if !hmacEqual(sig, expected[:]) {
+	if !hmac.Equal(sig, expected[:]) {
 		return nil, errors.New("ntlm seal: MAC verification failed")
 	}
 	s.log.LogAttrs(context.Background(), slog.LevelDebug, "NTLM unseal", slog.Int("cipherLen", len(ciphertext)), slog.Int("seqNum", int(s.seqNumServer)))
@@ -108,16 +109,10 @@ func (s *ntlmSeal) mac(signingKey []byte, sealHandle *rc4.Cipher, seqNum uint32,
 	return sig
 }
 
-func signKey(exportedSessionKey []byte, magic string) [16]byte {
-	h := md5.New()
-	h.Write(exportedSessionKey)
-	h.Write([]byte(magic))
-	var key [16]byte
-	copy(key[:], h.Sum(nil))
-	return key
-}
-
-func sealKey(exportedSessionKey []byte, magic string) [16]byte {
+// deriveKey derives a signing or sealing key, SIGNKEY or SEALKEY with
+// Extended Session Security and 128-bit keys (MS-NLMP 3.4.5.2-3): the
+// MD5 hash of the exported session key and the direction's magic text.
+func deriveKey(exportedSessionKey []byte, magic string) [16]byte {
 	h := md5.New()
 	h.Write(exportedSessionKey)
 	h.Write([]byte(magic))
@@ -143,7 +138,7 @@ func (s *ntlmSeal) makeSignature(message []byte) [16]byte {
 func (s *ntlmSeal) verifyServerMechListMIC(exportedSessionKey [16]byte, mechTypeList, mic []byte) error {
 	fresh := newNTLMSeal(exportedSessionKey, s.log)
 	want := s.mac(s.serverSignKey[:], fresh.serverSeal, 0, mechTypeList)
-	if !hmacEqual(mic, want[:]) {
+	if !hmac.Equal(mic, want[:]) {
 		return errors.New("ntlm: server mechListMIC does not verify")
 	}
 	return nil
@@ -155,21 +150,10 @@ func (s *ntlmSeal) verifyServerMechListMIC(exportedSessionKey [16]byte, mechType
 // the cipher state is reset so that subsequent seal/unseal operations
 // start with fresh RC4 keystreams.
 func (s *ntlmSeal) resetCipherState(exportedSessionKey [16]byte) {
-	clientSealKey := sealKey(exportedSessionKey[:],
+	clientSealKey := deriveKey(exportedSessionKey[:],
 		"session key to client-to-server sealing key magic constant\x00")
-	serverSealKey := sealKey(exportedSessionKey[:],
+	serverSealKey := deriveKey(exportedSessionKey[:],
 		"session key to server-to-client sealing key magic constant\x00")
 	s.clientSeal, _ = rc4.NewCipher(clientSealKey[:])
 	s.serverSeal, _ = rc4.NewCipher(serverSealKey[:])
-}
-
-func hmacEqual(a, b []byte) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	var v byte
-	for i := range a {
-		v |= a[i] ^ b[i]
-	}
-	return v == 0
 }

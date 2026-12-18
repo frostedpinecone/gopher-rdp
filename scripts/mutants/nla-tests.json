@@ -52,8 +52,8 @@
     "file": "protocol/nla/seal.go",
     "package": "./protocol/nla",
     "run": "^TestAuthenticateServerReplies$",
-    "old": "if !hmacEqual(mic, want[:]) {",
-    "new": "if false && !hmacEqual(mic, want[:]) {"
+    "old": "if !hmac.Equal(mic, want[:]) {",
+    "new": "if false && !hmac.Equal(mic, want[:]) {"
   },
   {
     "name": "Expect the server's mechListMIC at sequence number 1",
@@ -134,5 +134,579 @@
     "run": "^TestAuthenticateServerReplies$",
     "old": "`asn1:\"explicit,optional,tag:3\"`",
     "new": "`asn1:\"explicit,optional,tag:4\"`"
+  },
+  {
+    "name": "Keep the client's version",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tif resp.Version > 0 && resp.Version < version {\n\t\tversion = resp.Version",
+    "new": "\tif false && resp.Version > 0 && resp.Version < version {\n\t\tversion = resp.Version"
+  },
+  {
+    "name": "Take a higher server version",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tif resp.Version > 0 && resp.Version < version {",
+    "new": "\tif resp.Version > 0 && resp.Version != version {"
+  },
+  {
+    "name": "Take server version 0",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tif resp.Version > 0 && resp.Version < version {",
+    "new": "\tif resp.Version >= 0 && resp.Version < version {"
+  },
+  {
+    "name": "Ignore a server error in the challenge",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tif err := serverError(resp); err != nil {\n\t\treturn nil, nil, 0, err",
+    "new": "\tif err := serverError(resp); err != nil && false {\n\t\treturn nil, nil, 0, err"
+  },
+  {
+    "name": "Accept a rejected negotiation",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tif negState == spnegoReject {",
+    "new": "\tif negState == spnegoReject && false {"
+  },
+  {
+    "name": "Accept a challenge without tokens",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tif len(resp.NegoTokens) == 0 {\n\t\treturn nil, nil, 0, errors.New(\"credssp: no nego tokens in server response\")",
+    "new": "\tif len(resp.NegoTokens) == 0 && resp.Version < 0 {\n\t\treturn nil, nil, 0, errors.New(\"credssp: no nego tokens in server response\")"
+  },
+  {
+    "name": "Legacy pubKeyAuth for version 5",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tif version < 5 {\n\t\tpubKeyAuth = seal.seal(slices.Clone(subjectPubKey))",
+    "new": "\tif version < 6 {\n\t\tpubKeyAuth = seal.seal(slices.Clone(subjectPubKey))"
+  },
+  {
+    "name": "Client hash with the server's text",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "[]byte(\"CredSSP Client-To-Server Binding Hash\\x00\")",
+    "new": "[]byte(\"CredSSP Server-To-Client Binding Hash\\x00\")"
+  },
+  {
+    "name": "Send no nonce",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tpubKeyAuth = seal.seal(hash[:])\n\tlog.LogAttrs(ctx, slog.LevelDebug, \"pubKeyAuth computed (v5+ SHA-256 binding)\", slog.Int(\"sealedBytes\", len(pubKeyAuth)))\n\treturn pubKeyAuth, nonce",
+    "new": "\tpubKeyAuth = seal.seal(hash[:])\n\tlog.LogAttrs(ctx, slog.LevelDebug, \"pubKeyAuth computed (v5+ SHA-256 binding)\", slog.Int(\"sealedBytes\", len(pubKeyAuth)))\n\treturn pubKeyAuth, nil"
+  },
+  {
+    "name": "Hash without the nonce",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "slices.Concat([]byte(\"CredSSP Client-To-Server Binding Hash\\x00\"), nonce, subjectPubKey)",
+    "new": "slices.Concat([]byte(\"CredSSP Client-To-Server Binding Hash\\x00\"), subjectPubKey)"
+  },
+  {
+    "name": "Verify the server's hash as the client's",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "slices.Concat([]byte(\"CredSSP Server-To-Client Binding Hash\\x00\"), nonce, subjectPubKey)",
+    "new": "slices.Concat([]byte(\"CredSSP Client-To-Server Binding Hash\\x00\"), nonce, subjectPubKey)"
+  },
+  {
+    "name": "Expect the unchanged key from old servers",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\t\twant = slices.Clone(subjectPubKey)\n\t\twant[0]++\n",
+    "new": "\t\twant = slices.Clone(subjectPubKey)\n"
+  },
+  {
+    "name": "Accept any server pubKeyAuth",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tif want == nil || !hmac.Equal(plain, want) {",
+    "new": "\tif want == nil || !hmac.Equal(plain, plain) {"
+  },
+  {
+    "name": "Skip the server pubKeyAuth check",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tif err := verifyServerPubKeyAuth(seal, version, req.ClientNonce, subjectPubKey, serverPubKeyAuth); err != nil {",
+    "new": "\tif err := verifyServerPubKeyAuth(seal, version, req.ClientNonce, subjectPubKey, serverPubKeyAuth); err != nil && false {"
+  },
+  {
+    "name": "Skip the server mechListMIC check",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tif err := checkServerMechListMIC(seal, ntlm.exportedSessionKey, mechTypeList, serverMIC, log); err != nil {",
+    "new": "\tif err := checkServerMechListMIC(seal, ntlm.exportedSessionKey, mechTypeList, serverMIC, log); err != nil && false {"
+  },
+  {
+    "name": "Leave the server sequence number",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tseal.seqNumServer++\n",
+    "new": ""
+  },
+  {
+    "name": "Keep the cipher state after mechListMIC",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tseal.resetCipherState(ntlm.exportedSessionKey)\n",
+    "new": ""
+  },
+  {
+    "name": "Mark credentials unsent",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tsent = true\n",
+    "new": ""
+  },
+  {
+    "name": "Swap user and domain",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\t\tDomainName: encodeUTF16LE(domain),\n\t\tUserName:   encodeUTF16LE(username),",
+    "new": "\t\tDomainName: encodeUTF16LE(username),\n\t\tUserName:   encodeUTF16LE(domain),"
+  },
+  {
+    "name": "Send credentials of another type",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "CredType: 1, Credentials: passCreds",
+    "new": "CredType: 2, Credentials: passCreds"
+  },
+  {
+    "name": "Send credentials unsealed",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "AuthInfo: seal.seal(creds)}",
+    "new": "AuthInfo: creds}"
+  },
+  {
+    "name": "Treat error 0 as an error",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tif resp.ErrorCode == 0 {\n\t\treturn nil\n\t}\n\tcode := ntstatus(resp.ErrorCode)",
+    "new": "\tif resp.ErrorCode == 0 && false {\n\t\treturn nil\n\t}\n\tcode := ntstatus(resp.ErrorCode)"
+  },
+  {
+    "name": "Never fatal",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tif isFatalNTSTATUS(code) {\n\t\treturn fmt.Errorf(\"%w: %w\", ErrCredentialsFatal, err)",
+    "new": "\tif isFatalNTSTATUS(code) && false {\n\t\treturn fmt.Errorf(\"%w: %w\", ErrCredentialsFatal, err)"
+  },
+  {
+    "name": "Shift every negative code",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tif code >= math.MinInt32 && code < 0 {",
+    "new": "\tif code < 0 {"
+  },
+  {
+    "name": "Shift no negative code",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tif code >= math.MinInt32 && code < 0 {",
+    "new": "\tif code >= math.MinInt32 && code < -1<<62 {"
+  },
+  {
+    "name": "Accept codes past 32 bits",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tif code < 0 || code > math.MaxUint32 {\n\t\treturn math.MaxUint32",
+    "new": "\tif code < 0 {\n\t\treturn math.MaxUint32"
+  },
+  {
+    "name": "Refuse code 0xFFFFFFFF",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tif code < 0 || code > math.MaxUint32 {\n\t\treturn math.MaxUint32\n\t}\n\treturn uint32(code)",
+    "new": "\tif code < 0 || code >= math.MaxUint32 {\n\t\treturn 0\n\t}\n\treturn uint32(code)"
+  },
+  {
+    "name": "Read the TSRequest as is",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tfull := asn1WrapExplicit(tagBuf[0], value)\n",
+    "new": "\tfull := append(tagBuf[:], value...)\n"
+  },
+  {
+    "name": "Hash a zero application length",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "old": "\tbinary.LittleEndian.PutUint32(header[16:], uint32(len(prefix)+sha256.Size))\n",
+    "new": "\tbinary.LittleEndian.PutUint32(header[16:], 0*uint32(len(prefix)+sha256.Size))\n"
+  },
+  {
+    "name": "Wrap without the class",
+    "file": "protocol/nla/spnego.go",
+    "package": "./protocol/nla",
+    "old": "\t\tClass:      int(tag >> 6),",
+    "new": "\t\tClass:      0,"
+  },
+  {
+    "name": "Wrap as primitive",
+    "file": "protocol/nla/spnego.go",
+    "package": "./protocol/nla",
+    "old": "\t\tIsCompound: tag&0x20 != 0,",
+    "new": "\t\tIsCompound: false,"
+  },
+  {
+    "name": "Wrap with tag 0",
+    "file": "protocol/nla/spnego.go",
+    "package": "./protocol/nla",
+    "old": "\t\tTag:        int(tag & 0x1f),",
+    "new": "\t\tTag:        0,"
+  },
+  {
+    "name": "Put the token before the OID",
+    "file": "protocol/nla/spnego.go",
+    "package": "./protocol/nla",
+    "old": "slices.Concat(oidBytes, taggedInner)",
+    "new": "slices.Concat(taggedInner, oidBytes)"
+  },
+  {
+    "name": "Accept short challenges",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tif len(challengeMsg) < 32 {",
+    "new": "\tif len(challengeMsg) < 0 {"
+  },
+  {
+    "name": "Accept any signature",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tif string(challengeMsg[0:8]) != string(ntlmSignature[:]) {",
+    "new": "\tif false && string(challengeMsg[0:8]) != string(ntlmSignature[:]) {"
+  },
+  {
+    "name": "Accept any message type",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tif binary.LittleEndian.Uint32(challengeMsg[8:12]) != ntlmChallenge {",
+    "new": "\tif binary.LittleEndian.Uint32(challengeMsg[8:12]) == 99 {"
+  },
+  {
+    "name": "Ignore the TargetInfo flag",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tif serverFlags&ntlmFlagTargetInfo != 0 && len(challengeMsg) >= 48 {",
+    "new": "\tif len(challengeMsg) >= 48 {"
+  },
+  {
+    "name": "Drop a TargetInfo ending at the message end",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\t\tif int(tiOff)+int(tiLen) <= len(challengeMsg) {",
+    "new": "\t\tif int(tiOff)+int(tiLen) < len(challengeMsg) {"
+  },
+  {
+    "name": "Read the challenge from the reserved bytes",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tcopy(n.serverChallenge[:], challengeMsg[24:32])",
+    "new": "\tcopy(n.serverChallenge[:], challengeMsg[32:40])"
+  },
+  {
+    "name": "Always offer key exchange",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tif serverFlags&ntlmFlagKeyExch != 0 {\n\t\tnegotiateFlags |= ntlmFlagKeyExch",
+    "new": "\tif true || serverFlags&ntlmFlagKeyExch != 0 {\n\t\tnegotiateFlags |= ntlmFlagKeyExch"
+  },
+  {
+    "name": "Never offer key exchange",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tif serverFlags&ntlmFlagKeyExch != 0 {\n\t\tnegotiateFlags |= ntlmFlagKeyExch",
+    "new": "\tif false && serverFlags&ntlmFlagKeyExch != 0 {\n\t\tnegotiateFlags |= ntlmFlagKeyExch"
+  },
+  {
+    "name": "Send the session key unencrypted",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tcipher.XORKeyStream(encryptedKey, n.exportedSessionKey[:])\n",
+    "new": "\tcipher.XORKeyStream(encryptedKey, n.exportedSessionKey[:])\n\tcopy(encryptedKey, n.exportedSessionKey[:])\n"
+  },
+  {
+    "name": "Leave the MIC zero",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tcopy(msg[72:88], mic.Sum(nil))\n",
+    "new": "\t_ = mic.Sum(nil)\n"
+  },
+  {
+    "name": "MIC without the challenge",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tmic.Write(n.challengeMsg)\n",
+    "new": ""
+  },
+  {
+    "name": "Keep no copy of the message",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tn.authenticateMsg = slices.Clone(msg)\n",
+    "new": ""
+  },
+  {
+    "name": "Blob without the client challenge",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tcopy(blob[16:24], clientChallenge)\n",
+    "new": ""
+  },
+  {
+    "name": "Blob without the timestamp",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tcopy(blob[8:16], timestamp[:])\n",
+    "new": ""
+  },
+  {
+    "name": "Blob with another response type",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tblob[0] = 0x01 // RespType\n",
+    "new": "\tblob[0] = 0x02 // RespType\n"
+  },
+  {
+    "name": "Session key from the blob",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tmac.Write(ntProofStr)\n\treturn slices.Concat(ntProofStr, blob), mac.Sum(nil)",
+    "new": "\tmac.Write(blob)\n\treturn slices.Concat(ntProofStr, blob), mac.Sum(nil)"
+  },
+  {
+    "name": "Proof without the server challenge",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tmac.Write(n.serverChallenge[:])\n",
+    "new": ""
+  },
+  {
+    "name": "Accept 16-bit overflows",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\t\tif n > math.MaxUint16 {\n\t\t\treturn nil, fmt.Errorf(\"ntlm: authenticate field",
+    "new": "\t\tif n > math.MaxUint32 {\n\t\t\treturn nil, fmt.Errorf(\"ntlm: authenticate field"
+  },
+  {
+    "name": "Refuse 65535-byte fields",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\t\tif n > math.MaxUint16 {\n\t\t\treturn nil, fmt.Errorf(\"ntlm: authenticate field",
+    "new": "\t\tif n >= math.MaxUint16-65000 {\n\t\t\treturn nil, fmt.Errorf(\"ntlm: authenticate field"
+  },
+  {
+    "name": "Write no maximum length",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\t\tbinary.LittleEndian.PutUint16(msg[field.header+2:], uint16(n))\n",
+    "new": ""
+  },
+  {
+    "name": "Write no offsets",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\t\tbinary.LittleEndian.PutUint32(msg[field.header+4:], offset)\n",
+    "new": ""
+  },
+  {
+    "name": "Swap user and domain fields",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "}{{28, domain}, {36, user},",
+    "new": "}{{28, user}, {36, domain},"
+  },
+  {
+    "name": "Payload with the key first",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "{44, nil}, {12, lmResponse}, {20, ntResponse}, {52, encryptedKey}}",
+    "new": "{52, encryptedKey}, {44, nil}, {12, lmResponse}, {20, ntResponse}}"
+  },
+  {
+    "name": "Version without the build",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tbinary.LittleEndian.PutUint16(msg[66:68], 19041)\n\tmsg[71] = 15\n\n\t// Each field's",
+    "new": "\tmsg[71] = 15\n\n\t// Each field's"
+  },
+  {
+    "name": "Write no flags",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tbinary.LittleEndian.PutUint32(msg[60:64], flags)\n",
+    "new": ""
+  },
+  {
+    "name": "Iterate past a truncated pair",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\t\t\tif end > len(data) {\n\t\t\t\treturn\n\t\t\t}",
+    "new": "\t\t\tif end > len(data) {\n\t\t\t\tend = len(data)\n\t\t\t}"
+  },
+  {
+    "name": "Iterate past EOL",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\t\t\tif !yield(pair) || pair.id == avEOL {",
+    "new": "\t\t\tif !yield(pair) {"
+  },
+  {
+    "name": "Accept a timestamp of any length",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\t\tif pair.id == avTimestamp && len(pair.value) == 8 {",
+    "new": "\t\tif pair.id == avTimestamp {"
+  },
+  {
+    "name": "Keep the server's flags",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\t\t\tresult = binary.LittleEndian.AppendUint32(result, avFlagMICProvided)\n",
+    "new": "\t\t\tresult = append(result, pair.value...)\n"
+  },
+  {
+    "name": "Add flags twice",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\t\tcase avFlags:\n\t\t\thasFlags = true\n",
+    "new": "\t\tcase avFlags:\n"
+  },
+  {
+    "name": "Drop the server's other pairs",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\t\tdefault:\n\t\t\tresult = slices.Concat(result, pair.header, pair.value)",
+    "new": "\t\tdefault:\n\t\t\t_ = pair"
+  },
+  {
+    "name": "End without EOL",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\t\t\treturn append(result, pair.header...), err",
+    "new": "\t\t\treturn result, err"
+  },
+  {
+    "name": "Never add flags",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tif !hasFlags {\n\t\tdst = appendAVPair(",
+    "new": "\tif false && !hasFlags {\n\t\tdst = appendAVPair("
+  },
+  {
+    "name": "Never add the SPN",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tif targetSPN != \"\" {",
+    "new": "\tif targetSPN == \"x\" {"
+  },
+  {
+    "name": "Add zero channel bindings",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tif channelBindings != [16]byte{} {",
+    "new": "\tif true {"
+  },
+  {
+    "name": "Never add channel bindings",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tif channelBindings != [16]byte{} {",
+    "new": "\tif false {"
+  },
+  {
+    "name": "Accept long target names",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\t\tif len(spn) > math.MaxUint16 {",
+    "new": "\t\tif len(spn) > math.MaxUint32 {"
+  },
+  {
+    "name": "Pair length one short",
+    "file": "protocol/nla/ntlm.go",
+    "package": "./protocol/nla",
+    "old": "\tdst = binary.LittleEndian.AppendUint16(dst, uint16(min(len(value), math.MaxUint16)))",
+    "new": "\tdst = binary.LittleEndian.AppendUint16(dst, uint16(min(len(value), math.MaxUint16)-1))"
+  },
+  {
+    "name": "Swap two round 2 words",
+    "file": "protocol/nla/md4.go",
+    "package": "./protocol/nla",
+    "old": "\t{0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15},",
+    "new": "\t{4, 0, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15},"
+  },
+  {
+    "name": "Change a round 3 shift",
+    "file": "protocol/nla/md4.go",
+    "package": "./protocol/nla",
+    "old": "{3, 9, 11, 15}}",
+    "new": "{3, 9, 11, 16}}"
+  },
+  {
+    "name": "Drop the round 2 constant",
+    "file": "protocol/nla/md4.go",
+    "package": "./protocol/nla",
+    "old": "\t\t\t\tf = (b&c | b&d | c&d) + 0x5A827999",
+    "new": "\t\t\t\tf = (b&c | b&d | c&d)"
+  },
+  {
+    "name": "Change the round 3 constant",
+    "file": "protocol/nla/md4.go",
+    "package": "./protocol/nla",
+    "old": "\t\t\t\tf = (b ^ c ^ d) + 0x6ED9EBA1",
+    "new": "\t\t\t\tf = (b ^ c ^ d) + 0x6ED9EBA2"
+  },
+  {
+    "name": "Length in bytes",
+    "file": "protocol/nla/md4.go",
+    "package": "./protocol/nla",
+    "old": "uint64(len(data))*8)",
+    "new": "uint64(len(data)))"
+  },
+  {
+    "name": "Pad one block short",
+    "file": "protocol/nla/md4.go",
+    "package": "./protocol/nla",
+    "old": "\tpadded := (len(data)+8)/64*64 + 64",
+    "new": "\tpadded := (len(data)+7)/64*64 + 64"
+  },
+  {
+    "name": "Hash into the caller's slice",
+    "file": "protocol/nla/md4.go",
+    "package": "./protocol/nla",
+    "old": "\tmsg := make([]byte, len(data), padded)\n\tcopy(msg, data)\n",
+    "new": "\tmsg := data\n"
+  },
+  {
+    "name": "Rotate the names the wrong way",
+    "file": "protocol/nla/md4.go",
+    "package": "./protocol/nla",
+    "old": "\t\t\ta, b, c, d = d, a, b, c",
+    "new": "\t\t\ta, b, c, d = b, c, d, a"
+  },
+  {
+    "name": "Drop the feed-forward",
+    "file": "protocol/nla/md4.go",
+    "package": "./protocol/nla",
+    "old": "\tstate[3] += d\n",
+    "new": "\tstate[3] = d\n"
+  },
+  {
+    "name": "Accept any signature",
+    "file": "protocol/nla/seal.go",
+    "package": "./protocol/nla",
+    "old": "\tif !hmac.Equal(sig, expected[:]) {",
+    "new": "\tif false && !hmac.Equal(sig, expected[:]) {"
+  },
+  {
+    "name": "Derive keys without the magic",
+    "file": "protocol/nla/seal.go",
+    "package": "./protocol/nla",
+    "old": "\th.Write([]byte(magic))\n",
+    "new": ""
   }
 ]

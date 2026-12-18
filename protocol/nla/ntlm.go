@@ -8,7 +8,11 @@ import (
 	"crypto/rc4"
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"iter"
 	"log/slog"
+	"math"
+	"slices"
 	"strings"
 	"unicode/utf16"
 
@@ -53,7 +57,16 @@ const (
 	avChannelBindings = 0x000A
 )
 
+// ntlmSignature starts every NTLM message.
 var ntlmSignature = [8]byte{'N', 'T', 'L', 'M', 'S', 'S', 'P', 0}
+
+// avFlagMICProvided is the MsvAvFlags bit that says the Authenticate
+// message carries a MIC.
+const avFlagMICProvided = 0x00000002
+
+// authenticateHeaderLen is the size of the AUTHENTICATE_MESSAGE header,
+// version and MIC included, before its payload.
+const authenticateHeaderLen = 88
 
 // ntlmClient holds state across the NTLM 3-message handshake.
 type ntlmClient struct {
@@ -100,26 +113,79 @@ func (n *ntlmClient) negotiate() []byte {
 	return msg
 }
 
-// authenticate parses the NTLM Challenge (Type 2) and builds the Authenticate (Type 3) message.
+// authenticate parses the NTLM Challenge (Type 2) and builds the
+// Authenticate (Type 3) message with an NTLMv2 response and a MIC.
 func (n *ntlmClient) authenticate(challengeMsg []byte) ([]byte, error) {
+	serverFlags, targetInfo, err := n.parseChallenge(challengeMsg)
+	if err != nil {
+		return nil, err
+	}
+	// The client blob's AV_PAIRs: MsvAvFlags with the MIC bit, the SPN
+	// and the channel bindings added to the server's.
+	modifiedTI, err := modifyTargetInfo(targetInfo, n.channelBindingsHash, n.targetSPN)
+	if err != nil {
+		return nil, err
+	}
+	n.log.LogAttrs(context.Background(), slog.LevelDebug, "TargetInfo modified", slog.Int("origLen", len(targetInfo)), slog.Int("modLen", len(modifiedTI)))
+	ntResponse, sessionBaseKey := n.ntlmv2Response(getAVTimestamp(targetInfo), modifiedTI)
+
+	// ExportedSessionKey = random(16), encrypted with RC4(SessionBaseKey).
+	// crypto/rand.Read never returns an error: it crashes the program
+	// instead.
+	_, _ = rand.Read(n.exportedSessionKey[:])
+	cipher, _ := rc4.NewCipher(sessionBaseKey)
+	encryptedKey := make([]byte, 16)
+	cipher.XORKeyStream(encryptedKey, n.exportedSessionKey[:])
+
+	// Flags built from scratch per reference implementation (not
+	// intersected with the server's); KEY_EXCH only if the server
+	// offered it.
+	negotiateFlags := ntlmFlagUnicode | ntlmFlagNTLM | ntlmFlagSeal | ntlmFlagSign |
+		ntlmFlagAlwaysSign | ntlmFlagESS | ntlmFlagTargetInfo |
+		ntlmFlag128 | ntlmFlag56 |
+		ntlmFlagRequestTarget | ntlmFlagVersion
+	if serverFlags&ntlmFlagKeyExch != 0 {
+		negotiateFlags |= ntlmFlagKeyExch
+	}
+	// Per MS-NLMP 3.1.5.1.2: when MsvAvTimestamp is present in the
+	// server challenge TargetInfo, LmChallengeResponse MUST be Z(24).
+	msg, err := buildAuthenticate(negotiateFlags, encodeUTF16LE(n.domain), encodeUTF16LE(n.username),
+		make([]byte, 24), ntResponse, encryptedKey)
+	if err != nil {
+		return nil, err
+	}
+
+	// MIC = HMAC_MD5(ExportedSessionKey, negotiate || challenge ||
+	// authenticate), with the MIC field still zero.
+	mic := hmac.New(md5.New, n.exportedSessionKey[:])
+	mic.Write(n.negotiateMsg)
+	mic.Write(n.challengeMsg)
+	mic.Write(msg)
+	copy(msg[72:88], mic.Sum(nil))
+
+	n.log.LogAttrs(context.Background(), slog.LevelDebug, "NTLM authenticate built",
+		util.Hex8("negotiateFlags", negotiateFlags), slog.Int("len", len(msg)))
+	n.authenticateMsg = slices.Clone(msg)
+	return msg, nil
+}
+
+// parseChallenge checks a CHALLENGE_MESSAGE, keeps it and its server
+// challenge, and returns its flags and the TargetInfo AV_PAIRs, which
+// are empty when the server sends none or they run past the message.
+func (n *ntlmClient) parseChallenge(challengeMsg []byte) (uint32, []byte, error) {
 	if len(challengeMsg) < 32 {
-		return nil, errors.New("ntlm: challenge message too short")
+		return 0, nil, errors.New("ntlm: challenge message too short")
 	}
 	if string(challengeMsg[0:8]) != string(ntlmSignature[:]) {
-		return nil, errors.New("ntlm: invalid challenge signature")
+		return 0, nil, errors.New("ntlm: invalid challenge signature")
 	}
-	msgType := binary.LittleEndian.Uint32(challengeMsg[8:12])
-	if msgType != ntlmChallenge {
-		return nil, errors.New("ntlm: expected challenge message type 2")
+	if binary.LittleEndian.Uint32(challengeMsg[8:12]) != ntlmChallenge {
+		return 0, nil, errors.New("ntlm: expected challenge message type 2")
 	}
-
-	n.challengeMsg = make([]byte, len(challengeMsg))
-	copy(n.challengeMsg, challengeMsg)
-
+	n.challengeMsg = slices.Clone(challengeMsg)
 	serverFlags := binary.LittleEndian.Uint32(challengeMsg[20:24])
 	copy(n.serverChallenge[:], challengeMsg[24:32])
 
-	// Parse TargetInfo from challenge
 	var targetInfo []byte
 	if serverFlags&ntlmFlagTargetInfo != 0 && len(challengeMsg) >= 48 {
 		tiLen := binary.LittleEndian.Uint16(challengeMsg[40:42])
@@ -129,182 +195,77 @@ func (n *ntlmClient) authenticate(challengeMsg []byte) ([]byte, error) {
 		}
 	}
 	n.log.LogAttrs(context.Background(), slog.LevelDebug, "NTLM challenge parsed", util.Hex8("serverFlags", serverFlags), slog.Int("targetInfoLen", len(targetInfo)))
-
-	// Log AV_PAIRs from server challenge (trace level)
-	for off := 0; off+4 <= len(targetInfo); {
-		avID := binary.LittleEndian.Uint16(targetInfo[off:])
-		avLen := binary.LittleEndian.Uint16(targetInfo[off+2:])
-		if off+4+int(avLen) > len(targetInfo) {
-			break
-		}
-		n.log.LogAttrs(context.Background(), slog.LevelDebug, "challenge AV_PAIR", util.Hex4("avID", avID), slog.Int("avLen", int(avLen)))
-		if avID == avEOL {
-			break
-		}
-		off += 4 + int(avLen)
+	for pair := range avPairs(targetInfo) {
+		n.log.LogAttrs(context.Background(), slog.LevelDebug, "challenge AV_PAIR", util.Hex4("avID", pair.id), slog.Int("avLen", len(pair.value)))
 	}
+	return serverFlags, targetInfo, nil
+}
 
-	// Compute NTLMv2 response
+// ntlmv2Response returns the NtChallengeResponse, NTProofStr followed by
+// the client blob, and the session base key (MS-NLMP 3.3.2).
+func (n *ntlmClient) ntlmv2Response(timestamp [8]byte, avPairs []byte) (ntResponse, sessionBaseKey []byte) {
 	ntHash := ntowfv2(n.password, n.username, n.domain)
-
-	// Build client challenge blob (temp in MS-NLMP)
 	clientChallenge := make([]byte, 8)
-	if _, err := rand.Read(clientChallenge); err != nil {
-		return nil, err
-	}
-
-	// Get timestamp from TargetInfo, or use current time
-	timestamp := getAVTimestamp(targetInfo)
+	_, _ = rand.Read(clientChallenge)
 	n.log.LogAttrs(context.Background(), slog.LevelDebug, "NTLMv2 blob params", util.Bytes("timestamp", timestamp[:]), slog.String("user", n.username), slog.String("domain", n.domain))
 
-	// Full TargetInfo modification: MsvAvFlags=0x02 + CB + SPN
-	modifiedTI := modifyTargetInfo(targetInfo, n.channelBindingsHash, n.targetSPN)
-	n.log.LogAttrs(context.Background(), slog.LevelDebug, "TargetInfo modified", slog.Int("origLen", len(targetInfo)), slog.Int("modLen", len(modifiedTI)))
-
-	// Build client blob: RespType(1) + HiRespType(1) + Reserved1(2) + Reserved2(4) +
-	//   TimeStamp(8) + ChallengeFromClient(8) + Reserved3(4) + AvPairs(variable)
-	blob := make([]byte, 28+len(modifiedTI))
+	// Blob: RespType(1) + HiRespType(1) + Reserved1(2) + Reserved2(4) +
+	// TimeStamp(8) + ChallengeFromClient(8) + Reserved3(4) + AvPairs.
+	blob := make([]byte, 28+len(avPairs))
 	blob[0] = 0x01 // RespType
 	blob[1] = 0x01 // HiRespType
 	copy(blob[8:16], timestamp[:])
 	copy(blob[16:24], clientChallenge)
-	copy(blob[28:], modifiedTI)
+	copy(blob[28:], avPairs)
 
 	// NTProofStr = HMAC_MD5(ResponseKeyNT, ServerChallenge || blob)
 	mac := hmac.New(md5.New, ntHash[:])
 	mac.Write(n.serverChallenge[:])
 	mac.Write(blob)
 	ntProofStr := mac.Sum(nil)
-
-	// NtChallengeResponse = NTProofStr || blob
-	ntResponse := append(ntProofStr, blob...)
-
 	// SessionBaseKey = HMAC_MD5(ResponseKeyNT, NTProofStr)
 	mac = hmac.New(md5.New, ntHash[:])
 	mac.Write(ntProofStr)
-	sessionBaseKey := mac.Sum(nil)
+	return slices.Concat(ntProofStr, blob), mac.Sum(nil)
+}
 
-	// ExportedSessionKey = random(16), encrypted with RC4(SessionBaseKey)
-	var exportedKey [16]byte
-	if _, err := rand.Read(exportedKey[:]); err != nil {
-		return nil, err
-	}
-	copy(n.exportedSessionKey[:], exportedKey[:])
-
-	cipher, _ := rc4.NewCipher(sessionBaseKey)
-	encryptedKey := make([]byte, 16)
-	cipher.XORKeyStream(encryptedKey, exportedKey[:])
-
-	// Build Authenticate message (Type 3)
-	// Flags built from scratch per reference implementation (not intersected with server)
-	negotiateFlags := ntlmFlagUnicode | ntlmFlagNTLM | ntlmFlagSeal | ntlmFlagSign |
-		ntlmFlagAlwaysSign | ntlmFlagESS | ntlmFlagTargetInfo |
-		ntlmFlag128 | ntlmFlag56 |
-		ntlmFlagRequestTarget | ntlmFlagVersion
-	// KEY_EXCH only if server offered it
-	if serverFlags&ntlmFlagKeyExch != 0 {
-		negotiateFlags |= ntlmFlagKeyExch
-	}
-
-	domainBytes := encodeUTF16LE(n.domain)
-	userBytes := encodeUTF16LE(n.username)
-	workstation := []byte{} // empty
-
-	// Per MS-NLMP 3.1.5.1.2: when MsvAvTimestamp is present in the server
-	// challenge TargetInfo, LmChallengeResponse MUST be set to Z(24).
-	lmResponse := make([]byte, 24)
-
-	// Payload layout matches reference implementation:
-	//   Domain + User + Workstation + LmChallengeResponse + NtChallengeResponse + EncryptedKey
-	// MIC is at offset 72..88 (16 bytes)
-	headerLen := 88
-	payloadOff := headerLen
-	domainOff := payloadOff
-	payloadOff += len(domainBytes)
-	userOff := payloadOff
-	payloadOff += len(userBytes)
-	wsOff := payloadOff
-	payloadOff += len(workstation)
-	lmOff := payloadOff
-	payloadOff += len(lmResponse)
-	ntOff := payloadOff
-	payloadOff += len(ntResponse)
-	ekOff := payloadOff
-	payloadOff += 16
-
-	msg := make([]byte, payloadOff)
-
-	// Signature + MessageType
+// buildAuthenticate lays out an AUTHENTICATE_MESSAGE (MS-NLMP 2.2.1.3)
+// with an empty workstation and a zero MIC. The payload holds the
+// domain, user name, workstation, LM and NT responses and the encrypted
+// session key in that order, as the reference implementation does.
+func buildAuthenticate(flags uint32, domain, user, lmResponse, ntResponse, encryptedKey []byte) ([]byte, error) {
+	msg := make([]byte, authenticateHeaderLen,
+		authenticateHeaderLen+len(domain)+len(user)+len(lmResponse)+len(ntResponse)+len(encryptedKey))
 	copy(msg[0:8], ntlmSignature[:])
 	binary.LittleEndian.PutUint32(msg[8:12], ntlmAuthenticate)
-
-	// LmChallengeResponse fields
-	binary.LittleEndian.PutUint16(msg[12:14], uint16(len(lmResponse)))
-	binary.LittleEndian.PutUint16(msg[14:16], uint16(len(lmResponse)))
-	binary.LittleEndian.PutUint32(msg[16:20], uint32(lmOff))
-
-	// NtChallengeResponse fields
-	binary.LittleEndian.PutUint16(msg[20:22], uint16(len(ntResponse)))
-	binary.LittleEndian.PutUint16(msg[22:24], uint16(len(ntResponse)))
-	binary.LittleEndian.PutUint32(msg[24:28], uint32(ntOff))
-
-	// DomainName fields
-	binary.LittleEndian.PutUint16(msg[28:30], uint16(len(domainBytes)))
-	binary.LittleEndian.PutUint16(msg[30:32], uint16(len(domainBytes)))
-	binary.LittleEndian.PutUint32(msg[32:36], uint32(domainOff))
-
-	// UserName fields
-	binary.LittleEndian.PutUint16(msg[36:38], uint16(len(userBytes)))
-	binary.LittleEndian.PutUint16(msg[38:40], uint16(len(userBytes)))
-	binary.LittleEndian.PutUint32(msg[40:44], uint32(userOff))
-
-	// Workstation fields
-	binary.LittleEndian.PutUint16(msg[44:46], uint16(len(workstation)))
-	binary.LittleEndian.PutUint16(msg[46:48], uint16(len(workstation)))
-	binary.LittleEndian.PutUint32(msg[48:52], uint32(wsOff))
-
-	// EncryptedRandomSessionKey fields
-	binary.LittleEndian.PutUint16(msg[52:54], 16)
-	binary.LittleEndian.PutUint16(msg[54:56], 16)
-	binary.LittleEndian.PutUint32(msg[56:60], uint32(ekOff))
-
-	// NegotiateFlags
-	binary.LittleEndian.PutUint32(msg[60:64], negotiateFlags)
-
-	// Version (same as negotiate)
+	binary.LittleEndian.PutUint32(msg[60:64], flags)
+	// Version: 10.0.19041 (Windows 10), NTLMSSP revision 15
 	msg[64] = 10
-	msg[65] = 0
 	binary.LittleEndian.PutUint16(msg[66:68], 19041)
 	msg[71] = 15
 
-	// MIC placeholder at offset 72..88 — filled below
-
-	// Payload (order matches reference implementation)
-	copy(msg[domainOff:], domainBytes)
-	copy(msg[userOff:], userBytes)
-	copy(msg[wsOff:], workstation)
-	copy(msg[lmOff:], lmResponse)
-	copy(msg[ntOff:], ntResponse)
-	copy(msg[ekOff:], encryptedKey)
-
-	// Compute MIC = HMAC_MD5(ExportedSessionKey, negotiate || challenge || authenticate)
-	// MIC field must be zeroed during computation (it already is since we haven't written it)
-	mic := hmac.New(md5.New, n.exportedSessionKey[:])
-	mic.Write(n.negotiateMsg)
-	mic.Write(n.challengeMsg)
-	mic.Write(msg) // MIC field is zero
-	micValue := mic.Sum(nil)
-	copy(msg[72:88], micValue)
-
-	n.log.LogAttrs(context.Background(), slog.LevelDebug, "NTLM authenticate built",
-		util.Hex8("negotiateFlags", negotiateFlags), slog.Int("len", len(msg)))
-	n.authenticateMsg = make([]byte, len(msg))
-	copy(n.authenticateMsg, msg)
-
+	// Each field's length, maximum length and offset sit at its header
+	// position; the fields follow the header in payload order.
+	offset := uint32(authenticateHeaderLen)
+	for _, field := range []struct {
+		header int
+		data   []byte
+	}{{28, domain}, {36, user}, {44, nil}, {12, lmResponse}, {20, ntResponse}, {52, encryptedKey}} {
+		n := len(field.data)
+		if n > math.MaxUint16 {
+			return nil, fmt.Errorf("ntlm: authenticate field of %d bytes is too long", n)
+		}
+		binary.LittleEndian.PutUint16(msg[field.header:], uint16(n))
+		binary.LittleEndian.PutUint16(msg[field.header+2:], uint16(n))
+		binary.LittleEndian.PutUint32(msg[field.header+4:], offset)
+		offset += uint32(n)
+		msg = append(msg, field.data...)
+	}
 	return msg, nil
 }
 
-// ntowfv2 computes the NTLMv2 response key: HMAC_MD5(MD4(UTF16LE(password)), UTF16LE(UPPER(user)+domain)).
+// ntowfv2 computes the NTLMv2 response key:
+// HMAC_MD5(MD4(UTF16LE(password)), UTF16LE(UPPER(user)+domain)).
 func ntowfv2(password, username, domain string) [16]byte {
 	// NT Hash = MD4(UTF16LE(password))
 	ntHash := md4Sum(encodeUTF16LE(password))
@@ -318,96 +279,96 @@ func ntowfv2(password, username, domain string) [16]byte {
 	return key
 }
 
-// getAVTimestamp extracts the MsvAvTimestamp from AV_PAIR list.
-// If not found, returns current time as Windows FILETIME.
-func getAVTimestamp(avPairs []byte) [8]byte {
-	var ts [8]byte
-	for off := 0; off+4 <= len(avPairs); {
-		avID := binary.LittleEndian.Uint16(avPairs[off:])
-		avLen := binary.LittleEndian.Uint16(avPairs[off+2:])
-		if off+4+int(avLen) > len(avPairs) {
-			break
+// avPair is one AV_PAIR of a TargetInfo (MS-NLMP 2.2.2.1).
+type avPair struct {
+	id     uint16
+	header []byte // the ID and length as sent
+	value  []byte
+}
+
+// avPairs yields the AV_PAIRs of a TargetInfo up to and including
+// MsvAvEOL, and stops at a pair that runs past the end.
+func avPairs(data []byte) iter.Seq[avPair] {
+	return func(yield func(avPair) bool) {
+		for off := 0; off+4 <= len(data); {
+			end := off + 4 + int(binary.LittleEndian.Uint16(data[off+2:]))
+			if end > len(data) {
+				return
+			}
+			pair := avPair{id: binary.LittleEndian.Uint16(data[off:]), header: data[off : off+4], value: data[off+4 : end]}
+			if !yield(pair) || pair.id == avEOL {
+				return
+			}
+			off = end
 		}
-		if avID == avTimestamp && avLen == 8 {
-			copy(ts[:], avPairs[off+4:off+12])
-			return ts
-		}
-		if avID == avEOL {
-			break
-		}
-		off += 4 + int(avLen)
 	}
-	// Fallback: use current time as Windows FILETIME
-	// Not expected in practice — servers always include timestamp
+}
+
+// getAVTimestamp returns the MsvAvTimestamp of an AV_PAIR list, or zero
+// when it has none; servers always send one.
+func getAVTimestamp(pairs []byte) [8]byte {
+	var ts [8]byte
+	for pair := range avPairs(pairs) {
+		if pair.id == avTimestamp && len(pair.value) == 8 {
+			copy(ts[:], pair.value)
+			break
+		}
+	}
 	return ts
 }
 
-// modifyTargetInfo creates a modified copy of the AV_PAIR list with
-// MsvAvFlags=0x02 (MIC present), MsvAvTargetName, and MsvAvChannelBindings set.
-func modifyTargetInfo(avPairs []byte, channelBindings [16]byte, targetSPN string) []byte {
-	// Copy the original pairs, inserting MsvAvFlags before MsvAvEOL
+// modifyTargetInfo copies the server's AV_PAIR list for the client blob.
+// It sets MsvAvFlags to MIC_PROVIDED, adding it when missing, and adds
+// MsvAvTargetName and MsvAvChannelBindings before MsvAvEOL. A list
+// without MsvAvEOL gets none of them.
+func modifyTargetInfo(pairs []byte, channelBindings [16]byte, targetSPN string) ([]byte, error) {
 	var result []byte
 	hasFlags := false
-	for off := 0; off+4 <= len(avPairs); {
-		avID := binary.LittleEndian.Uint16(avPairs[off:])
-		avLen := binary.LittleEndian.Uint16(avPairs[off+2:])
-		if off+4+int(avLen) > len(avPairs) {
-			break
-		}
-		if avID == avFlags {
-			// Replace existing flags with MIC_PROVIDED
+	for pair := range avPairs(pairs) {
+		switch pair.id {
+		case avFlags:
 			hasFlags = true
-			result = append(result, avPairs[off:off+4]...)
-			var flagVal [4]byte
-			binary.LittleEndian.PutUint32(flagVal[:], 0x00000002)
-			result = append(result, flagVal[:]...)
-			off += 4 + int(avLen)
-			continue
+			result = append(result, pair.header...)
+			result = binary.LittleEndian.AppendUint32(result, avFlagMICProvided)
+		case avEOL:
+			result, err := appendClientAVPairs(result, hasFlags, channelBindings, targetSPN)
+			return append(result, pair.header...), err
+		default:
+			result = slices.Concat(result, pair.header, pair.value)
 		}
-		if avID == avEOL {
-			// Insert MsvAvFlags before EOL if not already present
-			if !hasFlags {
-				var flagsPair [8]byte
-				binary.LittleEndian.PutUint16(flagsPair[0:2], avFlags)
-				binary.LittleEndian.PutUint16(flagsPair[2:4], 4)
-				binary.LittleEndian.PutUint32(flagsPair[4:8], 0x00000002)
-				result = append(result, flagsPair[:]...)
-			}
-			// Add MsvAvTargetName (SPN, per MS-NLMP 3.1.5.1.2)
-			if targetSPN != "" {
-				spnBytes := encodeUTF16LE(targetSPN)
-				var spnHdr [4]byte
-				binary.LittleEndian.PutUint16(spnHdr[0:2], avTargetName)
-				binary.LittleEndian.PutUint16(spnHdr[2:4], uint16(len(spnBytes)))
-				result = append(result, spnHdr[:]...)
-				result = append(result, spnBytes...)
-			}
-			// Add MsvAvChannelBindings (EPA support) only if hash is non-zero
-			nonZeroCB := false
-			for _, b := range channelBindings {
-				if b != 0 {
-					nonZeroCB = true
-					break
-				}
-			}
-			if nonZeroCB {
-				var cbPair [20]byte // 4-byte header + 16-byte hash
-				binary.LittleEndian.PutUint16(cbPair[0:2], avChannelBindings)
-				binary.LittleEndian.PutUint16(cbPair[2:4], 16)
-				copy(cbPair[4:20], channelBindings[:])
-				result = append(result, cbPair[:]...)
-			}
-			// Append EOL
-			result = append(result, avPairs[off:off+4]...)
-			break
-		}
-		result = append(result, avPairs[off:off+4+int(avLen)]...)
-		off += 4 + int(avLen)
 	}
-	return result
+	return result, nil
 }
 
-// encodeUTF16LE encodes a Go string as UTF-16LE bytes (without null terminator).
+// appendClientAVPairs appends MsvAvFlags unless the server sent it, the
+// SPN as MsvAvTargetName (MS-NLMP 3.1.5.1.2), and the channel bindings
+// unless they are zero (EPA).
+func appendClientAVPairs(dst []byte, hasFlags bool, channelBindings [16]byte, targetSPN string) ([]byte, error) {
+	if !hasFlags {
+		dst = appendAVPair(dst, avFlags, binary.LittleEndian.AppendUint32(nil, avFlagMICProvided))
+	}
+	if targetSPN != "" {
+		spn := encodeUTF16LE(targetSPN)
+		if len(spn) > math.MaxUint16 {
+			return nil, fmt.Errorf("ntlm: target name of %d bytes is too long", len(spn))
+		}
+		dst = appendAVPair(dst, avTargetName, spn)
+	}
+	if channelBindings != [16]byte{} {
+		dst = appendAVPair(dst, avChannelBindings, channelBindings[:])
+	}
+	return dst, nil
+}
+
+// appendAVPair appends an AV_PAIR whose value is at most 65535 bytes.
+func appendAVPair(dst []byte, id uint16, value []byte) []byte {
+	dst = binary.LittleEndian.AppendUint16(dst, id)
+	dst = binary.LittleEndian.AppendUint16(dst, uint16(min(len(value), math.MaxUint16)))
+	return append(dst, value...)
+}
+
+// encodeUTF16LE encodes a Go string as UTF-16LE bytes, without a null
+// terminator.
 func encodeUTF16LE(s string) []byte {
 	if s == "" {
 		return nil

@@ -1,10 +1,13 @@
 package nla
 
 import (
+	"bytes"
 	"encoding/asn1"
 	"testing"
 )
 
+// TestEncodeNegTokenInit checks the GSSAPI wrapper, the NTLMSSP mechanism and
+// the MechTypeList that the mechListMIC covers.
 func TestEncodeNegTokenInit(t *testing.T) {
 	// Build a fake NTLM negotiate message
 	ntlmMsg := []byte("NTLMSSP\x00\x01\x00\x00\x00")
@@ -12,6 +15,10 @@ func TestEncodeNegTokenInit(t *testing.T) {
 	encoded, mechTypeList := encodeNegTokenInit(ntlmMsg)
 	if len(mechTypeList) == 0 {
 		t.Fatal("mechTypeList is empty")
+	}
+	// The SPNEGO OID comes first inside the Application[0] wrapper.
+	if oid, _ := asn1.Marshal(oidSPNEGO); len(encoded) < 2+len(oid) || !bytes.Equal(encoded[2:2+len(oid)], oid) {
+		t.Fatalf("token does not start with the SPNEGO OID: %x", encoded)
 	}
 
 	// Should start with GSSAPI Application[0] tag = 0x60
@@ -59,6 +66,8 @@ func TestEncodeNegTokenInit(t *testing.T) {
 	}
 }
 
+// TestDecodeNegTokenResp reads the state and NTLM challenge of a NegTokenResp
+// wrapped in its [1] CHOICE tag.
 func TestDecodeNegTokenResp(t *testing.T) {
 	// Build a NegTokenResp wrapping a fake NTLM challenge
 	ntlmChallenge := []byte("NTLMSSP\x00\x02\x00\x00\x00")
@@ -87,6 +96,7 @@ func TestDecodeNegTokenResp(t *testing.T) {
 	}
 }
 
+// TestDecodeNegTokenRespDirect reads a NegTokenResp sent as a bare SEQUENCE.
 func TestDecodeNegTokenRespDirect(t *testing.T) {
 	// Test decoding without the [1] wrapper (just SEQUENCE)
 	ntlmChallenge := []byte("test challenge")
@@ -112,6 +122,8 @@ func TestDecodeNegTokenRespDirect(t *testing.T) {
 	}
 }
 
+// TestEncodeNegTokenResp checks the [1] CHOICE wrapper and that the NTLM
+// Authenticate message and mechListMIC can be read back.
 func TestEncodeNegTokenResp(t *testing.T) {
 	ntlmAuth := []byte("NTLMSSP\x00\x03\x00\x00\x00")
 	encoded := encodeNegTokenResp(ntlmAuth, nil)
@@ -141,31 +153,22 @@ func TestEncodeNegTokenResp(t *testing.T) {
 	}
 }
 
-func TestASN1LengthEncoding(t *testing.T) {
-	tests := []struct {
+// TestASN1WrapLengths writes the short form below 128 bytes and the
+// shortest long form above, for each tag class.
+func TestASN1WrapLengths(t *testing.T) {
+	for _, tc := range []struct {
+		tag    byte
 		length int
-		want   []byte
+		header []byte
 	}{
-		{0, []byte{0x00}},
-		{1, []byte{0x01}},
-		{127, []byte{0x7f}},
-		{128, []byte{0x81, 0x80}},
-		{255, []byte{0x81, 0xff}},
-		{256, []byte{0x82, 0x01, 0x00}},
-		{65535, []byte{0x82, 0xff, 0xff}},
-	}
-
-	for _, tt := range tests {
-		got := asn1EncodeLength(tt.length)
-		if len(got) != len(tt.want) {
-			t.Errorf("asn1EncodeLength(%d) length = %d, want %d", tt.length, len(got), len(tt.want))
-			continue
-		}
-		for i := range got {
-			if got[i] != tt.want[i] {
-				t.Errorf("asn1EncodeLength(%d) = %x, want %x", tt.length, got, tt.want)
-				break
-			}
+		{0x30, 0, []byte{0x30, 0x00}}, {0xa0, 127, []byte{0xa0, 0x7f}}, {0x60, 128, []byte{0x60, 0x81, 0x80}},
+		{0xa3, 255, []byte{0xa3, 0x81, 0xff}}, {0x30, 256, []byte{0x30, 0x82, 0x01, 0x00}},
+		{0xa1, 65535, []byte{0xa1, 0x82, 0xff, 0xff}}, {0xa2, 65536, []byte{0xa2, 0x83, 0x01, 0x00, 0x00}},
+	} {
+		data := bytes.Repeat([]byte{7}, tc.length)
+		got := asn1WrapExplicit(tc.tag, data)
+		if !bytes.Equal(got[:len(tc.header)], tc.header) || !bytes.Equal(got[len(tc.header):], data) {
+			t.Errorf("asn1WrapExplicit(%#x, %d bytes) starts %x, want %x", tc.tag, tc.length, got[:min(len(got), 6)], tc.header)
 		}
 	}
 }
