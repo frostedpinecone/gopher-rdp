@@ -42,6 +42,7 @@ supplied options. Finish configuring them before use.
 | Theming, cursor effects and font smoothing | On | On |
 | Heartbeat | 10 seconds | 10 seconds |
 | Automatic reconnect | Off | On, unlimited retries unless bounded |
+| Desktop viewer keyboard grab (`GrabKeyboard`, Linux) | Off | On |
 
 See [Options and validation](../options.go) for all settings, including
 monitor topology, logging, scaling and device descriptors. A monitor layout

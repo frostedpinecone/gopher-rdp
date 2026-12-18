@@ -4,6 +4,7 @@ package gui
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"sync"
 	"testing"
@@ -14,7 +15,8 @@ import (
 // Session window test settings.
 const (
 	// windowSessionEnv makes the test binary run a single-window session
-	// viewer whose key events go to stdout.
+	// viewer whose key events go to stdout: "1" without the keyboard
+	// grab, "grab" with it.
 	windowSessionEnv = "GOPHER_RDP_WINDOW_TEST_SESSION"
 	// sessionTestW is the session window's width in pixels.
 	sessionTestW = 640
@@ -101,9 +103,11 @@ func (r *readyGame) Update() error {
 
 // runSessionChild runs a single-window session viewer for
 // TestSessionWindow and returns the exit status. Its client never
-// connects; key events go to stdout instead of a server.
-func runSessionChild() int {
-	opts := &rdp.Options{Host: "session.test", Width: sessionTestW, Height: sessionTestH, NoDPR: true}
+// connects; key events go to stdout instead of a server. Closing its
+// stdin marks the session disconnected, as a failed connection does.
+func runSessionChild(grabKeyboard bool) int {
+	opts := &rdp.Options{Host: "session.test", Width: sessionTestW, Height: sessionTestH,
+		NoDPR: true, GrabKeyboard: grabKeyboard}
 	client, err := rdp.NewClient(opts)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "session viewer:", err)
@@ -111,6 +115,10 @@ func runSessionChild() int {
 	}
 	g := newGame(client, opts, sessionTestW, sessionTestH)
 	g.keys = stdoutKeys{}
+	go func() {
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		g.disconnected.Store(true)
+	}()
 	if err := runWindow(&readyGame{game: g}, sessionTestW, sessionTestH, true, "gopher-rdp"); err != nil {
 		fmt.Fprintln(os.Stderr, "session viewer:", err)
 		return 1

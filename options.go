@@ -54,6 +54,7 @@ type Options struct {
 	NoAVC              bool   // Disable H.264/AVC codec (force RemoteFX/ClearCodec)
 	NoDPR              bool   // Use logical dimensions in a single-display viewer
 	Interpolate        bool   // Use bilinear interpolation instead of nearest-neighbor scaling
+	GrabKeyboard       bool   // Desktop viewer on Linux: send shortcuts such as Meta to the remote while focused
 
 	// Experience (visual effects)
 	Wallpaper          bool // Show desktop wallpaper

@@ -74,8 +74,11 @@ func TestMain(m *testing.M) {
 	case "succeed":
 		os.Exit(runFormChild(true))
 	}
-	if os.Getenv(windowSessionEnv) == "1" {
-		os.Exit(runSessionChild())
+	switch os.Getenv(windowSessionEnv) {
+	case "1":
+		os.Exit(runSessionChild(false))
+	case "grab":
+		os.Exit(runSessionChild(true))
 	}
 	m.Run()
 }
@@ -86,7 +89,7 @@ func TestMain(m *testing.M) {
 // private Xvfb display.
 func TestChildWindow(t *testing.T) {
 	requireWindowTest(t)
-	c := startWindowChild(t)
+	c := startWindowChild(t, false)
 	checkBitmaps(c)
 	checkKeyboard(c)
 	checkMouse(c)
@@ -240,13 +243,14 @@ type windowChild struct {
 	waited   bool
 }
 
-// startWindowChild starts this test binary as a child viewer and waits
+// startWindowChild starts this test binary as a child viewer, which
+// grabs the keyboard while focused when grabKeyboard is true, and waits
 // for its window.
-func startWindowChild(t *testing.T) *windowChild {
+func startWindowChild(t *testing.T, grabKeyboard bool) *windowChild {
 	t.Helper()
 	c := startTestProcess(t, windowChildEnv+"=1")
 	c.send(MsgInit, EncodeInit(0, 0, 0, windowW, windowH,
-		uint8(rdp.KeyboardScancode), true))
+		uint8(rdp.KeyboardScancode), true, grabKeyboard))
 	c.window = c.findWindow(windowTitle)
 	return c
 }

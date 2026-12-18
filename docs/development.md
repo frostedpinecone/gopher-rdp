@@ -180,6 +180,11 @@ The repository includes targeted mutation cases.
   notice and Escape in the connection form, and the extended-key flag
   both desktop viewers send. Run the window test script with `-race` in
   place of `go test` for these.
+- [GUI keyboard grab cases](../scripts/mutants/gui-keyboard-grab-tests.json)
+  check how the desktop viewers find their window, grab and release the
+  keyboard as focus, the session and `-grab-keyboard` require, and hand
+  grabbed keys back, plus the child windows' init message. Run them like
+  the window cases.
 - [MCS cases](../scripts/mutants/mcs-tests.json) check BER and GCC lengths,
   UTF-16 fields, monitor coordinates, channel IDs and packet framing.
   An in-memory connection captures plain and encrypted writes.

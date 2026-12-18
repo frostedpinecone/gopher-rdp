@@ -71,7 +71,7 @@ func RunMulti(client *rdp.Client, opts *rdp.Options, monitors []MonitorInfo) err
 
 	// Spawn child processes.
 	for i, mon := range monitors {
-		child, err := spawnChild(i, mon, opts.KeyboardMode, logger)
+		child, err := spawnChild(i, mon, opts.KeyboardMode, opts.GrabKeyboard, logger)
 		if err != nil {
 			// Clean up already-spawned children.
 			for j := 0; j < i; j++ {
@@ -108,7 +108,9 @@ func RunMulti(client *rdp.Client, opts *rdp.Options, monitors []MonitorInfo) err
 	return nil
 }
 
-func spawnChild(idx int, mon MonitorInfo, kbMode rdp.KeyboardMode, log *slog.Logger) (*childProc, error) {
+// spawnChild starts the viewer process for monitor idx and sends it the
+// monitor's geometry, the keyboard mode and whether to grab the keyboard.
+func spawnChild(idx int, mon MonitorInfo, kbMode rdp.KeyboardMode, grabKeyboard bool, log *slog.Logger) (*childProc, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -164,7 +166,7 @@ func spawnChild(idx int, mon MonitorInfo, kbMode rdp.KeyboardMode, log *slog.Log
 
 	// Send MsgInit.
 	initPayload := EncodeInit(uint8(idx), int32(mon.X), int32(mon.Y),
-		uint16(mon.Width), uint16(mon.Height), uint8(kbMode), mon.Primary)
+		uint16(mon.Width), uint16(mon.Height), uint8(kbMode), mon.Primary, grabKeyboard)
 	if err := WriteMsg(stdin, MsgInit, initPayload); err != nil {
 		cmd.Process.Kill()
 		return nil, err

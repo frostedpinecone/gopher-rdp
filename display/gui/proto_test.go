@@ -15,7 +15,7 @@ func TestWriteReadMsg(t *testing.T) {
 		payload []byte
 	}{
 		{"empty", MsgDisconnect, nil},
-		{"init", MsgInit, EncodeInit(0, 0, 0, 1920, 1080, 0, false)},
+		{"init", MsgInit, EncodeInit(0, 0, 0, 1920, 1080, 0, false, false)},
 		{"resize", MsgResize, EncodeResize(1600, 900)},
 		{"keyboard", MsgKeyboard, EncodeKeyboard(0x1C, 0x0100)},
 		{"mouse", MsgMouse, EncodeMouse(100, 200, 0x0800)},
@@ -82,10 +82,31 @@ func TestBitmapRoundTrip(t *testing.T) {
 }
 
 func TestInitRoundTrip(t *testing.T) {
-	payload := EncodeInit(2, -1920, 0, 1920, 1080, 1, true)
-	monIdx, offX, offY, w, h, kbMode, primary := DecodeInit(payload)
-	if monIdx != 2 || offX != -1920 || offY != 0 || w != 1920 || h != 1080 || kbMode != 1 || !primary {
-		t.Errorf("init decode mismatch: %d %d %d %d %d %d %v", monIdx, offX, offY, w, h, kbMode, primary)
+	payload := EncodeInit(2, -1920, 0, 1920, 1080, 1, true, false)
+	monIdx, offX, offY, w, h, kbMode, primary, grab := DecodeInit(payload)
+	if monIdx != 2 || offX != -1920 || offY != 0 || w != 1920 || h != 1080 || kbMode != 1 || !primary || grab {
+		t.Errorf("init decode mismatch: %d %d %d %d %d %d %v %v", monIdx, offX, offY, w, h, kbMode, primary, grab)
+	}
+}
+
+// TestInitGrabKeyboard checks the byte that tells a child window to grab
+// the keyboard, apart from the primary flag before it, and that an init
+// message without that byte leaves the grab off.
+func TestInitGrabKeyboard(t *testing.T) {
+	payload := EncodeInit(0, 0, 0, 800, 600, 0, false, true)
+	if len(payload) != 16 || payload[14] != 0 || payload[15] != 1 {
+		t.Fatalf("payload % x: want 16 bytes ending 00 01", payload)
+	}
+	if _, _, _, _, _, _, primary, grab := DecodeInit(payload); primary || !grab {
+		t.Errorf("decoded primary %v, grab %v; want false, true", primary, grab)
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("decoding a 15-byte init message panicked: %v", r)
+		}
+	}()
+	if _, _, _, _, _, _, _, grab := DecodeInit(payload[:15]); grab {
+		t.Error("a 15-byte init message turned the grab on")
 	}
 }
 

@@ -28,6 +28,7 @@ import (
 // It communicates with the broker process via stdin/stdout pipes.
 type childGame struct {
 	log          *slog.Logger
+	grab         *keyboardGrab // holds the keyboard while focused; nil when off
 	keyboardMode rdp.KeyboardMode
 	monIdx       int
 	screen       *ebiten.Image
@@ -115,7 +116,7 @@ func RunChild() error {
 		return fmt.Errorf("expected MsgInit, got type=%d len=%d", msgType, len(payload))
 	}
 
-	monIdx, _, _, w, h, kbMode, primary := DecodeInit(payload)
+	monIdx, _, _, w, h, kbMode, primary, grabKeyboard := DecodeInit(payload)
 	width, height := int(w), int(h)
 	logger = logger.With("monitor", monIdx)
 	logger.Info("child starting", "width", width, "height", height, "kbMode", kbMode)
@@ -125,6 +126,7 @@ func RunChild() error {
 
 	g := &childGame{
 		log:          logger,
+		grab:         newKeyboardGrab(grabKeyboard, logger),
 		keyboardMode: rdp.KeyboardMode(kbMode),
 		monIdx:       int(monIdx),
 		screen:       screen,
@@ -365,6 +367,7 @@ func (g *childGame) Update() error {
 	if g.terminated.Load() {
 		return ebiten.Termination
 	}
+	g.grab.update(ebiten.IsFocused() && !g.disconnected.Load())
 	if g.disconnected.Load() {
 		if inpututil.IsKeyJustPressed(ebiten.KeyF12) {
 			return ebiten.Termination

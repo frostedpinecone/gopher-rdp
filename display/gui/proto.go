@@ -106,9 +106,10 @@ func DecodeBitmap(p []byte) (x, y, w, h uint16, rgba []byte) {
 	return
 }
 
-// EncodeInit encodes a MsgInit payload.
-func EncodeInit(monIdx uint8, offX, offY int32, w, h uint16, kbMode uint8, primary bool) []byte {
-	var buf [15]byte
+// EncodeInit encodes a MsgInit payload. Its last byte is 1 when the
+// child window grabs the keyboard while it has focus.
+func EncodeInit(monIdx uint8, offX, offY int32, w, h uint16, kbMode uint8, primary, grabKeyboard bool) []byte {
+	var buf [16]byte
 	buf[0] = monIdx
 	binary.LittleEndian.PutUint32(buf[1:5], uint32(offX))
 	binary.LittleEndian.PutUint32(buf[5:9], uint32(offY))
@@ -118,11 +119,14 @@ func EncodeInit(monIdx uint8, offX, offY int32, w, h uint16, kbMode uint8, prima
 	if primary {
 		buf[14] = 1
 	}
+	if grabKeyboard {
+		buf[15] = 1
+	}
 	return buf[:]
 }
 
 // DecodeInit decodes a MsgInit payload.
-func DecodeInit(p []byte) (monIdx uint8, offX, offY int32, w, h uint16, kbMode uint8, primary bool) {
+func DecodeInit(p []byte) (monIdx uint8, offX, offY int32, w, h uint16, kbMode uint8, primary, grabKeyboard bool) {
 	monIdx = p[0]
 	offX = int32(binary.LittleEndian.Uint32(p[1:5]))
 	offY = int32(binary.LittleEndian.Uint32(p[5:9]))
@@ -131,6 +135,9 @@ func DecodeInit(p []byte) (monIdx uint8, offX, offY int32, w, h uint16, kbMode u
 	kbMode = p[13]
 	if len(p) > 14 {
 		primary = p[14] != 0
+	}
+	if len(p) > 15 {
+		grabKeyboard = p[15] != 0
 	}
 	return
 }

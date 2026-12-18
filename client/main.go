@@ -512,6 +512,7 @@ var isBoolStyleFlag = map[string]bool{
 	"wallpaper":      true, "window-drag": true, "menu-animations": true,
 	"theming": true, "cursor-shadow": true, "cursor-settings": true,
 	"font-smoothing": true, "desktop-composition": true, "disable-visuals": true,
+	"grab-keyboard": true,
 }
 
 // isBareBoolFlag returns true for standard flag.Bool flags.
@@ -627,6 +628,7 @@ func main() {
 	noAvc := flag.Bool("no-avc", false, "Disable H.264/AVC codec in EGFX (force RemoteFX/ClearCodec)")
 	noDPR := flag.Bool("no-dpr", false, "Use logical dimensions in single-display viewers (skip DPR scaling)")
 	interpolate := flag.Bool("interpolate", false, "Use bilinear interpolation instead of nearest-neighbor (all viewers)")
+	grabKeyboard := flag.Bool("grab-keyboard", true, "Send desktop shortcuts such as Meta and Alt+Tab to the remote while the desktop viewer has focus (Linux)")
 	keyboard := flag.String("keyboard", "scancode", "Keyboard input mode: scancode or unicode")
 	var guiFlag optionalString
 	flag.Var(&guiFlag, "gui", "Graphical desktop viewer (optional: -gui WxH, e.g. -gui 1920x1080)")
@@ -665,6 +667,8 @@ func main() {
 		fmt.Fprintf(os.Stderr, "                           (used with -desktop-scale for server-side UI scaling)\n")
 		fmt.Fprintf(os.Stderr, "  -no-dpr                  Use logical dimensions in single-display viewers (skip DPR scaling)\n")
 		fmt.Fprintf(os.Stderr, "  -interpolate             Use bilinear interpolation instead of nearest-neighbor (all viewers)\n")
+		fmt.Fprintf(os.Stderr, "  -grab-keyboard=false     Leave desktop shortcuts such as Meta and Alt+Tab to the local desktop\n")
+		fmt.Fprintf(os.Stderr, "                           (desktop viewer on Linux; by default they go to the remote while it has focus)\n")
 		fmt.Fprintf(os.Stderr, "  -no-gfx                  Disable RDPGFX graphics pipeline (EGFX)\n")
 		fmt.Fprintf(os.Stderr, "  -no-avc                  Disable H.264/AVC codec (force RemoteFX/ClearCodec)\n")
 		fmt.Fprintf(os.Stderr, "  -keyboard string         Keyboard input mode: scancode or unicode (default scancode)\n")
@@ -999,6 +1003,7 @@ func main() {
 		NoAVC:                *noAvc,
 		NoDPR:                *noDPR,
 		Interpolate:          *interpolate,
+		GrabKeyboard:         *grabKeyboard,
 		Camera:               *camera,
 		KeyboardMode:         kbMode,
 		HeartbeatTimeout:     time.Duration(*heartbeat) * time.Second,

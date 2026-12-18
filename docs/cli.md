@@ -36,6 +36,7 @@ for full commands.
 | `-no-avc` | false | Disable H.264/AVC pass-through |
 | `-no-dpr` | false | Use logical dimensions for a single display |
 | `-interpolate` | false | Request bilinear interpolation when scaling |
+| `-grab-keyboard` | on | Desktop viewer on Linux: send shortcuts such as the Windows key and Alt+Tab to the remote while it has the focus. `-grab-keyboard=false` keeps them local |
 | `-keyboard` | scancode | Select `scancode` (remote layout) or `unicode` (local layout) |
 | `-gui [WxH]` | none | Graphical desktop viewer (default 1600x900). Without a host or password it opens the [connection form](gui-viewer.md#connection-form) |
 | `-web [port]` | off | Web viewer (bare flag selects 8080) |

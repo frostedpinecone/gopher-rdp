@@ -200,6 +200,7 @@ func DPR() float64 {
 type game struct {
 	client       *rdp.Client
 	keys         keyboardSender // the client, or a recorder in tests
+	grab         *keyboardGrab  // holds the keyboard while focused; nil when off
 	log          *slog.Logger
 	keyboardMode rdp.KeyboardMode
 	screen       *ebiten.Image
@@ -280,6 +281,7 @@ func newGame(client *rdp.Client, opts *rdp.Options, width, height int) *game {
 	g := &game{
 		client:       client,
 		keys:         client,
+		grab:         newKeyboardGrab(opts.GrabKeyboard, logger),
 		log:          logger,
 		keyboardMode: opts.KeyboardMode,
 		screen:       screen,
@@ -561,6 +563,7 @@ func (g *game) Update() error {
 	if g.terminated.Load() {
 		return ebiten.Termination
 	}
+	g.grab.update(ebiten.IsFocused() && !g.disconnected.Load())
 	if g.disconnected.Load() {
 		// Show disconnect overlay; F12 or window close exits.
 		if inpututil.IsKeyJustPressed(ebiten.KeyF12) {

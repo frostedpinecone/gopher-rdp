@@ -93,6 +93,10 @@
   such as KDE's KRDP. When the server's reply repeats the client's
   `pubKeyAuth` or leaves it out, the client sends `pubKeyAuth` again
   instead of failing with `ntlm seal: MAC verification failed`.
+- On Linux, the desktop viewer grabs the keyboard while it has the focus,
+  so the Windows key, Alt+Tab and other desktop shortcuts reach the remote
+  instead of acting locally, such as opening KDE Plasma's launcher.
+  `-grab-keyboard=false` keeps them local.
 
 ## Inherited upstream history
 

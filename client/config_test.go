@@ -48,8 +48,8 @@ func TestParseConfigFile(t *testing.T) {
 		},
 		{
 			name:    "toggle false",
-			content: "theming false\nwallpaper false\n",
-			want:    []string{"-theming=false", "-wallpaper=false"},
+			content: "theming false\nwallpaper false\ngrab-keyboard false\n",
+			want:    []string{"-theming=false", "-wallpaper=false", "-grab-keyboard=false"},
 		},
 		{
 			name:    "bare-bool flags",

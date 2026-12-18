@@ -64,7 +64,8 @@ and `usb` entries accumulate. Review the entire file before sharing devices.
   followed by `#` starts a trailing comment, even inside a password.
 - Values are literal. Shell quotes, `~` and environment variables are not
   expanded. Use absolute paths for devices and directories.
-- For visual settings and `auto-reconnect`, write `true` or `false`.
+- For visual settings, `auto-reconnect` and `grab-keyboard`, write `true`
+  or `false`.
   A bare switch enables it. For `camera`, `admin`, `no-clipboard`, `no-gfx`
   and `no-avc`, `false` omits that occurrence. Removing an earlier entry
   is the clearest way to turn it off.

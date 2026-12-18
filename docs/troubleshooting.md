@@ -24,7 +24,7 @@ are separate steps.
 | `connection failed` | Confirm the configured host and RDP port with the server administrator. The local browser port is separate. |
 | `authentication failed` | Check account, domain, server sign-in policy and the private profile before retrying. Repeated failures can lock an account. |
 | `ntlm seal: MAC verification failed` | The server's reply to the sign-in did not verify. Older builds reported this for servers built on FreeRDP's server library, such as KDE's KRDP: update the client (see [server compatibility](compatibility.md#servers)). Otherwise, record the server software and version for a report. |
-| The Windows key or another shortcut also acts on the local desktop | On KDE Plasma, add the [window rule](gui-viewer.md#input-and-audio) that leaves Plasma's global shortcuts to the viewer. |
+| The Windows key or another shortcut also acts on the local desktop | On Linux, give the viewer window the focus and check that `grab-keyboard` is not turned off. With the grab off, KDE Plasma's [window rule](gui-viewer.md#input-and-audio) leaves its global shortcuts to the viewer. |
 | Wrong symbols when typing | Compare remote and local keyboard layouts. Try `-keyboard unicode` for typed text. |
 | Oversized desktop | Compare browser or OS scale with the requested size. Try `-no-dpr` in single-display mode. |
 | Rendering fails after connection | Try `-no-avc`, then test `-no-gfx` separately to isolate the graphics path. |
