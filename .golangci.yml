@@ -1,0 +1,160 @@
+# golangci-lint configuration for gopher-rdp, validated with golangci-lint
+# v2.15.0. Run it with `just lint`, which also lints the Windows and macOS
+# files and the gui build tag.
+version: "2"
+
+run:
+  timeout: 5m
+  relative-path-mode: gomod
+
+linters:
+  default: standard
+
+  enable:
+    - asciicheck # non-ASCII identifiers
+    - bidichk # bidirectional Unicode control characters (Trojan Source)
+    - bodyclose
+    - canonicalheader
+    - contextcheck
+    - copyloopvar
+    - dupl
+    - durationcheck # multiplying two durations
+    - errchkjson
+    - errname
+    - errorlint
+    - exhaustive
+    - exptostd
+    - fatcontext
+    - forcetypeassert # unchecked type assertions panic on unexpected values
+    - funlen
+    - gocheckcompilerdirectives
+    - gocognit
+    - gocritic
+    - godoclint
+    - gosec
+    - intrange # for i := range n
+    - iotamixing
+    - loggercheck
+    - maintidx
+    - makezero # append to a slice made with a non-zero length
+    - mirror
+    - misspell
+    - modernize
+    - nakedret
+    - nestif
+    - nilerr
+    - nilnesserr
+    - nilnil
+    - noctx
+    - nolintlint
+    - prealloc
+    - predeclared
+    - reassign
+    - recvcheck # mixed value and pointer receivers
+    - revive
+    - thelper
+    - unconvert # conversions to the type a value already has
+    - unparam
+    - usestdlibvars
+    - usetesting
+    - wastedassign
+
+  settings:
+    godoclint:
+      # Every rule, not only the basic four: also require doc comments, keep
+      # them under the line limit, and link standard-library references.
+      default: all
+      options:
+        # Unexported functions, types, and test functions need a doc comment
+        # too, starting with their name.
+        require-doc:
+          ignore-unexported: false
+        start-with-name:
+          include-unexported: true
+
+    nolintlint:
+      # Keep exceptions specific, justified, and remove them when no longer
+      # needed. The protocols' required MD5, RC4 and SHA-1 use them.
+      require-explanation: true
+      require-specific: true
+      allow-unused: false
+
+    govet:
+      enable:
+        - nilness
+
+    gosec:
+      excludes:
+        - G306 # WriteFile perms above 0600: flags every ordinary 0644 file
+
+    gocritic:
+      # commentFormatting wants a space after //, and its --fix also rewrites
+      # commented-out code (//x := 1 -> // x := 1).
+      disabled-checks:
+        - commentFormatting
+
+    exhaustive:
+      # Accept a default branch as a deliberate catch-all, even when some enum
+      # constants are not listed. Missing cases without a default still fail.
+      default-signifies-exhaustive: true
+      # Ignore sentinel constants such as settingCount.
+      ignore-constants:
+        - "Count$"
+
+    gocognit:
+      min-complexity: 15
+
+    funlen:
+      lines: 100
+      statements: 50
+      ignore-comments: true
+
+    nestif:
+      min-complexity: 5
+
+    maintidx:
+      under: 20
+
+  exclusions:
+    warn-unused: true
+    presets:
+      - common-false-positives
+
+    rules:
+      # Tests are repetitive and long by design: table cases duplicate, helpers
+      # sprawl, and fixtures use throwaway paths and permissions that the
+      # security and complexity linters read as real findings.
+      - path: _test\.go$
+        linters:
+          - dupl
+          - funlen
+          - gocognit
+          - gosec
+          - maintidx
+          - nestif
+
+      # Test helpers close and write freely: an ignored Close or Write error
+      # fails the test instead of hiding a production bug.
+      - path: _test\.go$
+        linters:
+          - errcheck
+          - bodyclose
+
+      # Package documentation sits in one file per package; revive's
+      # package-comments rule would want it in every package main too.
+      - linters:
+          - revive
+        text: "package-comments:"
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+
+issues:
+  # The defaults (3 identical, 50 per linter) silently truncate the report.
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  # The default keeps one finding per line, so a second linter flagging the
+  # same line stays hidden until the first is fixed.
+  uniq-by-line: false

@@ -17,9 +17,9 @@ before relying on a particular device, browser or server.
 ## Quick start
 
 Start with the web viewer. From a checkout of this fork, use the Go version
-specified by [go.mod](go.mod) or newer and a POSIX shell. You need an RDP
-server you are authorized to use. See [setup](REQUIREMENTS.md) for Windows
-PowerShell and native builds.
+specified by [go.mod](go.mod) or newer and [Just](https://just.systems/)
+1.56 or newer. You need an RDP server you are authorized to use. See
+[setup](REQUIREMENTS.md) for the desktop viewer and other builds.
 
 **Before connecting**, use a trusted network and server. The CLI skips TLS
 certificate verification and allows legacy negotiation. Read the
@@ -32,9 +32,7 @@ Keep secrets out of the tracked sample file and command history.
 Run this from the repository root to build the client and start the local viewer.
 
 ```bash
-viewer="bin/$(go env GOOS)-$(go env GOARCH)/gopher-rdp-web$(go env GOEXE)" && \
-CGO_ENABLED=0 go build -o "$viewer" ./client && \
-"$viewer" -config "$HOME/.config/gopher-rdp/session.conf" -web 8080
+just run-web -config "$HOME/.config/gopher-rdp/session.conf" -web 8080
 ```
 
 Open the complete URL printed after **Web viewer at** in a browser on the

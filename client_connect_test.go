@@ -93,7 +93,11 @@ func (s *fakeServer) client(t *testing.T, change func(*Options)) *Client {
 	t.Helper()
 	opts := DefaultOptions()
 	opts.Host = "127.0.0.1"
-	opts.Port = s.ln.Addr().(*net.TCPAddr).Port
+	addr, ok := s.ln.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("listener address %v is not TCP", s.ln.Addr())
+	}
+	opts.Port = addr.Port
 	opts.Username, opts.Password = "user", "secret"
 	if change != nil {
 		change(opts)

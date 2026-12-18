@@ -13,16 +13,14 @@ Go runs examples with expected output and compiles the connection example
 without dialing a server.
 
 ```bash
-go test -count=1 -run '^Example' -v . && \
-echo OK;
+go test -count=1 -run '^Example' -v .
 ```
 
 Read all exported types, methods and field comments for the revision you
 have checked out.
 
 ```bash
-go doc -all . && \
-echo OK;
+go doc -all .
 ```
 
 ## Defaults

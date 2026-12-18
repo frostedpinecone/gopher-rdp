@@ -163,6 +163,11 @@
   through DNS rebinding, and no longer serves `/debug/pprof/cmdline`,
   which showed a password given with `-pass`. Both it and the web
   viewer's server limit the time to read request headers.
+- Replaced `build.sh` with a [justfile](justfile): `just` lists the build,
+  run, test, lint and smoke-test commands. Builds go to
+  `bin/<os>-<arch>/` and keep their debug information; `just package`
+  writes the stripped release builds to `dist/` as `build.sh all` did.
+  The repository now carries its own [golangci-lint configuration](.golangci.yml).
 - NLA refuses a user name, domain or server name whose UTF-16 form
   passes 65,535 bytes, and an NT response that a server's TargetInfo
   makes that long, instead of sending an NTLM message whose lengths

@@ -13,8 +13,8 @@ permissions and hardware.
 | Windows | Default build | `gui` tag | Unavailable | WinSCard |
 | macOS | Default build | `gui` tag, verify on target | Unavailable | pcsc-lite |
 
-The [build script](../build.sh) targets amd64 and arm64 for the web
-client on all three systems. The [non-Linux USB backend](../protocol/urbdrc/usbdevfs_stub.go)
+`just package` builds the web client for amd64 and arm64 on all three
+systems. The [non-Linux USB backend](../protocol/urbdrc/usbdevfs_stub.go)
 reports unsupported device access. Smartcard support still requires a reader,
 local middleware and a server that accepts smartcard redirection.
 
@@ -49,8 +49,8 @@ Earlier builds stopped at that answer with
 
 Build checks cover Linux and Windows amd64 web and GUI clients, plus the
 macOS amd64 and arm64 web clients. Linux loopback checks cover loading the viewer
-and monitor selection pages. The [NLA check](../scripts/nla-shadow-check.sh)
-signs in to FreeRDP's shadow server on 127.0.0.1. These checks do not
+and monitor selection pages. `just smoke-nla` signs in to FreeRDP's
+shadow server on 127.0.0.1. These checks do not
 establish live Windows server compatibility, media quality or successful
 physical device forwarding.
 

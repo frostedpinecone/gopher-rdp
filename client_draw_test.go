@@ -68,9 +68,9 @@ type drawFixture struct {
 
 // newDrawFixture fills a w×h framebuffer with startColor and gives
 // cache 0 four slots.
-func newDrawFixture(t testing.TB, w, h int) *drawFixture {
-	t.Helper()
-	f := &drawFixture{t: t, c: &Client{logPdu: discardLogger, serverBpp: 24, framebuf: NewFramebuffer(w, h)}}
+func newDrawFixture(tb testing.TB, w, h int) *drawFixture {
+	tb.Helper()
+	f := &drawFixture{t: tb, c: &Client{logPdu: discardLogger, serverBpp: 24, framebuf: NewFramebuffer(w, h)}}
 	f.c.bitmapCache.Init([orders.NumBitmapCaches]int{4})
 	for y := range h {
 		for x := range w {
@@ -769,6 +769,7 @@ func TestPalettedBitmapEdge(t *testing.T) {
 
 // benchmarkOrder draws one order repeatedly on a 512×512 framebuffer.
 func benchmarkOrder(b *testing.B, setup func(*drawFixture), order func(*orders.DecoderState) byte) {
+	b.Helper()
 	f := newDrawFixture(b, 512, 512)
 	f.c.OnBitmap(func(*BitmapUpdate) {})
 	if setup != nil {

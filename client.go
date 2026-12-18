@@ -702,7 +702,7 @@ func (c *Client) upgradeTLS() error {
 	c.tpktConn.SetTCPConn(tlsConn)
 
 	state := tlsConn.ConnectionState()
-	c.log.LogAttrs(context.Background(), slog.LevelInfo, "TLS handshake complete", util.Hex4("version", uint16(state.Version)), util.Hex4("cipher", uint16(state.CipherSuite)))
+	c.log.LogAttrs(context.Background(), slog.LevelInfo, "TLS handshake complete", util.Hex4("version", state.Version), util.Hex4("cipher", state.CipherSuite))
 	return nil
 }
 
@@ -1688,7 +1688,7 @@ func (c *Client) handleSlowPathPacket(data []byte) error {
 		}
 		c.handleSlowPathPDU(userData)
 	default:
-		c.logMcs.LogAttrs(context.Background(), slog.LevelWarn, "receiveLoop: unhandled MCS PDU type", util.Hex2("type", uint8(mcs.PDUType(mcsPayload))))
+		c.logMcs.LogAttrs(context.Background(), slog.LevelWarn, "receiveLoop: unhandled MCS PDU type", util.Hex2("type", mcs.PDUType(mcsPayload)))
 	}
 	return nil
 }
@@ -3941,7 +3941,7 @@ func (c *Client) FramebufferTopDown() (pix []byte, w, h int) {
 	stride := c.framebuf.Stride
 	dstStride := w * 4
 	pix = make([]byte, w*h*4)
-	for y := 0; y < h; y++ {
+	for y := range h {
 		srcOff := (h - 1 - y) * stride
 		dstOff := y * dstStride
 		copy(pix[dstOff:dstOff+dstStride], c.framebuf.Pixels[srcOff:srcOff+dstStride])

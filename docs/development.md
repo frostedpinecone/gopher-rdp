@@ -7,43 +7,32 @@ is needed.
 
 ## Choose a build
 
-The [requirements guide](../REQUIREMENTS.md) builds a single native or
-web client under `bin/<os>-<arch>/`. The existing [Bash helper](../build.sh)
-uses its own output names. With no arguments it selects `prod`. Building
-does not run vet or tests.
+Run `just` to list every command; the [justfile](../justfile) holds
+them. Builds go to `bin/<os>-<arch>/` and keep their debug information.
 
-| Helper mode | Behavior |
+| Command | Builds |
 | --- | --- |
-| `prod` | GUI and web, trimmed paths, stripped debug information |
-| `debug` | GUI and web, optimizations and inlining disabled |
-| `web` | Web and headless only, cgo disabled |
-| `race` or `race-gui` | Race-instrumented web or GUI build |
-| `test` or `test-race` | Vet followed by uncached default or race tests |
-| `all` | Web builds for Linux, Windows and macOS, each on amd64 and arm64, under `dist/` |
+| `just build` | The desktop client, which also runs the web and headless modes: `gopher-rdp` |
+| `just build-web` | The web and headless client without the desktop viewer or cgo: `gopher-rdp-web` |
+| `just build-all` | Both clients |
+| `just build-debug` | The desktop client without optimizations or inlining, under `debug/`, for a debugger |
+| `just build-race` | Both clients with the race detector, under `race/` |
+| `just package` | Stripped web clients for Linux, Windows and macOS on amd64 and arm64, in `dist/` |
 
-The helper writes a single native build at the repository root. It accepts
-a second argument such as `windows/amd64` for the `web`, `debug` and `prod`
-targets. For isolated artifacts, the following direct commands use explicit
-paths and keep different targets separate.
-
-Cross-compile a Windows amd64 web client from a POSIX shell.
+`build`, `build-web` and `build-all` take an OS and an architecture.
+Cross-compile a Windows amd64 web client.
 
 ```bash
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath \
-  -o bin/windows-amd64/gopher-rdp-web.exe ./client && \
-echo OK;
+just build-web windows amd64
 ```
 
-Cross-compile a macOS arm64 web client.
+Cross-compile a macOS arm64 desktop client. Ebitengine builds without cgo
+for every target, so no C cross-compiler is needed.
 
 ```bash
-CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath \
-  -o bin/darwin-arm64/gopher-rdp-web ./client && \
-echo OK;
+just build darwin arm64
 ```
 
-The same pattern covers Windows arm64, macOS amd64 and Linux arm64.
-Match the output directory to the target and use `.exe` only for Windows.
 Run the resulting application on the intended system before making a
 runtime compatibility claim.
 
@@ -53,122 +42,106 @@ Start with the affected packages. For example, check the CLI configuration
 parser and browser viewer without a remote desktop.
 
 ```bash
-go test -count=1 ./client ./display/web && \
-echo OK;
+go test -count=1 ./client ./display/web
 ```
 
-Vet and test all packages in the default build, including the
-[executable documentation](../example_test.go).
+Run the full gate: vet for Linux, Windows and macOS, the tests of every
+package including the [executable documentation](../example_test.go),
+and the tests as a 32-bit build. When those pass, it runs the linter and
+the format check and reports both.
 
 ```bash
-go vet ./... && \
-go test -count=1 ./... && \
-echo OK;
+just check
 ```
 
-Run all packages as a 32-bit build. It catches constants and values
-that overflow a 32-bit `int`, such as an NTSTATUS above 0x7FFFFFFF,
-which a 64-bit build hides.
+Run every package's tests as a 32-bit build on its own. It catches
+constants and values that overflow a 32-bit `int`, such as an NTSTATUS
+above 0x7FFFFFFF, which a 64-bit build hides.
 
 ```bash
-GOARCH=386 CGO_ENABLED=0 go test -count=1 ./... && \
-echo OK;
+just test-386
+```
+
+Lint with the [project configuration](../.golangci.yml) for this host,
+Windows, macOS and the `gui` build tag. It needs
+[golangci-lint](https://golangci-lint.run/) 2.15 or newer.
+
+```bash
+just lint
+```
+
+List the Go files that gofmt would change. `just fmt` formats them.
+
+```bash
+just fmt-check
 ```
 
 Check concurrent behavior on a platform with Go race detector support.
 
 ```bash
-go test -race -count=1 ./... && \
-echo OK;
+just race
 ```
 
 Run the tagged client and viewer tests. They need no display; the window
 tests below open windows and start their own Xvfb.
 
 ```bash
-go test -count=1 -tags gui ./client ./display/gui && \
-echo OK;
+just test-gui
 ```
 
 The window tests open a child viewer window, a session viewer and the
 connection form on a private Xvfb display, draw into them and send key,
-mouse and resize events with xdotool. A plain `go test` skips them. Run
-them with the [window test script](../scripts/gui-window-test.sh), which
-needs Xvfb, xdotool and ImageMagick. Extra arguments such as `-v` go to
+mouse and resize events with xdotool. A plain `go test` skips them. They
+need Xvfb, xdotool and ImageMagick. Extra arguments such as `-v` go to
 `go test`.
 
 ```bash
-scripts/gui-window-test.sh && \
-echo OK;
+just test-window
 ```
 
 Check the child viewer window and the connection form for data races.
 
 ```bash
-scripts/gui-window-test.sh -race && \
-echo OK;
+just test-window -race
 ```
 
-The [form smoke test](../scripts/gui-form-smoke.py) runs a GUI build
-against FreeRDP's shadow server on 127.0.0.1. It checks that the form
-reports a refused connection and then turns into the session. It needs
-Xvfb, xdotool, ImageMagick and `freerdp-shadow-cli3`, and prints
-where it saved its screenshots. The shadow server sends gopher-rdp
-no frames, so this checks the handover, not the remote picture.
+The form smoke test runs the desktop client against FreeRDP's shadow
+server on 127.0.0.1. It checks that the form reports a refused connection
+and then turns into the session. It needs Xvfb, xdotool, ImageMagick and
+`freerdp-shadow-cli3`, and prints where it saved its screenshots; name a
+folder to keep them there. The shadow server sends gopher-rdp no frames,
+so this checks the handover, not the remote picture.
 
 ```bash
-out="$(mktemp -d)" && \
-client="bin/$(go env GOOS)-$(go env GOARCH)/gopher-rdp" && \
-go build -tags gui -o "$client" ./client && \
-python3 -B scripts/gui-form-smoke.py --out "$out" --client "$client" && \
-echo OK;
+just smoke-form
 ```
 
-The [NLA check](../scripts/nla-shadow-check.sh) signs a client build in
-to FreeRDP's shadow server with NLA, on a private Xvfb display, and
-checks that a wrong password is refused. When `xfreerdp3` is installed,
-it signs in first to show that the server works. The check needs
-`xvfb-run`, `freerdp-shadow-cli3` and `winpr-hash3`, and prints where it
-saved its logs.
+The NLA check signs the web client in to FreeRDP's shadow server with
+NLA, on a private Xvfb display, and checks that a wrong password is
+refused. When `xfreerdp3` is installed, it signs in first to show that
+the server works. It needs `xvfb-run`, `freerdp-shadow-cli3` and
+`winpr-hash3`, and prints where it saved its logs. `just smoke` runs both
+smoke tests.
 
 ```bash
-client="bin/$(go env GOOS)-$(go env GOARCH)/gopher-rdp-web" && \
-CGO_ENABLED=0 go build -o "$client" ./client && \
-scripts/nla-shadow-check.sh "$client" && \
-echo OK;
+just smoke-nla
 ```
 
-The [CLI comparison](../scripts/cli-compare.py) runs two client builds
+The CLI comparison runs the committed client and the working tree's
 through the same command lines and reports each case whose exit status,
 output or created files differ. Use it after changing the CLI. Each run
 gets a fresh directory and home; connecting cases use the closed port
-127.0.0.1:1. This builds the committed client as the reference.
+127.0.0.1:1. Name a commit or tag to compare with another revision. It
+exits with status 1 and shows the differences when any case differs.
 
 ```bash
-src="$(mktemp -d)" && \
-out="$PWD/bin/$(go env GOOS)-$(go env GOARCH)/cli-compare" && \
-mkdir -p "$out" && \
-git archive HEAD | tar -x -C "$src" && \
-(cd "$src" && CGO_ENABLED=0 go build -o "$out/gopher-rdp-ref" ./client) && \
-rm -rf "${src:?}" && \
-echo OK;
-```
-
-This compares the working tree's client with that reference. It exits
-with status 1 and shows the differences when any case differs.
-
-```bash
-out="bin/$(go env GOOS)-$(go env GOARCH)/cli-compare" && \
-CGO_ENABLED=0 go build -o "$out/gopher-rdp" ./client && \
-python3 -B scripts/cli-compare.py "$out/gopher-rdp-ref" "$out/gopher-rdp" && \
-echo OK;
+just compare-cli
 ```
 
 Inspect coverage without creating a report file.
 
 ```bash
-go test -cover ./... && \
-echo OK;
+go test -cover ./...
 ```
 
 ## Check documentation
@@ -215,8 +188,8 @@ The repository includes targeted mutation cases.
   disconnects in a child viewer window, and typing over selections,
   clicks and double clicks, Ctrl+A, Shift+Tab, retries, the success
   notice and Escape in the connection form, and the extended-key flag
-  both desktop viewers send. Run the window test script with `-race` in
-  place of `go test` for these.
+  both desktop viewers send. Run `just test-window -race` in place of
+  `go test` for these.
 - [GUI keyboard grab cases](../scripts/mutants/gui-keyboard-grab-tests.json)
   check how the desktop viewers find their window, grab and release the
   keyboard as focus, the session and `-grab-keyboard` require, and hand

@@ -91,6 +91,7 @@ func TestUncompressedBitmaps(t *testing.T) {
 // checkUncompressedBitmap draws one case on a 4×4 screen and compares
 // every pixel and the update with the image's top-left part.
 func checkUncompressedBitmap(t *testing.T, bc *bitmapCase) {
+	t.Helper()
 	f := newBitmapFixture(t)
 	f.c.processBitmapRects([]pdu.BitmapData{{
 		DestLeft: uint16(bc.left), DestTop: uint16(bc.top),

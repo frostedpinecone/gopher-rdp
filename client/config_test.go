@@ -292,7 +292,7 @@ func TestPrinterFlag(t *testing.T) {
 			if len(pf) != 1 {
 				t.Fatalf("got %d entries, want 1", len(pf))
 			}
-			got := rdp.PrinterRedirect(pf[0])
+			got := pf[0]
 			if got != tt.want {
 				t.Errorf("got  %+v\nwant %+v", got, tt.want)
 			}

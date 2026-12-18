@@ -1,9 +1,7 @@
 *.conf
 !gopher-rdp.conf
 gopher-rdp.log
-gopher-rdp
-gopher-rdp-race
-dist
+/dist/
 /bin/
 /.idea/
 /docs-internal/

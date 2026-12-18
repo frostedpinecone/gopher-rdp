@@ -18,13 +18,12 @@ This preserves an existing file and limits access to the current user.
 mkdir -p "$HOME/.config/gopher-rdp" && \
 chmod 700 "$HOME/.config/gopher-rdp" && \
 touch "$HOME/.config/gopher-rdp/session.conf" && \
-chmod 600 "$HOME/.config/gopher-rdp/session.conf" && \
-echo OK;
+chmod 600 "$HOME/.config/gopher-rdp/session.conf"
 ```
 
-On Windows, keep the file in a directory accessible only to your account.
-The [PowerShell example](../REQUIREMENTS.md#windows-powershell) uses
-`$HOME\.config\gopher-rdp\session.conf`.
+On Windows, keep the file in a directory accessible only to your account,
+such as `$HOME\.config\gopher-rdp\session.conf`, which the
+[run commands](../REQUIREMENTS.md#build-and-run) use.
 
 Open the file in a local editor. Replace the example hostname and username.
 Leave out the domain if your account has none.
