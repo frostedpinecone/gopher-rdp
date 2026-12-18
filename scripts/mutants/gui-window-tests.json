@@ -1,0 +1,90 @@
+[
+  {
+    "name": "Place bitmaps one column to the right",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "ix, iy, iw, ih := int(x), int(y), int(w), int(h)",
+    "new": "ix, iy, iw, ih := int(x)+1, int(y), int(w), int(h)"
+  },
+  {
+    "name": "Clip overhanging bitmaps one column short",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "iw = g.width - ix",
+    "new": "iw = g.width - ix - 1"
+  },
+  {
+    "name": "Read clipped rows with the clipped stride",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "rgba[row*srcStride:row*srcStride+dstStride]",
+    "new": "rgba[row*dstStride+0*srcStride:row*dstStride+dstStride]"
+  },
+  {
+    "name": "Drop the extended flag on key press",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "// Just pressed\n\t\t\tvar flags uint16\n\t\t\tif entry.extended {",
+    "new": "// Just pressed\n\t\t\tvar flags uint16\n\t\t\tif false && entry.extended {"
+  },
+  {
+    "name": "Send key releases without the release flag",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "flags := uint16(0x8000) // release flag",
+    "new": "flags := uint16(0) // release flag"
+  },
+  {
+    "name": "Send pointer moves without the move flag",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "EncodeMouse(uint16(mx), uint16(my), 0x0800)) // PtrFlagsMove",
+    "new": "EncodeMouse(uint16(mx), uint16(my), 0)) // PtrFlagsMove"
+  },
+  {
+    "name": "Report the left button as the right one",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "{ebiten.MouseButtonLeft, 0x1000},   // PtrFlagsButton1",
+    "new": "{ebiten.MouseButtonLeft, 0x2000},   // PtrFlagsButton1"
+  },
+  {
+    "name": "Send button presses without the down flag",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "EncodeMouse(uint16(mx), uint16(my), 0x8000|b.flag)",
+    "new": "EncodeMouse(uint16(mx), uint16(my), b.flag)"
+  },
+  {
+    "name": "Request a new size without the debounce",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "time.AfterFunc(200*time.Millisecond,",
+    "new": "time.AfterFunc(0,"
+  },
+  {
+    "name": "Ignore size changes from the broker",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "if g.width == newW && g.height == newH {",
+    "new": "if true || g.width == newW && g.height == newH {"
+  },
+  {
+    "name": "Keep running after a disconnect",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "\t\t\tg.disconnected.Store(true)\n\t\t\tg.terminated.Store(true)",
+    "new": "\t\t\tg.disconnected.Store(true)"
+  }
+]

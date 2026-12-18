@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# File:          gui-window-test.sh
+# Repository:    gopher-rdp
+# Path:          scripts/gui-window-test.sh
+# Last changed:  2026-12-18
+# Summary:       Run the desktop viewer's window test on a private Xvfb display.
+#
+# Description:
+#   Runs TestChildWindow in ./display/gui with the gui build tag under xvfb-run. The test
+#   opens a child viewer window on that private X display, draws into it, and sends key,
+#   mouse and resize events with xdotool. The desktop's DISPLAY, WAYLAND_DISPLAY and
+#   session bus are removed from the environment, so no window or input reaches the
+#   desktop. Needs Go, xvfb-run (with Xvfb and xauth), xdotool and ImageMagick's import.
+#   Run it from any directory; it changes to the repository root.
+#
+# Usage:         scripts/gui-window-test.sh [go test flags...]
+#                Extra flags such as -v or -race go to go test.
+
+set -euo pipefail
+
+usage() {
+	cat <<'EOF'
+Usage: scripts/gui-window-test.sh [go test flags...]
+
+Run the desktop viewer's window test (TestChildWindow in ./display/gui)
+on a private Xvfb display. Extra flags, such as -v or -race, go to
+go test.
+
+Requires: go, xvfb-run (Xvfb, xauth), xdotool, import (ImageMagick).
+EOF
+}
+
+case "${1:-}" in
+-h | --help)
+	usage
+	exit 0
+	;;
+esac
+
+missing=()
+for tool in go xvfb-run xdotool import; do
+	if ! command -v "$tool" >/dev/null 2>&1; then
+		missing+=("$tool")
+	fi
+done
+if ((${#missing[@]} > 0)); then
+	printf 'gui-window-test.sh: missing required tools: %s\n' "${missing[*]}" >&2
+	exit 1
+fi
+
+cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
+
+exec env -u DISPLAY -u WAYLAND_DISPLAY \
+	GOPHER_RDP_WINDOW_TEST=1 \
+	DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null \
+	xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24' \
+	go test -count=1 -tags gui -run '^TestChildWindow$' "$@" ./display/gui

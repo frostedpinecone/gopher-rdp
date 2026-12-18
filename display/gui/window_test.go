@@ -1,0 +1,545 @@
+//go:build gui
+
+package gui
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	rdp "github.com/frostedpinecone/gopher-rdp"
+)
+
+// Window test settings.
+const (
+	// windowTestEnv opts in to the window test, which opens a window and
+	// sends input to the X display named by DISPLAY.
+	windowTestEnv = "GOPHER_RDP_WINDOW_TEST"
+	// windowChildEnv makes the test binary run as a child viewer.
+	windowChildEnv = "GOPHER_RDP_WINDOW_TEST_CHILD"
+	// windowTitle matches the title of the primary child window.
+	windowTitle = `^gopher-rdp \[display 0\] \(primary\)$`
+	// windowW is the child viewer's initial width in pixels.
+	windowW = 320
+	// windowH is the child viewer's initial height in pixels.
+	windowH = 240
+	// msgTimeout bounds each wait for a message from the child.
+	msgTimeout = 5 * time.Second
+	// resizeDebounce is the delay the child waits before it asks for a
+	// new size.
+	resizeDebounce = 200 * time.Millisecond
+)
+
+// Colours drawn into the child window.
+var (
+	// black is the colour of an empty child screen.
+	black = color.NRGBA{0, 0, 0, 0xFF}
+	// green fills the first test rectangle.
+	green = color.NRGBA{0, 0xFF, 0, 0xFF}
+	// blue fills the second test rectangle.
+	blue = color.NRGBA{0, 0, 0xFF, 0xFF}
+	// white fills the rectangle drawn after a resize.
+	white = color.NRGBA{0xFF, 0xFF, 0xFF, 0xFF}
+)
+
+// TestMain runs the package tests, or a child viewer when the window
+// test starts this binary as one.
+func TestMain(m *testing.M) {
+	if os.Getenv(windowChildEnv) == "1" {
+		if err := RunChild(); err != nil {
+			fmt.Fprintln(os.Stderr, "child viewer:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	m.Run()
+}
+
+// TestChildWindow opens a child viewer window on the X display and
+// checks drawing, keyboard and mouse input, resizing and disconnect.
+// It runs only through scripts/gui-window-test.sh, which provides a
+// private Xvfb display.
+func TestChildWindow(t *testing.T) {
+	requireWindowTest(t)
+	c := startWindowChild(t)
+	checkBitmaps(c)
+	checkKeyboard(c)
+	checkMouse(c)
+	checkResize(c)
+	checkDisconnect(c)
+}
+
+// requireWindowTest skips the test unless window tests are enabled and
+// refuses to run where DISPLAY may belong to a desktop session.
+func requireWindowTest(t *testing.T) {
+	t.Helper()
+	if os.Getenv(windowTestEnv) != "1" {
+		t.Skip("opens a window: run scripts/gui-window-test.sh")
+	}
+	if os.Getenv("WAYLAND_DISPLAY") != "" {
+		t.Fatal("WAYLAND_DISPLAY is set, so DISPLAY may be a desktop " +
+			"session: run scripts/gui-window-test.sh instead")
+	}
+	if os.Getenv("DISPLAY") == "" {
+		t.Fatal("DISPLAY is not set")
+	}
+	for _, tool := range []string{"xdotool", "import"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Fatalf("%s is required: %v", tool, err)
+		}
+	}
+}
+
+// checkBitmaps draws three rectangles, the last one overhanging the
+// right edge, and checks where they appear in the window.
+func checkBitmaps(c *windowChild) {
+	c.sendBitmap(32, 24, 64, 48, solid(64, 48, green))
+	c.sendBitmap(200, 120, 40, 30, solid(40, 30, blue))
+	// 30 columns at x=300 overhang the 320-pixel screen by 10.
+	c.sendBitmap(300, 200, 30, 10, gradient(30, 10))
+	c.waitPixels(image.Pt(windowW, windowH), []pixelWant{
+		{31, 23, black}, {32, 24, green}, {95, 71, green}, {96, 72, black},
+		{200, 120, blue}, {239, 149, blue}, {240, 150, black},
+		{299, 205, black}, {300, 200, gradientAt(0, 0)},
+		{305, 203, gradientAt(5, 3)}, {319, 209, gradientAt(19, 9)},
+		{300, 210, black},
+	})
+}
+
+// checkKeyboard presses and releases a plain and an extended key and
+// checks the scancodes and flags the child reports.
+func checkKeyboard(c *windowChild) {
+	c.t.Helper()
+	c.focus()
+	c.drain()
+	for _, k := range []struct {
+		key      string
+		scancode uint16
+		flags    uint16
+	}{
+		{"a", 0x1E, 0},
+		{"Right", 0x4D, 0x0100},
+	} {
+		press := le16(k.scancode, k.flags)
+		c.run("keydown", k.key)
+		c.expect(MsgKeyboard, press)
+		c.run("keyup", k.key)
+		c.expectRelease(k.key, press, le16(k.scancode, k.flags|0x8000))
+	}
+}
+
+// expectRelease checks that the child's next keyboard message after any
+// auto-repeated presses is the wanted release.
+func (c *windowChild) expectRelease(key string, press, want []byte) {
+	c.t.Helper()
+	repeats := 0
+	got, err := c.poll(MsgKeyboard)
+	for err == nil && bytes.Equal(got, press) {
+		repeats++
+		got, err = c.poll(MsgKeyboard)
+	}
+	if err != nil {
+		c.t.Fatalf("release of %s: want %x after %d repeated presses: %v",
+			key, want, repeats, err)
+	}
+	if !bytes.Equal(got, want) {
+		c.t.Fatalf("release of %s: got %x, want %x", key, got, want)
+	}
+}
+
+// checkMouse moves the pointer inside the window and clicks the left and
+// right buttons there.
+func checkMouse(c *windowChild) {
+	c.t.Helper()
+	c.drain()
+	c.run("mousemove", "--window", c.window, "100", "50")
+	c.expect(MsgMouse, le16(100, 50, 0x0800))
+	c.run("mousedown", "1")
+	c.expect(MsgMouse, le16(100, 50, 0x9000))
+	c.run("mouseup", "1")
+	c.expect(MsgMouse, le16(100, 50, 0x1000))
+	c.run("mousedown", "3")
+	c.expect(MsgMouse, le16(100, 50, 0xA000))
+	c.run("mouseup", "3")
+	c.expect(MsgMouse, le16(100, 50, 0x2000))
+}
+
+// checkResize resizes the window twice and checks the debounced size
+// requests. It then answers the last request as the broker would and
+// checks that the child draws a fresh screen at the new size.
+func checkResize(c *windowChild) {
+	c.t.Helper()
+	for _, size := range []struct{ w, h uint16 }{{400, 300}, {360, 260}} {
+		c.drain()
+		start := time.Now()
+		c.run("windowsize", c.window,
+			strconv.Itoa(int(size.w)), strconv.Itoa(int(size.h)))
+		c.expect(MsgChildResize, le16(size.w, size.h))
+		if elapsed := time.Since(start); elapsed < resizeDebounce {
+			c.t.Fatalf("resize to %dx%d requested after %v, before the %v "+
+				"debounce", size.w, size.h, elapsed, resizeDebounce)
+		}
+	}
+	c.send(MsgResize, le16(360, 260))
+	c.sendBitmap(350, 250, 10, 10, solid(10, 10, white))
+	c.waitPixels(image.Pt(360, 260), []pixelWant{
+		{40, 30, black}, {349, 249, black}, {350, 250, white},
+		{359, 259, white},
+	})
+}
+
+// checkDisconnect sends a disconnect and checks that the child exits
+// cleanly.
+func checkDisconnect(c *windowChild) {
+	c.t.Helper()
+	c.send(MsgDisconnect, nil)
+	if err := c.wait(msgTimeout); err != nil {
+		c.t.Fatalf("after disconnect: %v", err)
+	}
+}
+
+// childMessage is one message the child viewer wrote to its stdout.
+type childMessage struct {
+	kind    byte
+	payload []byte
+}
+
+// windowChild is a child viewer process that the test drives through
+// its pipes and the X server.
+type windowChild struct {
+	t        *testing.T
+	cmd      *exec.Cmd
+	stdin    io.WriteCloser
+	messages chan childMessage
+	window   string
+	waited   bool
+}
+
+// startWindowChild starts this test binary as a child viewer and waits
+// for its window. Cleanup stops the child and logs its output if the
+// test failed.
+func startWindowChild(t *testing.T) *windowChild {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	runtimeDir := filepath.Join(dir, "runtime")
+	if err := os.Mkdir(runtimeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(dir, "child.log")
+	logFile, err := os.Create(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logFile.Close()
+
+	cmd := exec.CommandContext(t.Context(), exe)
+	cmd.Env = append(os.Environ(), windowChildEnv+"=1",
+		"GOPHER_RDP_LOG_LEVEL=info", "HOME="+dir,
+		"XDG_RUNTIME_DIR="+runtimeDir,
+		"DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null")
+	cmd.Stderr = logFile
+	cmd.WaitDelay = msgTimeout
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	c := &windowChild{t: t, cmd: cmd, stdin: stdin,
+		messages: make(chan childMessage, 1024)}
+	go c.read(stdout)
+	t.Cleanup(func() { c.cleanup(logPath) })
+
+	c.send(MsgInit, EncodeInit(0, 0, 0, windowW, windowH,
+		uint8(rdp.KeyboardScancode), true))
+	c.window = c.findWindow()
+	return c
+}
+
+// cleanup stops a child that is still running, which the cancelled test
+// context has already killed, and logs its output if the test failed.
+func (c *windowChild) cleanup(logPath string) {
+	if !c.waited {
+		if err := c.wait(msgTimeout); err != nil {
+			c.t.Logf("stopping child: %v", err)
+		}
+	}
+	if !c.t.Failed() {
+		return
+	}
+	if out, err := os.ReadFile(logPath); err == nil {
+		c.t.Logf("child output:\n%s", out)
+	}
+}
+
+// read forwards the child's messages until its stdout closes.
+func (c *windowChild) read(r io.Reader) {
+	defer close(c.messages)
+	var buf [256]byte
+	for {
+		kind, payload, err := ReadMsg(r, buf[:])
+		if err != nil {
+			return
+		}
+		c.messages <- childMessage{kind, bytes.Clone(payload)}
+	}
+}
+
+// wait waits up to timeout for the child to close its stdout, then
+// reaps it and returns its exit error.
+func (c *windowChild) wait(timeout time.Duration) error {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for open := true; open; {
+		select {
+		case _, open = <-c.messages:
+		case <-timer.C:
+			return fmt.Errorf("child still running after %v", timeout)
+		}
+	}
+	c.waited = true
+	return c.cmd.Wait()
+}
+
+// send writes one message to the child's stdin.
+func (c *windowChild) send(kind byte, payload []byte) {
+	c.t.Helper()
+	if err := WriteMsg(c.stdin, kind, payload); err != nil {
+		c.t.Fatalf("send message %d: %v", kind, err)
+	}
+}
+
+// sendBitmap sends the RGBA pixels of a w×h rectangle at (x, y).
+func (c *windowChild) sendBitmap(x, y, w, h uint16, rgba []byte) {
+	c.t.Helper()
+	payload := make([]byte, 8+len(rgba))
+	EncodeBitmapInto(payload, x, y, w, h, rgba)
+	c.send(MsgBitmap, payload)
+}
+
+// poll returns the payload of the child's next message of the given
+// kind, skipping other kinds, or an error if none arrives in time.
+func (c *windowChild) poll(kind byte) ([]byte, error) {
+	timer := time.NewTimer(msgTimeout)
+	defer timer.Stop()
+	for {
+		select {
+		case m, ok := <-c.messages:
+			if !ok {
+				return nil, fmt.Errorf("child exited while waiting for "+
+					"message %d", kind)
+			}
+			if m.kind == kind {
+				return m.payload, nil
+			}
+			c.t.Logf("skipped message %d: %x", m.kind, m.payload)
+		case <-timer.C:
+			return nil, fmt.Errorf("no message %d within %v", kind, msgTimeout)
+		}
+	}
+}
+
+// expect checks that the child's next message of the given kind has the
+// wanted payload.
+func (c *windowChild) expect(kind byte, want []byte) {
+	c.t.Helper()
+	got, err := c.poll(kind)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		c.t.Fatalf("message %d: got %x, want %x", kind, got, want)
+	}
+}
+
+// drain discards the messages the child has already sent.
+func (c *windowChild) drain() {
+	for {
+		select {
+		case m, ok := <-c.messages:
+			if !ok {
+				return
+			}
+			c.t.Logf("drained message %d: %x", m.kind, m.payload)
+		default:
+			return
+		}
+	}
+}
+
+// xdotool runs xdotool with args and returns its trimmed output.
+func (c *windowChild) xdotool(args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(c.t.Context(), msgTimeout)
+	defer cancel()
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, "xdotool", args...)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("xdotool %s: %w: %s",
+			strings.Join(args, " "), err, bytes.TrimSpace(stderr.Bytes()))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// run runs xdotool with args and fails the test if it fails.
+func (c *windowChild) run(args ...string) string {
+	c.t.Helper()
+	out, err := c.xdotool(args...)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return out
+}
+
+// findWindow waits for the window the child process owns and returns
+// its X window ID.
+func (c *windowChild) findWindow() string {
+	c.t.Helper()
+	pid := strconv.Itoa(c.cmd.Process.Pid)
+	deadline := time.Now().Add(msgTimeout)
+	for {
+		// xdotool search fails while no window matches.
+		out, err := c.xdotool("search", "--all", "--pid", pid,
+			"--name", windowTitle)
+		ids := strings.Fields(out)
+		switch {
+		case len(ids) == 1:
+			return ids[0]
+		case len(ids) > 1:
+			c.t.Fatalf("child owns several matching windows: %v", ids)
+		case time.Now().After(deadline):
+			c.t.Fatalf("no child window within %v: %v", msgTimeout, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// focus gives the child's window the X input focus and confirms it, so
+// that synthetic key events cannot reach another window.
+func (c *windowChild) focus() {
+	c.t.Helper()
+	c.run("windowfocus", "--sync", c.window)
+	if got := c.run("getwindowfocus"); got != c.window {
+		c.t.Fatalf("focused window is %s, want %s", got, c.window)
+	}
+}
+
+// capture returns the current contents of the child's window.
+func (c *windowChild) capture() image.Image {
+	c.t.Helper()
+	ctx, cancel := context.WithTimeout(c.t.Context(), msgTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "import", "-window", c.window,
+		"png:-").Output()
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+		c.t.Fatalf("capture window: %v: %s", err, exitErr.Stderr)
+	}
+	if err != nil {
+		c.t.Fatalf("capture window: %v", err)
+	}
+	img, err := png.Decode(bytes.NewReader(out))
+	if err != nil {
+		c.t.Fatalf("decode capture: %v", err)
+	}
+	return img
+}
+
+// pixelWant is a colour expected at a position in the window.
+type pixelWant struct {
+	x, y int
+	c    color.NRGBA
+}
+
+// waitPixels captures the window until it has the given size and every
+// wanted colour, and fails the test if that does not happen in time.
+func (c *windowChild) waitPixels(size image.Point, wants []pixelWant) {
+	c.t.Helper()
+	deadline := time.Now().Add(msgTimeout)
+	for {
+		img := c.capture()
+		var bad []string
+		if got := img.Bounds().Size(); got != size {
+			bad = []string{fmt.Sprintf("window is %v, want %v", got, size)}
+		} else {
+			bad = mismatches(img, wants)
+		}
+		if len(bad) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			c.t.Fatalf("window pixels: %s", strings.Join(bad, "; "))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// mismatches describes each position in img whose colour differs from
+// the wanted one.
+func mismatches(img image.Image, wants []pixelWant) []string {
+	bad := make([]string, 0, len(wants))
+	for _, w := range wants {
+		got := color.NRGBAModel.Convert(img.At(w.x, w.y)).(color.NRGBA)
+		if got != w.c {
+			bad = append(bad, fmt.Sprintf("(%d,%d) is %v, want %v",
+				w.x, w.y, got, w.c))
+		}
+	}
+	return bad
+}
+
+// solid returns w×h opaque RGBA pixels of one colour.
+func solid(w, h int, c color.NRGBA) []byte {
+	return bytes.Repeat([]byte{c.R, c.G, c.B, c.A}, w*h)
+}
+
+// gradient returns w×h opaque RGBA pixels whose colour at each position
+// is gradientAt of that position.
+func gradient(w, h int) []byte {
+	pix := make([]byte, 0, w*h*4)
+	for y := range h {
+		for x := range w {
+			c := gradientAt(x, y)
+			pix = append(pix, c.R, c.G, c.B, c.A)
+		}
+	}
+	return pix
+}
+
+// gradientAt encodes the row in red and the column in green, so that a
+// pixel copied from the wrong place shows a different colour.
+func gradientAt(x, y int) color.NRGBA {
+	return color.NRGBA{byte(y * 20), byte(x * 8), 0x80, 0xFF}
+}
+
+// le16 encodes values as consecutive little-endian uint16 fields,
+// independently of the package's encoders.
+func le16(values ...uint16) []byte {
+	out := make([]byte, 0, 2*len(values))
+	for _, v := range values {
+		out = binary.LittleEndian.AppendUint16(out, v)
+	}
+	return out
+}
