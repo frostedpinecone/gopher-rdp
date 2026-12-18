@@ -26,7 +26,6 @@ Exit status: 0 when every step passed, 1 when a step failed, 2 for invalid usage
 
 import argparse
 import os
-import random
 import shutil
 import signal
 import socket
@@ -84,30 +83,22 @@ class Session:
         return proc
 
     def xvfb(self, name):
-        # Abstract X sockets are shared by every session in the network
-        # namespace, and X clients try them first, so Xvfb's own choice of
-        # the lowest free number can collide with another session's server.
-        # Use a random high number that no one is listening on instead.
-        for _ in range(20):
-            number = random.randint(200, 899)
-            if x_listening(number):
-                continue
-            proc = subprocess.Popen(
-                ["Xvfb", f":{number}", "-screen", "0", "1280x800x24", "-nolisten", "tcp"],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, start_new_session=True)
-            deadline = time.monotonic() + 5
-            while proc.poll() is None and not x_listening(number):
-                if time.monotonic() > deadline:
-                    break
-                time.sleep(0.05)
-            if proc.poll() is None and x_listening(number):
-                self.procs.append((name, proc))
-                return f":{number}"
-            if proc.poll() is None:
-                proc.kill()
-            proc.wait()
-        raise StepFailed(f"{name}: could not start Xvfb on a free display")
+        # Let Xvfb choose the display (-displayfd): it skips any number whose
+        # sockets it cannot all create, including the abstract socket every
+        # session shares, and writes the number once it listens.
+        read_fd, write_fd = os.pipe()
+        proc = subprocess.Popen(
+            ["Xvfb", "-displayfd", str(write_fd), "-screen", "0", "1280x800x24",
+             "-nolisten", "tcp"],
+            pass_fds=[write_fd], stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        os.close(write_fd)
+        self.procs.append((name, proc))
+        with os.fdopen(read_fd) as f:
+            number = f.readline().strip()
+        if not number or proc.poll() is not None:
+            raise StepFailed(f"{name}: Xvfb did not start")
+        return ":" + number
 
     def stop(self):
         for name, proc in reversed(self.procs):
@@ -130,15 +121,6 @@ def environment(home, display):
         "XDG_CACHE_HOME": str(home / "cache"), "XDG_RUNTIME_DIR": str(runtime),
         "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null", "DISPLAY": display,
     }
-
-
-def x_listening(number):
-    with socket.socket(socket.AF_UNIX) as s:
-        try:
-            s.connect(f"\0/tmp/.X11-unix/X{number}")
-        except OSError:
-            return False
-        return True
 
 
 def xdotool(env, *args):

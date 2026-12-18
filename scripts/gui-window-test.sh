@@ -50,11 +50,17 @@ if ((${#missing[@]} > 0)); then
 	printf 'gui-window-test.sh: missing required tools: %s\n' "${missing[*]}" >&2
 	exit 1
 fi
+# --auto-display lets Xvfb choose a display whose sockets no other session holds;
+# --auto-servernum only checks lock files in /tmp, which a sandbox keeps private.
+if ! xvfb_help=$(xvfb-run --help 2>&1) || ! grep -q -- '--auto-display' <<<"$xvfb_help"; then
+	printf 'gui-window-test.sh: xvfb-run lacks --auto-display (-d)\n' >&2
+	exit 1
+fi
 
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
 exec env -u DISPLAY -u WAYLAND_DISPLAY \
 	GOPHER_RDP_WINDOW_TEST=1 \
 	DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null \
-	xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24' \
+	xvfb-run --auto-display --server-args='-screen 0 1280x800x24' \
 	go test -count=1 -tags gui -run '^Test(ChildWindow|ConnectForm(Success)?Window)$' "$@" ./display/gui
