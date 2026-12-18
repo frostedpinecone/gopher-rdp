@@ -39,16 +39,20 @@ support for encoding camera input.
 ## Servers
 
 Servers built on FreeRDP's server library, such as KDE's KRDP and
-`freerdp-shadow-cli3`, refuse gopher-rdp's NLA sign-in: the client reports
-`ntlm seal: MAC verification failed` even with the correct password.
-A Windows 11 server accepted the same client's NLA sign-in.
+`freerdp-shadow-cli3`, take one more round trip than Windows to finish
+an NLA sign-in. Their first answer repeats the client's `pubKeyAuth` or
+leaves it out, so the client sends it again and checks the server's own.
+Earlier builds stopped at that answer with
+`ntlm seal: MAC verification failed`, even with the correct password.
 
 ## What has been tested
 
 Build checks cover Linux and Windows amd64 web and GUI clients, plus the
 macOS amd64 and arm64 web clients. Linux loopback checks cover loading the viewer
-and monitor selection pages. These checks do not establish live Windows
-server compatibility, media quality or successful physical device forwarding.
+and monitor selection pages. The [NLA check](../scripts/nla-shadow-check.sh)
+signs in to FreeRDP's shadow server on 127.0.0.1. These checks do not
+establish live Windows server compatibility, media quality or successful
+physical device forwarding.
 
 For a reproducible live report, record the client revision, OS and CPU,
 viewer, relevant browser version, server edition, requested feature and

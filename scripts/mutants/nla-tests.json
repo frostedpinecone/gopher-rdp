@@ -1,0 +1,50 @@
+[
+  {
+    "name": "Never resend pubKeyAuth",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "run": "^TestAuthenticateServerReplies$",
+    "old": "if !needsPubKeyAuthResend(resp, sent.PubKeyAuth) {",
+    "new": "if true || !needsPubKeyAuthResend(resp, sent.PubKeyAuth) {"
+  },
+  {
+    "name": "Resend only an echoed pubKeyAuth",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "run": "^TestAuthenticateServerReplies$",
+    "old": "return len(resp.PubKeyAuth) == 0 || bytes.Equal(resp.PubKeyAuth, sentPubKeyAuth)",
+    "new": "return bytes.Equal(resp.PubKeyAuth, sentPubKeyAuth)"
+  },
+  {
+    "name": "Resend without a negotiation token",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "run": "^TestAuthenticateServerReplies$",
+    "old": "\tif len(resp.NegoTokens) == 0 {\n\t\treturn false\n\t}\n\treturn len(resp.PubKeyAuth)",
+    "new": "\tif false && len(resp.NegoTokens) == 0 {\n\t\treturn false\n\t}\n\treturn len(resp.PubKeyAuth)"
+  },
+  {
+    "name": "Resend pubKeyAuth without the client nonce",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "run": "^TestAuthenticateServerReplies$",
+    "old": "PubKeyAuth: sent.PubKeyAuth, ClientNonce: sent.ClientNonce}",
+    "new": "PubKeyAuth: sent.PubKeyAuth}"
+  },
+  {
+    "name": "Accept a second echo",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "run": "^TestAuthenticateServerReplies$",
+    "old": "\tif needsPubKeyAuthResend(resp, sent.PubKeyAuth) {\n\t\treturn nil, errors.New(",
+    "new": "\tif false && needsPubKeyAuthResend(resp, sent.PubKeyAuth) {\n\t\treturn nil, errors.New("
+  },
+  {
+    "name": "Treat a reply without pubKeyAuth or token as complete",
+    "file": "protocol/nla/credssp.go",
+    "package": "./protocol/nla",
+    "run": "^TestAuthenticateServerReplies$",
+    "old": "if len(resp.PubKeyAuth) == 0 && len(resp.NegoTokens) == 0 {",
+    "new": "if false && len(resp.PubKeyAuth) == 0 && len(resp.NegoTokens) == 0 {"
+  }
+]

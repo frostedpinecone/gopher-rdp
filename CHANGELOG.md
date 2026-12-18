@@ -89,6 +89,10 @@
   arrived as other keys, such as their numeric-keypad twins.
 - The desktop viewer's windows have the X11 window class `gopher-rdp`, so
   window manager rules, such as KWin's, can match them.
+- NLA sign-in now works with servers built on FreeRDP's server library,
+  such as KDE's KRDP. When the server's reply repeats the client's
+  `pubKeyAuth` or leaves it out, the client sends `pubKeyAuth` again
+  instead of failing with `ntlm seal: MAC verification failed`.
 
 ## Inherited upstream history
 

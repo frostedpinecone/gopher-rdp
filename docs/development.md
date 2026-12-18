@@ -115,6 +115,20 @@ python3 -B scripts/gui-form-smoke.py --out "$out" --client "$client" && \
 echo OK;
 ```
 
+The [NLA check](../scripts/nla-shadow-check.sh) signs a client build in
+to FreeRDP's shadow server with NLA, on a private Xvfb display, and
+checks that a wrong password is refused. When `xfreerdp3` is installed,
+it signs in first to show that the server works. The check needs
+`xvfb-run`, `freerdp-shadow-cli3` and `winpr-hash3`, and prints where it
+saved its logs.
+
+```bash
+client="bin/$(go env GOOS)-$(go env GOARCH)/gopher-rdp-web" && \
+CGO_ENABLED=0 go build -o "$client" ./client && \
+scripts/nla-shadow-check.sh "$client" && \
+echo OK;
+```
+
 Inspect coverage without creating a report file.
 
 ```bash
@@ -169,6 +183,9 @@ The repository includes targeted mutation cases.
 - [MCS cases](../scripts/mutants/mcs-tests.json) check BER and GCC lengths,
   UTF-16 fields, monitor coordinates, channel IDs and packet framing.
   An in-memory connection captures plain and encrypted writes.
+- [NLA cases](../scripts/mutants/nla-tests.json) check when the client
+  sends `pubKeyAuth` again during CredSSP, against an in-memory server
+  that answers like Windows or like FreeRDP's server library.
 - [Packet framing cases](../scripts/mutants/framing-tests.json) check dynamic
   channel fragments, monitor layouts, fast-path updates, TPKT writes and
   X.224 negotiation with in-memory transports.

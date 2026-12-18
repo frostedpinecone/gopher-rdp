@@ -1,6 +1,7 @@
 package nla
 
 import (
+	"bytes"
 	"context"
 	"crypto/md5"
 	"crypto/rand"
@@ -236,25 +237,13 @@ func Authenticate(tlsConn *tls.Conn, log *slog.Logger, hostname, domain, usernam
 	}
 
 	// Step 4: Read + verify server pubKeyAuth
-	resp2, err := readTSRequest(tlsConn)
+	serverPubKeyAuth, err := readServerPubKeyAuth(tlsConn, req2, log)
 	if err != nil {
-		log.LogAttrs(ctx, slog.LevelError, "failed reading server pubKeyAuth", slog.String("error", err.Error()))
-		return fmt.Errorf("credssp: reading server pubKeyAuth: %w", err)
-	}
-	log.LogAttrs(ctx, slog.LevelDebug, "received server pubKeyAuth response", slog.Int("pubKeyAuthBytes", len(resp2.PubKeyAuth)), util.Hex8("errorCode", uint32(resp2.ErrorCode)))
-	if resp2.ErrorCode != 0 {
-		err := fmt.Errorf("credssp: server error 0x%08X %s", uint32(resp2.ErrorCode), ntstatusName(resp2.ErrorCode))
-		if isFatalNTSTATUS(resp2.ErrorCode) {
-			return fmt.Errorf("%w: %w", ErrCredentialsFatal, err)
-		}
 		return err
-	}
-	if len(resp2.PubKeyAuth) == 0 {
-		return errors.New("credssp: server did not send pubKeyAuth — authentication may have failed")
 	}
 
 	// Verify server's pubKeyAuth
-	serverPubKeyPlain, err := seal.unseal(resp2.PubKeyAuth)
+	serverPubKeyPlain, err := seal.unseal(serverPubKeyAuth)
 	if err != nil {
 		return fmt.Errorf("credssp: verifying server pubKeyAuth: %w", err)
 	}
@@ -311,6 +300,73 @@ func Authenticate(tlsConn *tls.Conn, log *slog.Logger, hostname, domain, usernam
 
 	log.LogAttrs(ctx, slog.LevelDebug, "CredSSP handshake complete")
 	return nil
+}
+
+// readServerPubKeyAuth reads the server's reply to the Authenticate
+// message and returns the server's sealed pubKeyAuth. Windows answers with
+// its own pubKeyAuth. FreeRDP's server, which KDE's KRDP also uses, first
+// answers with only its SPNEGO mechListMIC and returns the client's
+// pubKeyAuth unchanged (or none). Sending the same sealed pubKeyAuth
+// again then gets the server's own. Both sides' sealing state stays in
+// step, because the server did not unseal the first copy.
+func readServerPubKeyAuth(conn io.ReadWriter, sent *tsRequest, log *slog.Logger) ([]byte, error) {
+	resp, err := readPubKeyAuthReply(conn, log)
+	if err != nil {
+		return nil, err
+	}
+	if !needsPubKeyAuthResend(resp, sent.PubKeyAuth) {
+		return resp.PubKeyAuth, nil
+	}
+	log.LogAttrs(context.Background(), slog.LevelDebug,
+		"server completed SPNEGO without its pubKeyAuth, sending pubKeyAuth again")
+	again := &tsRequest{Version: sent.Version, PubKeyAuth: sent.PubKeyAuth, ClientNonce: sent.ClientNonce}
+	if err := sendTSRequest(conn, again); err != nil {
+		return nil, fmt.Errorf("credssp: resending pubKeyAuth: %w", err)
+	}
+	resp, err = readPubKeyAuthReply(conn, log)
+	if err != nil {
+		return nil, err
+	}
+	if needsPubKeyAuthResend(resp, sent.PubKeyAuth) {
+		return nil, errors.New("credssp: server did not send its pubKeyAuth after the client resent pubKeyAuth")
+	}
+	return resp.PubKeyAuth, nil
+}
+
+// needsPubKeyAuthResend reports whether a reply completes SPNEGO without
+// the server's own pubKeyAuth: it carries a negotiation token, and its
+// pubKeyAuth is missing or is the one the client sent.
+func needsPubKeyAuthResend(resp *tsRequest, sentPubKeyAuth []byte) bool {
+	if len(resp.NegoTokens) == 0 {
+		return false
+	}
+	return len(resp.PubKeyAuth) == 0 || bytes.Equal(resp.PubKeyAuth, sentPubKeyAuth)
+}
+
+// readPubKeyAuthReply reads the server's reply after the client sent
+// pubKeyAuth, turning a server error code into an error. A reply with
+// neither pubKeyAuth nor a negotiation token is an error too.
+func readPubKeyAuthReply(r io.Reader, log *slog.Logger) (*tsRequest, error) {
+	ctx := context.Background()
+	resp, err := readTSRequest(r)
+	if err != nil {
+		log.LogAttrs(ctx, slog.LevelError, "failed reading server pubKeyAuth", slog.String("error", err.Error()))
+		return nil, fmt.Errorf("credssp: reading server pubKeyAuth: %w", err)
+	}
+	log.LogAttrs(ctx, slog.LevelDebug, "received server pubKeyAuth response",
+		slog.Int("pubKeyAuthBytes", len(resp.PubKeyAuth)), slog.Int("negoTokens", len(resp.NegoTokens)),
+		util.Hex8("errorCode", uint32(resp.ErrorCode)))
+	if resp.ErrorCode != 0 {
+		err := fmt.Errorf("credssp: server error 0x%08X %s", uint32(resp.ErrorCode), ntstatusName(resp.ErrorCode))
+		if isFatalNTSTATUS(resp.ErrorCode) {
+			return nil, fmt.Errorf("%w: %w", ErrCredentialsFatal, err)
+		}
+		return nil, err
+	}
+	if len(resp.PubKeyAuth) == 0 && len(resp.NegoTokens) == 0 {
+		return nil, errors.New("credssp: server did not send pubKeyAuth — authentication may have failed")
+	}
+	return resp, nil
 }
 
 // extractSubjectPublicKey parses a DER-encoded SubjectPublicKeyInfo and returns
