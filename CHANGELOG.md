@@ -108,6 +108,10 @@
 - RemoteFX now applies simple tile differences and repeated updates in
   order. Invalid block and stream lengths leave cached tiles unchanged.
   Fixed color overflow in bright or saturated pixels.
+- Fixed cached bitmaps with variable-length fields, padded rows and
+  compression headers. Indexed brushes now use the session palette.
+- Preserved full 256-byte glyph fragments. Invalid glyph indices and
+  incomplete glyph batches leave earlier cache entries intact.
 
 ## Inherited upstream history
 

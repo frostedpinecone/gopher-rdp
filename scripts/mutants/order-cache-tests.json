@@ -1,0 +1,234 @@
+[
+  {
+    "name": "Reverse the bottom-up bitmap rows",
+    "file": "protocol/orders/bitmapcache.go",
+    "package": "./protocol/orders",
+    "run": "^TestDecodeCacheBitmapV2_Uncompressed32bpp$",
+    "old": "start := y * b.width * 4",
+    "new": "start := (b.height - y - 1) * b.width * 4"
+  },
+  {
+    "name": "Include the BGRX padding in the alpha channel",
+    "file": "protocol/orders/bitmapcache.go",
+    "package": "./protocol/orders",
+    "run": "^TestDecodeCacheBitmapV2_Uncompressed32bpp$",
+    "old": "r, g, b, 0xff",
+    "new": "r, g, b, src[3]"
+  },
+  {
+    "name": "Expose the waiting list through an ordinary index",
+    "file": "protocol/orders/bitmapcache.go",
+    "package": "./protocol/orders",
+    "run": "^TestDecodeCacheBitmapV2_HeightSameAsWidth$",
+    "old": "index < 0 || index >= n",
+    "new": "index < 0 || index > n"
+  },
+  {
+    "name": "Require a height for square tiles",
+    "file": "protocol/orders/bitmapcache.go",
+    "package": "./protocol/orders",
+    "run": "^TestDecodeCacheBitmapV2_HeightSameAsWidth$",
+    "old": "if flags&sameHeight == 0 {",
+    "new": "if flags&sameHeight == 0 || width == 1 {"
+  },
+  {
+    "name": "Read the persistent key as the bitmap width",
+    "file": "protocol/orders/bitmapcache.go",
+    "package": "./protocol/orders",
+    "run": "^TestWideBitmapFields$",
+    "old": "off = 8",
+    "new": "off = 0"
+  },
+  {
+    "name": "Use the first byte as the full width",
+    "file": "protocol/orders/bitmapcache.go",
+    "package": "./protocol/orders",
+    "run": "^TestWideBitmapFields$",
+    "old": "width, off := readVar2(data, off)",
+    "new": "width, off := uint16(data[off]), off+1"
+  },
+  {
+    "name": "Read only the first byte of the index",
+    "file": "protocol/orders/bitmapcache.go",
+    "package": "./protocol/orders",
+    "run": "^TestWideBitmapFields$",
+    "old": "index, off := readVar2(data, off)",
+    "new": "index, off := uint16(data[off]), off+1"
+  },
+  {
+    "name": "Clamp an oversized bitmap length to available bytes",
+    "file": "protocol/orders/bitmapcache.go",
+    "package": "./protocol/orders",
+    "run": "^TestDecodeCacheBitmapV2_Truncated$",
+    "old": "int(length) != len(data)-off",
+    "new": "int(length) < len(data)-off"
+  },
+  {
+    "name": "Start the next row in the previous row's padding",
+    "file": "protocol/orders/bitmapcache.go",
+    "package": "./protocol/orders",
+    "run": "^TestBitmapRows$",
+    "old": "data[y*stride:y*stride+row]",
+    "new": "data[y*row:y*row+row]"
+  },
+  {
+    "name": "Treat RGB555 as RGB565",
+    "file": "protocol/orders/bitmapcache.go",
+    "package": "./protocol/orders",
+    "run": "^TestBitmapRows$",
+    "old": "uint32(binary.LittleEndian.Uint16(src)), bpp, pal",
+    "new": "uint32(binary.LittleEndian.Uint16(src)), 16, pal"
+  },
+  {
+    "name": "Ignore the header omission flag",
+    "file": "protocol/orders/bitmapcache.go",
+    "package": "./protocol/orders",
+    "run": "^TestBitmapCompression$",
+    "old": "if flags&noCompressionHeader == 0 {",
+    "new": "if flags&noCompressionHeader == 0 || b.bpp == 32 {"
+  },
+  {
+    "name": "Accept an inflated compressed body length",
+    "file": "protocol/orders/bitmapcache.go",
+    "package": "./protocol/orders",
+    "run": "^TestBitmapCompression$",
+    "old": "int(binary.LittleEndian.Uint16(data[2:])) != len(data)-8",
+    "new": "int(binary.LittleEndian.Uint16(data[2:])) < len(data)-8"
+  },
+  {
+    "name": "Retain the planar decoder's scratch buffer",
+    "file": "protocol/orders/bitmapcache.go",
+    "package": "./protocol/orders",
+    "run": "^TestBitmapCompression$",
+    "old": "copy(dst.Data, data)",
+    "new": "dst.Data = data"
+  },
+  {
+    "name": "Ignore compression headers on Revision 1 orders",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCacheOrders$",
+    "old": "c.decompBuf = c.bitmapCache.Decode(ord, c.decompBuf, c.palette())",
+    "new": "ord.ExtraFlags |= 0x400\n\t\t\tc.decompBuf = c.bitmapCache.Decode(ord, c.decompBuf, c.palette())"
+  },
+  {
+    "name": "Drop Revision 2 dimensions and color flags",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCacheOrders$",
+    "old": "c.decompBuf = c.bitmapCache.Decode(ord, c.decompBuf, c.palette())",
+    "new": "ord.ExtraFlags = 0\n\t\t\tc.decompBuf = c.bitmapCache.Decode(ord, c.decompBuf, c.palette())"
+  },
+  {
+    "name": "Discard the session palette for indexed brushes",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCacheOrders$",
+    "old": "c.brushCache.Decode(ord.SecData, c.palette())",
+    "new": "c.brushCache.Decode(ord.SecData, nil)"
+  },
+  {
+    "name": "Read the least significant brush index first",
+    "file": "protocol/orders/brushcache.go",
+    "package": "./protocol/orders",
+    "run": "^TestBrushPalette$",
+    "old": "6 - 2*(i%4)",
+    "new": "2 * (i%4)"
+  },
+  {
+    "name": "Accept an incorrect brush width",
+    "file": "protocol/orders/brushcache.go",
+    "package": "./protocol/orders",
+    "run": "^TestBrushPalette$",
+    "old": "data[2] != 8 || data[3] != 8",
+    "new": "data[3] != 8"
+  },
+  {
+    "name": "Interpret an oversized palette as compressed",
+    "file": "protocol/orders/brushcache.go",
+    "package": "./protocol/orders",
+    "run": "^TestBrushPalette$",
+    "old": "case 16 + 4*step:",
+    "new": "case 16 + 4*step, 17 + 4*step:"
+  },
+  {
+    "name": "Discard the sign byte of the glyph origin",
+    "file": "protocol/orders/cache.go",
+    "package": "./protocol/orders",
+    "run": "^TestDecodeCacheGlyph$",
+    "old": "int16(data[0]) | int16(data[1])<<8",
+    "new": "int16(data[0])"
+  },
+  {
+    "name": "Publish the first glyph before checking the last record",
+    "file": "protocol/orders/cache.go",
+    "package": "./protocol/orders",
+    "run": "^TestDecodeCacheGlyphTruncated$",
+    "old": "data = data[padded:]",
+    "new": "cache.Set(id, uint8(index), &g)\n\t\tdata = data[padded:]"
+  },
+  {
+    "name": "Truncate a glyph index to its low byte",
+    "file": "protocol/orders/cache.go",
+    "package": "./protocol/orders",
+    "run": "^TestDecodeCacheGlyphTruncated$",
+    "old": "index := binary.LittleEndian.Uint16(data)",
+    "new": "index := binary.LittleEndian.Uint16(data) & 255"
+  },
+  {
+    "name": "Wrap the length of a 256-byte fragment",
+    "file": "protocol/orders/cache.go",
+    "package": "./protocol/orders",
+    "run": "^TestFullFragment$",
+    "old": "copy(gc.fragData[index][:], data)",
+    "new": "copy(gc.fragData[index][:], data) & 255"
+  },
+  {
+    "name": "Ignore final glyph alignment",
+    "file": "protocol/orders/cache.go",
+    "package": "./protocol/orders",
+    "run": "^FuzzCacheOrders$",
+    "old": "padded := (size + 3) &^ 3",
+    "new": "padded := (size + 3) &^ 3\n\t\tif count == 1 { padded = size }"
+  },
+  {
+    "name": "Accept extra bytes after a Revision 1 bitmap",
+    "file": "protocol/orders/bitmapcache.go",
+    "package": "./protocol/orders",
+    "run": "^FuzzCacheOrders$",
+    "old": "if length != len(data)-9 || b.index == WaitingListIndex {",
+    "new": "if length > len(data)-9 || b.index == WaitingListIndex {"
+  },
+  {
+    "name": "Ignore undeclared bytes following a brush",
+    "file": "protocol/orders/brushcache.go",
+    "package": "./protocol/orders",
+    "run": "^FuzzCacheOrders$",
+    "old": "if size != len(data) {",
+    "new": "if size < len(data) { data = data[:size] }\n\tif size != len(data) {"
+  },
+  {
+    "name": "Retain the previous secondary order flags",
+    "file": "protocol/orders/decode.go",
+    "package": "./protocol/orders",
+    "run": "^TestExtraFlagsThreaded$",
+    "old": "ord.ExtraFlags = extraFlags",
+    "new": "ord.ExtraFlags |= extraFlags"
+  },
+  {
+    "name": "Cache a partial bitmap through Set",
+    "file": "protocol/orders/bitmapcache.go",
+    "package": "./protocol/orders",
+    "run": "^TestCacheReplacement$",
+    "old": "need == 0 || need > len(data)",
+    "new": "need == 0"
+  },
+  {
+    "name": "Truncate a glyph to the supplied bytes",
+    "file": "protocol/orders/cache.go",
+    "package": "./protocol/orders",
+    "run": "^TestCacheReplacement$",
+    "old": "if len(g.Data) < need {\n\t\treturn",
+    "new": "if len(g.Data) < need {\n\t\tneed = len(g.Data)"
+  }
+]

@@ -193,6 +193,8 @@ The repository includes targeted mutation cases.
 - [NLA cases](../scripts/mutants/nla-tests.json) check when the client
   sends `pubKeyAuth` again during CredSSP, against an in-memory server
   that answers like Windows or like FreeRDP's server library.
+- [Drawing order cache cases](../scripts/mutants/order-cache-tests.json)
+  check bitmap lengths, row order, palette selection and glyph updates.
 - [Packet framing cases](../scripts/mutants/framing-tests.json) check dynamic
   channel fragments, monitor layouts, fast-path updates, TPKT writes and
   X.224 negotiation with in-memory transports.

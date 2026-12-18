@@ -9,13 +9,12 @@ type CachedGlyph struct {
 	Data   []byte // 1bpp bitmap, byte-aligned rows, MSB-first
 }
 
-// GlyphCache holds 10 glyph caches with up to 254 entries each,
-// plus a 256-entry fragment cache for glyph fragment replay (MS-RDPEGDI 2.2.2.2.1.2.5).
+// GlyphCache holds ten glyph caches and 256 replayable fragments.
 type GlyphCache struct {
 	caches   [10][254]CachedGlyph
 	valid    [10][254]bool
 	fragData [256][256]byte // fragment cache: 256 entries, up to 256 bytes each
-	fragLen  [256]uint8     // length of each cached fragment
+	fragLen  [256]int       // length of each cached fragment
 	fragSet  [256]bool      // whether fragment slot has been populated
 }
 
@@ -24,20 +23,13 @@ func (gc *GlyphCache) Set(cacheID, index uint8, g *CachedGlyph) {
 	if cacheID >= 10 || index >= 254 {
 		return
 	}
-	dst := &gc.caches[cacheID][index]
-	dst.X = g.X
-	dst.Y = g.Y
-	dst.CX = g.CX
-	dst.CY = g.CY
-	// Reuse existing backing slice if large enough
-	rowBytes := (int(g.CX) + 7) / 8
-	need := rowBytes * int(g.CY)
-	if cap(dst.Data) >= need {
-		dst.Data = dst.Data[:need]
-	} else {
-		dst.Data = make([]byte, need)
+	need := (int(g.CX) + 7) / 8 * int(g.CY)
+	if len(g.Data) < need {
+		return
 	}
-	copy(dst.Data, g.Data[:need])
+	dst := &gc.caches[cacheID][index]
+	dst.X, dst.Y, dst.CX, dst.CY = g.X, g.Y, g.CX, g.CY
+	dst.Data = append(dst.Data[:0], g.Data[:need]...)
 	gc.valid[cacheID][index] = true
 }
 
@@ -54,9 +46,7 @@ func (gc *GlyphCache) Get(cacheID, index uint8) *CachedGlyph {
 
 // SetFragment stores a glyph fragment in the fragment cache.
 func (gc *GlyphCache) SetFragment(index uint8, data []byte) {
-	n := min(len(data), 256)
-	copy(gc.fragData[index][:n], data[:n])
-	gc.fragLen[index] = uint8(n)
+	gc.fragLen[index] = copy(gc.fragData[index][:], data)
 	gc.fragSet[index] = true
 }
 
@@ -68,43 +58,50 @@ func (gc *GlyphCache) GetFragment(index uint8) []byte {
 	return gc.fragData[index][:gc.fragLen[index]]
 }
 
-// DecodeCacheGlyph parses a Cache Glyph Rev 1 secondary order (orderType=0x03)
-// and stores glyphs in the cache.
-//
-// Format: cacheId(u8), cGlyphs(u8), then per glyph:
-//
-//	cacheIndex(u16 LE), x(i16 LE), y(i16 LE), cx(u16 LE), cy(u16 LE), aj[](1bpp)
+// DecodeCacheGlyph validates all Revision 1 records before replacing
+// cached glyphs. Optional Unicode characters follow the last bitmap.
 func DecodeCacheGlyph(cache *GlyphCache, data []byte) {
-	if len(data) < 2 {
+	if len(data) < 2 || data[0] >= 10 {
 		return
 	}
-	cacheID := data[0]
-	cGlyphs := data[1]
-	off := 2
-
-	var g CachedGlyph
-	for range cGlyphs {
-		if off+10 > len(data) {
-			return
-		}
-		cacheIndex := binary.LittleEndian.Uint16(data[off:])
-		g.X = int16(binary.LittleEndian.Uint16(data[off+2:]))
-		g.Y = int16(binary.LittleEndian.Uint16(data[off+4:]))
-		g.CX = binary.LittleEndian.Uint16(data[off+6:])
-		g.CY = binary.LittleEndian.Uint16(data[off+8:])
-		off += 10
-
-		rowBytes := (int(g.CX) + 7) / 8
-		dataLen := rowBytes * int(g.CY)
-		// Wire format pads glyph data to 4-byte alignment
-		// (MS-RDPEGDI 2.2.2.2.1.3.1 glyph data alignment).
-		wireLen := (dataLen + 3) & ^3
-		if off+wireLen > len(data) {
-			return
-		}
-		g.Data = data[off : off+dataLen]
-		off += wireLen
-
-		cache.Set(cacheID, uint8(cacheIndex), &g)
+	id, count := data[0], int(data[1])
+	data = data[2:]
+	if count > len(data)/10 {
+		return
 	}
+	type record struct {
+		index uint8
+		glyph CachedGlyph
+	}
+	records := make([]record, count)
+	for i := range records {
+		if len(data) < 10 {
+			return
+		}
+		index := binary.LittleEndian.Uint16(data)
+		if index >= 254 {
+			return
+		}
+		g := CachedGlyph{
+			X: signed16(data[2:]), Y: signed16(data[4:]),
+			CX: binary.LittleEndian.Uint16(data[6:]), CY: binary.LittleEndian.Uint16(data[8:]),
+		}
+		data = data[10:]
+		size := (int(g.CX) + 7) / 8 * int(g.CY)
+		padded := (size + 3) &^ 3
+		if padded > len(data) {
+			return
+		}
+		g.Data = data[:size]
+		records[i] = record{index: uint8(index), glyph: g}
+		data = data[padded:]
+	}
+	for i := range records {
+		cache.Set(id, records[i].index, &records[i].glyph)
+	}
+}
+
+// signed16 reads a little-endian two's-complement coordinate.
+func signed16(data []byte) int16 {
+	return int16(data[0]) | int16(data[1])<<8
 }

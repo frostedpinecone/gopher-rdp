@@ -1,14 +1,11 @@
 package orders
 
 import (
-	"encoding/binary"
+	"bytes"
 	"testing"
 )
 
-func putI16LE(b []byte, v int16) {
-	binary.LittleEndian.PutUint16(b, uint16(v))
-}
-
+// TestGlyphCacheSetGet checks glyph metadata and bitmap storage.
 func TestGlyphCacheSetGet(t *testing.T) {
 	var cache GlyphCache
 
@@ -32,6 +29,7 @@ func TestGlyphCacheSetGet(t *testing.T) {
 	}
 }
 
+// TestGlyphCacheGetInvalid checks index and cache bounds.
 func TestGlyphCacheGetInvalid(t *testing.T) {
 	var cache GlyphCache
 	if cache.Get(0, 0) != nil {
@@ -45,6 +43,7 @@ func TestGlyphCacheGetInvalid(t *testing.T) {
 	}
 }
 
+// TestGlyphCacheOverwrite checks slot replacement.
 func TestGlyphCacheOverwrite(t *testing.T) {
 	var cache GlyphCache
 
@@ -63,43 +62,13 @@ func TestGlyphCacheOverwrite(t *testing.T) {
 	}
 }
 
+// TestDecodeCacheGlyph checks signed origins and record padding.
 func TestDecodeCacheGlyph(t *testing.T) {
-	// Build a Cache Glyph Rev 1 secondary order payload:
-	// cacheId=2, cGlyphs=2
-	// Glyph 0: index=5, x=0, y=-3, cx=8, cy=2, data=[0xFF, 0x80]
-	// Glyph 1: index=10, x=1, y=-2, cx=4, cy=1, data=[0xF0]
-	var buf []byte
-	buf = append(buf, 2) // cacheId
-	buf = append(buf, 2) // cGlyphs
-
-	// Glyph 0
-	var tmp [2]byte
-	binary.LittleEndian.PutUint16(tmp[:], 5) // cacheIndex
-	buf = append(buf, tmp[:]...)
-	putI16LE(tmp[:], 0) // x
-	buf = append(buf, tmp[:]...)
-	putI16LE(tmp[:], -3) // y
-	buf = append(buf, tmp[:]...)
-	binary.LittleEndian.PutUint16(tmp[:], 8) // cx
-	buf = append(buf, tmp[:]...)
-	binary.LittleEndian.PutUint16(tmp[:], 2) // cy
-	buf = append(buf, tmp[:]...)
-	buf = append(buf, 0xFF, 0x80) // 1 byte/row * 2 rows = 2 bytes
-	buf = append(buf, 0x00, 0x00) // 4-byte alignment padding (2 → 4)
-
-	// Glyph 1
-	binary.LittleEndian.PutUint16(tmp[:], 10) // cacheIndex
-	buf = append(buf, tmp[:]...)
-	putI16LE(tmp[:], 1) // x
-	buf = append(buf, tmp[:]...)
-	putI16LE(tmp[:], -2) // y
-	buf = append(buf, tmp[:]...)
-	binary.LittleEndian.PutUint16(tmp[:], 4) // cx
-	buf = append(buf, tmp[:]...)
-	binary.LittleEndian.PutUint16(tmp[:], 1) // cy
-	buf = append(buf, tmp[:]...)
-	buf = append(buf, 0xF0)             // 1 byte/row * 1 row = 1 byte
-	buf = append(buf, 0x00, 0x00, 0x00) // 4-byte alignment padding (1 → 4)
+	buf := []byte{
+		2, 2, // cache ID and count
+		5, 0, 0, 0, 0xfd, 0xff, 8, 0, 2, 0, 0xff, 0x80, 0, 0,
+		10, 0, 1, 0, 0xfe, 0xff, 4, 0, 1, 0, 0xf0, 0, 0, 0,
+	}
 
 	var cache GlyphCache
 	DecodeCacheGlyph(&cache, buf)
@@ -127,10 +96,48 @@ func TestDecodeCacheGlyph(t *testing.T) {
 	}
 }
 
+// TestDecodeCacheGlyphTruncated checks a bad final glyph cannot replace
+// an earlier entry. Include a complete bitmap with missing padding.
 func TestDecodeCacheGlyphTruncated(t *testing.T) {
-	// Should not panic on truncated data
 	var cache GlyphCache
-	DecodeCacheGlyph(&cache, nil)
-	DecodeCacheGlyph(&cache, []byte{0})
-	DecodeCacheGlyph(&cache, []byte{0, 1}) // 1 glyph, but no glyph data
+	packet := []byte{
+		0, 2,
+		5, 0, 0, 0, 0, 0, 8, 0, 1, 0, 0x40, 0, 0, 0,
+		6, 0, 0, 0, 0, 0, 8, 0, 1, 0, 0x80, 0, 0, 0,
+	}
+	DecodeCacheGlyph(&cache, packet)
+	a, b := cache.Get(0, 5), cache.Get(0, 6)
+	if a == nil || b == nil || a.Data[0] != 0x40 || b.Data[0] != 0x80 {
+		t.Fatal("missing initial glyphs")
+	}
+	packet[12], packet[26] = 0x10, 0x20
+	for n := range packet {
+		DecodeCacheGlyph(&cache, packet[:n])
+		if a.Data[0] != 0x40 || b.Data[0] != 0x80 {
+			t.Fatalf("prefix of length %d overwrote glyphs: %x %x", n, a.Data, b.Data)
+		}
+	}
+	// Index 262 has the same low byte as index 6.
+	packet[17] = 1
+	DecodeCacheGlyph(&cache, packet)
+	if a.Data[0] != 0x40 || b.Data[0] != 0x80 {
+		t.Fatalf("out-of-range glyph overwrote entries: %x %x", a.Data, b.Data)
+	}
+}
+
+// TestFullFragment checks the full 256-byte slot and shorter replacement.
+func TestFullFragment(t *testing.T) {
+	var cache GlyphCache
+	data := make([]byte, 256)
+	data[0], data[255] = 1, 2
+	want := bytes.Clone(data)
+	cache.SetFragment(255, data)
+	clear(data)
+	if got := cache.GetFragment(255); !bytes.Equal(got, want) {
+		t.Fatalf("full fragment has length %d or lost its data", len(got))
+	}
+	cache.SetFragment(255, []byte{3})
+	if got := cache.GetFragment(255); !bytes.Equal(got, []byte{3}) {
+		t.Fatalf("replacement fragment = %x", got)
+	}
 }

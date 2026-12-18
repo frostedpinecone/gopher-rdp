@@ -1,7 +1,12 @@
 package orders
 
-import "testing"
+import (
+	"bytes"
+	"slices"
+	"testing"
+)
 
+// TestBrushCacheGetSet checks brush slots, bounds and reset.
 func TestBrushCacheGetSet(t *testing.T) {
 	var bc BrushCache
 
@@ -39,6 +44,7 @@ func TestBrushCacheGetSet(t *testing.T) {
 	}
 }
 
+// TestDecodeCacheBrush1BPP checks monochrome row reversal.
 func TestDecodeCacheBrush1BPP(t *testing.T) {
 	// cacheEntry=3, format=BMF_1BPP(1), cx=8, cy=8, style=3, iBytes=8, data=8 bytes
 	data := []byte{
@@ -67,6 +73,7 @@ func TestDecodeCacheBrush1BPP(t *testing.T) {
 	}
 }
 
+// TestDecodeCacheBrushCompressed checks a four-color brush.
 func TestDecodeCacheBrushCompressed(t *testing.T) {
 	// Compressed 24bpp brush: 16 bytes of 2-bit indices + 4 palette entries (3 bytes each)
 	// Palette: color0=BGR(10,20,30), color1=BGR(40,50,60), color2=BGR(70,80,90), color3=BGR(A0,B0,C0)
@@ -82,16 +89,7 @@ func TestDecodeCacheBrushCompressed(t *testing.T) {
 		0xA0, 0xB0, 0xC0, // color 3
 	}
 
-	iBytes := byte(len(indices) + len(palette)) // 16 + 12 = 28
-	data := []byte{
-		7,    // cacheEntry
-		0x05, // iBitmapFormat = BMF_24BPP
-		8, 8, // cx, cy
-		0x03, // style
-		iBytes,
-	}
-	data = append(data, indices...)
-	data = append(data, palette...)
+	data := slices.Concat([]byte{7, 5, 8, 8, 3, 28}, indices, palette)
 
 	var bc BrushCache
 	DecodeCacheBrush(&bc, data)
@@ -114,6 +112,7 @@ func TestDecodeCacheBrushCompressed(t *testing.T) {
 	}
 }
 
+// TestDecodeCacheBrushUncompressed24 checks BGR expansion.
 func TestDecodeCacheBrushUncompressed24(t *testing.T) {
 	// Uncompressed 24bpp: 64 pixels × 3 bytes = 192 bytes
 	pixels := make([]byte, 192)
@@ -123,14 +122,7 @@ func TestDecodeCacheBrushUncompressed24(t *testing.T) {
 		pixels[i*3+2] = 0x33 // R
 	}
 
-	data := []byte{
-		2,    // cacheEntry
-		0x05, // iBitmapFormat = BMF_24BPP
-		8, 8, // cx, cy
-		0x03,      // style
-		byte(192), // iBytes
-	}
-	data = append(data, pixels...)
+	data := slices.Concat([]byte{2, 5, 8, 8, 3, 192}, pixels)
 
 	var bc BrushCache
 	DecodeCacheBrush(&bc, data)
@@ -151,6 +143,7 @@ func TestDecodeCacheBrushUncompressed24(t *testing.T) {
 	}
 }
 
+// TestDecodeCacheBrushUncompressed16 checks RGB565 white.
 func TestDecodeCacheBrushUncompressed16(t *testing.T) {
 	// Uncompressed 16bpp: 64 pixels × 2 bytes = 128 bytes
 	// RGB565 white = 0xFFFF → R=31, G=63, B=31 → R=0xFF, G=0xFF, B=0xFF
@@ -160,14 +153,7 @@ func TestDecodeCacheBrushUncompressed16(t *testing.T) {
 		pixels[i*2+1] = 0xFF
 	}
 
-	data := []byte{
-		0,    // cacheEntry
-		0x04, // iBitmapFormat = BMF_16BPP
-		8, 8, // cx, cy
-		0x03,      // style
-		byte(128), // iBytes
-	}
-	data = append(data, pixels...)
+	data := slices.Concat([]byte{0, 4, 8, 8, 3, 128}, pixels)
 
 	var bc BrushCache
 	DecodeCacheBrush(&bc, data)
@@ -185,6 +171,7 @@ func TestDecodeCacheBrushUncompressed16(t *testing.T) {
 	}
 }
 
+// TestHatchPatterns checks the six built-in patterns.
 func TestHatchPatterns(t *testing.T) {
 	if len(HatchPatterns) != 6 {
 		t.Fatalf("expected 6 hatch patterns, got %d", len(HatchPatterns))
@@ -224,6 +211,7 @@ func TestHatchPatterns(t *testing.T) {
 	}
 }
 
+// TestDecodeCacheBrushTooShort rejects short headers and bitmaps.
 func TestDecodeCacheBrushTooShort(t *testing.T) {
 	var bc BrushCache
 
@@ -237,5 +225,32 @@ func TestDecodeCacheBrushTooShort(t *testing.T) {
 	DecodeCacheBrush(&bc, []byte{0, 0x01, 8, 8, 0x03, 4, 0, 0, 0, 0})
 	if bc.Get(0) != nil {
 		t.Fatal("expected nil for truncated 1BPP data")
+	}
+}
+
+// TestBrushPalette checks all four packed indices against the palette.
+// A malformed replacement must leave the entire previous brush intact.
+func TestBrushPalette(t *testing.T) {
+	var bc BrushCache
+	var pal [256][3]byte
+	pal[2], pal[3] = [3]byte{10, 11, 12}, [3]byte{20, 21, 22}
+	pal[4], pal[5] = [3]byte{30, 31, 32}, [3]byte{40, 41, 42}
+	packet := slices.Concat([]byte{63, 3, 8, 8, 0, 20}, bytes.Repeat([]byte{0x1b}, 16), []byte{5, 3, 2, 4})
+	bc.Decode(packet, &pal)
+	brush := bc.Get(63)
+	want := bytes.Repeat([]byte{40, 41, 42, 255, 20, 21, 22, 255, 10, 11, 12, 255, 30, 31, 32, 255}, 16)
+	if brush == nil || brush.Mono || !bytes.Equal(brush.Data[:], want) {
+		t.Fatal("wrong brush palette or index order")
+	}
+	packet[6] = 0
+	packet[2] = 7
+	bc.Decode(packet, &pal)
+	if !bytes.Equal(brush.Data[:], want) {
+		t.Fatal("7x8 brush replaced an 8x8 brush")
+	}
+	packet[2], packet[5] = 8, 21
+	bc.Decode(append(packet, 0), &pal)
+	if !bytes.Equal(brush.Data[:], want) {
+		t.Fatal("oversized palette replaced an 8x8 brush")
 	}
 }

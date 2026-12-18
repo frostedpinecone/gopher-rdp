@@ -72,6 +72,12 @@ pass-through independently.
   MemBlt, Mem3Blt, SaveBitmap, OpaqueRect, LineTo, Polyline, PolygonSC,
   PolygonCB, EllipseSC, EllipseCB, GlyphIndex, FastIndex and FastGlyph.
   The renderer uses ROP2 and ROP3 operations.
+  The [bitmap cache](../protocol/orders/bitmapcache.go) keeps bottom-up
+  RGBA rows for MemBlt and Mem3Blt. Revision 2 dimensions, lengths and
+  indices use variable-width fields. Indexed bitmaps and
+  [brushes](../protocol/orders/brushcache.go) use the session palette.
+  The [glyph cache](../protocol/orders/cache.go) checks the indices and
+  padded bitmaps of a whole order before replacing entries.
 - [Pointer updates](../protocol/pointer/) include color and new pointer
   updates with AND and XOR masks.
 
@@ -91,6 +97,10 @@ pass-through independently.
 - [MS-RDPBCGR core RDP specification](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/)
 - [MPPC history and compression flags](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/18a7c190-a540-43b3-bb55-98846dd5d16d)
 - [RDP 8.0 bulk compression limits](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/2681e919-443d-4689-a1c6-9af4bfcc1d5a)
+- [Cache Bitmap Revision 1](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/c9365b32-0be5-47c9-af1a-feba2ea1ee9f)
+- [Cache Bitmap Revision 2](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/3c76f8fb-fcaa-4ca6-9d2e-3f449bdbed40)
+- [Bitmap row order and alignment](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/84a3d4d2-5523-4e49-9a48-33952c559485)
+- [Cache Brush formats](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/9e7027c4-d989-4cb0-9674-e2e36c95ebdd)
 - [Planar bitmap format](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/9b422f69-8e05-4c6d-b6fb-fa02ef75a8f2)
 - [Progressive RemoteFX regions](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/ffa9dcfc-610c-4cc5-86ba-d9435cfb37aa)
 - [Simple tile flags and stream lengths](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/b83031ab-5df6-478c-90b3-32c3ba0fc0b4)

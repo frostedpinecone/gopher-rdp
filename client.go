@@ -3078,24 +3078,11 @@ func (c *Client) executeOrder(state *orders.DecoderState, ord *orders.Order) {
 		switch ord.SecondaryType {
 		case orders.SecondaryCacheGlyph:
 			orders.DecodeCacheGlyph(&c.glyphCache, ord.SecData)
-		case orders.SecondaryBitmapUncompressed:
-			c.decompBuf = orders.DecodeCacheBitmapV1(
-				&c.bitmapCache, ord.SecData, false,
-				c.decompBuf, c.palette())
-		case orders.SecondaryCacheBitmap:
-			c.decompBuf = orders.DecodeCacheBitmapV1(
-				&c.bitmapCache, ord.SecData, true,
-				c.decompBuf, c.palette())
-		case orders.SecondaryBitmapUncompV2:
-			c.decompBuf = orders.DecodeCacheBitmapV2(
-				&c.bitmapCache, ord.ExtraFlags, ord.SecData, false,
-				c.decompBuf, c.palette())
-		case orders.SecondaryBitmapCompV2:
-			c.decompBuf = orders.DecodeCacheBitmapV2(
-				&c.bitmapCache, ord.ExtraFlags, ord.SecData, true,
-				c.decompBuf, c.palette())
+		case orders.SecondaryBitmapUncompressed, orders.SecondaryCacheBitmap,
+			orders.SecondaryBitmapUncompV2, orders.SecondaryBitmapCompV2:
+			c.decompBuf = c.bitmapCache.Decode(ord, c.decompBuf, c.palette())
 		case orders.SecondaryCacheBrush:
-			orders.DecodeCacheBrush(&c.brushCache, ord.SecData)
+			c.brushCache.Decode(ord.SecData, c.palette())
 		default:
 			c.logPdu.LogAttrs(context.Background(), slog.LevelWarn, "unhandled secondary order", slog.Int("type", int(ord.SecondaryType)))
 		}

@@ -2,15 +2,16 @@ package orders
 
 import (
 	"bytes"
-	"encoding/binary"
+	"slices"
 	"testing"
 )
 
+// TestBitmapCacheSetGet checks slot and cell selection.
 func TestBitmapCacheSetGet(t *testing.T) {
 	var bc BitmapCache
 	bc.Init([NumBitmapCaches]int{10, 10, 10})
 
-	data := make([]byte, 4*4*4) // 4x4 BGRX
+	data := make([]byte, 4*4*4) // 4x4 RGBA
 	for i := range data {
 		data[i] = byte(i)
 	}
@@ -38,6 +39,7 @@ func TestBitmapCacheSetGet(t *testing.T) {
 	}
 }
 
+// TestBitmapCacheOverwrite checks replacement at the same index.
 func TestBitmapCacheOverwrite(t *testing.T) {
 	var bc BitmapCache
 	bc.Init([NumBitmapCaches]int{5, 5, 5})
@@ -63,6 +65,7 @@ func TestBitmapCacheOverwrite(t *testing.T) {
 	}
 }
 
+// TestBitmapCacheWaitingList checks the reserved waiting list slot.
 func TestBitmapCacheWaitingList(t *testing.T) {
 	var bc BitmapCache
 	bc.Init([NumBitmapCaches]int{10, 10, 10, 10, 10})
@@ -90,6 +93,7 @@ func TestBitmapCacheWaitingList(t *testing.T) {
 	}
 }
 
+// TestBitmapCacheFiveCaches checks the last supported cache ID.
 func TestBitmapCacheFiveCaches(t *testing.T) {
 	var bc BitmapCache
 	bc.Init([NumBitmapCaches]int{10, 10, 10, 10, 10})
@@ -116,6 +120,7 @@ func TestBitmapCacheFiveCaches(t *testing.T) {
 	}
 }
 
+// TestBitmapCacheReset checks invalidation across cells.
 func TestBitmapCacheReset(t *testing.T) {
 	var bc BitmapCache
 	bc.Init([NumBitmapCaches]int{5, 5, 5})
@@ -134,6 +139,7 @@ func TestBitmapCacheReset(t *testing.T) {
 	}
 }
 
+// TestReadVar2 checks short and long unsigned fields.
 func TestReadVar2(t *testing.T) {
 	tests := []struct {
 		name string
@@ -156,6 +162,7 @@ func TestReadVar2(t *testing.T) {
 	}
 }
 
+// TestReadVar2_Truncated checks missing first and second bytes.
 func TestReadVar2_Truncated(t *testing.T) {
 	// Empty data
 	_, off := readVar2(nil, 0)
@@ -169,6 +176,7 @@ func TestReadVar2_Truncated(t *testing.T) {
 	}
 }
 
+// TestReadVar4 checks all four length encodings.
 func TestReadVar4(t *testing.T) {
 	tests := []struct {
 		name string
@@ -191,134 +199,176 @@ func TestReadVar4(t *testing.T) {
 	}
 }
 
+// TestDecodeCacheBitmapV2_Uncompressed32bpp checks row and channel order.
 func TestDecodeCacheBitmapV2_Uncompressed32bpp(t *testing.T) {
 	var bc BitmapCache
-	bc.Init([NumBitmapCaches]int{600, 300, 2048})
-
-	// Build secData for an uncompressed 32bpp 2x2 bitmap (wire format: BGRX)
-	// V2 wire format (MS-RDPEGDI 2.2.2.2.1.3.3): width(u8) height(u8) bufsize(u16BE) cacheIdx(1-2) data
-	w, h := 2, 2
-	wirePixels := make([]byte, w*h*4)
-	for i := 0; i < len(wirePixels); i += 4 {
-		wirePixels[i] = 0x10   // B
-		wirePixels[i+1] = 0x20 // G
-		wirePixels[i+2] = 0x30 // R
-		wirePixels[i+3] = 0xFF // X (padding)
+	bc.Init([NumBitmapCaches]int{0, 4})
+	// Cell 1, 32 bpp, two bottom-up rows. The length occupies one byte.
+	packet := []byte{2, 2, 16, 3,
+		1, 2, 3, 0, 4, 5, 6, 0,
+		7, 8, 9, 0, 10, 11, 12, 0,
 	}
-
-	var secData []byte
-	secData = append(secData, byte(w))                     // width
-	secData = append(secData, byte(h))                     // height
-	secData = append(secData, 0x00, byte(len(wirePixels))) // bufsize (u16 BE)
-	secData = append(secData, 0x03)                        // cacheIndex (short format)
-	secData = append(secData, wirePixels...)
-
-	// extraFlags: cacheId=1(bits 0-2) | bppMode=6(bits 3-5, for 32bpp: bppBytes=4, mode=4+2=6)
-	extraFlags := uint16(1) | (6 << bmpCache2ModeShift)
-
-	DecodeCacheBitmapV2(&bc, extraFlags, secData, false, nil, nil)
-
+	DecodeCacheBitmapV2(&bc, 0x31, packet, false, nil, nil)
+	clear(packet)
+	want := []byte{3, 2, 1, 255, 6, 5, 4, 255, 9, 8, 7, 255, 12, 11, 10, 255}
 	entry := bc.Get(1, 3)
-	if entry == nil {
-		t.Fatal("expected cached entry")
-	}
-	if entry.Width != w || entry.Height != h {
-		t.Fatalf("got %dx%d, want %dx%d", entry.Width, entry.Height, w, h)
-	}
-	// Uncompressed path flips rows (bottom-up), then BGRX→RGBA.
-	// For 2x2 with all identical pixels, flipping doesn't change the result.
-	// BGRX(0x10,0x20,0x30,0xFF) → RGBA(0x30,0x20,0x10,0xFF)
-	wantPixels := make([]byte, w*h*4)
-	for i := 0; i < len(wantPixels); i += 4 {
-		wantPixels[i] = 0x30   // R
-		wantPixels[i+1] = 0x20 // G
-		wantPixels[i+2] = 0x10 // B
-		wantPixels[i+3] = 0xFF // A
-	}
-	if !bytes.Equal(entry.Data, wantPixels) {
-		t.Fatalf("pixel data mismatch:\n got: %X\nwant: %X", entry.Data, wantPixels)
+	if entry == nil || entry.Width != 2 || entry.Height != 2 || !bytes.Equal(entry.Data, want) {
+		t.Fatalf("bottom-up RGBA tile = %v, want %v", entry, want)
 	}
 }
 
+// TestDecodeCacheBitmapV2_HeightSameAsWidth checks a square waiting tile.
 func TestDecodeCacheBitmapV2_HeightSameAsWidth(t *testing.T) {
 	var bc BitmapCache
-	bc.Init([NumBitmapCaches]int{600, 300, 2048})
-
-	w := 3
-	pixels := make([]byte, w*w*4)
-
-	var secData []byte
-	secData = append(secData, byte(w)) // width=3
-	// No height field — bmpCache2Square flag
-	bufsize := len(pixels)
-	secData = append(secData, byte(bufsize>>8), byte(bufsize)) // bufsize (u16 BE)
-	secData = append(secData, 0x00)                            // cacheIndex = 0
-	secData = append(secData, pixels...)
-
-	// extraFlags: cacheId=0 | bppMode=6(bits 3-5) | square(bit 7)
-	extraFlags := uint16(0) | (6 << bmpCache2ModeShift) | bmpCache2Square
-
-	DecodeCacheBitmapV2(&bc, extraFlags, secData, false, nil, nil)
-
-	entry := bc.Get(0, 0)
-	if entry == nil {
-		t.Fatal("expected cached entry")
+	bc.Init([NumBitmapCaches]int{2})
+	// No height, a two-byte length and the reserved wire index 32767.
+	packet := []byte{1, 0x40, 4, 0xff, 0xff, 4, 5, 6, 0}
+	DecodeCacheBitmapV2(&bc, 0x08b0, packet, false, nil, nil)
+	entry := bc.Get(0, 32767)
+	if entry == nil || entry.Width != 1 || entry.Height != 1 || !bytes.Equal(entry.Data, []byte{6, 5, 4, 255}) {
+		t.Fatalf("square waiting tile = %v", entry)
 	}
-	if entry.Width != w || entry.Height != w {
-		t.Fatalf("got %dx%d, want %dx%d", entry.Width, entry.Height, w, w)
+	if bc.Get(0, 2) != nil {
+		t.Fatal("regular index 2 aliases the waiting slot")
+	}
+	bc.Set(0, 2, 1, 1, []byte{10, 11, 12, 255})
+	if entry.Data[0] != 6 {
+		t.Fatal("out-of-range write replaced the waiting tile")
 	}
 }
 
-func TestDecodeCacheBitmapV2_Truncated(t *testing.T) {
+// TestWideBitmapFields checks a persistent key and multi-byte fields.
+func TestWideBitmapFields(t *testing.T) {
 	var bc BitmapCache
-	bc.Init([NumBitmapCaches]int{10, 10, 10})
-
-	// Valid bppMode (6 for 32bpp) but truncated secData should not panic
-	flags := uint16(6 << bmpCache2ModeShift)
-	DecodeCacheBitmapV2(&bc, flags, nil, false, nil, nil)
-	DecodeCacheBitmapV2(&bc, flags, []byte{0x02}, false, nil, nil) // just width byte
-}
-
-func TestNormalizeToRGBA32_24bpp(t *testing.T) {
-	// 2 pixels, 24bpp BGR wire format → RGBA
-	src := []byte{0x10, 0x20, 0x30, 0x40, 0x50, 0x60}
-	dst := make([]byte, 2*4)
-	normalizeToRGBA32(dst, src, 2, 1, 24, nil)
-
-	// src B=0x10,G=0x20,R=0x30 → RGBA: R=0x30,G=0x20,B=0x10,A=0xFF
-	// src B=0x40,G=0x50,R=0x60 → RGBA: R=0x60,G=0x50,B=0x40,A=0xFF
-	want := []byte{0x30, 0x20, 0x10, 0xFF, 0x60, 0x50, 0x40, 0xFF}
-	if !bytes.Equal(dst, want) {
-		t.Fatalf("got %x, want %x", dst, want)
+	bc.Init([NumBitmapCaches]int{0, 0, 130})
+	// 128 by 2, 768 bytes, index 129. The key is unrelated to the index.
+	header := []byte{2, 3, 4, 5, 6, 7, 8, 9, 0x80, 128, 0x80, 2, 0x43, 0, 0x80, 129}
+	packet := slices.Concat(header, bytes.Repeat([]byte{7, 8, 9}, 256))
+	DecodeCacheBitmapV2(&bc, 0x012a, packet, false, nil, nil)
+	got := bc.Get(2, 129)
+	want := bytes.Repeat([]byte{9, 8, 7, 255}, 256)
+	if got == nil || got.Width != 128 || got.Height != 2 || !bytes.Equal(got.Data, want) {
+		t.Fatal("wrong dimensions, slot or pixels for multi-byte fields")
 	}
 }
 
-func TestExtraFlagsThreaded(t *testing.T) {
-	// Verify that DecodeOrders properly threads extraFlags to Order.ExtraFlags
-	// Build a minimal secondary order
-	var buf []byte
-	// controlFlags: TSStandard | TSSecondary
-	buf = append(buf, TSStandard|TSSecondary)
-	// orderLength (int16 LE): total = orderLength + 13, so orderLength = total - 13
-	// total = 1(ctrl) + 2(ordLen) + 2(extraFlags) + 1(ordType) + 2(data) = 8
-	// orderLength = 8 - 13 = -5
-	var lenBuf [2]byte
-	binary.LittleEndian.PutUint16(lenBuf[:], uint16(0xFFFB)) // int16(-5)
-	buf = append(buf, lenBuf[:]...)
-	// extraFlags
-	binary.LittleEndian.PutUint16(lenBuf[:], 0x1234)
-	buf = append(buf, lenBuf[:]...)
-	// orderType
-	buf = append(buf, SecondaryCacheGlyph)
-	// 2 bytes of sec data
-	buf = append(buf, 0, 0)
+// TestDecodeCacheBitmapV2_Truncated checks every proper prefix and
+// verifies that a bad declared length cannot publish complete pixels.
+func TestDecodeCacheBitmapV2_Truncated(t *testing.T) {
+	packet := []byte{0x80, 1, 1, 0x40, 4, 0x80, 0, 5, 6, 7, 0}
+	var bc BitmapCache
+	bc.Init([NumBitmapCaches]int{1})
+	DecodeCacheBitmapV2(&bc, 0x30, packet, false, nil, nil)
+	got := bc.Get(0, 0)
+	if got == nil || !bytes.Equal(got.Data, []byte{7, 6, 5, 255}) {
+		t.Fatal("missing initial tile")
+	}
+	packet[9] = 9
+	for i := range packet {
+		DecodeCacheBitmapV2(&bc, 0x30, packet[:i], false, nil, nil)
+		if got.Data[0] != 7 {
+			t.Fatalf("prefix of length %d replaced the tile", i)
+		}
+	}
+	for _, size := range []byte{3, 5} {
+		packet[4] = size
+		DecodeCacheBitmapV2(&bc, 0x30, packet, false, nil, nil)
+		if got.Data[0] != 7 {
+			t.Fatalf("incorrect declared size %d replaced the tile", size)
+		}
+	}
+}
 
+// TestBitmapRows checks row padding, packed pixels and color expansion.
+func TestBitmapRows(t *testing.T) {
+	var pal [256][3]byte
+	pal[2], pal[3] = [3]byte{9, 8, 7}, [3]byte{6, 5, 4}
+	for _, tc := range []struct {
+		bpp  byte
+		data []byte
+		want []byte
+	}{
+		{8, []byte{2, 0, 0, 0, 3, 0, 0, 0}, []byte{9, 8, 7, 255, 6, 5, 4, 255}},
+		{15, []byte{0, 0x7c, 0xe0, 3}, []byte{255, 0, 0, 255, 0, 255, 0, 255}},
+		{16, []byte{0, 0xf8, 0xe0, 7}, []byte{255, 0, 0, 255, 0, 255, 0, 255}},
+		{24, []byte{1, 2, 3, 99, 4, 5, 6, 98}, []byte{3, 2, 1, 255, 6, 5, 4, 255}},
+		{24, []byte{1, 2, 3, 4, 5, 6}, []byte{3, 2, 1, 255, 6, 5, 4, 255}},
+	} {
+		var bc BitmapCache
+		bc.Init([NumBitmapCaches]int{1})
+		packet := append([]byte{0, 0, 1, 2, tc.bpp, byte(len(tc.data)), 0, 0, 0}, tc.data...)
+		DecodeCacheBitmapV1(&bc, packet, false, nil, &pal)
+		got := bc.Get(0, 0)
+		if got == nil || !bytes.Equal(got.Data, tc.want) {
+			t.Fatalf("%d bpp tile = %v, want %v", tc.bpp, got, tc.want)
+		}
+	}
+}
+
+// TestBitmapCompression checks both codecs, optional headers and reuse.
+func TestBitmapCompression(t *testing.T) {
+	var bc BitmapCache
+	bc.Init([NumBitmapCaches]int{2})
+	// One planar pixel with no alpha plane or compression header.
+	scratch := DecodeCacheBitmapV2(&bc, 0x430, []byte{1, 1, 4, 0, 0x20, 7, 8, 9}, true, make([]byte, 0, 8), nil)
+	first := bc.Get(0, 0)
+	if first == nil || !bytes.Equal(first.Data, []byte{7, 8, 9, 255}) {
+		t.Fatalf("planar tile = %v", first)
+	}
+	// Four RGB565 red pixels in one interleaved run with a header.
+	packet := []byte{4, 1, 11, 1, 0, 0, 3, 0, 4, 0, 8, 0, 0x64, 0, 0xf8}
+	scratch = DecodeCacheBitmapV2(&bc, 0x20, packet, true, scratch, nil)
+	clear(scratch)
+	second := bc.Get(0, 1)
+	if second == nil || !bytes.Equal(second.Data, bytes.Repeat([]byte{255, 0, 0, 255}, 4)) {
+		t.Fatalf("interleaved tile = %v", second)
+	}
+	if !bytes.Equal(first.Data, []byte{7, 8, 9, 255}) {
+		t.Fatal("planar tile shared the decompression buffer")
+	}
+	packet[6], packet[14] = 4, 0
+	DecodeCacheBitmapV2(&bc, 0x20, packet, true, scratch, nil)
+	if second.Data[0] != 255 {
+		t.Fatal("bad compression body length replaced the tile")
+	}
+}
+
+// TestExtraFlagsThreaded checks flags on consecutive secondary orders.
+func TestExtraFlagsThreaded(t *testing.T) {
+	// The first total length is 8, giving a signed order length of -5.
+	glyph := []byte{3, 0xfb, 0xff, 0x34, 0x12, 3, 0, 0}
+	bitmap := []byte{3, 0, 0, 0x98, 0, 4, 1, 4, 0, 7, 1, 2, 3}
 	var state DecoderState
-	var gotFlags uint16
-	DecodeOrders(&state, buf, 1, func(s *DecoderState, ord *Order) {
-		gotFlags = ord.ExtraFlags
+	flags := make([]uint16, 0, 2)
+	DecodeOrders(&state, slices.Concat(glyph, bitmap), 2, func(_ *DecoderState, ord *Order) {
+		flags = append(flags, ord.ExtraFlags)
 	})
-	if gotFlags != 0x1234 {
-		t.Fatalf("ExtraFlags = 0x%04X, want 0x1234", gotFlags)
+	if !slices.Equal(flags, []uint16{0x1234, 0x98}) {
+		t.Fatalf("secondary flags = %x, want 1234 then 98", flags)
+	}
+}
+
+// TestCacheReplacement checks short writes through both public setters.
+func TestCacheReplacement(t *testing.T) {
+	var bc BitmapCache
+	bc.Init([NumBitmapCaches]int{1})
+	bc.Set(0, 0, 1, 1, []byte{4, 5, 6, 255})
+	before := bc.Get(0, 0)
+	if before == nil || !bytes.Equal(before.Data, []byte{4, 5, 6, 255}) {
+		t.Fatal("missing initial bitmap")
+	}
+	bc.Set(0, 0, 1, 2, []byte{10, 11, 12, 255})
+	if before.Height != 1 || !bytes.Equal(before.Data, []byte{4, 5, 6, 255}) {
+		t.Fatal("short replacement damaged the bitmap")
+	}
+	var gc GlyphCache
+	gc.Set(1, 1, &CachedGlyph{CX: 8, CY: 1, Data: []byte{0xab}})
+	g := gc.Get(1, 1)
+	if g == nil || !bytes.Equal(g.Data, []byte{0xab}) {
+		t.Fatal("missing initial glyph")
+	}
+	gc.Set(1, 1, &CachedGlyph{CX: 9, CY: 1, Data: []byte{0xef}})
+	if g.CX != 8 || !bytes.Equal(g.Data, []byte{0xab}) {
+		t.Fatal("short replacement damaged the glyph")
 	}
 }
