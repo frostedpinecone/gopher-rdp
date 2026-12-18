@@ -17,22 +17,22 @@ import (
 )
 
 var (
-	winscard                    = syscall.NewLazyDLL("winscard.dll")
-	procEstablishContext        = winscard.NewProc("SCardEstablishContext")
-	procReleaseContext          = winscard.NewProc("SCardReleaseContext")
-	procIsValidContext          = winscard.NewProc("SCardIsValidContext")
-	procListReadersA            = winscard.NewProc("SCardListReadersA")
-	procGetStatusChangeW        = winscard.NewProc("SCardGetStatusChangeW")
-	procConnectW                = winscard.NewProc("SCardConnectW")
-	procDisconnect              = winscard.NewProc("SCardDisconnect")
-	procReconnect               = winscard.NewProc("SCardReconnect")
-	procBeginTransaction        = winscard.NewProc("SCardBeginTransaction")
-	procEndTransaction          = winscard.NewProc("SCardEndTransaction")
-	procStatusW                 = winscard.NewProc("SCardStatusW")
-	procTransmit                = winscard.NewProc("SCardTransmit")
-	procControl                 = winscard.NewProc("SCardControl")
-	procGetAttrib               = winscard.NewProc("SCardGetAttrib")
-	procCancel                  = winscard.NewProc("SCardCancel")
+	winscard             = syscall.NewLazyDLL("winscard.dll")
+	procEstablishContext = winscard.NewProc("SCardEstablishContext")
+	procReleaseContext   = winscard.NewProc("SCardReleaseContext")
+	procIsValidContext   = winscard.NewProc("SCardIsValidContext")
+	procListReadersA     = winscard.NewProc("SCardListReadersA")
+	procGetStatusChangeW = winscard.NewProc("SCardGetStatusChangeW")
+	procConnectW         = winscard.NewProc("SCardConnectW")
+	procDisconnect       = winscard.NewProc("SCardDisconnect")
+	procReconnect        = winscard.NewProc("SCardReconnect")
+	procBeginTransaction = winscard.NewProc("SCardBeginTransaction")
+	procEndTransaction   = winscard.NewProc("SCardEndTransaction")
+	procStatusW          = winscard.NewProc("SCardStatusW")
+	procTransmit         = winscard.NewProc("SCardTransmit")
+	procControl          = winscard.NewProc("SCardControl")
+	procGetAttrib        = winscard.NewProc("SCardGetAttrib")
+	procCancel           = winscard.NewProc("SCardCancel")
 )
 
 const maxATRSize = 36
@@ -58,8 +58,8 @@ type scardReaderStateW struct {
 type handleMap struct {
 	mu      sync.RWMutex
 	nextID  atomic.Uint32
-	toNat   map[uint32]uintptr  // synthetic → native
-	fromNat map[uintptr]uint32  // native → synthetic
+	toNat   map[uint32]uintptr // synthetic → native
+	fromNat map[uintptr]uint32 // native → synthetic
 }
 
 func newHandleMap() *handleMap {

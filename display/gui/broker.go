@@ -30,8 +30,8 @@ type childProc struct {
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
 	stdout  io.ReadCloser
-	logFile io.Closer       // log file redirected to stderr (nil if stderr)
-	writeCh chan []byte      // buffered channel for async writes
+	logFile io.Closer   // log file redirected to stderr (nil if stderr)
+	writeCh chan []byte // buffered channel for async writes
 	done    chan struct{}
 }
 

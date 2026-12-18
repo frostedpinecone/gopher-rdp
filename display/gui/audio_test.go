@@ -33,7 +33,7 @@ func TestPCMStream_WriteReadRoundTrip(t *testing.T) {
 	// Write 4 stereo samples (4 frames × 2 channels × 2 bytes = 16 bytes)
 	pcm := make([]byte, 16)
 	for i := 0; i < 4; i++ {
-		binary.LittleEndian.PutUint16(pcm[i*4:], uint16(int16(1000*(i+1))))   // L
+		binary.LittleEndian.PutUint16(pcm[i*4:], uint16(int16(1000*(i+1))))    // L
 		binary.LittleEndian.PutUint16(pcm[i*4+2:], uint16(int16(-1000*(i+1)))) // R
 	}
 	sample := &rdpsnd.AudioSample{

@@ -420,8 +420,8 @@ func (g *childGame) Update() error {
 	// Unicode mode: capture typed characters.
 	if g.keyboardMode == rdp.KeyboardUnicode {
 		for _, r := range ebiten.AppendInputChars(nil) {
-			g.sendMsg(MsgUnicodeInput, EncodeUnicode(uint16(r), 0))       // press
-			g.sendMsg(MsgUnicodeInput, EncodeUnicode(uint16(r), 0x8000))  // release
+			g.sendMsg(MsgUnicodeInput, EncodeUnicode(uint16(r), 0))      // press
+			g.sendMsg(MsgUnicodeInput, EncodeUnicode(uint16(r), 0x8000)) // release
 		}
 	}
 

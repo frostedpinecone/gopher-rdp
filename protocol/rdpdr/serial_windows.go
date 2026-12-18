@@ -13,16 +13,16 @@ import (
 )
 
 var (
-	kernel32                   = syscall.NewLazyDLL("kernel32.dll")
-	procSetCommState           = kernel32.NewProc("SetCommState")
-	procGetCommState           = kernel32.NewProc("GetCommState")
-	procSetCommTimeouts        = kernel32.NewProc("SetCommTimeouts")
-	procSetupComm              = kernel32.NewProc("SetupComm")
-	procEscapeCommFunction     = kernel32.NewProc("EscapeCommFunction")
-	procPurgeComm              = kernel32.NewProc("PurgeComm")
-	procGetCommModemStatus     = kernel32.NewProc("GetCommModemStatus")
-	procClearCommError         = kernel32.NewProc("ClearCommError")
-	procTransmitCommChar       = kernel32.NewProc("TransmitCommChar")
+	kernel32               = syscall.NewLazyDLL("kernel32.dll")
+	procSetCommState       = kernel32.NewProc("SetCommState")
+	procGetCommState       = kernel32.NewProc("GetCommState")
+	procSetCommTimeouts    = kernel32.NewProc("SetCommTimeouts")
+	procSetupComm          = kernel32.NewProc("SetupComm")
+	procEscapeCommFunction = kernel32.NewProc("EscapeCommFunction")
+	procPurgeComm          = kernel32.NewProc("PurgeComm")
+	procGetCommModemStatus = kernel32.NewProc("GetCommModemStatus")
+	procClearCommError     = kernel32.NewProc("ClearCommError")
+	procTransmitCommChar   = kernel32.NewProc("TransmitCommChar")
 )
 
 // dcb represents the Win32 DCB structure for serial port configuration.
@@ -50,7 +50,7 @@ const (
 	dcbParity           = 1 << 1
 	dcbOutxCtsFlow      = 1 << 2
 	dcbOutxDsrFlow      = 1 << 3
-	dcbDtrControlShift  = 4  // bits 4-5
+	dcbDtrControlShift  = 4 // bits 4-5
 	dcbDtrControlMask   = 0x3 << dcbDtrControlShift
 	dcbDsrSensitivity   = 1 << 6
 	dcbTXContinueOnXoff = 1 << 7
@@ -65,13 +65,13 @@ const (
 
 // DTR/RTS control values
 const (
-	dtrControlDisable  = 0x00
-	dtrControlEnable   = 0x01
+	dtrControlDisable   = 0x00
+	dtrControlEnable    = 0x01
 	dtrControlHandshake = 0x02
-	rtsControlDisable  = 0x00
-	rtsControlEnable   = 0x01
+	rtsControlDisable   = 0x00
+	rtsControlEnable    = 0x01
 	rtsControlHandshake = 0x02
-	rtsControlToggle   = 0x03
+	rtsControlToggle    = 0x03
 )
 
 // EscapeCommFunction constants
@@ -221,7 +221,7 @@ func (s *SerialDevice) handleCreate(h *Handler, req *IORequest) {
 	if err := getCommState(handle, &d); err == nil {
 		d.BaudRate = 9600
 		d.ByteSize = 8
-		d.Parity = 0  // NOPARITY
+		d.Parity = 0   // NOPARITY
 		d.StopBits = 0 // ONESTOPBIT
 		d.Flags = dcbBinary | (dtrControlEnable << dcbDtrControlShift) | (rtsControlEnable << dcbRtsControlShift)
 		_ = setCommState(handle, &d)
