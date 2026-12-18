@@ -1,63 +1,98 @@
-// Package rle implements RDP bitmap decompression (MS-RDPBCGR 3.1.9).
+// Package rle implements RDP interleaved and planar bitmap decompression.
 package rle
 
 import (
 	"encoding/binary"
 	"errors"
+
+	"github.com/frostedpinecone/gopher-rdp/protocol/internal/bitmap"
 )
 
-var errDecompressFailed = errors.New("rle: bitmap decompression failed")
+// Bitmap decoding errors.
+var (
+	errDimensions       = errors.New("rle: invalid bitmap dimensions")
+	errDecompressFailed = errors.New("rle: bitmap decompression failed")
+	errUnsupportedDepth = errors.New("rle: unsupported bpp (must be 8, 15, 16, or 24)")
+)
 
-// Decompress decompresses an Interleaved RLE bitmap stream.
-// bpp must be 8, 15, 16, or 24. The returned slice is in bottom-up scanline
-// order (native RDP order) with length width*height*bytesPerPixel.
+// Interleaved order codes after removing the regular, lite or mega header.
+const (
+	background    = 0
+	foreground    = 1
+	masked        = 2
+	colorRun      = 3
+	colorImage    = 4
+	setForeground = 6
+	setMasked     = 7
+	dithered      = 8
+	mask03        = 9
+	mask05        = 10
+	white         = 13
+	black         = 14
+)
+
+// interleaved tracks the previous scanline and the current foreground
+// pixel. Pixels stay in wire order, including both bytes at 15 or 16 bpp.
+type interleaved struct {
+	dst, fg     []byte
+	pos, stride int
+	insert      bool
+}
+
+// Decompress decodes an interleaved bitmap in bottom-up scanline order.
+// The result contains packed pixels at 8, 15, 16 or 24 bits per pixel.
 func Decompress(width, height, bpp int, src []byte) ([]byte, error) {
 	return DecompressInto(nil, width, height, bpp, src)
 }
 
-// DecompressInto decompresses an Interleaved RLE bitmap stream into dst.
-// If dst is too small (or nil), it is grown. The returned slice may differ
-// from the input dst. bpp must be 8, 15, 16, or 24.
+// DecompressInto decodes a bitmap like [Decompress], reusing dst if it fits.
+// The stream must supply exactly width * height pixels.
 func DecompressInto(dst []byte, width, height, bpp int, src []byte) ([]byte, error) {
-	bytesPP := bppToBytes(bpp)
-	if bytesPP == 0 {
-		return nil, errors.New("rle: unsupported bpp (must be 8, 15, 16, or 24)")
+	size := bppToBytes(bpp)
+	if size == 0 {
+		return nil, errUnsupportedDepth
+	}
+	n := bitmap.RGBABytes(width, height)
+	if n == 0 {
+		return nil, errDimensions
+	}
+	if len(src) == 0 {
+		return nil, errDecompressFailed
 	}
 
-	dstLen := width * height * bytesPP
-	if cap(dst) < dstLen {
-		dst = make([]byte, dstLen)
-	} else {
-		dst = dst[:dstLen]
-		clear(dst)
+	dst = bitmap.Resize(dst, n/4*size)
+	d := interleaved{
+		dst:    dst,
+		fg:     []byte{0xff, 0xff, 0xff}[:size],
+		stride: width * size,
 	}
+	for len(src) > 0 {
+		code, count, header := orderHeader(src)
+		if code == dithered {
+			count *= 2 // The wire count is in pairs.
+		}
+		if count == 0 || count > (len(d.dst)-d.pos)/size {
+			return nil, errDecompressFailed
+		}
 
-	ok := safeDecompress(dst, width, height, bytesPP, src)
-	if !ok {
+		start := d.pos
+		end := start + count*size
+		consumed := d.draw(code, end, src[header:])
+		if consumed < 0 {
+			return nil, errDecompressFailed
+		}
+		// Crossing the first scanline resets foreground insertion.
+		d.insert = code == background && (start >= d.stride || end < d.stride)
+		d.pos = end
+		src = src[header+consumed:]
+	}
+	if d.pos != len(d.dst) {
 		return nil, errDecompressFailed
 	}
 	return dst, nil
 }
 
-// safeDecompress calls the appropriate bitmapDecompress function and
-// recovers from panics caused by truncated/malformed input data.
-func safeDecompress(dst []byte, width, height, bytesPP int, src []byte) (ok bool) {
-	defer func() {
-		if r := recover(); r != nil {
-			ok = false
-		}
-	}()
-	switch bytesPP {
-	case 1:
-		return bitmapDecompress1(dst, width, height, src, len(src))
-	case 2:
-		return bitmapDecompress2(dst, width, height, src, len(src))
-	case 3:
-		return bitmapDecompress3(dst, width, height, src, len(src))
-	}
-	return false
-}
-
+// bppToBytes returns the packed pixel size or zero for unsupported depths.
 func bppToBytes(bpp int) int {
 	switch bpp {
 	case 8:
@@ -71,569 +106,148 @@ func bppToBytes(bpp int) int {
 	}
 }
 
-// rleRepeat processes count pixels at position x, up to width.
-func rleRepeat(count *int, x *int, width int, body func(xi int)) {
-	for *count > 0 && *x < width {
-		body(*x)
-		*count--
-		*x++
+// orderHeader reads a nonempty stream. It returns the order code, run
+// length and header size. A zero run length signals a bad header.
+func orderHeader(src []byte) (byte, int, int) {
+	tag := src[0]
+	if tag >= 0xf0 {
+		return longOrSpecial(src)
 	}
-}
-
-// rleMaskUpdate advances the bitmask state for FillOrMix opcodes.
-func rleMaskUpdate(input []byte, pos *int, mixmask *byte, mask *byte, fomMask int) {
-	*mixmask <<= 1
-	if *mixmask == 0 {
-		if fomMask != 0 {
-			*mask = byte(fomMask)
-		} else {
-			*mask = input[*pos]
-			*pos++
-		}
-		*mixmask = 1
+	code, count, base := tag>>5, int(tag&31), 32
+	if tag >= 0xc0 {
+		code, count, base = (tag>>4)-6, int(tag&15), 16
 	}
+	// A mask length counts groups of eight unless it is extended.
+	if code == masked || code == setMasked {
+		count *= 8
+		base = 1
+	}
+	if count != 0 {
+		return code, count, 1
+	}
+	if len(src) < 2 {
+		return 0, 0, 0
+	}
+	return code, base + int(src[1]), 2
 }
 
-// cval reads one byte from input at pos and advances pos.
-func cval(input []byte, pos *int) byte {
-	v := input[*pos]
-	*pos++
-	return v
-}
-
-// cval2 reads a uint16 (little-endian) from input at pos and advances pos by 2.
-func cval2(input []byte, pos *int) uint16 {
-	v := binary.LittleEndian.Uint16(input[*pos:])
-	*pos += 2
-	return v
-}
-
-// decodeOpcode decodes the RLE opcode, count, and offset from the input stream.
-func decodeOpcode(input []byte, pos *int) (int, int, int) {
-	code := cval(input, pos)
-	opcode := int(code >> 4)
-	var count, offset int
-
-	switch {
-	case opcode >= 0xc && opcode <= 0xe:
-		opcode -= 6
-		count = int(code & 0xf)
-		offset = 16
-	case opcode == 0xf:
-		opcode = int(code & 0xf)
-		if opcode < 9 {
-			count = int(cval(input, pos))
-			count |= int(cval(input, pos)) << 8
-		} else {
-			if opcode < 0xb {
-				count = 8
-			} else {
-				count = 1
-			}
-		}
-		offset = 0
+// longOrSpecial reads the 16-bit count or infers the special order size.
+func longOrSpecial(src []byte) (byte, int, int) {
+	code := src[0] & 15
+	switch code {
+	case mask03, mask05:
+		return code, 8, 1
+	case white, black:
+		return code, 1, 1
 	default:
-		opcode >>= 1
-		count = int(code & 0x1f)
-		offset = 32
-	}
-
-	if offset != 0 {
-		isfillormix := (opcode == 2) || (opcode == 7)
-		if count == 0 {
-			if isfillormix {
-				count = int(cval(input, pos)) + 1
-			} else {
-				count = int(cval(input, pos)) + offset
-			}
-		} else if isfillormix {
-			count <<= 3
+		if code > dithered || len(src) < 3 {
+			return 0, 0, 0
 		}
+		return code, int(binary.LittleEndian.Uint16(src[1:])), 3
 	}
-
-	return opcode, count, offset
 }
 
-// bitmapDecompress1 decompresses a 1 byte per pixel bitmap.
-// Output is bottom-up: first decoded scanline at offset 0.
-func bitmapDecompress1(output []byte, width, height int, input []byte, size int) bool {
-	end := size
-	pos := 0
-	var prevline []byte
-	var line []byte
-	x := width
-	lastopcode := -1
-	insertmix := false
-	bicolour := false
-	var colour1, colour2 byte
-	var mixmask, mask byte
-	mix := byte(0xff)
-	fomMask := 0
-	rowNum := 0
-
-	for pos < end {
-		fomMask = 0
-		opcode, count, _ := decodeOpcode(input, &pos)
-
-		switch opcode {
-		case 0: // Fill
-			if lastopcode == opcode && (x != width || prevline != nil) {
-				insertmix = true
-			}
-		case 8: // Bicolour
-			colour1 = cval(input, &pos)
-			colour2 = cval(input, &pos)
-		case 3: // Colour
-			colour2 = cval(input, &pos)
-		case 6: // SetMix/Mix
-			mix = cval(input, &pos)
-			opcode = 1
-		case 7: // SetMix/FillOrMix
-			mix = cval(input, &pos)
-			opcode = 2
-		case 9: // FillOrMix_1
-			mask = 0x03
-			opcode = 0x02
-			fomMask = 3
-		case 0x0a: // FillOrMix_2
-			mask = 0x05
-			opcode = 0x02
-			fomMask = 5
+// draw writes one order and returns its payload size, or -1 on failure.
+func (d *interleaved) draw(code byte, end int, src []byte) int {
+	size := len(d.fg)
+	consumed := 0
+	if code == setForeground || code == setMasked {
+		if len(src) < size {
+			return -1
 		}
-		lastopcode = opcode
-		mixmask = 0
-
-		for count > 0 {
-			if x >= width {
-				if rowNum >= height {
-					return false
-				}
-				x = 0
-				prevline = line
-				line = output[rowNum*width:]
-				rowNum++
-			}
-			switch opcode {
-			case 0: // Fill
-				if insertmix {
-					if prevline == nil {
-						line[x] = mix
-					} else {
-						line[x] = prevline[x] ^ mix
-					}
-					insertmix = false
-					count--
-					x++
-				}
-				if prevline == nil {
-					rleRepeat(&count, &x, width, func(xi int) {
-						line[xi] = 0
-					})
-				} else {
-					rleRepeat(&count, &x, width, func(xi int) {
-						line[xi] = prevline[xi]
-					})
-				}
-			case 1: // Mix
-				if prevline == nil {
-					rleRepeat(&count, &x, width, func(xi int) {
-						line[xi] = mix
-					})
-				} else {
-					rleRepeat(&count, &x, width, func(xi int) {
-						line[xi] = prevline[xi] ^ mix
-					})
-				}
-			case 2: // FillOrMix
-				if prevline == nil {
-					rleRepeat(&count, &x, width, func(xi int) {
-						rleMaskUpdate(input, &pos, &mixmask, &mask, fomMask)
-						if mask&mixmask != 0 {
-							line[xi] = mix
-						} else {
-							line[xi] = 0
-						}
-					})
-				} else {
-					rleRepeat(&count, &x, width, func(xi int) {
-						rleMaskUpdate(input, &pos, &mixmask, &mask, fomMask)
-						if mask&mixmask != 0 {
-							line[xi] = prevline[xi] ^ mix
-						} else {
-							line[xi] = prevline[xi]
-						}
-					})
-				}
-			case 3: // Colour
-				rleRepeat(&count, &x, width, func(xi int) {
-					line[xi] = colour2
-				})
-			case 4: // Copy
-				rleRepeat(&count, &x, width, func(xi int) {
-					line[xi] = cval(input, &pos)
-				})
-			case 8: // Bicolour
-				rleRepeat(&count, &x, width, func(xi int) {
-					if bicolour {
-						line[xi] = colour2
-						bicolour = false
-					} else {
-						line[xi] = colour1
-						bicolour = true
-						count++
-					}
-				})
-			case 0xd: // White
-				rleRepeat(&count, &x, width, func(xi int) {
-					line[xi] = 0xff
-				})
-			case 0xe: // Black
-				rleRepeat(&count, &x, width, func(xi int) {
-					line[xi] = 0
-				})
-			default:
-				return false
-			}
-		}
+		copy(d.fg, src[:size])
+		src = src[size:]
+		consumed = size
 	}
-	return true
+
+	switch code {
+	case background:
+		pos := d.pos
+		if d.insert {
+			d.delta(pos, pos+size, nil)
+			pos += size
+		}
+		for pos < end {
+			pos += len(d.copyBackground(pos, end))
+		}
+	case foreground, setForeground:
+		d.delta(d.pos, end, nil)
+	case masked, setMasked:
+		n := ((end-d.pos)/size + 7) / 8
+		if len(src) < n {
+			return -1
+		}
+		d.delta(d.pos, end, src[:n])
+		consumed += n
+	case mask03:
+		d.delta(d.pos, end, []byte{3})
+	case mask05:
+		d.delta(d.pos, end, []byte{5})
+	default:
+		return drawColors(d.dst[d.pos:end], src, code, size)
+	}
+	return consumed
 }
 
-// bitmapDecompress2 decompresses a 2 byte per pixel bitmap (15/16 bpp).
-// Output is bottom-up: first decoded scanline at offset 0.
-func bitmapDecompress2(output []byte, width, height int, input []byte, size int) bool {
-	end := size
-	pos := 0
-	var prevline []uint16
-	var line []uint16
-	out16 := make([]uint16, width*height)
-	x := width
-	lastopcode := -1
-	insertmix := false
-	bicolour := false
-	var colour1, colour2 uint16
-	var mixmask, mask byte
-	mix := uint16(0xffff)
-	fomMask := 0
-	rowNum := 0
-
-	for pos < end {
-		fomMask = 0
-		opcode, count, _ := decodeOpcode(input, &pos)
-
-		switch opcode {
-		case 0:
-			if lastopcode == opcode && (x != width || prevline != nil) {
-				insertmix = true
-			}
-		case 8:
-			colour1 = cval2(input, &pos)
-			colour2 = cval2(input, &pos)
-		case 3:
-			colour2 = cval2(input, &pos)
-		case 6:
-			mix = cval2(input, &pos)
-			opcode = 1
-		case 7:
-			mix = cval2(input, &pos)
-			opcode = 2
-		case 9:
-			mask = 0x03
-			opcode = 0x02
-			fomMask = 3
-		case 0x0a:
-			mask = 0x05
-			opcode = 0x02
-			fomMask = 5
-		}
-		lastopcode = opcode
-		mixmask = 0
-
-		for count > 0 {
-			if x >= width {
-				if rowNum >= height {
-					break
-				}
-				x = 0
-				prevline = line
-				line = out16[rowNum*width:]
-				rowNum++
-			}
-			switch opcode {
-			case 0: // Fill
-				if insertmix {
-					if prevline == nil {
-						line[x] = mix
-					} else {
-						line[x] = prevline[x] ^ mix
-					}
-					insertmix = false
-					count--
-					x++
-				}
-				if prevline == nil {
-					rleRepeat(&count, &x, width, func(xi int) {
-						line[xi] = 0
-					})
-				} else {
-					rleRepeat(&count, &x, width, func(xi int) {
-						line[xi] = prevline[xi]
-					})
-				}
-			case 1: // Mix
-				if prevline == nil {
-					rleRepeat(&count, &x, width, func(xi int) {
-						line[xi] = mix
-					})
-				} else {
-					rleRepeat(&count, &x, width, func(xi int) {
-						line[xi] = prevline[xi] ^ mix
-					})
-				}
-			case 2: // FillOrMix
-				if prevline == nil {
-					rleRepeat(&count, &x, width, func(xi int) {
-						rleMaskUpdate(input, &pos, &mixmask, &mask, fomMask)
-						if mask&mixmask != 0 {
-							line[xi] = mix
-						} else {
-							line[xi] = 0
-						}
-					})
-				} else {
-					rleRepeat(&count, &x, width, func(xi int) {
-						rleMaskUpdate(input, &pos, &mixmask, &mask, fomMask)
-						if mask&mixmask != 0 {
-							line[xi] = prevline[xi] ^ mix
-						} else {
-							line[xi] = prevline[xi]
-						}
-					})
-				}
-			case 3: // Colour
-				rleRepeat(&count, &x, width, func(xi int) {
-					line[xi] = colour2
-				})
-			case 4: // Copy
-				rleRepeat(&count, &x, width, func(xi int) {
-					line[xi] = cval2(input, &pos)
-				})
-			case 8: // Bicolour
-				rleRepeat(&count, &x, width, func(xi int) {
-					if bicolour {
-						line[xi] = colour2
-						bicolour = false
-					} else {
-						line[xi] = colour1
-						bicolour = true
-						count++
-					}
-				})
-			case 0xd: // White
-				rleRepeat(&count, &x, width, func(xi int) {
-					line[xi] = 0xffff
-				})
-			case 0xe: // Black
-				rleRepeat(&count, &x, width, func(xi int) {
-					line[xi] = 0
-				})
-			default:
-				return false
-			}
-		}
+// copyBackground fills at most one scanline's worth of pixels. Later
+// scanlines depend on the result after foreground pixels have been mixed.
+func (d *interleaved) copyBackground(pos, end int) []byte {
+	if pos < d.stride {
+		row := d.dst[pos:min(end, d.stride)]
+		clear(row)
+		return row
 	}
-
-	// Convert uint16 slice to output bytes (little-endian)
-	for i, v := range out16 {
-		binary.LittleEndian.PutUint16(output[i*2:], v)
-	}
-	return true
+	row := d.dst[pos:min(end, pos+d.stride)]
+	copy(row, d.dst[pos-d.stride:pos])
+	return row
 }
 
-// bitmapDecompress3 decompresses a 3 byte per pixel bitmap (24 bpp).
-// Output is bottom-up: first decoded scanline at offset 0.
-func bitmapDecompress3(output []byte, width, height int, input []byte, size int) bool {
-	end := size
-	pos := 0
-	var prevline []byte
-	var line []byte
-	x := width
-	lastopcode := -1
-	insertmix := false
-	bicolour := false
-	colour1 := [3]byte{}
-	colour2 := [3]byte{}
-	var mixmask, mask byte
-	mix := [3]byte{0xff, 0xff, 0xff}
-	fomMask := 0
-	rowNum := 0
-
+// delta XORs the foreground into selected pixels of the preceding row.
+// Bits are consumed least significant first, across scanline boundaries.
+// A nil mask selects every pixel.
+func (d *interleaved) delta(pos, end int, mask []byte) {
+	bit := 0
 	for pos < end {
-		fomMask = 0
-		opcode, count, _ := decodeOpcode(input, &pos)
-
-		switch opcode {
-		case 0:
-			if lastopcode == opcode && (x != width || prevline != nil) {
-				insertmix = true
+		row := d.copyBackground(pos, end)
+		pos += len(row)
+		for len(row) > 0 {
+			if mask == nil || mask[bit/8]&(1<<(bit%8)) != 0 {
+				for i, v := range d.fg {
+					row[i] ^= v
+				}
 			}
-		case 8:
-			colour1[0] = cval(input, &pos)
-			colour1[1] = cval(input, &pos)
-			colour1[2] = cval(input, &pos)
-			colour2[0] = cval(input, &pos)
-			colour2[1] = cval(input, &pos)
-			colour2[2] = cval(input, &pos)
-		case 3:
-			colour2[0] = cval(input, &pos)
-			colour2[1] = cval(input, &pos)
-			colour2[2] = cval(input, &pos)
-		case 6:
-			mix[0] = cval(input, &pos)
-			mix[1] = cval(input, &pos)
-			mix[2] = cval(input, &pos)
-			opcode = 1
-		case 7:
-			mix[0] = cval(input, &pos)
-			mix[1] = cval(input, &pos)
-			mix[2] = cval(input, &pos)
-			opcode = 2
-		case 9:
-			mask = 0x03
-			opcode = 0x02
-			fomMask = 3
-		case 0x0a:
-			mask = 0x05
-			opcode = 0x02
-			fomMask = 5
-		}
-		lastopcode = opcode
-		mixmask = 0
-
-		for count > 0 {
-			if x >= width {
-				if rowNum >= height {
-					return false
-				}
-				x = 0
-				prevline = line
-				line = output[rowNum*width*3:]
-				rowNum++
-			}
-			switch opcode {
-			case 0: // Fill
-				if insertmix {
-					if prevline == nil {
-						line[x*3] = mix[0]
-						line[x*3+1] = mix[1]
-						line[x*3+2] = mix[2]
-					} else {
-						line[x*3] = prevline[x*3] ^ mix[0]
-						line[x*3+1] = prevline[x*3+1] ^ mix[1]
-						line[x*3+2] = prevline[x*3+2] ^ mix[2]
-					}
-					insertmix = false
-					count--
-					x++
-				}
-				if prevline == nil {
-					rleRepeat(&count, &x, width, func(xi int) {
-						line[xi*3] = 0
-						line[xi*3+1] = 0
-						line[xi*3+2] = 0
-					})
-				} else {
-					rleRepeat(&count, &x, width, func(xi int) {
-						line[xi*3] = prevline[xi*3]
-						line[xi*3+1] = prevline[xi*3+1]
-						line[xi*3+2] = prevline[xi*3+2]
-					})
-				}
-			case 1: // Mix
-				if prevline == nil {
-					rleRepeat(&count, &x, width, func(xi int) {
-						line[xi*3] = mix[0]
-						line[xi*3+1] = mix[1]
-						line[xi*3+2] = mix[2]
-					})
-				} else {
-					rleRepeat(&count, &x, width, func(xi int) {
-						line[xi*3] = prevline[xi*3] ^ mix[0]
-						line[xi*3+1] = prevline[xi*3+1] ^ mix[1]
-						line[xi*3+2] = prevline[xi*3+2] ^ mix[2]
-					})
-				}
-			case 2: // FillOrMix
-				if prevline == nil {
-					rleRepeat(&count, &x, width, func(xi int) {
-						rleMaskUpdate(input, &pos, &mixmask, &mask, fomMask)
-						if mask&mixmask != 0 {
-							line[xi*3] = mix[0]
-							line[xi*3+1] = mix[1]
-							line[xi*3+2] = mix[2]
-						} else {
-							line[xi*3] = 0
-							line[xi*3+1] = 0
-							line[xi*3+2] = 0
-						}
-					})
-				} else {
-					rleRepeat(&count, &x, width, func(xi int) {
-						rleMaskUpdate(input, &pos, &mixmask, &mask, fomMask)
-						if mask&mixmask != 0 {
-							line[xi*3] = prevline[xi*3] ^ mix[0]
-							line[xi*3+1] = prevline[xi*3+1] ^ mix[1]
-							line[xi*3+2] = prevline[xi*3+2] ^ mix[2]
-						} else {
-							line[xi*3] = prevline[xi*3]
-							line[xi*3+1] = prevline[xi*3+1]
-							line[xi*3+2] = prevline[xi*3+2]
-						}
-					})
-				}
-			case 3: // Colour
-				rleRepeat(&count, &x, width, func(xi int) {
-					line[xi*3] = colour2[0]
-					line[xi*3+1] = colour2[1]
-					line[xi*3+2] = colour2[2]
-				})
-			case 4: // Copy
-				rleRepeat(&count, &x, width, func(xi int) {
-					line[xi*3] = cval(input, &pos)
-					line[xi*3+1] = cval(input, &pos)
-					line[xi*3+2] = cval(input, &pos)
-				})
-			case 8: // Bicolour
-				rleRepeat(&count, &x, width, func(xi int) {
-					if bicolour {
-						line[xi*3] = colour2[0]
-						line[xi*3+1] = colour2[1]
-						line[xi*3+2] = colour2[2]
-						bicolour = false
-					} else {
-						line[xi*3] = colour1[0]
-						line[xi*3+1] = colour1[1]
-						line[xi*3+2] = colour1[2]
-						bicolour = true
-						count++
-					}
-				})
-			case 0xd: // White
-				rleRepeat(&count, &x, width, func(xi int) {
-					line[xi*3] = 0xff
-					line[xi*3+1] = 0xff
-					line[xi*3+2] = 0xff
-				})
-			case 0xe: // Black
-				rleRepeat(&count, &x, width, func(xi int) {
-					line[xi*3] = 0
-					line[xi*3+1] = 0
-					line[xi*3+2] = 0
-				})
-			default:
-				return false
-			}
+			bit++
+			row = row[len(d.fg):]
 		}
 	}
-	return true
+}
+
+// drawColors writes literal pixels or repeats a single color or pair.
+// It returns the number of source bytes consumed, or -1 on failure.
+func drawColors(dst, src []byte, code byte, size int) int {
+	switch code {
+	case white:
+		for i := range dst {
+			dst[i] = 0xff
+		}
+		return 0
+	case black:
+		clear(dst)
+		return 0
+	case colorRun:
+		// Repeat one packed pixel.
+	case dithered:
+		size *= 2
+	case colorImage:
+		size = len(dst)
+	default:
+		return -1
+	}
+	if len(src) < size {
+		return -1
+	}
+	for n := copy(dst, src[:size]); n < len(dst); {
+		n += copy(dst[n:], dst[:n])
+	}
+	return size
 }

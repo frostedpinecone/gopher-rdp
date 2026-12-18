@@ -2,107 +2,18 @@ package rle
 
 import (
 	"bytes"
-	"encoding/binary"
+	"errors"
 	"testing"
 )
 
-// Helper: encode a regular BG_RUN (code 0) with given run length.
-func bgRun(n int) []byte {
-	if n < 32 {
-		return []byte{byte(0x00 | n)} // code=0, runLength in low 5 bits
-	}
-	return []byte{0x00, byte(n - 32)} // code=0, runLength=0 → next + 32
-}
-
-// Helper: encode a regular FG_RUN (code 1) with given run length.
-func fgRun(n int) []byte {
-	if n < 32 {
-		return []byte{byte(0x20 | n)} // code=1, runLength in low 5 bits
-	}
-	return []byte{0x20, byte(n - 32)} // code=1, runLength=0 → next + 32
-}
-
-// Helper: encode a regular COLOR_RUN (code 3) with given run length and pixel.
-func colorRun8(n int, pel byte) []byte {
-	var b []byte
-	if n < 32 {
-		b = []byte{byte(0x60 | n)}
-	} else {
-		b = []byte{0x60, byte(n - 32)}
-	}
-	return append(b, pel)
-}
-
-// Helper: encode a regular COLOR_IMAGE (code 4) with given pixel data.
-func colorImage8(data []byte) []byte {
-	n := len(data)
-	var b []byte
-	if n < 32 {
-		b = []byte{byte(0x80 | n)}
-	} else {
-		b = []byte{0x80, byte(n - 32)}
-	}
-	return append(b, data...)
-}
-
-// Helper: encode a regular FGBG_IMAGE (code 2) with given pixel count and bitmask bytes.
-// For embedded encoding (n/8 fits in 5 bits, i.e. n <= 248 and n%8==0),
-// the low 5 bits hold n/8 (decoder multiplies by 8).
-// For extended encoding (n/8 == 0 or > 31), uses next byte = n-1 (decoder adds 1).
-func fgBgImage(n int, mask []byte) []byte {
-	var b []byte
-	div := n / 8
-	if div >= 1 && div < 32 && n%8 == 0 {
-		b = []byte{byte(0x40 | div)}
-	} else {
-		b = []byte{0x40, byte(n - 1)} // code=2, runLength=0 → next + 1
-	}
-	return append(b, mask...)
-}
-
-// Helper: encode a regular SET_FG_FG_RUN (lite, code 0xC) with fg pixel (8bpp) and run length.
-func setFgFgRun8(n int, fg byte) []byte {
-	var b []byte
-	if n < 16 {
-		b = []byte{byte(0xC0 | n)}
-	} else {
-		b = []byte{0xC0, byte(n - 16)}
-	}
-	return append(b, fg)
-}
-
-// Helper: encode a DITHERED_RUN (lite, code 0xE) with two 8bpp pixels and pair count.
-func ditheredRun8(n int, pelA, pelB byte) []byte {
-	var b []byte
-	if n < 16 {
-		b = []byte{byte(0xE0 | n)}
-	} else {
-		b = []byte{0xE0, byte(n - 16)}
-	}
-	return append(b, pelA, pelB)
-}
-
-// Helper: encode a mega BG_RUN (0xF0) with given run length.
-func megaBgRun(n int) []byte {
-	b := []byte{0xF0, 0, 0}
-	binary.LittleEndian.PutUint16(b[1:], uint16(n))
-	return b
-}
-
-// Helper: encode a mega COLOR_IMAGE (0xF4) with given pixel data.
-func megaColorImage(data []byte) []byte {
-	b := []byte{0xF4, 0, 0}
-	binary.LittleEndian.PutUint16(b[1:], uint16(len(data)))
-	return append(b, data...)
-}
-
+// TestDecompressColorImage checks literal scanlines.
 func TestDecompressColorImage(t *testing.T) {
 	// 4x2 @ 8bpp, entire bitmap as COLOR_IMAGE
 	pixels := []byte{
 		0x01, 0x02, 0x03, 0x04, // row 0
 		0x05, 0x06, 0x07, 0x08, // row 1
 	}
-	src := colorImage8(pixels)
+	src := append([]byte{0x88}, pixels...)
 
 	got, err := Decompress(4, 2, 8, src)
 	if err != nil {
@@ -113,9 +24,10 @@ func TestDecompressColorImage(t *testing.T) {
 	}
 }
 
+// TestDecompressBgRunFirstLine checks initial black pixels.
 func TestDecompressBgRunFirstLine(t *testing.T) {
 	// 4x1 @ 8bpp: BG_RUN(4) → all black
-	src := bgRun(4)
+	src := []byte{4}
 	got, err := Decompress(4, 1, 8, src)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -126,24 +38,26 @@ func TestDecompressBgRunFirstLine(t *testing.T) {
 	}
 }
 
+// TestDecompressBgRunSecondLine checks row copying.
 func TestDecompressBgRunSecondLine(t *testing.T) {
 	// 4x2 @ 8bpp: Fill row 0 with COLOR_IMAGE, then BG_RUN(4) copies from above.
 	row0 := []byte{0xAA, 0xBB, 0xCC, 0xDD}
-	src := append(colorImage8(row0), bgRun(4)...)
+	src := []byte{0x84, 0xAA, 0xBB, 0xCC, 0xDD, 4}
 
 	got, err := Decompress(4, 2, 8, src)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	want := append(row0, row0...) // row 1 = copy of row 0
+	want := bytes.Repeat(row0, 2) // row 1 = copy of row 0
 	if !bytes.Equal(got, want) {
 		t.Errorf("got %X, want %X", got, want)
 	}
 }
 
+// TestDecompressFgRunFirstLine checks initial white pixels.
 func TestDecompressFgRunFirstLine(t *testing.T) {
 	// 4x1 @ 8bpp: FG_RUN(4) → all white (fgPel=0xFF for 8bpp)
-	src := fgRun(4)
+	src := []byte{0x24}
 	got, err := Decompress(4, 1, 8, src)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -154,11 +68,12 @@ func TestDecompressFgRunFirstLine(t *testing.T) {
 	}
 }
 
+// TestDecompressFgRunSecondLine checks foreground XOR.
 func TestDecompressFgRunSecondLine(t *testing.T) {
 	// 4x2 @ 8bpp: Row 0 = [0x10, 0x20, 0x30, 0x40]
 	// FG_RUN on row 1: XOR fgPel(0xFF) with above
 	row0 := []byte{0x10, 0x20, 0x30, 0x40}
-	src := append(colorImage8(row0), fgRun(4)...)
+	src := []byte{0x84, 0x10, 0x20, 0x30, 0x40, 0x24}
 
 	got, err := Decompress(4, 2, 8, src)
 	if err != nil {
@@ -174,9 +89,10 @@ func TestDecompressFgRunSecondLine(t *testing.T) {
 	}
 }
 
+// TestDecompressColorRun checks repeated colors.
 func TestDecompressColorRun(t *testing.T) {
 	// 4x1 @ 8bpp: COLOR_RUN(4, 0x42)
-	src := colorRun8(4, 0x42)
+	src := []byte{0x64, 0x42}
 	got, err := Decompress(4, 1, 8, src)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -187,11 +103,12 @@ func TestDecompressColorRun(t *testing.T) {
 	}
 }
 
+// TestDecompressFgBgImage checks mask bit order.
 func TestDecompressFgBgImage(t *testing.T) {
 	// 8x1 @ 8bpp: FGBG_IMAGE(8, mask=0xA5)
 	// Mask 0xA5 = 10100101 → LSB first: bits 0,2,5,7 are set
 	// bit set → fgPel (0xFF), bit clear → black (0x00)
-	src := fgBgImage(8, []byte{0xA5})
+	src := []byte{0x41, 0xA5}
 	got, err := Decompress(8, 1, 8, src)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -203,9 +120,10 @@ func TestDecompressFgBgImage(t *testing.T) {
 	}
 }
 
+// TestDecompressDitheredRun checks color pairs.
 func TestDecompressDitheredRun(t *testing.T) {
 	// 6x1 @ 8bpp: DITHERED_RUN(3, 0xAA, 0x55) → 3 pairs = 6 pixels
-	src := ditheredRun8(3, 0xAA, 0x55)
+	src := []byte{0xE3, 0xAA, 0x55}
 	got, err := Decompress(6, 1, 8, src)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -216,6 +134,7 @@ func TestDecompressDitheredRun(t *testing.T) {
 	}
 }
 
+// TestDecompressSpecialOrders checks fixed masks and colors.
 func TestDecompressSpecialOrders(t *testing.T) {
 	t.Run("White", func(t *testing.T) {
 		// 1x1 @ 8bpp
@@ -268,11 +187,12 @@ func TestDecompressSpecialOrders(t *testing.T) {
 	})
 }
 
+// TestDecompressFInsertFgPel checks consecutive runs.
 func TestDecompressFInsertFgPel(t *testing.T) {
 	// 8x1 @ 8bpp: BG_RUN(4) then BG_RUN(4)
 	// First BG_RUN: 4 black pixels, sets fInsertFgPel=true
 	// Second BG_RUN: fInsertFgPel → write 1 fg pixel (0xFF), then 3 bg pixels
-	src := append(bgRun(4), bgRun(4)...)
+	src := []byte{4, 4}
 	got, err := Decompress(8, 1, 8, src)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -283,22 +203,22 @@ func TestDecompressFInsertFgPel(t *testing.T) {
 	}
 }
 
+// TestDecompressMultiBpp checks the default foreground.
 func TestDecompressMultiBpp(t *testing.T) {
 	tests := []struct {
 		name     string
 		bpp      int
-		bytesPP  int
 		whitePel []byte
 	}{
-		{"8bpp", 8, 1, []byte{0xFF}},
-		{"16bpp", 16, 2, []byte{0xFF, 0xFF}},
-		{"24bpp", 24, 3, []byte{0xFF, 0xFF, 0xFF}},
+		{"8bpp", 8, []byte{0xFF}},
+		{"16bpp", 16, []byte{0xFF, 0xFF}},
+		{"24bpp", 24, []byte{0xFF, 0xFF, 0xFF}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// 1x1: FG_RUN(1) → white pixel
-			src := fgRun(1)
+			src := []byte{0x21}
 			got, err := Decompress(1, 1, tt.bpp, src)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
@@ -310,6 +230,7 @@ func TestDecompressMultiBpp(t *testing.T) {
 	}
 }
 
+// TestDecompressErrors checks input validation.
 func TestDecompressErrors(t *testing.T) {
 	t.Run("UnsupportedBpp", func(t *testing.T) {
 		_, err := Decompress(1, 1, 7, []byte{0xFD})
@@ -337,9 +258,10 @@ func TestDecompressErrors(t *testing.T) {
 	})
 }
 
+// TestDecompressSetFgFgRun checks foreground replacement.
 func TestDecompressSetFgFgRun(t *testing.T) {
 	// 4x1 @ 8bpp: SET_FG_FG_RUN with fg=0x42, run=4
-	src := setFgFgRun8(4, 0x42)
+	src := []byte{0xC4, 0x42}
 	got, err := Decompress(4, 1, 8, src)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -350,9 +272,10 @@ func TestDecompressSetFgFgRun(t *testing.T) {
 	}
 }
 
+// TestDecompressMegaOrders checks a long background order.
 func TestDecompressMegaOrders(t *testing.T) {
 	// 4x1 @ 8bpp: Mega BG_RUN(4) → all black
-	src := megaBgRun(4)
+	src := []byte{0xF0, 4, 0}
 	got, err := Decompress(4, 1, 8, src)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -363,9 +286,10 @@ func TestDecompressMegaOrders(t *testing.T) {
 	}
 }
 
+// TestDecompressMegaColorImage checks a long literal order.
 func TestDecompressMegaColorImage(t *testing.T) {
 	pixels := []byte{0x11, 0x22, 0x33, 0x44}
-	src := megaColorImage(pixels)
+	src := append([]byte{0xF4, 4, 0}, pixels...)
 	got, err := Decompress(4, 1, 8, src)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -375,9 +299,10 @@ func TestDecompressMegaColorImage(t *testing.T) {
 	}
 }
 
+// TestDecompress15Bpp checks two-byte pixels.
 func TestDecompress15Bpp(t *testing.T) {
 	// 1x1 @ 15bpp: FG_RUN(1) → mix = 0xFFFF (same as 16bpp)
-	src := fgRun(1)
+	src := []byte{0x21}
 	got, err := Decompress(1, 1, 15, src)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -388,14 +313,11 @@ func TestDecompress15Bpp(t *testing.T) {
 	}
 }
 
+// TestDecompressMultiRow16bpp checks packed XOR.
 func TestDecompressMultiRow16bpp(t *testing.T) {
 	// 2x2 @ 16bpp: Row 0 = COLOR_IMAGE([0x34,0x12, 0x78,0x56])
 	//              Row 1 = FG_RUN(2) → XOR 0xFFFF with above
-	row0 := []byte{0x34, 0x12, 0x78, 0x56}
-	// COLOR_IMAGE for 2 pixels at 16bpp = 4 bytes
-	ciSrc := colorImage16(row0)
-	fgSrc := fgRun(2)
-	src := append(ciSrc, fgSrc...)
+	src := []byte{0x82, 0x34, 0x12, 0x78, 0x56, 0x22}
 
 	got, err := Decompress(2, 2, 16, src)
 	if err != nil {
@@ -408,18 +330,7 @@ func TestDecompressMultiRow16bpp(t *testing.T) {
 	}
 }
 
-// colorImage16 encodes a COLOR_IMAGE for 16bpp data.
-func colorImage16(data []byte) []byte {
-	n := len(data) / 2 // pixel count
-	var b []byte
-	if n < 32 {
-		b = []byte{byte(0x80 | n)}
-	} else {
-		b = []byte{0x80, byte(n - 32)}
-	}
-	return append(b, data...)
-}
-
+// TestDecompressFgBgImageExtended checks a partial mask.
 func TestDecompressFgBgImageExtended(t *testing.T) {
 	// Test FGBG_IMAGE with extended run length (next byte + 1).
 	// 9 pixels can't be encoded embedded (9/8 = 1 remainder 1), use extended.
@@ -436,6 +347,7 @@ func TestDecompressFgBgImageExtended(t *testing.T) {
 	}
 }
 
+// TestDecompressSetFgFgBgImageLite checks a lite mask.
 func TestDecompressSetFgFgBgImageLite(t *testing.T) {
 	// Test lite SET_FG_FGBG_IMAGE (code 0xD, high nibble of 0xD0-0xDF).
 	// SET_FG_FGBG_IMAGE reads a fg pixel, then processes mask like FGBG_IMAGE.
@@ -455,6 +367,7 @@ func TestDecompressSetFgFgBgImageLite(t *testing.T) {
 	}
 }
 
+// TestDecompressSetFgFgBgImageLiteExtended checks its count.
 func TestDecompressSetFgFgBgImageLiteExtended(t *testing.T) {
 	// Test lite SET_FG_FGBG_IMAGE with extended run length (next byte + 1).
 	// 0xD0 → code=0xD, embedded=0 → read next byte + 1.
@@ -472,11 +385,12 @@ func TestDecompressSetFgFgBgImageLiteExtended(t *testing.T) {
 	}
 }
 
+// TestDecompressExtendedRunLength checks the length bias.
 func TestDecompressExtendedRunLength(t *testing.T) {
 	// Test extended run length encoding: BG_RUN with runLength=0 in low bits
 	// → next byte + 32
 	// 40x1 @ 8bpp: BG_RUN(40) = [0x00, 0x08] (0 + 32 + 8 = 40)
-	src := bgRun(40)
+	src := []byte{0, 8}
 	got, err := Decompress(40, 1, 8, src)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -484,5 +398,134 @@ func TestDecompressExtendedRunLength(t *testing.T) {
 	want := make([]byte, 40) // all zeros
 	if !bytes.Equal(got, want) {
 		t.Errorf("result doesn't match expected all-zeros for 40 pixels")
+	}
+}
+
+// TestInterleavedScanlines checks state across order and row boundaries.
+func TestInterleavedScanlines(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		width, height, bpp int
+		src, want          []byte
+	}{
+		{"first crossing clears insertion", 2, 2, 8, []byte{3, 1}, []byte{0, 0, 0, 0}},
+		{"later rows keep insertion", 2, 3, 8, []byte{2, 2, 2}, []byte{0, 0, 0, 0, 255, 0}},
+		{"dither across odd rows", 3, 2, 15, []byte{0xe3, 1, 2, 3, 4},
+			[]byte{1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4}},
+		{"persistent foreground", 2, 3, 16, []byte{0xc1, 1, 2, 0x21, 2, 2},
+			[]byte{1, 2, 1, 2, 1, 2, 1, 2, 0, 0, 1, 2}},
+		{"mask across rows", 3, 3, 24, []byte{0xd0, 8, 1, 2, 3, 0x93, 1},
+			[]byte{1, 2, 3, 1, 2, 3, 0, 0, 0, 1, 2, 3, 0, 0, 0, 0, 0, 0, 1, 2, 3, 1, 2, 3, 1, 2, 3}},
+		{"long mask counts pixels", 3, 1, 24, []byte{0xf7, 3, 0, 1, 2, 3, 5},
+			[]byte{1, 2, 3, 0, 0, 0, 1, 2, 3}},
+		{"extended lite run", 17, 1, 16, []byte{0xc0, 1, 9, 10}, bytes.Repeat([]byte{9, 10}, 17)},
+		{"long color run", 258, 1, 24, []byte{0xf3, 2, 1, 7, 8, 9}, bytes.Repeat([]byte{7, 8, 9}, 258)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := bytes.Repeat([]byte{0x77}, len(tc.want)+1)
+			got, err := DecompressInto(buf[:0], tc.width, tc.height, tc.bpp, tc.src)
+			if err != nil || !bytes.Equal(got, tc.want) {
+				t.Fatalf("got %x, %v, want %x", got, err, tc.want)
+			}
+			if &got[0] != &buf[0] || buf[len(got)] != 0x77 {
+				t.Fatal("did not reuse the exact output region")
+			}
+		})
+	}
+}
+
+// TestInterleavedSize checks one missing or excess pixel at each depth.
+func TestInterleavedSize(t *testing.T) {
+	for _, bpp := range []int{8, 15, 16, 24} {
+		for _, src := range [][]byte{nil, {3}, {5}, {4, 0xfd}, {0xe3, 1, 2, 3, 4, 5, 6}} {
+			buf := bytes.Repeat([]byte{0x77}, 4*((bpp+7)/8))
+			got, err := DecompressInto(buf, 2, 2, bpp, src)
+			if err == nil || got != nil {
+				t.Fatalf("%d bpp: order %x returned %x, %v", bpp, src, got, err)
+			}
+			if len(src) > 0 && (src[0] == 5 || src[0] == 0xe3) && buf[0] != 0x77 {
+				t.Fatalf("%d bpp: oversized order %x wrote pixels", bpp, src)
+			}
+		}
+	}
+}
+
+// TestInterleavedOrders checks each prefix of complete order payloads.
+func TestInterleavedOrders(t *testing.T) {
+	for _, tc := range []struct {
+		width int
+		src   []byte
+	}{
+		{33, []byte{0, 1}},
+		{2, []byte{0x82, 1, 2, 3, 4, 5, 6}},
+		{3, []byte{0x63, 1, 2, 3}},
+		{2, []byte{0xe1, 1, 2, 3, 4, 5, 6}},
+		{1, []byte{0xc1, 1, 2, 3}},
+		{9, []byte{0xd0, 8, 1, 2, 3, 0x93, 1}},
+		{9, []byte{0xf2, 9, 0, 0x93, 1}},
+	} {
+		if _, err := Decompress(tc.width, 1, 24, tc.src); err != nil {
+			t.Fatalf("complete order %x: %v", tc.src, err)
+		}
+		for n := range len(tc.src) {
+			got, err := Decompress(tc.width, 1, 24, tc.src[:n])
+			if err == nil || got != nil {
+				t.Fatalf("accepted order %x truncated at %d", tc.src, n)
+			}
+		}
+	}
+}
+
+// TestInvalidInterleaved checks invalid orders and image dimensions.
+func TestInvalidInterleaved(t *testing.T) {
+	for _, tc := range []struct {
+		width, height int
+		src           []byte
+		want          error
+	}{
+		{1, 1, []byte{0xf0, 0, 0, 0xfd}, errDecompressFailed},
+		{1, 1, []byte{0xa1}, errDecompressFailed},
+		{1, 1, []byte{0xf5, 1, 0}, errDecompressFailed},
+		{1, 1, []byte{0xff, 1, 0}, errDecompressFailed},
+		{0, 1, []byte{1}, errDimensions},
+		{1, -1, []byte{1}, errDimensions},
+		{65536, 1, []byte{0xf0, 255, 255, 0xfd}, errDimensions},
+		{8193, 8192, []byte{1}, errDimensions},
+	} {
+		got, err := Decompress(tc.width, tc.height, 8, tc.src)
+		if got != nil || !errors.Is(err, tc.want) {
+			t.Fatalf("%dx%d stream %x: got %d bytes, %v, want %v", tc.width, tc.height, tc.src, len(got), err, tc.want)
+		}
+	}
+}
+
+// BenchmarkInterleaved measures mixed orders with a reusable tile buffer.
+func BenchmarkInterleaved(b *testing.B) {
+	for _, tc := range []struct {
+		name      string
+		bpp, size int
+	}{
+		{"8bpp", 8, 1}, {"16bpp", 16, 2}, {"24bpp", 24, 3},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			pixel := []byte{0x11, 0x33, 0x55}[:tc.size]
+			row := bytes.Repeat(pixel, 64)
+			block := make([]byte, 0, len(row)+15)
+			block = append(block, 0x80, 32) // 64 literal pixels.
+			block = append(block, row...)
+			block = append(block, 0, 32, 0x20, 32) // Copy the row, then XOR it.
+			block = append(block, 0x48, 1, 2, 4, 8, 16, 32, 64, 128)
+			src := bytes.Repeat(block, 16)
+			dst := make([]byte, 64*64*tc.size)
+			b.SetBytes(int64(len(dst)))
+			b.ReportAllocs()
+			for b.Loop() {
+				var err error
+				dst, err = DecompressInto(dst, 64, 64, tc.bpp, src)
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }

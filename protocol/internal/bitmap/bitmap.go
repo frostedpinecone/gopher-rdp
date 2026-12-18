@@ -1,4 +1,4 @@
-// Package bitmap shares surface limits and packet layout checks across
+// Package bitmap shares surface limits, packet checks and color math across
 // the RDP graphics decoders.
 package bitmap
 
@@ -45,4 +45,20 @@ func Resize(buf []byte, size int) []byte {
 		return make([]byte, size)
 	}
 	return buf[:size]
+}
+
+// SignedChroma recovers a signed Co/2 or Cg/2 sample for NSCodec and
+// planar YCoCg. The scale is 1 << (color loss level - 1).
+// Move the sign bit to bit 15, then sign-extend it back to bit 7.
+func SignedChroma(sample byte, scale int16) int16 {
+	return (int16(sample) * scale) << 8 >> 8
+}
+
+// ClampByte saturates a color component to the range [0, 255].
+func ClampByte(v int16) byte {
+	if v&^0xff == 0 {
+		return byte(v & 0xff)
+	}
+	// The sign selects 0 for negative values and 255 for positive overflow.
+	return byte(^(v >> 15) & 0xff)
 }

@@ -73,7 +73,7 @@
   },
   {
     "name": "Lose the sign of the recovered chroma",
-    "file": "protocol/nscodec/nscodec.go",
+    "file": "protocol/internal/bitmap/bitmap.go",
     "package": "./protocol/nscodec",
     "run": "^TestPaddedPlanes$",
     "old": "return (int16(sample) * scale) << 8 >> 8",

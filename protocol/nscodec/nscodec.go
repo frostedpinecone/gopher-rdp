@@ -174,8 +174,8 @@ func convertDirect(dst, luma, co, cg, alpha []byte, pixelCount int, colorLossLev
 	_ = dst[pixelCount*4-1]
 	for i := range pixelCount {
 		y := int16(luma[i])
-		coVal := signedChroma(co[i], scale)
-		cgVal := signedChroma(cg[i], scale)
+		coVal := bitmap.SignedChroma(co[i], scale)
+		cgVal := bitmap.SignedChroma(cg[i], scale)
 
 		r := y + coVal - cgVal
 		g := y + cgVal
@@ -183,9 +183,9 @@ func convertDirect(dst, luma, co, cg, alpha []byte, pixelCount int, colorLossLev
 
 		d := dst[:4]
 		dst = dst[4:]
-		d[0] = clampByte(r)
-		d[1] = clampByte(g)
-		d[2] = clampByte(b)
+		d[0] = bitmap.ClampByte(r)
+		d[1] = bitmap.ClampByte(g)
+		d[2] = bitmap.ClampByte(b)
 		d[3] = alpha[i]
 	}
 }
@@ -206,33 +206,18 @@ func convertSubsampled(dst, luma, co, cg, alpha []byte, width, height, stride in
 		for col := range width {
 			chromaIdx := chromaBase + col/2
 			y := int16(luma[row*stride+col])
-			coVal := signedChroma(co[chromaIdx], scale)
-			cgVal := signedChroma(cg[chromaIdx], scale)
+			coVal := bitmap.SignedChroma(co[chromaIdx], scale)
+			cgVal := bitmap.SignedChroma(cg[chromaIdx], scale)
 
 			d := dst[:4]
 			dst = dst[4:]
-			d[0] = clampByte(y + coVal - cgVal)
-			d[1] = clampByte(y + cgVal)
-			d[2] = clampByte(y - coVal - cgVal)
+			d[0] = bitmap.ClampByte(y + coVal - cgVal)
+			d[1] = bitmap.ClampByte(y + cgVal)
+			d[2] = bitmap.ClampByte(y - coVal - cgVal)
 			d[3] = alpha[pixel]
 			pixel++
 		}
 	}
-}
-
-// signedChroma restores the low byte of a shifted two's complement value.
-// Move the sign bit to bit 15, then sign-extend it back to bit 7.
-func signedChroma(sample byte, scale int16) int16 {
-	return (int16(sample) * scale) << 8 >> 8
-}
-
-// clampByte saturates a color component to the range [0, 255].
-func clampByte(v int16) byte {
-	if v&^0xff == 0 {
-		return byte(v & 0xff)
-	}
-	// The sign selects 0 for negative values and 255 for positive overflow.
-	return byte(^(v >> 15) & 0xff)
 }
 
 // NSCodec packet errors.

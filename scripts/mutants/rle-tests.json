@@ -1,0 +1,274 @@
+[
+  {
+    "name": "Insert a foreground pixel after crossing the first row",
+    "file": "protocol/rle/rle.go",
+    "package": "./protocol/rle",
+    "run": "^TestInterleavedScanlines$",
+    "old": "(start >= d.stride || end < d.stride)",
+    "new": "(start >= d.stride || end != d.stride)"
+  },
+  {
+    "name": "Clear foreground insertion at every row boundary",
+    "file": "protocol/rle/rle.go",
+    "package": "./protocol/rle",
+    "run": "^TestInterleavedScanlines$",
+    "old": "(start >= d.stride || end < d.stride)",
+    "new": "(start >= d.stride || end < d.stride) && end%d.stride != 0"
+  },
+  {
+    "name": "Use a single color for dithered pairs",
+    "file": "protocol/rle/rle.go",
+    "package": "./protocol/rle",
+    "run": "^TestInterleavedScanlines$",
+    "old": "size *= 2",
+    "new": "size *= 1"
+  },
+  {
+    "name": "Forget the replacement foreground for later runs",
+    "file": "protocol/rle/rle.go",
+    "package": "./protocol/rle",
+    "run": "^TestInterleavedScanlines$",
+    "old": "copy(d.fg, src[:size])",
+    "new": "copy(d.fg, src[:size])\n\t\tdefer copy(d.fg, []byte{255,255,255})"
+  },
+  {
+    "name": "Restart the bitmask on each row",
+    "file": "protocol/rle/rle.go",
+    "package": "./protocol/rle",
+    "run": "^TestInterleavedScanlines$",
+    "old": "row := d.copyBackground(pos, end)",
+    "new": "bit = 0\n\t\trow := d.copyBackground(pos, end)"
+  },
+  {
+    "name": "Interpret a mega mask length as groups of eight",
+    "file": "protocol/rle/rle.go",
+    "package": "./protocol/rle",
+    "run": "^TestInterleavedScanlines$",
+    "old": "return code, int(binary.LittleEndian.Uint16(src[1:])), 3",
+    "new": "n := int(binary.LittleEndian.Uint16(src[1:]))\n\t\tif code == setMasked { n *= 8 }\n\t\treturn code, n, 3"
+  },
+  {
+    "name": "Use the regular bias for extended lite runs",
+    "file": "protocol/rle/rle.go",
+    "package": "./protocol/rle",
+    "run": "^TestInterleavedScanlines$",
+    "old": "(tag>>4)-6, int(tag&15), 16",
+    "new": "(tag>>4)-6, int(tag&15), 32"
+  },
+  {
+    "name": "Lose the high byte of a long color run",
+    "file": "protocol/rle/rle.go",
+    "package": "./protocol/rle",
+    "run": "^TestInterleavedScanlines$",
+    "old": "int(binary.LittleEndian.Uint16(src[1:]))",
+    "new": "int(binary.LittleEndian.Uint16(src[1:]) & 0xff)"
+  },
+  {
+    "name": "Discard the interleaved reuse buffer",
+    "file": "protocol/rle/rle.go",
+    "package": "./protocol/rle",
+    "run": "^TestInterleavedScanlines$",
+    "old": "dst = bitmap.Resize(dst, n/4*size)",
+    "new": "dst = bitmap.Resize(nil, n/4*size)"
+  },
+  {
+    "name": "Return an incomplete bitmap",
+    "file": "protocol/rle/rle.go",
+    "package": "./protocol/rle",
+    "run": "^TestInterleavedSize$",
+    "old": "if d.pos != len(d.dst) {",
+    "new": "if false && d.pos != len(d.dst) {"
+  },
+  {
+    "name": "Accept excess 16-bit pixels",
+    "file": "protocol/rle/rle.go",
+    "package": "./protocol/rle",
+    "run": "^TestInterleavedSize$",
+    "old": "if count == 0 || count > (len(d.dst)-d.pos)/size {",
+    "new": "if bpp == 16 && count > (len(d.dst)-d.pos)/size { return dst,nil }\n\t\tif count == 0 || count > (len(d.dst)-d.pos)/size {"
+  },
+  {
+    "name": "Write a pixel before rejecting an oversized run",
+    "file": "protocol/rle/rle.go",
+    "package": "./protocol/rle",
+    "run": "^TestInterleavedSize$",
+    "old": "if count == 0 || count > (len(d.dst)-d.pos)/size {",
+    "new": "if count == 0 || count > (len(d.dst)-d.pos)/size {\n\t\t\tdst[0] = 0"
+  },
+  {
+    "name": "Accept a truncated foreground mask",
+    "file": "protocol/rle/rle.go",
+    "package": "./protocol/rle",
+    "run": "^TestInterleavedOrders$",
+    "old": "if len(src) < n {\n\t\t\treturn -1",
+    "new": "if len(src) < n {\n\t\t\treturn consumed+len(src)"
+  },
+  {
+    "name": "Accept partial packed colors",
+    "file": "protocol/rle/rle.go",
+    "package": "./protocol/rle",
+    "run": "^TestInterleavedOrders$",
+    "old": "if len(src) < size {\n\t\treturn -1",
+    "new": "if len(src) < size {\n\t\treturn len(src)"
+  },
+  {
+    "name": "Ignore zero-length mega orders",
+    "file": "protocol/rle/rle.go",
+    "package": "./protocol/rle",
+    "run": "^TestInvalidInterleaved$",
+    "old": "if count == 0 || count > (len(d.dst)-d.pos)/size {",
+    "new": "if header == 3 && count == 0 { src = src[3:]; continue }\n\t\tif count == 0 || count > (len(d.dst)-d.pos)/size {"
+  },
+  {
+    "name": "Accept unknown color orders",
+    "file": "protocol/rle/rle.go",
+    "package": "./protocol/rle",
+    "run": "^TestInvalidInterleaved$",
+    "old": "default:\n\t\treturn -1",
+    "new": "default:\n\t\treturn 0"
+  },
+  {
+    "name": "Permit an interleaved width outside the wire range",
+    "file": "protocol/rle/rle.go",
+    "package": "./protocol/rle",
+    "run": "^TestInvalidInterleaved$",
+    "old": "n := bitmap.RGBABytes(width, height)",
+    "new": "n := bitmap.RGBABytes(width, height)\n\tif width == 65536 { n = width*height*4 }"
+  },
+  {
+    "name": "Keep pixels from the previous tile on the first scanline",
+    "file": "protocol/rle/rle.go",
+    "package": "./protocol/rle",
+    "run": "^FuzzInterleaved$",
+    "old": "clear(row)",
+    "new": "_ = row"
+  },
+  {
+    "name": "Round down the odd compressed chroma row count",
+    "file": "protocol/rle/planar.go",
+    "package": "./protocol/rle",
+    "run": "^TestPlanarSubsampling$",
+    "old": "w, h := p.chromaWidth, p.chromaHeight",
+    "new": "w, h := p.chromaWidth, p.height/2"
+  },
+  {
+    "name": "Overwrite compressed chroma before reading it",
+    "file": "protocol/rle/planar.go",
+    "package": "./protocol/rle",
+    "run": "^TestPlanarSubsampling$",
+    "old": "for row := p.height - 1; row >= 0; row-- {",
+    "new": "for row := 0; row < p.height; row++ {"
+  },
+  {
+    "name": "Reuse only the first chroma sample of each row",
+    "file": "protocol/rle/planar.go",
+    "package": "./protocol/rle",
+    "run": "^TestPlanarSubsampling$",
+    "old": "row/2*p.chromaWidth + col/2",
+    "new": "row/2*p.chromaWidth"
+  },
+  {
+    "name": "Allocate a new planar surface despite spare capacity",
+    "file": "protocol/rle/planar.go",
+    "package": "./protocol/rle",
+    "run": "^TestPlanarSubsampling$",
+    "old": "dst = bitmap.Resize(dst, size)",
+    "new": "dst = bitmap.Resize(nil, size)"
+  },
+  {
+    "name": "Decode the raw alpha plane as the first color channel",
+    "file": "protocol/rle/planar.go",
+    "package": "./protocol/rle",
+    "run": "^TestPlanarColors$",
+    "old": "if p.header&planarNA == 0 {\n\t\tif len(src) < n {",
+    "new": "if false && p.header&planarNA == 0 {\n\t\tif len(src) < n {"
+  },
+  {
+    "name": "Ignore color loss on raw planes",
+    "file": "protocol/rle/planar.go",
+    "package": "./protocol/rle",
+    "run": "^TestPlanarColors$",
+    "old": "p.convert(dst, first, second, third, 1)",
+    "new": "_ = first"
+  },
+  {
+    "name": "Treat compressed chroma as RGB",
+    "file": "protocol/rle/planar.go",
+    "package": "./protocol/rle",
+    "run": "^TestPlanarColors$",
+    "old": "if p.header&planarCLLMask != 0 {\n\t\tp.convert(dst, dst",
+    "new": "if false && p.header&planarCLLMask != 0 {\n\t\tp.convert(dst, dst"
+  },
+  {
+    "name": "Apply twice the color loss scale",
+    "file": "protocol/rle/planar.go",
+    "package": "./protocol/rle",
+    "run": "^TestPlanarColors$",
+    "old": "((p.header & planarCLLMask) - 1)",
+    "new": "(p.header & planarCLLMask)"
+  },
+  {
+    "name": "Reject an empty control before the first sample",
+    "file": "protocol/rle/planar.go",
+    "package": "./protocol/rle",
+    "run": "^TestPlanarColors$",
+    "old": "raw, run := segmentLengths(src[0])",
+    "new": "if src[0] == 0 { return 0,errPlanarShort }\n\t\t\traw, run := segmentLengths(src[0])"
+  },
+  {
+    "name": "Skip the planar dimension error for a width outside the wire range",
+    "file": "protocol/rle/planar.go",
+    "package": "./protocol/rle",
+    "run": "^TestPlanarErrors$",
+    "old": "if size == 0 {",
+    "new": "if size == 0 && width <= 65535 {"
+  },
+  {
+    "name": "Accept chroma subsampling with no color loss",
+    "file": "protocol/rle/planar.go",
+    "package": "./protocol/rle",
+    "run": "^TestPlanarErrors$",
+    "old": "if p.header&planarCLLMask == 0 {",
+    "new": "if false && p.header&planarCLLMask == 0 {"
+  },
+  {
+    "name": "Return partial pixels after a failed compressed plane",
+    "file": "protocol/rle/planar.go",
+    "package": "./protocol/rle",
+    "run": "^TestPlanarErrors$",
+    "old": "if err := p.compressed(dst, src); err != nil {\n\t\treturn nil, err",
+    "new": "if err := p.compressed(dst, src); err != nil {\n\t\treturn dst, err"
+  },
+  {
+    "name": "Skip scanline checks for the alpha plane",
+    "file": "protocol/rle/planar.go",
+    "package": "./protocol/rle",
+    "run": "^TestPlanarErrors$",
+    "old": "if raw+run > left {",
+    "new": "if dst != nil && raw+run > left {"
+  },
+  {
+    "name": "Use the full row width for later segments",
+    "file": "protocol/rle/planar.go",
+    "package": "./protocol/rle",
+    "run": "^TestPlanarErrors$",
+    "old": "if raw+run > left {",
+    "new": "if raw+run > width {"
+  },
+  {
+    "name": "Leave raw pixel opacity unset",
+    "file": "protocol/rle/planar.go",
+    "package": "./protocol/rle",
+    "run": "^FuzzDecompressPlanar$",
+    "old": "r, second[i], third[i], 0xff",
+    "new": "r, second[i], third[i], 0"
+  },
+  {
+    "name": "Return transparent pixels after chroma conversion",
+    "file": "protocol/rle/planar.go",
+    "package": "./protocol/rle",
+    "run": "^FuzzDecompressPlanar$",
+    "old": "dst[i*4+3] = 0xff",
+    "new": "dst[i*4+3] = 0"
+  }
+]

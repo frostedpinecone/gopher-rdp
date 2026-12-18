@@ -65,6 +65,11 @@
   limit to each decoded RGBA bitmap and reject invalid run lengths.
 - Fixed ClearCodec subrectangles spilling into the next row. Cached glyphs
   can change shape only when the pixel count stays the same.
+- Fixed colors in planar bitmaps that use YCoCg, including images with
+  subsampled chroma and odd dimensions.
+- Interleaved RLE now rejects incomplete and oversized pixel runs at every
+  supported color depth. Both RLE decoders apply the 256 MiB surface limit
+  based on the RGBA image size.
 
 ## Inherited upstream history
 

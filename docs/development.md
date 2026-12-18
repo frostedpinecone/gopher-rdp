@@ -127,6 +127,8 @@ The repository includes targeted mutation cases.
   X.224 negotiation with in-memory transports.
 - [PPM cases](../scripts/mutants/ppm-tests.json) cover pixel output and write
   and close failures.
+- [RLE cases](../scripts/mutants/rle-tests.json) check interleaved run
+  lengths, foreground masks, planar scanlines, chroma and buffer reuse.
 - [Linux USB cases](../scripts/mutants/usb-tests.json) check the ioctl
   arguments, interface selection and claim fallback with simulated devices.
 - [Web cases](../scripts/mutants/web-tests.json) cover control messages and
