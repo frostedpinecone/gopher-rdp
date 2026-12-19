@@ -497,16 +497,19 @@ func (h *Handler) handleFormatDataRequest(payload []byte) {
 }
 
 // handleFormatDataResponse dispatches the reply using the active format.
-// The response itself carries no format ID.
+// The response itself carries no format ID, so one that answers no
+// request is dropped.
 func (h *Handler) handleFormatDataResponse(flags uint16, payload []byte) {
 	h.mu.Lock()
 	format := h.pendingFormat
 	deliver := h.enabled && !h.discardPending
 	text, image := h.onTextData, h.onImageData
 	h.mu.Unlock()
-	if format != 0 {
-		defer h.finishRequest()
+	if format == 0 {
+		h.log.Debug("dropped a format data response without a request")
+		return
 	}
+	defer h.finishRequest()
 	if flags&CBResponseOK == 0 {
 		h.log.Warn("server returned format data error")
 		return

@@ -111,6 +111,10 @@ func TestTextFromWire(t *testing.T) {
 	if got != "a\nb" {
 		t.Errorf("got %q, want %q", got, "a\nb")
 	}
+	// An application's larger buffer can hold other text after the null.
+	if got := textFromWire([]byte{0x61, 0, 0, 0, 0x7a, 0, 0x7a, 0}); got != "a" {
+		t.Errorf("text with bytes after its null = %q, want %q", got, "a")
+	}
 }
 
 // TestLineEndingRoundTrip covers empty and multiline text.
@@ -437,6 +441,81 @@ func TestClipboardBitmapRows(t *testing.T) {
 		}
 		if layout, err := parseDIB(dib[:offset+7]); err == nil || layout.pixels != nil {
 			t.Errorf("header %d admitted an incomplete last row", size)
+		}
+	}
+}
+
+// bitmap32 builds a one-row 32-bit DIB from four-byte pixels, with a
+// header of size bytes. Bitfield masks follow at offset 40, the red,
+// green and blue ones and, when given, an alpha mask at 52.
+func bitmap32(size, compression uint32, masks []uint32, pixels ...[4]byte) []byte {
+	offset := int(size)
+	if compression == biBitfields {
+		offset = max(offset, bihSize+4*len(masks))
+	}
+	dib := make([]byte, offset, offset+4*len(pixels))
+	binary.LittleEndian.PutUint32(dib, size)
+	binary.LittleEndian.PutUint32(dib[4:], uint32(len(pixels)))
+	binary.LittleEndian.PutUint32(dib[8:], 1)
+	binary.LittleEndian.PutUint16(dib[12:], 1)
+	binary.LittleEndian.PutUint16(dib[14:], 32)
+	binary.LittleEndian.PutUint32(dib[16:], compression)
+	for i, m := range masks {
+		binary.LittleEndian.PutUint32(dib[40+4*i:], m)
+	}
+	for _, p := range pixels {
+		dib = append(dib, p[:]...)
+	}
+	return dib
+}
+
+// TestBitmapAlphaAndMasks converts 32-bit bitmaps whose fourth byte is
+// unused, used or declared alpha, with the channels at the bytes their
+// masks select, and refuses masks that do not select whole bytes.
+func TestBitmapAlphaAndMasks(t *testing.T) {
+	standard := []uint32{0xff0000, 0xff00, 0xff}
+	for _, tc := range []struct {
+		name string
+		dib  []byte
+		want []color.NRGBA
+	}{
+		{"BI_RGB with unused fourth bytes", bitmap32(40, biRGB, nil, [4]byte{10, 20, 30, 0}, [4]byte{40, 50, 60, 0}),
+			[]color.NRGBA{{30, 20, 10, 255}, {60, 50, 40, 255}}},
+		{"BI_RGB with alpha", bitmap32(40, biRGB, nil, [4]byte{10, 20, 30, 0}, [4]byte{40, 50, 60, 128}),
+			[]color.NRGBA{{30, 20, 10, 0}, {60, 50, 40, 128}}},
+		{"bitfields with unused fourth bytes", bitmap32(40, biBitfields, standard, [4]byte{10, 20, 30, 0}),
+			[]color.NRGBA{{30, 20, 10, 255}}},
+		{"V5 header with an alpha mask", bitmap32(124, biBitfields, append(standard, 0xff000000), [4]byte{10, 20, 30, 0}),
+			[]color.NRGBA{{30, 20, 10, 0}}},
+		{"V5 header with an alpha mask on a color", bitmap32(124, biBitfields, append(standard, 0xff), [4]byte{10, 20, 30, 0}),
+			[]color.NRGBA{{30, 20, 10, 255}}},
+		{"red in the first byte", bitmap32(40, biBitfields, []uint32{0xff, 0xff00, 0xff0000}, [4]byte{1, 2, 3, 0}),
+			[]color.NRGBA{{1, 2, 3, 255}}},
+		{"alpha in the first byte", bitmap32(40, biBitfields, []uint32{0xff000000, 0xff0000, 0xff00}, [4]byte{0x80, 0x10, 0x20, 0x30}),
+			[]color.NRGBA{{0x30, 0x20, 0x10, 0x80}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := dibToPNG(tc.dib)
+			if err != nil {
+				t.Fatal(err)
+			}
+			img, err := png.Decode(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for x, want := range tc.want {
+				if got := color.NRGBAModel.Convert(img.At(x, 0)); got != want {
+					t.Errorf("pixel %d = %v, want %v", x, got, want)
+				}
+			}
+		})
+	}
+	for _, masks := range [][]uint32{
+		{0xf800, 0x07e0, 0x001f}, {0xff0000, 0xff00, 0x1f},
+		{0xff0000, 0xff0000, 0xff}, {0xff0000, 0xff00, 0xff0000}, {0xff0000, 0xff00, 0xff00},
+	} {
+		if _, err := dibToPNG(bitmap32(40, biBitfields, masks, [4]byte{1, 2, 3, 4})); err == nil {
+			t.Errorf("masks %#x were accepted", masks)
 		}
 	}
 }

@@ -60,9 +60,13 @@ func textToWire(text string) []byte {
 }
 
 // textFromWire converts RDP clipboard wire format to a Go string:
-// UTF-16LE decode, strip null terminator, CR-LF → LF normalization.
+// UTF-16LE decode, end at the first null, CR-LF → LF normalization. An
+// application can leave other bytes after the null in a larger buffer.
 func textFromWire(data []byte) string {
 	s := decodeUTF16LE(data)
+	if end := strings.IndexByte(s, 0); end >= 0 {
+		s = s[:end]
+	}
 	return strings.ReplaceAll(s, "\r\n", "\n")
 }
 
@@ -81,10 +85,51 @@ const maxDIBPixels = (64<<20 - pduHeaderSize - bihSize) / 4
 
 // dibLayout describes the validated, padded scanlines in a CF_DIB payload.
 type dibLayout struct {
-	width, height int
-	stride, bpp   int
-	topDown       bool
-	pixels        []byte
+	width, height    int
+	stride, bpp      int
+	topDown          bool
+	pixels           []byte
+	red, green, blue int  // byte offsets of the color channels in a pixel
+	alpha            int  // byte offset of a 32-bit pixel's fourth byte, -1 at 24 bits
+	alphaMask        bool // the header declares that byte as alpha
+}
+
+// maskByte returns which byte of a pixel an 8-bit channel mask selects.
+func maskByte(mask uint32) (int, bool) {
+	for i := range 4 {
+		if mask == 0xff<<(8*i) {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// setChannels records where each pixel keeps its channels: blue, green
+// and red, then a fourth byte at 32 bits, unless bitfield masks say
+// otherwise. The red, green and blue masks follow a 40-byte header and sit
+// at the same offsets inside longer ones, which from 56 bytes on add an
+// alpha mask.
+func (d *dibLayout) setChannels(dib []byte, headerSize, compression uint32) error {
+	d.red, d.green, d.blue, d.alpha = 2, 1, 0, -1
+	if d.bpp == 4 {
+		d.alpha = 3
+	}
+	if compression != biBitfields {
+		return nil
+	}
+	var ok [3]bool
+	d.red, ok[0] = maskByte(binary.LittleEndian.Uint32(dib[40:]))
+	d.green, ok[1] = maskByte(binary.LittleEndian.Uint32(dib[44:]))
+	d.blue, ok[2] = maskByte(binary.LittleEndian.Uint32(dib[48:]))
+	if ok != [3]bool{true, true, true} || d.red == d.green || d.red == d.blue || d.green == d.blue {
+		return fmt.Errorf("cliprdr: unsupported DIB channel masks")
+	}
+	d.alpha = 6 - d.red - d.green - d.blue // the byte the three channels leave
+	if headerSize >= 56 {
+		a, ok := maskByte(binary.LittleEndian.Uint32(dib[52:]))
+		d.alphaMask = ok && a == d.alpha
+	}
+	return nil
 }
 
 // parseDIB checks dimensions and row storage before allocating an image.
@@ -130,10 +175,36 @@ func parseDIB(dib []byte) (dibLayout, error) {
 	if offset > len(dib) || stride > (len(dib)-offset)/height {
 		return dibLayout{}, fmt.Errorf("cliprdr: DIB data truncated for %dx%d image", width, height)
 	}
-	return dibLayout{
+	d := dibLayout{
 		width: width, height: height, bpp: bpp, stride: stride,
 		topDown: header.Height < 0, pixels: dib[offset:],
-	}, nil
+	}
+	if err := d.setChannels(dib, header.Size, header.Compression); err != nil {
+		return dibLayout{}, err
+	}
+	return d, nil
+}
+
+// hasAlpha reports whether a 32-bit bitmap's fourth byte is alpha: when
+// its header says so, or when some pixel's is not zero. Without an alpha
+// mask the byte is documented as unused, and Windows leaves it zero; read
+// as alpha, it would make the whole image transparent.
+func (d *dibLayout) hasAlpha() bool {
+	if d.alpha < 0 {
+		return false
+	}
+	if d.alphaMask {
+		return true
+	}
+	for y := range d.height {
+		row := d.pixels[y*d.stride:]
+		for x := range d.width {
+			if row[x*d.bpp+d.alpha] != 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // dibToPNG converts padded BGR or BGRA rows to a top-down PNG.
@@ -143,6 +214,7 @@ func dibToPNG(dib []byte) ([]byte, error) {
 		return nil, err
 	}
 	img := image.NewNRGBA(image.Rect(0, 0, d.width, d.height))
+	alpha := d.hasAlpha()
 	for y := range d.height {
 		srcY := y
 		if !d.topDown {
@@ -152,11 +224,11 @@ func dibToPNG(dib []byte) ([]byte, error) {
 		dst := img.Pix[y*img.Stride:]
 		for x := range d.width {
 			off := x * d.bpp
-			alpha := byte(255)
-			if d.bpp == 4 {
-				alpha = src[off+3]
+			a := byte(255)
+			if alpha {
+				a = src[off+d.alpha]
 			}
-			dst[4*x], dst[4*x+1], dst[4*x+2], dst[4*x+3] = src[off+2], src[off+1], src[off], alpha
+			dst[4*x], dst[4*x+1], dst[4*x+2], dst[4*x+3] = src[off+d.red], src[off+d.green], src[off+d.blue], a
 		}
 	}
 

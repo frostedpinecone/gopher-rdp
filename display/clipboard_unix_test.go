@@ -131,3 +131,25 @@ exit "$RESULT"`)
 		})
 	}
 }
+
+// TestReadClipboardText keeps the trailing line breaks of copied text
+// and removes only the one that PowerShell adds to its output.
+func TestReadClipboardText(t *testing.T) {
+	for _, tc := range []struct {
+		name, tool string
+		method     clipMethod
+		script     string
+		want       string
+	}{
+		{"whole lines", "wl-paste", clipWlCopy, `printf 'line\n\n'`, "line\n\n"},
+		{"PowerShell", "powershell.exe", clipPowershell, `printf 'a\r\nb\r\n\r\n'`, "a\r\nb\r\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeClipboard(t, tc.tool, tc.script)
+			got, err := tc.method.readText(t.Context())
+			if err != nil || got != tc.want {
+				t.Errorf("read %q, %v, want %q", got, err, tc.want)
+			}
+		})
+	}
+}

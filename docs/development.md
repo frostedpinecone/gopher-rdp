@@ -206,7 +206,10 @@ and run it again.
   with an in-memory channel, and that a copy replaces the whole local
   clipboard, lists name only what is held and go out in order after
   Monitor Ready, a remote copy clears the local data, a reconnect keeps
-  the clipboard state, and the viewers request what they can place.
+  the clipboard state, and the viewers request what they can place. They
+  also check which byte of a 32-bit bitmap is alpha and where its masks
+  put the colors, text that ends at its NUL, and the line breaks read
+  from the local clipboard.
 - [Display cases](../scripts/mutants/display-tests.json) cover pixel conversion,
   monitor clipping and WebSocket frames. Clipboard tests on Linux and macOS
   use temporary helper programs and leave the system clipboard untouched.

@@ -391,6 +391,12 @@
   the image. The browser and multi-monitor viewers no longer fetch
   images they cannot use, and the multi-monitor viewer writes the local
   clipboard once instead of once per window.
+- A 32-bit bitmap copied in the remote session no longer arrives fully
+  transparent. Its fourth byte counts as alpha only when the bitmap
+  declares an alpha mask or some pixel sets it, and bitfield masks now
+  place the colors instead of being assumed. Received clipboard text ends
+  at its first NUL, a reply nobody asked for is dropped, and reading the
+  local clipboard keeps the trailing line breaks of the copied text.
 
 ## Inherited upstream history
 

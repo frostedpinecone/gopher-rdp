@@ -569,22 +569,24 @@ func TestHandlerDataRequestResponse_Empty(t *testing.T) {
 	}
 }
 
-// TestHandlerTextDataCallback delivers decoded Unicode text.
+// TestHandlerTextDataCallback delivers the decoded Unicode text that
+// answers a request, and drops a response that answers none.
 func TestHandlerTextDataCallback(t *testing.T) {
 	h := NewHandler(func([]byte) error { return nil }, testLog)
 
-	var gotText string
+	var got []string
 	h.OnTextData(func(text string) {
-		gotText = text
+		got = append(got, text)
 	})
 
-	// Simulate server sending format data response with "Hello"
-	wireData := textToWire("Hello")
-	respPDU := encodeFormatDataResponse(true, wireData)
-	h.ProcessPDU(respPDU)
+	if err := h.RequestRemoteText(); err != nil {
+		t.Fatal(err)
+	}
+	h.ProcessPDU(encodeFormatDataResponse(true, textToWire("Hello")))
+	h.ProcessPDU(encodeFormatDataResponse(true, textToWire("unasked")))
 
-	if gotText != "Hello" {
-		t.Errorf("got %q, want %q", gotText, "Hello")
+	if !slices.Equal(got, []string{"Hello"}) {
+		t.Errorf("delivered %q, want only the requested %q", got, "Hello")
 	}
 }
 

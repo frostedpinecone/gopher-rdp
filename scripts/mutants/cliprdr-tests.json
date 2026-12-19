@@ -358,5 +358,117 @@
     "run": "^TestSendToPrimary$",
     "old": "\t\tif m.Primary {\n\t\t\tsendToChild(s.children[i], msgType, payload)",
     "new": "\t\tif true || m.Primary {\n\t\t\tsendToChild(s.children[i], msgType, payload)"
+  },
+  {
+    "name": "Read the unused fourth byte as alpha",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestBitmapAlphaAndMasks$",
+    "old": "\tif d.alphaMask {\n\t\treturn true\n\t}",
+    "new": "\tif true || d.alphaMask {\n\t\treturn true\n\t}"
+  },
+  {
+    "name": "Ignore a declared alpha mask",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestBitmapAlphaAndMasks$",
+    "old": "\tif d.alphaMask {\n\t\treturn true\n\t}",
+    "new": "\tif false && d.alphaMask {\n\t\treturn true\n\t}"
+  },
+  {
+    "name": "Take an alpha mask on a color byte",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestBitmapAlphaAndMasks$",
+    "old": "d.alphaMask = ok && a == d.alpha",
+    "new": "d.alphaMask = ok || a == d.alpha"
+  },
+  {
+    "name": "Ignore the channel masks",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestBitmapAlphaAndMasks$",
+    "old": "\tif compression != biBitfields {\n\t\treturn nil\n\t}",
+    "new": "\tif true || compression != biBitfields {\n\t\treturn nil\n\t}"
+  },
+  {
+    "name": "Accept a mask that selects no whole byte",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestBitmapAlphaAndMasks$",
+    "old": "\tif ok != [3]bool{true, true, true} ||",
+    "new": "\tif false && ok != [3]bool{true, true, true} ||"
+  },
+  {
+    "name": "Accept red and green on one byte",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestBitmapAlphaAndMasks$",
+    "old": "|| d.red == d.green ||",
+    "new": "|| false && d.red == d.green ||"
+  },
+  {
+    "name": "Accept red and blue on one byte",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestBitmapAlphaAndMasks$",
+    "old": "|| d.red == d.blue ||",
+    "new": "|| false && d.red == d.blue ||"
+  },
+  {
+    "name": "Accept green and blue on one byte",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestBitmapAlphaAndMasks$",
+    "old": "|| d.green == d.blue {",
+    "new": "|| false && d.green == d.blue {"
+  },
+  {
+    "name": "Take alpha from the last byte always",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestBitmapAlphaAndMasks$",
+    "old": "\td.alpha = 6 - d.red - d.green - d.blue",
+    "new": "\td.alpha = 3 + 0*(d.red+d.green+d.blue)"
+  },
+  {
+    "name": "Read colors in BGR order always",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestBitmapAlphaAndMasks$",
+    "old": "src[off+d.red], src[off+d.green], src[off+d.blue]",
+    "new": "src[off+2], src[off+1], src[off+0*d.red*d.green*d.blue]"
+  },
+  {
+    "name": "Keep text after the null",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestTextFromWire$",
+    "old": "\tif end := strings.IndexByte(s, 0); end >= 0 {",
+    "new": "\tif end := strings.IndexByte(s, 0); end > len(s) {"
+  },
+  {
+    "name": "Deliver a response nobody asked for",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestHandlerTextDataCallback$",
+    "old": "\tif format == 0 {\n\t\th.log.Debug(\"dropped",
+    "new": "\tif false && format == 0 {\n\t\th.log.Debug(\"dropped"
+  },
+  {
+    "name": "Strip every helper's trailing line breaks",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^TestReadClipboardText$",
+    "old": "\treturn out.String(), nil\n}",
+    "new": "\treturn strings.TrimRight(out.String(), \"\\r\\n\"), nil\n}"
+  },
+  {
+    "name": "Keep PowerShell's own line break",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^TestReadClipboardText$",
+    "old": "\t\treturn strings.TrimSuffix(out.String(), \"\\r\\n\"), nil",
+    "new": "\t\treturn out.String(), nil"
   }
 ]

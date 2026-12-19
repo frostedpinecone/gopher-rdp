@@ -207,7 +207,11 @@ Turning sharing off clears the queue and discards the outstanding reply.
 The [clipboard handler](../protocol/cliprdr/encoding.go) checks the PNG
 dimensions before decoding pixels. The outgoing bitmap must fit in 64 MiB,
 including the headers. Each pixel takes four bytes, regardless of the
-compressed PNG size.
+compressed PNG size. An incoming 32-bit bitmap keeps its fourth byte as
+alpha only when its header declares an alpha mask or some pixel's
+fourth byte is set; otherwise that byte is unused and the PNG is opaque.
+Received text ends at its first NUL, and a reply that answers no request
+is dropped.
 
 Register the following callbacks before connecting. This example reports
 availability and size only. It leaves the request for content to the

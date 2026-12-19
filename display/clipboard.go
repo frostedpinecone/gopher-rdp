@@ -74,9 +74,15 @@ func runClipboard(ctx context.Context, cmd *exec.Cmd) error {
 func ReadClipboard() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), clipboardTimeout)
 	defer cancel()
+	return getMethod().readText(ctx)
+}
 
+// readText returns the clipboard's text as copied. Only PowerShell adds a
+// line break of its own, which is removed; the other helpers print the
+// text unchanged, trailing line breaks included.
+func (m clipMethod) readText(ctx context.Context) (string, error) {
 	var cmd *exec.Cmd
-	switch getMethod() {
+	switch m {
 	case clipWlCopy:
 		cmd = exec.CommandContext(ctx, "wl-paste", "--no-newline")
 	case clipXClip:
@@ -95,7 +101,10 @@ func ReadClipboard() (string, error) {
 	if err := runClipboard(ctx, cmd); err != nil {
 		return "", err
 	}
-	return strings.TrimRight(out.String(), "\r\n"), nil
+	if m == clipPowershell {
+		return strings.TrimSuffix(out.String(), "\r\n"), nil
+	}
+	return out.String(), nil
 }
 
 // WriteClipboard writes text to the system clipboard.
