@@ -1,0 +1,90 @@
+[
+  {
+    "name": "Write Hex2 in lowercase",
+    "file": "util/sloghex.go",
+    "package": "./util",
+    "old": "\"0x%02X\", uint8(h)",
+    "new": "\"0x%02x\", uint8(h)",
+    "run": "^TestHexAttrs$"
+  },
+  {
+    "name": "Pad Hex4 to two digits",
+    "file": "util/sloghex.go",
+    "package": "./util",
+    "old": "\"0x%04X\", uint16(h)",
+    "new": "\"0x%02X\", uint16(h)",
+    "run": "^TestHexAttrs$"
+  },
+  {
+    "name": "Pad Hex8 to four digits",
+    "file": "util/sloghex.go",
+    "package": "./util",
+    "old": "\"0x%08X\", uint32(h)",
+    "new": "\"0x%04X\", uint32(h)",
+    "run": "^TestHexAttrs$"
+  },
+  {
+    "name": "Truncate Hex4 to a byte",
+    "file": "util/sloghex.go",
+    "package": "./util",
+    "old": "\"0x%04X\", uint16(h)",
+    "new": "\"0x%04X\", uint8(h)",
+    "run": "^TestHexAttrs$"
+  },
+  {
+    "name": "Truncate Hex8 to 16 bits",
+    "file": "util/sloghex.go",
+    "package": "./util",
+    "old": "\"0x%08X\", uint32(h)",
+    "new": "\"0x%08X\", uint16(h)",
+    "run": "^TestHexAttrs$"
+  },
+  {
+    "name": "Write Bytes in uppercase",
+    "file": "util/sloghex.go",
+    "package": "./util",
+    "old": "slog.StringValue(hex.EncodeToString(h))",
+    "new": "slog.StringValue(fmt.Sprintf(\"%X\", []byte(h)) + hex.EncodeToString(nil))",
+    "run": "^TestHexAttrs$"
+  },
+  {
+    "name": "Format Hex2 eagerly",
+    "file": "util/sloghex.go",
+    "package": "./util",
+    "old": "{ return slog.Any(key, h2(val)) }",
+    "new": "{ return slog.String(key, h2(val).LogValue().String()) }",
+    "run": "^TestHexAttrs$"
+  },
+  {
+    "name": "Format Hex4 eagerly",
+    "file": "util/sloghex.go",
+    "package": "./util",
+    "old": "{ return slog.Any(key, h4(val)) }",
+    "new": "{ return slog.String(key, h4(val).LogValue().String()) }",
+    "run": "^TestHexAttrs$"
+  },
+  {
+    "name": "Format Hex8 eagerly",
+    "file": "util/sloghex.go",
+    "package": "./util",
+    "old": "{ return slog.Any(key, h8(val)) }",
+    "new": "{ return slog.String(key, h8(val).LogValue().String()) }",
+    "run": "^TestHexAttrs$"
+  },
+  {
+    "name": "Format Bytes eagerly",
+    "file": "util/sloghex.go",
+    "package": "./util",
+    "old": "{ return slog.Any(key, hBytes(val)) }",
+    "new": "{ return slog.String(key, hBytes(val).LogValue().String()) }",
+    "run": "^TestHexAttrs$"
+  },
+  {
+    "name": "Ignore the key",
+    "file": "util/sloghex.go",
+    "package": "./util",
+    "old": "func Hex2(key string, val uint8) slog.Attr { return slog.Any(key, h2(val)) }",
+    "new": "func Hex2(key string, val uint8) slog.Attr { return slog.Any(key+\"_\", h2(val)) }",
+    "run": "^TestHexAttrs$"
+  }
+]
