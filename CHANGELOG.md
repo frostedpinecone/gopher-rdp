@@ -289,6 +289,21 @@
   read-only drive opens files for reading only. File times outside the
   years 1678 to 2262 are no longer garbled. These changes follow the
   specification and FreeRDP but have not been tried against Windows.
+- A server can no longer crash the client through a redirected serial or
+  parallel port. A read length near 4 GiB wrapped around and panicked,
+  ending the client, and a control request whose input length wrapped
+  panicked too. Port reads are limited to 16 MiB, refused before any
+  buffer is reserved, and no longer hold up other devices' requests
+  while a parallel port waits for data. Closing the session now closes
+  open ports.
+- Serial ports on Linux now take the baud rate the server sets. The
+  client wrote it to fields of Go's terminal settings that the kernel
+  does not read, so the port stayed at its old speed and always reported
+  9600. Setting DTR, RTS, break, XON/XOFF or a purge now reports failure
+  when the port refuses it, and failed reads and writes keep their reply
+  fields. On Windows, the special characters of SET_CHARS went to the
+  wrong fields of the port settings; this fix has not been tried on
+  Windows.
 
 ## Inherited upstream history
 

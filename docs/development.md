@@ -335,6 +335,14 @@ The repository includes targeted mutation cases.
   and the ADD_DEVICE strings. [FuzzTransferRequest](../protocol/urbdrc/transfer_fuzz_test.go)
   checks the completions and device requests for arbitrary transfer
   requests, and `FuzzReadMSUSBConfig` the configuration reader.
+- [Port redirection cases](../scripts/mutants/rdpdr-port-tests.json)
+  check [serial and parallel ports](../protocol/rdpdr/port_linux_test.go)
+  on a pseudo-terminal: the read limit, the fields of failed replies,
+  the baud rate in the kernel's speed bits, raw mode, purges, the line
+  and flow control conversions, closing ports with the handler, and the
+  Windows settings conversions, which run on every system.
+  [FuzzSerialIRP](../protocol/rdpdr/port_fuzz_linux_test.go) checks the
+  reply to any request to an open serial port.
 - [Drive redirection cases](../scripts/mutants/rdpdr-drive-tests.json)
   check [the drive](../protocol/rdpdr/drive_irp_test.go)'s create
   dispositions, the fields of failed replies, offset limits, rename

@@ -273,17 +273,15 @@ func (h *Handler) AddSmartcard(deviceID uint32, backend ScardBackend) {
 	h.devices[deviceID] = NewSmartcardDevice(deviceID, backend, h.log)
 }
 
-// Close releases resources held by RDPDR devices. In particular, it cancels
-// outstanding blocking smartcard operations so their goroutines can exit.
+// Close releases resources held by RDPDR devices: it cancels outstanding
+// blocking smartcard operations so their goroutines can exit, and closes
+// the files of drives and the handles of serial and parallel ports.
 func (h *Handler) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, dev := range h.devices {
-		switch dev := dev.(type) {
-		case *SmartcardDevice:
-			dev.Close()
-		case *DiskDevice:
-			dev.Close()
+		if c, ok := dev.(interface{ Close() }); ok {
+			c.Close()
 		}
 	}
 }

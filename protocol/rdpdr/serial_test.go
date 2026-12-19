@@ -6,6 +6,7 @@ import (
 	"testing"
 )
 
+// TestSerialDeviceInterface checks a serial port's ID, type and name.
 func TestSerialDeviceInterface(t *testing.T) {
 	dev := NewSerialDevice(5, "COM3", "/dev/ttyUSB0", slog.New(slog.DiscardHandler))
 	var d Device = dev // verify interface compliance
@@ -21,6 +22,7 @@ func TestSerialDeviceInterface(t *testing.T) {
 	}
 }
 
+// TestSerialIoctlCodes checks the serial IOCTL codes against ntddser.h.
 func TestSerialIoctlCodes(t *testing.T) {
 	// Verify IOCTL codes match MS-RDPESP / ntddser.h
 	tests := []struct {
@@ -65,6 +67,8 @@ func TestSerialIoctlCodes(t *testing.T) {
 	}
 }
 
+// TestSerialTimeoutsRoundTrip checks that SET_TIMEOUTS is returned by
+// GET_TIMEOUTS.
 func TestSerialTimeoutsRoundTrip(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {
@@ -135,6 +139,8 @@ func TestSerialTimeoutsRoundTrip(t *testing.T) {
 	}
 }
 
+// TestSerialWaitMaskRoundTrip checks that SET_WAIT_MASK is returned by
+// GET_WAIT_MASK.
 func TestSerialWaitMaskRoundTrip(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {
@@ -191,6 +197,7 @@ func TestSerialWaitMaskRoundTrip(t *testing.T) {
 	}
 }
 
+// TestSerialGetProperties checks the SERIAL_COMMPROP a port reports.
 func TestSerialGetProperties(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {
@@ -227,6 +234,7 @@ func TestSerialGetProperties(t *testing.T) {
 	}
 }
 
+// TestSerialDeviceListAnnounce checks a serial port's DEVICE_ANNOUNCE.
 func TestSerialDeviceListAnnounce(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {
@@ -277,6 +285,8 @@ func TestSerialDeviceListAnnounce(t *testing.T) {
 	}
 }
 
+// TestSerialCapPortAdvertised checks that a serial port adds the port
+// capability set.
 func TestSerialCapPortAdvertised(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {

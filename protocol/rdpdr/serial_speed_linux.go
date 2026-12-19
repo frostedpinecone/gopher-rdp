@@ -4,11 +4,18 @@ package rdpdr
 
 import "syscall"
 
+// cbaud is CBAUD, the speed bits of c_cflag, from asm-generic/termbits.h,
+// which x86, ARM and RISC-V use; the syscall package does not define it.
+const cbaud = 0x100F
+
+// setTermiosSpeed sets t's speed in the CBAUD bits of c_cflag, where
+// TCSETS reads it. Termios's Ispeed and Ospeed follow glibc's struct
+// termios and never reach the kernel through TCSETS.
 func setTermiosSpeed(t *syscall.Termios, speed uint32) {
-	t.Ispeed = speed
-	t.Ospeed = speed
+	t.Cflag = t.Cflag&^cbaud | speed&cbaud
 }
 
+// getTermiosSpeed returns t's speed from the CBAUD bits of c_cflag.
 func getTermiosSpeed(t *syscall.Termios) uint32 {
-	return t.Ispeed
+	return t.Cflag & cbaud
 }

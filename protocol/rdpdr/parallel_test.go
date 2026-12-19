@@ -6,6 +6,7 @@ import (
 	"testing"
 )
 
+// TestParallelDeviceInterface checks a parallel port's ID, type and name.
 func TestParallelDeviceInterface(t *testing.T) {
 	dev := NewParallelDevice(7, "LPT1", "/dev/lp0", slog.New(slog.DiscardHandler))
 	var d Device = dev // verify interface compliance
@@ -21,6 +22,8 @@ func TestParallelDeviceInterface(t *testing.T) {
 	}
 }
 
+// TestParallelUnsupportedIRP checks that a parallel port refuses requests
+// it does not handle.
 func TestParallelUnsupportedIRP(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {
@@ -49,6 +52,8 @@ func TestParallelUnsupportedIRP(t *testing.T) {
 	}
 }
 
+// TestParallelDeviceControl checks that a parallel port answers an IOCTL
+// with success.
 func TestParallelDeviceControl(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {
@@ -83,6 +88,7 @@ func TestParallelDeviceControl(t *testing.T) {
 	}
 }
 
+// TestParallelDeviceListAnnounce checks a parallel port's DEVICE_ANNOUNCE.
 func TestParallelDeviceListAnnounce(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {
@@ -126,6 +132,7 @@ func TestParallelDeviceListAnnounce(t *testing.T) {
 	}
 }
 
+// TestMixedDeviceList checks a device list with ports and a drive.
 func TestMixedDeviceList(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {

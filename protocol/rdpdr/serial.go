@@ -1,16 +1,19 @@
-// Serial port redirection device (MS-RDPESP).
-// IRP dispatch and IOCTL code definitions are platform-independent;
-// actual device I/O lives in serial_unix.go / serial_windows.go.
+// Serial port redirection device (MS-RDPESP). Requests that leave the
+// port alone, and the parsing of the rest, are shared; serial_unix.go and
+// serial_windows.go answer the IOCTLs that read or change the port.
 
 package rdpdr
 
 import (
+	"context"
 	"encoding/binary"
+	"fmt"
 	"log/slog"
-	"sync"
 )
 
-// Serial IOCTL codes (MS-RDPESP 2.2.2, derived from ntddser.h)
+// Serial IOCTL codes (MS-RDPESP 2.2.2, derived from ntddser.h). The
+// table in MS-RDPESP 2.2.2 swaps GET_CHARS and SET_CHARS; ntddser.h
+// defines GET_CHARS as function 22 (0x58) and SET_CHARS as 23 (0x5C).
 const (
 	ioctlSerialSetBaudRate    uint32 = 0x001B0004
 	ioctlSerialGetBaudRate    uint32 = 0x001B0050
@@ -44,75 +47,134 @@ const (
 	ioctlSerialConfigSize     uint32 = 0x001B0080
 )
 
-// Windows modem status register bits (MS-RDPESP)
+// SERIAL_HANDFLOW bits the client maps to the port's flow control
+// (ntddser.h).
 const (
-	msrCTSOn  = 0x10
-	msrDSROn  = 0x20
-	msrRingOn = 0x40
-	msrDCDOn  = 0x80
+	serialDTRControl   = 0x01 // ControlHandShake: SERIAL_DTR_CONTROL
+	serialCTSHandshake = 0x08 // ControlHandShake: SERIAL_CTS_HANDSHAKE
+	serialDSRHandshake = 0x10 // ControlHandShake: SERIAL_DSR_HANDSHAKE
+	serialAutoTransmit = 0x01 // FlowReplace: SERIAL_AUTO_TRANSMIT
+	serialAutoReceive  = 0x02 // FlowReplace: SERIAL_AUTO_RECEIVE
+	serialRTSHandshake = 0x40 // FlowReplace: SERIAL_RTS_HANDSHAKE
 )
 
-// Windows SERIAL_PURGE flags
+// GET_DTRRTS bits (ntddser.h).
 const (
-	serialPurgeTxAbort = 0x00000001
-	serialPurgeRxAbort = 0x00000002
-	serialPurgeTxClear = 0x00000004
-	serialPurgeRxClear = 0x00000008
+	serialDTRState = 0x01 // SERIAL_DTR_STATE
+	serialRTSState = 0x02 // SERIAL_RTS_STATE
 )
 
-// SerialDevice represents a redirected serial port.
-type SerialDevice struct {
-	id   uint32
-	name string // e.g. "COM3"
-	path string // e.g. "/dev/ttyUSB0" or "COM3"
-	log  *slog.Logger
-	mu   sync.Mutex
-	fd   uintptr // platform handle, invalidPortHandle when closed
-
-	// Cached state for GET IOCTLs
+// serialState is what the GET IOCTLs of a SerialDevice return from the
+// device rather than the port, guarded by the port's mu.
+type serialState struct {
 	waitMask uint32
 	timeouts [20]byte // SERIAL_TIMEOUTS (5 x uint32)
 	chars    [6]byte  // SERIAL_CHARS
 	handflow [16]byte // SERIAL_HANDFLOW
-	dtrRts   uint32   // cached DTR/RTS state for Windows GetDTRRTS
 }
 
 // NewSerialDevice creates a new serial port device.
 func NewSerialDevice(id uint32, name, path string, log *slog.Logger) *SerialDevice {
-	return &SerialDevice{
-		id:   id,
-		name: name,
-		path: path,
-		log:  log.With("device", name),
-		fd:   invalidPortHandle,
-	}
+	return &SerialDevice{port: newPort(id, name, path, log)}
 }
-
-// ID returns the device ID.
-func (s *SerialDevice) ID() uint32 { return s.id }
 
 // Type returns DeviceTypeSerial.
 func (s *SerialDevice) Type() uint32 { return DeviceTypeSerial }
-
-// Name returns the device display name.
-func (s *SerialDevice) Name() string { return s.name }
 
 // HandleIRP dispatches an I/O request to the appropriate handler.
 func (s *SerialDevice) HandleIRP(h *Handler, req *IORequest) {
 	switch req.MajorFn {
 	case IrpCreate:
-		s.handleCreate(h, req)
+		s.create(h, req, s.openPort)
 	case IrpClose:
-		s.handleClose(h, req)
+		s.close(h, req)
 	case IrpRead:
-		s.handleRead(h, req)
+		s.read(h, req)
 	case IrpWrite:
-		s.handleWrite(h, req)
+		s.write(h, req)
 	case IrpDeviceControl:
 		s.handleDeviceControl(h, req)
 	default:
 		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusNotSupported, nil)
 	}
+}
+
+// handleDeviceControl answers IRP_MJ_DEVICE_CONTROL: DR_CONTROL_REQ's
+// OutputBufferLength, InputBufferLength, IoControlCode, 20 bytes of
+// padding and the input (MS-RDPEFS 2.2.1.4.5). An input length past the
+// message is refused, a closed port answers no IOCTL, and an unknown
+// IOCTL succeeds with no output.
+func (s *SerialDevice) handleDeviceControl(h *Handler, req *IORequest) {
+	p := req.Payload
+	if len(p) < 32 {
+		replyZeroed(h, req, StatusInvalidParameter, lengthField)
+		return
+	}
+	inputLen := binary.LittleEndian.Uint32(p[4:8])
+	if int64(inputLen) > int64(len(p)-32) {
+		replyZeroed(h, req, StatusInvalidParameter, lengthField)
+		return
+	}
+	ioctl := binary.LittleEndian.Uint32(p[8:12])
+	input := p[32 : 32+inputLen]
+	s.log.LogAttrs(context.Background(), slog.LevelDebug, "serial IOCTL",
+		slog.String("ioctl", fmt.Sprintf("0x%08X", ioctl)),
+		slog.Int("inputLen", len(input)),
+		slog.Int("outputLen", int(binary.LittleEndian.Uint32(p[0:4]))))
+	fd, ok := s.handle()
+	if !ok {
+		replyZeroed(h, req, StatusInvalidDeviceRequest, lengthField)
+		return
+	}
+	if !s.stateIOCTL(h, req, ioctl, input) && !s.portIOCTL(h, req, ioctl, input, fd) {
+		s.log.LogAttrs(context.Background(), slog.LevelWarn, "unsupported serial IOCTL",
+			slog.String("ioctl", fmt.Sprintf("0x%08X", ioctl)))
+		replyZeroed(h, req, StatusSuccess, lengthField)
+	}
+}
+
+// stateIOCTL answers the IOCTLs that only store or return the device's
+// own state, and returns false for any other.
+func (s *SerialDevice) stateIOCTL(h *Handler, req *IORequest, ioctl uint32, input []byte) bool {
+	switch ioctl {
+	case ioctlSerialSetTimeouts:
+		s.ioctlSetTimeouts(h, req, input)
+	case ioctlSerialGetTimeouts:
+		s.ioctlGetTimeouts(h, req)
+	case ioctlSerialGetWaitMask:
+		s.ioctlGetWaitMask(h, req)
+	case ioctlSerialSetWaitMask:
+		s.ioctlSetWaitMask(h, req, input)
+	case ioctlSerialWaitOnMask:
+		s.ioctlWaitOnMask(h, req)
+	case ioctlSerialGetProperties:
+		s.ioctlGetProperties(h, req)
+	case ioctlSerialConfigSize:
+		s.ioctlConfigSize(h, req)
+	default:
+		return false
+	}
+	return true
+}
+
+// replyResult answers an IOCTL with no output: success, or
+// STATUS_UNSUCCESSFUL when err is not nil.
+func replyResult(h *Handler, req *IORequest, err error) {
+	status := StatusSuccess
+	if err != nil {
+		status = StatusUnsuccessful
+	}
+	replyZeroed(h, req, status, lengthField)
+}
+
+// resetState clears the state the GET IOCTLs return.
+func (s *SerialDevice) resetState() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.waitMask = 0
+	s.timeouts = [20]byte{}
+	s.chars = [6]byte{}
+	s.handflow = [16]byte{}
 }
 
 // Shared IOCTL handlers — no platform-specific code.
@@ -124,8 +186,7 @@ func (s *SerialDevice) ioctlSetTimeouts(h *Handler, req *IORequest, input []byte
 		copy(s.timeouts[:], input[:20])
 		s.mu.Unlock()
 	}
-	var out [4]byte
-	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out[:])
+	replyZeroed(h, req, StatusSuccess, lengthField)
 }
 
 // ioctlGetTimeouts returns the stored serial timeouts.
@@ -164,7 +225,7 @@ func (s *SerialDevice) ioctlGetProperties(h *Handler, req *IORequest) {
 	binary.LittleEndian.PutUint32(out[36:40], 0x0000007F)
 	// SettableBaud(4) = common baud rates
 	binary.LittleEndian.PutUint32(out[40:44], 0x0007FFFF)
-	// SettableData(4) = 5,6,7,8 bit
+	// SettableData(2) = 5,6,7,8 bit
 	binary.LittleEndian.PutUint16(out[44:46], 0x000F)
 	// SettableStopParity(2)
 	binary.LittleEndian.PutUint16(out[46:48], 0x1F07)
@@ -193,8 +254,7 @@ func (s *SerialDevice) ioctlSetWaitMask(h *Handler, req *IORequest, input []byte
 		s.waitMask = binary.LittleEndian.Uint32(input[0:4])
 		s.mu.Unlock()
 	}
-	var out [4]byte
-	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out[:])
+	replyZeroed(h, req, StatusSuccess, lengthField)
 }
 
 // ioctlWaitOnMask returns 0 (no events pending).

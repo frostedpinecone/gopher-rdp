@@ -1,0 +1,250 @@
+[
+  {
+    "name": "Read up to 128 MiB from a port",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortReadLength$",
+    "old": "\tif length > maxReadSize {\n\t\treplyZeroed(h, req, StatusInvalidParameter, lengthField)",
+    "new": "\tif length > maxReadSize*8 {\n\t\treplyZeroed(h, req, StatusInvalidParameter, lengthField)"
+  },
+  {
+    "name": "Send a failed port read without its Length",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortErrorReplies$",
+    "old": "replyZeroed(h, req, StatusInvalidDeviceRequest, lengthField)",
+    "new": "replyZeroed(h, req, StatusInvalidDeviceRequest, 0)"
+  },
+  {
+    "name": "Send a failed port write without its padding",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortErrorReplies$",
+    "old": "replyZeroed(h, req, StatusInvalidDeviceRequest, lengthAndPadding)",
+    "new": "replyZeroed(h, req, StatusInvalidDeviceRequest, lengthField)"
+  },
+  {
+    "name": "Write all of a port write's data",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortIO$",
+    "old": "if int64(length) < int64(len(data)) {",
+    "new": "if false && int64(length) < int64(len(data)) {"
+  },
+  {
+    "name": "Open a port again while it is open",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestHandlerClosesPorts$",
+    "old": "\tif p.fd == invalidPortHandle {\n\t\tfd, err := open()",
+    "new": "\tif true {\n\t\tfd, err := open()"
+  },
+  {
+    "name": "Leave ports open when the handler closes",
+    "file": "protocol/rdpdr/rdpdr.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestHandlerClosesPorts$",
+    "old": "\t\tif c, ok := dev.(interface{ Close() }); ok {",
+    "new": "\t\tif c, ok := dev.(interface{ Close() }); ok && dev.Type() != DeviceTypeSerial && dev.Type() != DeviceTypeParallel {"
+  },
+  {
+    "name": "Take a serial input length past the message",
+    "file": "protocol/rdpdr/serial.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialIOCTLInputLength$",
+    "old": "if int64(inputLen) > int64(len(p)-32) {",
+    "new": "if false && int64(inputLen) > int64(len(p)-32) {"
+  },
+  {
+    "name": "Answer IOCTLs on a closed serial port",
+    "file": "protocol/rdpdr/serial.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialIOCTLs$",
+    "old": "\tfd, ok := s.handle()\n\tif !ok {",
+    "new": "\tfd, ok := s.handle()\n\tif false && !ok {"
+  },
+  {
+    "name": "Answer an unknown serial IOCTL with an error",
+    "file": "protocol/rdpdr/serial.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialIOCTLs$",
+    "old": "\t\t\tslog.String(\"ioctl\", fmt.Sprintf(\"0x%08X\", ioctl)))\n\t\treplyZeroed(h, req, StatusSuccess, lengthField)",
+    "new": "\t\t\tslog.String(\"ioctl\", fmt.Sprintf(\"0x%08X\", ioctl)))\n\t\treplyZeroed(h, req, StatusNotSupported, lengthField)"
+  },
+  {
+    "name": "Report a failed IOCTL as success",
+    "file": "protocol/rdpdr/serial.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialModemLineErrors$",
+    "old": "\t\tstatus = StatusUnsuccessful",
+    "new": "\t\tstatus = StatusSuccess"
+  },
+  {
+    "name": "Keep the state a serial reset clears",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialIOCTLs$",
+    "old": "\t\tresetTermios(fd)\n\t\ts.resetState()",
+    "new": "\t\tresetTermios(fd)\n\t\t_ = s.resetState"
+  },
+  {
+    "name": "Leave the port in canonical mode",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialRawMode$",
+    "old": "\t\tt.Lflag &^= syscall.ECHO | syscall.ECHONL | syscall.ICANON | syscall.ISIG | syscall.IEXTEN",
+    "new": "\t\tt.Lflag &^= syscall.ECHO | syscall.ECHONL | syscall.ISIG | syscall.IEXTEN"
+  },
+  {
+    "name": "Set the speed in the unused Ispeed field",
+    "file": "protocol/rdpdr/serial_speed_linux.go",
+    "package": "./protocol/rdpdr",
+    "run": "^(TestTermiosSpeed|TestSerialBaudRate)$",
+    "old": "\tt.Cflag = t.Cflag&^cbaud | speed&cbaud",
+    "new": "\tt.Ispeed = speed"
+  },
+  {
+    "name": "Read the speed from the unused Ispeed field",
+    "file": "protocol/rdpdr/serial_speed_linux.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialBaudRate$",
+    "old": "\treturn t.Cflag & cbaud",
+    "new": "\treturn t.Ispeed"
+  },
+  {
+    "name": "Leave CBAUDEX set from the old speed",
+    "file": "protocol/rdpdr/serial_speed_linux.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestTermiosSpeed$",
+    "old": "\tt.Cflag = t.Cflag&^cbaud | speed&cbaud",
+    "new": "\tt.Cflag = t.Cflag&^0xF | speed&cbaud"
+  },
+  {
+    "name": "Set two stop bits for 1.5",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestLineControlTermios$",
+    "old": "\tif stopBits == 2 {\n\t\tt.Cflag |= syscall.CSTOPB",
+    "new": "\tif stopBits >= 1 {\n\t\tt.Cflag |= syscall.CSTOPB"
+  },
+  {
+    "name": "Set mark parity as odd",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestLineControlTermios$",
+    "old": "\t\tt.Cflag |= syscall.PARENB | syscall.PARODD | cmspar",
+    "new": "\t\tt.Cflag |= syscall.PARENB | syscall.PARODD"
+  },
+  {
+    "name": "Read mark parity as space",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestLineControlTermios$",
+    "old": "\tcase t.Cflag&cmspar != 0 && t.Cflag&syscall.PARODD != 0:",
+    "new": "\tcase false && t.Cflag&cmspar != 0 && t.Cflag&syscall.PARODD != 0:"
+  },
+  {
+    "name": "Ignore DTR control in the handflow",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestHandflowTermios$",
+    "old": "\tif controlHS&serialDTRControl != 0 {\n\t\tt.Cflag |= syscall.HUPCL",
+    "new": "\tif false && controlHS&serialDTRControl != 0 {\n\t\tt.Cflag |= syscall.HUPCL"
+  },
+  {
+    "name": "Leave RTS handshaking out of the handflow",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestHandflowTermios$",
+    "old": "\t\tflowReplace |= serialRTSHandshake\n\t}\n\tif t.Cflag&syscall.HUPCL != 0 {",
+    "new": "\t\tflowReplace |= 0\n\t}\n\tif t.Cflag&syscall.HUPCL != 0 {"
+  },
+  {
+    "name": "Purge the wrong queue",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialPurge$",
+    "old": "\t\terrIn = sysIoctl(fd, tcFlsh, tciflush)",
+    "new": "\t\terrIn = sysIoctl(fd, tcFlsh, tcoflush)"
+  },
+  {
+    "name": "Report the output queue as the input queue",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialPurge$",
+    "old": "queueBytes(inQueue))\n\tstatus = append(binary.LittleEndian.AppendUint32(status, queueBytes(outQueue)), 0, 0)",
+    "new": "queueBytes(outQueue))\n\tstatus = append(binary.LittleEndian.AppendUint32(status, queueBytes(inQueue)), 0, 0)"
+  },
+  {
+    "name": "Convert a negative queue size",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestQueueBytes$",
+    "old": "\tif n < 0 {\n\t\treturn 0\n\t}\n\treturn uint32(min(uint64(n), math.MaxUint32))",
+    "new": "\tif n < -1 {\n\t\treturn 0\n\t}\n\treturn uint32(min(uint64(n), math.MaxUint32))"
+  },
+  {
+    "name": "Send the wrong immediate character",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialIOCTLs$",
+    "old": "\t_, err := syscall.Write(fd, input[:1])",
+    "new": "\t_, err := syscall.Write(fd, []byte{'B'})"
+  },
+  {
+    "name": "Map SERIAL_CHARS to the DCB as before",
+    "file": "protocol/rdpdr/serial_dcb.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDCBChars$",
+    "old": "\td.EOFChar, d.ErrorChar, d.EvtChar, d.XonChar, d.XoffChar = c[0], c[1], c[3], c[4], c[5]",
+    "new": "\td.EOFChar, d.ErrorChar, d.EvtChar, d.XonChar, d.XoffChar = c[0], c[2], c[1], c[4], c[5]"
+  },
+  {
+    "name": "Return the break character in the wrong place",
+    "file": "protocol/rdpdr/serial_dcb.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDCBChars$",
+    "old": "\treturn []byte{d.EOFChar, d.ErrorChar, breakChar, d.EvtChar, d.XonChar, d.XoffChar}",
+    "new": "\treturn []byte{d.EOFChar, d.ErrorChar, d.EvtChar, breakChar, d.XonChar, d.XoffChar}"
+  },
+  {
+    "name": "Ignore DSR handshaking in the DCB",
+    "file": "protocol/rdpdr/serial_dcb.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDCBHandflow$",
+    "old": "\tif controlHS&serialDSRHandshake != 0 {",
+    "new": "\tif false && controlHS&serialDSRHandshake != 0 {"
+  },
+  {
+    "name": "Read DTR handshaking from the RTS bits",
+    "file": "protocol/rdpdr/serial_dcb.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDCBHandflow$",
+    "old": "\tif (d.Flags&dcbDtrControlMask)>>dcbDtrControlShift == dtrControlHandshake {",
+    "new": "\tif (d.Flags&dcbRtsControlMask)>>dcbRtsControlShift == dtrControlHandshake {"
+  },
+  {
+    "name": "Take the XON limit from the XOFF limit",
+    "file": "protocol/rdpdr/serial_dcb.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDCBHandflow$",
+    "old": "\td.XonLim = binary.LittleEndian.Uint16(hf[8:10])",
+    "new": "\td.XonLim = binary.LittleEndian.Uint16(hf[12:14])"
+  },
+  {
+    "name": "Keep the parity flag without parity",
+    "file": "protocol/rdpdr/serial_dcb.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDCBLineControl$",
+    "old": "\t} else {\n\t\td.Flags &^= dcbParity\n\t}",
+    "new": "\t} else {\n\t\td.Flags &^= 0\n\t}"
+  },
+  {
+    "name": "Leave RTS off after a DCB reset",
+    "file": "protocol/rdpdr/serial_dcb.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDCBReset$",
+    "old": "\td.Flags = dcbBinary | dtrControlEnable<<dcbDtrControlShift | rtsControlEnable<<dcbRtsControlShift",
+    "new": "\td.Flags = dcbBinary | dtrControlEnable<<dcbDtrControlShift"
+  }
+]

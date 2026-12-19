@@ -18,6 +18,11 @@ systems. The [non-Linux USB backend](../protocol/urbdrc/usbdevfs_stub.go)
 reports unsupported device access. Smartcard support still requires a reader,
 local middleware and a server that accepts smartcard redirection.
 
+Serial and parallel ports are tested on Linux. On macOS a serial port's
+settings use Linux system calls, so changing its speed, line control or
+flow control is expected to fail there, while reading and writing work;
+this has not been tried on macOS.
+
 ## Viewer capabilities
 
 | Feature | Web | Native window | Headless CLI |
