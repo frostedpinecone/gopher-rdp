@@ -59,6 +59,14 @@ func proprietaryCert() []byte {
 	return append(cert, make([]byte, 72)...)
 }
 
+// licBlob encodes a LICENSE_BINARY_BLOB by hand, independently of the
+// encoder under test.
+func licBlob(typ uint16, data []byte) []byte {
+	b := binary.LittleEndian.AppendUint16(nil, typ)
+	b = binary.LittleEndian.AppendUint16(b, uint16(len(data)))
+	return append(b, data...)
+}
+
 // licenseRequest is a SERVER_LICENSE_REQUEST body with the given random.
 func licenseRequest(serverRandom []byte) []byte {
 	body := slices.Clone(serverRandom)
@@ -67,10 +75,10 @@ func licenseRequest(serverRandom []byte) []byte {
 		body = binary.LittleEndian.AppendUint32(body, uint32(len(name)))
 		body = append(body, name...)
 	}
-	body = append(body, lic.EncodeBlob(lic.Blob{Type: lic.BBKeyExchAlgBlob, Data: binary.LittleEndian.AppendUint32(nil, lic.KeyExchAlgRSA)})...)
-	body = append(body, lic.EncodeBlob(lic.Blob{Type: lic.BBCertificateBlob, Data: proprietaryCert()})...)
+	body = append(body, licBlob(lic.BBKeyExchAlgBlob, binary.LittleEndian.AppendUint32(nil, lic.KeyExchAlgRSA))...)
+	body = append(body, licBlob(lic.BBCertificateBlob, proprietaryCert())...)
 	body = binary.LittleEndian.AppendUint32(body, 1)
-	return append(body, lic.EncodeBlob(lic.Blob{Type: lic.BBScopeBlob, Data: []byte("scope\x00")})...)
+	return append(body, licBlob(lic.BBScopeBlob, []byte("scope\x00"))...)
 }
 
 // errorAlert is a LICENSING_ERROR_MESSAGE body.
@@ -151,7 +159,7 @@ func (s *licenseServer) handshake(tamperMAC bool) error {
 	if tamperMAC {
 		mac[0] ^= 0xff
 	}
-	encrypted := lic.EncodeBlob(lic.Blob{Type: lic.BBEncryptedBlob, Data: keys.Encrypt(challenge)})
+	encrypted := licBlob(lic.BBEncryptedBlob, keys.Encrypt(challenge))
 	if err := s.send(lic.PlatformChallenge, slices.Concat(make([]byte, 4), encrypted, mac)); err != nil {
 		return err
 	}
@@ -173,7 +181,7 @@ func (s *licenseServer) handshake(tamperMAC bool) error {
 // licensingClient connects a client to a license server that runs
 // script, and returns the client's result once the server is done. The
 // server then counts what else the client sends until it closes.
-func licensingClient(t *testing.T, host string, script func(*licenseServer) error) (*licenseServer, error) {
+func licensingClient(t *testing.T, host, user string, script func(*licenseServer) error) (*licenseServer, error) {
 	t.Helper()
 	clientSide, serverSide := net.Pipe()
 	t.Cleanup(func() { clientSide.Close(); serverSide.Close() })
@@ -182,7 +190,7 @@ func licensingClient(t *testing.T, host string, script func(*licenseServer) erro
 		t.Fatal(err)
 	}
 	opts := DefaultOptions()
-	opts.Host, opts.Username = host, "user"
+	opts.Host, opts.Username = host, user
 	var logs bytes.Buffer
 	c := &Client{opts: opts, logMcs: discardLogger, ioChannelID: 1003, userChannelID: 1007,
 		logLic:   slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})),
@@ -215,7 +223,7 @@ func licensingClient(t *testing.T, host string, script func(*licenseServer) erro
 func TestLicensingHandshake(t *testing.T) {
 	for _, tamper := range []bool{false, true} {
 		t.Run(fmt.Sprint("tampered MAC ", tamper), func(t *testing.T) {
-			s, err := licensingClient(t, "a-very-long-host.example", func(s *licenseServer) error {
+			s, err := licensingClient(t, "a-very-long-host.example", "user", func(s *licenseServer) error {
 				if err := s.handshake(tamper); err != nil {
 					return err
 				}
@@ -268,7 +276,7 @@ func TestLicensingOutcomes(t *testing.T) {
 			{"unexpected", lic.LicenseInfo, errorAlert(lic.StatusValidClient), false},
 		} {
 			t.Run(name+"/"+tc.end, func(t *testing.T) {
-				s, err := licensingClient(t, "server.example", func(s *licenseServer) error {
+				s, err := licensingClient(t, "server.example", "user", func(s *licenseServer) error {
 					if err := reach(s); err != nil {
 						return err
 					}
@@ -282,11 +290,24 @@ func TestLicensingOutcomes(t *testing.T) {
 	}
 }
 
+// TestLicensingLongUserName refuses a user name too long for the new
+// license request's 16-bit message size, and sends nothing.
+func TestLicensingLongUserName(t *testing.T) {
+	// The name fits its blob, but with the encrypted pre-master secret
+	// and the machine name the message exceeds 65535 bytes.
+	s, err := licensingClient(t, "server.example", strings.Repeat("u", 65478), func(s *licenseServer) error {
+		return s.send(lic.LicenseRequest, licenseRequest(make([]byte, 32)))
+	})
+	if !errors.Is(err, ErrLicensingFailed) || !strings.Contains(fmt.Sprint(err), "16-bit length") || s.err != nil || s.extra != 0 {
+		t.Fatalf("client %v, server %v, %d more messages", err, s.err, s.extra)
+	}
+}
+
 // TestLicensingOutOfOrder refuses a platform challenge that arrives
 // before the license request, without answering it, even when its body
 // would parse as a license request.
 func TestLicensingOutOfOrder(t *testing.T) {
-	s, err := licensingClient(t, "server.example", func(s *licenseServer) error {
+	s, err := licensingClient(t, "server.example", "user", func(s *licenseServer) error {
 		return s.send(lic.PlatformChallenge, licenseRequest(make([]byte, 32)))
 	})
 	if !errors.Is(err, ErrLicensingFailed) || s.err != nil || s.extra != 0 {

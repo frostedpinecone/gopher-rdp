@@ -1403,7 +1403,10 @@ func (c *Client) requestLicense(body []byte) (*lic.LicenseCrypto, error) {
 	_, _ = rand.Read(clientRandom)
 	_, _ = rand.Read(preMasterSecret)
 	encrypted := sec.RSAEncrypt(preMasterSecret, &serverCert.PublicKey)
-	newLicense := lic.EncodeNewLicenseRequest(clientRandom, encrypted, c.opts.Username, mcs.DefaultClientName)
+	newLicense, err := lic.EncodeNewLicenseRequest(clientRandom, encrypted, c.opts.Username, mcs.DefaultClientName)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrLicensingFailed, err)
+	}
 	if err := c.sendLicensingPDU(newLicense); err != nil {
 		return nil, fmt.Errorf("%w: sending new license request: %w", ErrLicensingFailed, err)
 	}
@@ -1428,8 +1431,11 @@ func (c *Client) answerPlatformChallenge(keys *lic.LicenseCrypto, body []byte) e
 	// which identify an anonymous client.
 	hwid := binary.LittleEndian.AppendUint32(make([]byte, 0, 20), lic.ClientPlatformID)
 	hwid = append(hwid, make([]byte, 16)...)
-	response := lic.EncodePlatformChallengeResponse(keys.Encrypt(challenge), keys.Encrypt(hwid),
+	response, err := lic.EncodePlatformChallengeResponse(keys.Encrypt(challenge), keys.Encrypt(hwid),
 		keys.MAC(slices.Concat(challenge, hwid)))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrLicensingFailed, err)
+	}
 	if err := c.sendLicensingPDU(response); err != nil {
 		return fmt.Errorf("%w: sending platform challenge response: %w", ErrLicensingFailed, err)
 	}

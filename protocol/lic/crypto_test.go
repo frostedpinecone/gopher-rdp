@@ -2,9 +2,42 @@ package lic
 
 import (
 	"bytes"
+	"encoding/hex"
 	"testing"
 )
 
+// sequence returns n bytes counting up from first.
+func sequence(first byte, n int) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = first + byte(i)
+	}
+	return b
+}
+
+// TestLicensingKnownAnswers checks the keys, MAC and RC4 output against
+// values from scripts/licensing-kat.py, which implements MS-RDPELE
+// 5.1.2, 5.1.3 and 5.1.5 separately from this package.
+func TestLicensingKnownAnswers(t *testing.T) {
+	keys := DeriveLicenseKeys(sequence(0x00, 48), sequence(0x40, 32), sequence(0x80, 32))
+	data := []byte("T\x00E\x00S\x00T\x00\x00\x00")
+	for _, tt := range []struct {
+		name string
+		got  []byte
+		want string
+	}{
+		{"MAC salt key", keys.MACSaltKey, "ea67e1ce54bcfd92bafae8354bed6a14"},
+		{"encryption key", keys.LicensingEncryptKey, "5559feaf7c86915b7c27e10c63357ef3"},
+		{"MAC", keys.MAC(data), "a804ef3acd069c239fad055911e2ffa4"},
+		{"RC4", keys.Encrypt(data), "50a1d008ca29049efe07"},
+	} {
+		if got := hex.EncodeToString(tt.got); got != tt.want {
+			t.Errorf("%s = %s, want %s", tt.name, got, tt.want)
+		}
+	}
+}
+
+// TestDeriveLicenseKeys checks that both keys are 16 non-zero bytes.
 func TestDeriveLicenseKeys(t *testing.T) {
 	preMaster := bytes.Repeat([]byte{0x01}, 48)
 	clientRandom := bytes.Repeat([]byte{0x02}, 32)
@@ -43,6 +76,8 @@ func TestDeriveLicenseKeys(t *testing.T) {
 	}
 }
 
+// TestDeriveLicenseKeys_Deterministic checks that the same inputs give
+// the same keys.
 func TestDeriveLicenseKeys_Deterministic(t *testing.T) {
 	preMaster := bytes.Repeat([]byte{0xAA}, 48)
 	clientRandom := bytes.Repeat([]byte{0xBB}, 32)
@@ -59,6 +94,8 @@ func TestDeriveLicenseKeys_Deterministic(t *testing.T) {
 	}
 }
 
+// TestDeriveLicenseKeys_RandomOrderMatters checks that swapping the
+// client and server randoms changes both keys.
 func TestDeriveLicenseKeys_RandomOrderMatters(t *testing.T) {
 	preMaster := bytes.Repeat([]byte{0x01}, 48)
 	rand1 := bytes.Repeat([]byte{0x02}, 32)
@@ -76,6 +113,7 @@ func TestDeriveLicenseKeys_RandomOrderMatters(t *testing.T) {
 	}
 }
 
+// TestMAC checks that the MAC is 16 bytes and depends on the data.
 func TestMAC(t *testing.T) {
 	preMaster := bytes.Repeat([]byte{0x01}, 48)
 	clientRandom := bytes.Repeat([]byte{0x02}, 32)
@@ -103,6 +141,7 @@ func TestMAC(t *testing.T) {
 	}
 }
 
+// TestEncryptDecryptRoundTrip checks that Decrypt undoes Encrypt.
 func TestEncryptDecryptRoundTrip(t *testing.T) {
 	preMaster := bytes.Repeat([]byte{0x01}, 48)
 	clientRandom := bytes.Repeat([]byte{0x02}, 32)
@@ -124,6 +163,7 @@ func TestEncryptDecryptRoundTrip(t *testing.T) {
 	}
 }
 
+// TestEncryptDecrypt_EmptyData checks that empty data stays empty.
 func TestEncryptDecrypt_EmptyData(t *testing.T) {
 	preMaster := bytes.Repeat([]byte{0x01}, 48)
 	clientRandom := bytes.Repeat([]byte{0x02}, 32)
@@ -138,6 +178,8 @@ func TestEncryptDecrypt_EmptyData(t *testing.T) {
 	}
 }
 
+// TestEncrypt_FreshCipherPerOperation checks that every call starts a
+// new RC4 keystream.
 func TestEncrypt_FreshCipherPerOperation(t *testing.T) {
 	preMaster := bytes.Repeat([]byte{0x01}, 48)
 	clientRandom := bytes.Repeat([]byte{0x02}, 32)

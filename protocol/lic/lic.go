@@ -1,14 +1,22 @@
-// Package lic implements RDP licensing PDU handling (MS-RDPBCGR section 2.2.1.12).
+// Package lic encodes and decodes RDP licensing PDUs (MS-RDPELE and
+// MS-RDPBCGR 2.2.1.12).
 package lic
 
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"log/slog"
+	"math"
+	"slices"
 
 	"github.com/frostedpinecone/gopher-rdp/util"
 )
+
+// errTooLong reports a value too long for the 16-bit field that states
+// its length.
+var errTooLong = errors.New("too long for a 16-bit length")
 
 // Licensing message types
 const (
@@ -45,7 +53,7 @@ const (
 	PreambleVersion30 byte = 0x03
 )
 
-// Preamble represents the 4-byte licensing preamble that precedes all licensing PDUs.
+// Preamble is the 4-byte preamble before every licensing PDU.
 type Preamble struct {
 	MsgType byte
 	Flags   byte
@@ -104,13 +112,16 @@ const (
 	KeyExchAlgRSA uint32 = 0x00000001
 )
 
-// Platform ID constants
+// Platform ID constants (MS-RDPELE 2.2.2.2)
 const (
-	// ClientOSID = WINDOWS(0x04) << 8 shifted into high word
+	// PlatformIDWindows is CLIENT_OS_ID_WINNT_POST_52, the operating
+	// system in a platform ID's most significant byte.
 	PlatformIDWindows uint32 = 0x04000000
-	// ISV = 0x00010000
+	// PlatformISV is CLIENT_IMAGE_ID_MICROSOFT, the vendor in a platform
+	// ID's second byte.
 	PlatformISV uint32 = 0x00010000
-	// Combined typical client platform ID
+	// ClientPlatformID is the platform ID the client sends: operating
+	// system 0x04, vendor 0x00 and build 0x0401.
 	ClientPlatformID uint32 = 0x04000401
 )
 
@@ -140,13 +151,33 @@ func DecodeBlob(data []byte) (Blob, []byte, error) {
 	return b, data[4+int(blobLen):], nil
 }
 
-// EncodeBlob serializes a LICENSE_BINARY_BLOB.
-func EncodeBlob(b Blob) []byte {
-	buf := make([]byte, 4+len(b.Data))
-	binary.LittleEndian.PutUint16(buf[0:2], b.Type)
-	binary.LittleEndian.PutUint16(buf[2:4], uint16(len(b.Data)))
-	copy(buf[4:], b.Data)
-	return buf
+// EncodeBlob serializes a LICENSE_BINARY_BLOB. It refuses data longer
+// than its 16-bit wBlobLen can state.
+func EncodeBlob(b Blob) ([]byte, error) {
+	n := uint64(len(b.Data))
+	if n > math.MaxUint16 {
+		return nil, fmt.Errorf("license blob of %d bytes: %w", n, errTooLong)
+	}
+	buf := binary.LittleEndian.AppendUint16(make([]byte, 0, 4+len(b.Data)), b.Type)
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(n))
+	return append(buf, b.Data...), nil
+}
+
+// encodeMessage joins a version 3 preamble and the parts of a message's
+// body. The preamble's 16-bit wMsgSize counts the whole message.
+func encodeMessage(msgType byte, body ...[]byte) ([]byte, error) {
+	size := uint64(4)
+	for _, part := range body {
+		size += uint64(len(part))
+	}
+	if size > math.MaxUint16 {
+		return nil, fmt.Errorf("licensing message 0x%02X of %d bytes: %w", msgType, size, errTooLong)
+	}
+	buf := append(make([]byte, 0, size), EncodePreamble(msgType, PreambleVersion30, uint16(size))...)
+	for _, part := range body {
+		buf = append(buf, part...)
+	}
+	return buf, nil
 }
 
 // EncodePreamble serializes a 4-byte licensing preamble.
@@ -176,117 +207,106 @@ type LicenseRequestData struct {
 	ScopeList       []Blob
 }
 
-// DecodeLicenseRequest parses a SERVER_LICENSE_REQUEST after the preamble.
-//
-// Layout: ServerRandom(32) + ProductInfo + KeyExchangeList(blob) +
-//
-//	ServerCertLen(u32) + ServerCert + ScopeCount(u32) + ScopeArray
+// DecodeLicenseRequest parses a SERVER_LICENSE_REQUEST after the
+// preamble (MS-RDPELE 2.2.2.1): ServerRandom(32), ProductInfo, the
+// KeyExchangeList and ServerCertificate blobs, ScopeCount(u32) and that
+// many scope blobs.
 func DecodeLicenseRequest(data []byte) (*LicenseRequestData, error) {
 	if len(data) < 32 {
 		return nil, fmt.Errorf("license request too short: %d bytes", len(data))
 	}
-
-	lr := &LicenseRequestData{
-		ServerRandom: make([]byte, 32),
-	}
-	copy(lr.ServerRandom, data[0:32])
-	off := 32
-
-	// ProductInfo: dwVersion(4) + cbCompanyName(4) + Company + cbProductId(4) + Product
-	if off+8 > len(data) {
-		return nil, fmt.Errorf("license request truncated at product info")
-	}
-	lr.ProductInfo.Version = binary.LittleEndian.Uint32(data[off : off+4])
-	off += 4
-	lr.ProductInfo.CompanyLen = binary.LittleEndian.Uint32(data[off : off+4])
-	off += 4
-	if off+int(lr.ProductInfo.CompanyLen) > len(data) {
-		return nil, fmt.Errorf("license request truncated at company name")
-	}
-	lr.ProductInfo.Company = make([]byte, lr.ProductInfo.CompanyLen)
-	copy(lr.ProductInfo.Company, data[off:off+int(lr.ProductInfo.CompanyLen)])
-	off += int(lr.ProductInfo.CompanyLen)
-
-	if off+4 > len(data) {
-		return nil, fmt.Errorf("license request truncated at product id length")
-	}
-	lr.ProductInfo.ProductLen = binary.LittleEndian.Uint32(data[off : off+4])
-	off += 4
-	if off+int(lr.ProductInfo.ProductLen) > len(data) {
-		return nil, fmt.Errorf("license request truncated at product id")
-	}
-	lr.ProductInfo.Product = make([]byte, lr.ProductInfo.ProductLen)
-	copy(lr.ProductInfo.Product, data[off:off+int(lr.ProductInfo.ProductLen)])
-	off += int(lr.ProductInfo.ProductLen)
-
-	// KeyExchangeList blob
-	var err error
-	lr.KeyExchangeList, data, err = DecodeBlob(data[off:])
+	lr := &LicenseRequestData{ServerRandom: slices.Clone(data[:32])}
+	rest, err := lr.ProductInfo.decode(data[32:])
 	if err != nil {
+		return nil, fmt.Errorf("license request product info: %w", err)
+	}
+	if lr.KeyExchangeList, rest, err = DecodeBlob(rest); err != nil {
 		return nil, fmt.Errorf("license request key exchange list: %w", err)
 	}
-	rest := data
-
-	// ServerCertificate blob (same blob encoding)
-	var certBlob Blob
-	certBlob, rest, err = DecodeBlob(rest)
-	if err != nil {
+	var cert Blob
+	if cert, rest, err = DecodeBlob(rest); err != nil {
 		return nil, fmt.Errorf("license request server cert: %w", err)
 	}
-	lr.ServerCert = certBlob.Data
-
-	// ScopeList: ScopeCount(u32) + ScopeArray[blob...]
-	if len(rest) < 4 {
-		return nil, fmt.Errorf("license request truncated at scope count")
+	lr.ServerCert = cert.Data
+	if lr.ScopeList, err = decodeScopes(rest); err != nil {
+		return nil, fmt.Errorf("license request scope list: %w", err)
 	}
-	scopeCount := binary.LittleEndian.Uint32(rest[0:4])
-	rest = rest[4:]
-
-	lr.ScopeList = make([]Blob, 0, scopeCount)
-	for i := range scopeCount {
-		var scope Blob
-		scope, rest, err = DecodeBlob(rest)
-		if err != nil {
-			return nil, fmt.Errorf("license request scope %d: %w", i, err)
-		}
-		lr.ScopeList = append(lr.ScopeList, scope)
-	}
-
 	return lr, nil
 }
 
-// EncodeNewLicenseRequest builds a CLIENT_NEW_LICENSE_REQUEST PDU (including preamble).
-//
-// Layout: Preamble(4) + KeyExchangeAlg(u32) + PlatformId(u32) + ClientRandom(32) +
-//
-//	EncryptedPreMaster(blob) + ClientUserName(blob) + ClientMachineName(blob)
-func EncodeNewLicenseRequest(clientRandom, encryptedPreMaster []byte, username, hostname string) []byte {
-	// Null-terminate the strings (UTF-8 / ASCII)
-	userBytes := append([]byte(username), 0)
-	hostBytes := append([]byte(hostname), 0)
+// decode reads a Product Information structure (MS-RDPELE 2.2.2.1.1):
+// dwVersion, then the company name and product ID, each after its
+// 32-bit byte count. It returns the data after the structure.
+func (p *ProductInfo) decode(data []byte) ([]byte, error) {
+	if len(data) < 4 {
+		return nil, errors.New("truncated at version")
+	}
+	p.Version = binary.LittleEndian.Uint32(data)
+	var err error
+	if p.Company, p.CompanyLen, data, err = readCounted(data[4:]); err != nil {
+		return nil, fmt.Errorf("company name: %w", err)
+	}
+	if p.Product, p.ProductLen, data, err = readCounted(data); err != nil {
+		return nil, fmt.Errorf("product id: %w", err)
+	}
+	return data, nil
+}
 
-	userBlob := EncodeBlob(Blob{Type: BBDataBlob, Data: userBytes})
-	hostBlob := EncodeBlob(Blob{Type: BBDataBlob, Data: hostBytes})
-	preMasterBlob := EncodeBlob(Blob{Type: BBRandomBlob, Data: encryptedPreMaster})
+// readCounted reads a 32-bit byte count and that many bytes. It returns
+// a copy of the bytes, the count and the data after them.
+func readCounted(data []byte) (field []byte, n uint32, rest []byte, err error) {
+	if len(data) < 4 {
+		return nil, 0, nil, errors.New("truncated at length")
+	}
+	n = binary.LittleEndian.Uint32(data)
+	data = data[4:]
+	// Compare in 64 bits: on 32-bit builds an int holds no count from
+	// 2^31 up.
+	if int64(n) > int64(len(data)) {
+		return nil, 0, nil, fmt.Errorf("length %d exceeds the %d bytes left", n, len(data))
+	}
+	return slices.Clone(data[:n]), n, data[n:], nil
+}
 
-	// Body: KeyExchAlg(4) + PlatformId(4) + ClientRandom(32) + 3 blobs
-	bodyLen := 4 + 4 + 32 + len(preMasterBlob) + len(userBlob) + len(hostBlob)
-	msgSize := 4 + bodyLen // preamble + body
+// decodeScopes reads ScopeCount and that many Scope blobs. A blob takes
+// at least 4 bytes, so a count the data cannot hold is refused before
+// space is reserved for it.
+func decodeScopes(data []byte) ([]Blob, error) {
+	if len(data) < 4 {
+		return nil, errors.New("truncated at scope count")
+	}
+	count := binary.LittleEndian.Uint32(data)
+	data = data[4:]
+	if int64(count) > int64(len(data)/4) {
+		return nil, fmt.Errorf("%d scopes cannot fit in %d bytes", count, len(data))
+	}
+	scopes := make([]Blob, 0, count)
+	for i := range count {
+		scope, rest, err := DecodeBlob(data)
+		if err != nil {
+			return nil, fmt.Errorf("scope %d: %w", i, err)
+		}
+		scopes = append(scopes, scope)
+		data = rest
+	}
+	return scopes, nil
+}
 
-	buf := make([]byte, 0, msgSize)
-	buf = append(buf, EncodePreamble(NewLicenseRequest, PreambleVersion30, uint16(msgSize))...)
-
-	var tmp [4]byte
-	binary.LittleEndian.PutUint32(tmp[:], KeyExchAlgRSA)
-	buf = append(buf, tmp[:]...)
-	binary.LittleEndian.PutUint32(tmp[:], ClientPlatformID)
-	buf = append(buf, tmp[:]...)
-	buf = append(buf, clientRandom...)
-	buf = append(buf, preMasterBlob...)
-	buf = append(buf, userBlob...)
-	buf = append(buf, hostBlob...)
-
-	return buf
+// EncodeNewLicenseRequest builds a CLIENT_NEW_LICENSE_REQUEST with its
+// preamble (MS-RDPELE 2.2.2.2): PreferredKeyExchangeAlg(u32),
+// PlatformId(u32), ClientRandom(32), then the EncryptedPreMasterSecret,
+// ClientUserName and ClientMachineName blobs. The names are sent
+// null-terminated. It refuses a message too long for the preamble.
+func EncodeNewLicenseRequest(clientRandom, encryptedPreMaster []byte, username, hostname string) ([]byte, error) {
+	preMaster, err := EncodeBlob(Blob{Type: BBRandomBlob, Data: encryptedPreMaster})
+	user, err2 := EncodeBlob(Blob{Type: BBDataBlob, Data: append([]byte(username), 0)})
+	host, err3 := EncodeBlob(Blob{Type: BBDataBlob, Data: append([]byte(hostname), 0)})
+	if err := errors.Join(err, err2, err3); err != nil {
+		return nil, fmt.Errorf("new license request: %w", err)
+	}
+	head := binary.LittleEndian.AppendUint32(make([]byte, 0, 8), KeyExchAlgRSA)
+	head = binary.LittleEndian.AppendUint32(head, ClientPlatformID)
+	return encodeMessage(NewLicenseRequest, head, clientRandom, preMaster, user, host)
 }
 
 // PlatformChallengeData holds parsed SERVER_PLATFORM_CHALLENGE fields.
@@ -296,9 +316,9 @@ type PlatformChallengeData struct {
 	MACData            []byte // 16 bytes
 }
 
-// DecodePlatformChallenge parses a SERVER_PLATFORM_CHALLENGE after the preamble.
-//
-// Layout: ConnectFlags(u32) + EncryptedPlatformChallenge(blob) + MACData(16)
+// DecodePlatformChallenge parses a SERVER_PLATFORM_CHALLENGE after the
+// preamble (MS-RDPELE 2.2.2.4): ConnectFlags(u32), the
+// EncryptedPlatformChallenge blob and MACData(16).
 func DecodePlatformChallenge(data []byte) (*PlatformChallengeData, error) {
 	if len(data) < 4 {
 		return nil, fmt.Errorf("platform challenge too short: %d bytes", len(data))
@@ -324,24 +344,17 @@ func DecodePlatformChallenge(data []byte) (*PlatformChallengeData, error) {
 	return pc, nil
 }
 
-// EncodePlatformChallengeResponse builds a CLIENT_PLATFORM_CHALLENGE_RESPONSE PDU
-// (including preamble).
-//
-// Layout: Preamble(4) + EncryptedChallengeResponse(blob) + EncryptedHWID(blob) + MACData(16)
-func EncodePlatformChallengeResponse(encryptedResponse, encryptedHWID, macData []byte) []byte {
-	respBlob := EncodeBlob(Blob{Type: BBDataBlob, Data: encryptedResponse})
-	hwidBlob := EncodeBlob(Blob{Type: BBDataBlob, Data: encryptedHWID})
-
-	bodyLen := len(respBlob) + len(hwidBlob) + 16
-	msgSize := 4 + bodyLen
-
-	buf := make([]byte, 0, msgSize)
-	buf = append(buf, EncodePreamble(PlatformChallengeResponse, PreambleVersion30, uint16(msgSize))...)
-	buf = append(buf, respBlob...)
-	buf = append(buf, hwidBlob...)
-	buf = append(buf, macData...)
-
-	return buf
+// EncodePlatformChallengeResponse builds a
+// CLIENT_PLATFORM_CHALLENGE_RESPONSE with its preamble (MS-RDPELE
+// 2.2.2.5): the EncryptedPlatformChallengeResponse and EncryptedHWID
+// blobs, then MACData. It refuses a message too long for the preamble.
+func EncodePlatformChallengeResponse(encryptedResponse, encryptedHWID, macData []byte) ([]byte, error) {
+	response, err := EncodeBlob(Blob{Type: BBDataBlob, Data: encryptedResponse})
+	hwid, err2 := EncodeBlob(Blob{Type: BBDataBlob, Data: encryptedHWID})
+	if err := errors.Join(err, err2); err != nil {
+		return nil, fmt.Errorf("platform challenge response: %w", err)
+	}
+	return encodeMessage(PlatformChallengeResponse, response, hwid, macData)
 }
 
 // ErrorAlertData holds parsed LICENSING_ERROR_MESSAGE fields.

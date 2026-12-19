@@ -211,6 +211,12 @@
   recovery now starts another retry cycle. Failed attempts release their
   devices before the next retry. A failed initial dial ends the session,
   so callers need a new client to try again.
+- A server's license request can no longer crash the client. A scope
+  count larger than the message can hold is refused before memory is
+  reserved for it; 2^32-1 scopes used to end the process. Company and
+  product name lengths from 2^31 up are refused on 32-bit builds instead
+  of panicking. The licensing encoders refuse blobs and messages too long
+  for their 16-bit length fields instead of wrapping the length.
 
 ## Inherited upstream history
 

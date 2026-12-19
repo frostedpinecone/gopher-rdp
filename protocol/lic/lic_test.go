@@ -3,10 +3,28 @@ package lic
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"log/slog"
+	"runtime"
+	"slices"
 	"testing"
 )
 
+// blobBytes encodes a LICENSE_BINARY_BLOB by hand, independently of
+// EncodeBlob.
+func blobBytes(typ uint16, data []byte) []byte {
+	b := binary.LittleEndian.AppendUint16(nil, typ)
+	b = binary.LittleEndian.AppendUint16(b, uint16(len(data)))
+	return append(b, data...)
+}
+
+// u32 encodes v as a little-endian 32-bit integer.
+func u32(v uint32) []byte {
+	return binary.LittleEndian.AppendUint32(nil, v)
+}
+
+// TestDecodePreamble checks the preamble fields and refuses fewer than
+// four bytes.
 func TestDecodePreamble(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -85,6 +103,8 @@ func TestDecodePreamble(t *testing.T) {
 	}
 }
 
+// TestIsValidClientError checks which messages count as
+// STATUS_VALID_CLIENT alerts.
 func TestIsValidClientError(t *testing.T) {
 	tests := []struct {
 		name string
@@ -152,6 +172,7 @@ func TestIsValidClientError(t *testing.T) {
 	}
 }
 
+// TestBlobRoundTrip checks that DecodeBlob reads what EncodeBlob writes.
 func TestBlobRoundTrip(t *testing.T) {
 	tests := []struct {
 		name string
@@ -173,7 +194,10 @@ func TestBlobRoundTrip(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			encoded := EncodeBlob(tt.blob)
+			encoded, err := EncodeBlob(tt.blob)
+			if err != nil {
+				t.Fatal(err)
+			}
 			decoded, rest, err := DecodeBlob(encoded)
 			if err != nil {
 				t.Fatalf("DecodeBlob: %v", err)
@@ -191,6 +215,7 @@ func TestBlobRoundTrip(t *testing.T) {
 	}
 }
 
+// TestDecodeBlob_Errors checks that short and truncated blobs fail.
 func TestDecodeBlob_Errors(t *testing.T) {
 	tests := []struct {
 		name string
@@ -215,6 +240,8 @@ func TestDecodeBlob_Errors(t *testing.T) {
 	}
 }
 
+// TestEncodePreambleRoundTrip checks that DecodePreamble reads what
+// EncodePreamble writes.
 func TestEncodePreambleRoundTrip(t *testing.T) {
 	encoded := EncodePreamble(NewLicenseRequest, PreambleVersion30, 100)
 	p, rest, err := DecodePreamble(slog.Default(), encoded)
@@ -235,43 +262,154 @@ func TestEncodePreambleRoundTrip(t *testing.T) {
 	}
 }
 
-// buildSyntheticLicenseRequest builds a minimal SERVER_LICENSE_REQUEST for testing.
+// buildSyntheticLicenseRequest builds a minimal SERVER_LICENSE_REQUEST.
 func buildSyntheticLicenseRequest() []byte {
-	var buf []byte
-
-	// ServerRandom (32 bytes)
-	serverRandom := bytes.Repeat([]byte{0xAA}, 32)
-	buf = append(buf, serverRandom...)
-
-	// ProductInfo: dwVersion(4) + cbCompanyName(4) + Company + cbProductId(4) + Product
-	var tmp [4]byte
-	binary.LittleEndian.PutUint32(tmp[:], 0x00030000) // version
-	buf = append(buf, tmp[:]...)
 	company := []byte("T\x00e\x00s\x00t\x00\x00\x00") // UTF-16LE "Test\0"
-	binary.LittleEndian.PutUint32(tmp[:], uint32(len(company)))
-	buf = append(buf, tmp[:]...)
-	buf = append(buf, company...)
 	product := []byte("P\x00r\x00o\x00d\x00\x00\x00") // UTF-16LE "Prod\0"
-	binary.LittleEndian.PutUint32(tmp[:], uint32(len(product)))
-	buf = append(buf, tmp[:]...)
-	buf = append(buf, product...)
-
-	// KeyExchangeList blob
-	keyExchData := make([]byte, 4)
-	binary.LittleEndian.PutUint32(keyExchData, KeyExchAlgRSA)
-	buf = append(buf, EncodeBlob(Blob{Type: BBKeyExchAlgBlob, Data: keyExchData})...)
-
-	// ServerCertificate blob (empty — just enough to parse)
-	buf = append(buf, EncodeBlob(Blob{Type: BBCertificateBlob, Data: []byte{0x01, 0x00, 0x00, 0x00}})...)
-
-	// ScopeList: count=1 + 1 scope blob
-	binary.LittleEndian.PutUint32(tmp[:], 1)
-	buf = append(buf, tmp[:]...)
-	buf = append(buf, EncodeBlob(Blob{Type: BBScopeBlob, Data: []byte("scope1")})...)
-
-	return buf
+	return slices.Concat(bytes.Repeat([]byte{0xAA}, 32),
+		u32(0x00030000), u32(uint32(len(company))), company, u32(uint32(len(product))), product,
+		blobBytes(BBKeyExchAlgBlob, u32(KeyExchAlgRSA)),
+		blobBytes(BBCertificateBlob, []byte{0x01, 0x00, 0x00, 0x00}),
+		u32(1), blobBytes(BBScopeBlob, []byte("scope1")))
 }
 
+// licenseRequestParts are the parts of a SERVER_LICENSE_REQUEST body
+// after its 32-byte server random, each with a distinct value.
+type licenseRequestParts struct {
+	company, product, keyExchange, cert []byte
+	scopes                              [][]byte
+}
+
+// newParts returns parts whose fields all differ from each other.
+func newParts() licenseRequestParts {
+	return licenseRequestParts{
+		company: []byte("Co\x00"), product: []byte("Prod\x00"),
+		keyExchange: u32(KeyExchAlgRSA), cert: []byte{0xC0, 0xC1, 0xC2},
+		scopes: [][]byte{[]byte("one\x00"), []byte("second\x00")},
+	}
+}
+
+// encode returns the body, with its counts taken from the parts.
+func (p licenseRequestParts) encode() []byte {
+	body := slices.Concat(sequence(0x10, 32), u32(0x00060000),
+		u32(uint32(len(p.company))), p.company, u32(uint32(len(p.product))), p.product,
+		blobBytes(BBKeyExchAlgBlob, p.keyExchange), blobBytes(BBCertificateBlob, p.cert),
+		u32(uint32(len(p.scopes))))
+	for _, scope := range p.scopes {
+		body = append(body, blobBytes(BBScopeBlob, scope)...)
+	}
+	return body
+}
+
+// TestDecodeLicenseRequestFields checks every field of a request whose
+// values all differ.
+func TestDecodeLicenseRequestFields(t *testing.T) {
+	p := newParts()
+	lr, err := DecodeLicenseRequest(p.encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(lr.ServerRandom, sequence(0x10, 32)) || lr.ProductInfo.Version != 0x00060000 {
+		t.Errorf("server random %x, version %#x", lr.ServerRandom, lr.ProductInfo.Version)
+	}
+	info := lr.ProductInfo
+	if string(info.Company) != "Co\x00" || info.CompanyLen != 3 || string(info.Product) != "Prod\x00" || info.ProductLen != 5 {
+		t.Errorf("company %q (%d), product %q (%d)", info.Company, info.CompanyLen, info.Product, info.ProductLen)
+	}
+	if lr.KeyExchangeList.Type != BBKeyExchAlgBlob || !bytes.Equal(lr.KeyExchangeList.Data, p.keyExchange) ||
+		!bytes.Equal(lr.ServerCert, p.cert) {
+		t.Errorf("key exchange %+v, certificate %x", lr.KeyExchangeList, lr.ServerCert)
+	}
+	if len(lr.ScopeList) != 2 || string(lr.ScopeList[0].Data) != "one\x00" ||
+		string(lr.ScopeList[1].Data) != "second\x00" || lr.ScopeList[1].Type != BBScopeBlob {
+		t.Errorf("scopes %+v", lr.ScopeList)
+	}
+}
+
+// TestDecodeLicenseRequestLimits checks counts and lengths that point
+// past the data: none may be accepted, and a scope count must not
+// reserve space for more scopes than the data can hold.
+func TestDecodeLicenseRequestLimits(t *testing.T) {
+	tests := []struct {
+		name   string
+		edit   func(body []byte) []byte
+		scopes int // -1 for an error
+	}{
+		{"unchanged", func(b []byte) []byte { return b }, 2},
+		{"company length 2^32-1", func(b []byte) []byte { return slices.Concat(b[:36], u32(0xFFFFFFFF), b[40:]) }, -1},
+		{"company length 2^31", func(b []byte) []byte { return slices.Concat(b[:36], u32(0x80000000), b[40:]) }, -1},
+		{"product length 2^32-1", func(b []byte) []byte { return slices.Concat(b[:43], u32(0xFFFFFFFF), b[47:]) }, -1},
+		{"product length one past the end", func(b []byte) []byte {
+			return slices.Concat(b[:43], u32(uint32(len(b)-47+1)), b[47:])
+		}, -1},
+		{"product to the end", func(b []byte) []byte { return slices.Concat(b[:43], u32(uint32(len(b)-47)), b[47:]) }, -1},
+		{"two empty scopes filling the data", func(b []byte) []byte {
+			return slices.Concat(b[:71], blobBytes(BBScopeBlob, nil), blobBytes(BBScopeBlob, nil))
+		}, 2},
+		{"three scopes counted in 19 bytes", scopeCount(3), -1},
+		// Without the limit, 2^32-1 scopes end the process: Go cannot
+		// recover from the failed allocation. 2^22 shows the limit
+		// without crashing.
+		{"2^22 scopes counted in 19 bytes", scopeCount(1 << 22), -1},
+		{"no scope count", func(b []byte) []byte { return b[:len(b)-21] }, -1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := tt.edit(newParts().encode())
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			lr, err := DecodeLicenseRequest(body)
+			runtime.ReadMemStats(&after)
+			if used := after.TotalAlloc - before.TotalAlloc; used > 1<<20 {
+				t.Errorf("decoding %d bytes allocated %d bytes", len(body), used)
+			}
+			switch {
+			case tt.scopes < 0 && err == nil:
+				t.Errorf("accepted, with %d scopes", len(lr.ScopeList))
+			case tt.scopes >= 0 && (err != nil || len(lr.ScopeList) != tt.scopes):
+				t.Errorf("got %v, want %d scopes", err, tt.scopes)
+			}
+		})
+	}
+}
+
+// TestReadCounted checks counted fields that end at, and one byte past,
+// the end of the data, and counts too large for a 32-bit int.
+func TestReadCounted(t *testing.T) {
+	tests := []struct {
+		name string
+		data []byte
+		want string // "" for an error
+	}{
+		{"exact fit", slices.Concat(u32(3), []byte("abc")), "abc"},
+		{"one byte past", slices.Concat(u32(4), []byte("abc")), ""},
+		{"2^31", slices.Concat(u32(0x80000000), []byte("abc")), ""},
+		{"2^32-1", slices.Concat(u32(0xFFFFFFFF), []byte("abc")), ""},
+		{"no count", []byte{3, 0, 0}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			field, n, rest, err := readCounted(tt.data)
+			switch {
+			case tt.want == "" && err == nil:
+				t.Errorf("accepted %q", field)
+			case tt.want != "" && (err != nil || string(field) != tt.want || int(n) != len(tt.want) || len(rest) != 0):
+				t.Errorf("got %q, %d, %d bytes left, %v", field, n, len(rest), err)
+			}
+		})
+	}
+}
+
+// scopeCount returns an edit that replaces the scope count of 2 in a
+// newParts request with n, keeping its scope blobs of 8 and 11 bytes.
+func scopeCount(n uint32) func([]byte) []byte {
+	return func(b []byte) []byte {
+		at := len(b) - 8 - 11 - 4
+		return slices.Concat(b[:at], u32(n), b[at+4:])
+	}
+}
+
+// TestDecodeLicenseRequest checks the fields of a minimal request.
 func TestDecodeLicenseRequest(t *testing.T) {
 	data := buildSyntheticLicenseRequest()
 	lr, err := DecodeLicenseRequest(data)
@@ -305,6 +443,7 @@ func TestDecodeLicenseRequest(t *testing.T) {
 	}
 }
 
+// TestDecodeLicenseRequest_TooShort checks that two bytes fail.
 func TestDecodeLicenseRequest_TooShort(t *testing.T) {
 	_, err := DecodeLicenseRequest([]byte{0x01, 0x02})
 	if err == nil {
@@ -312,11 +451,16 @@ func TestDecodeLicenseRequest_TooShort(t *testing.T) {
 	}
 }
 
+// TestEncodeNewLicenseRequest checks the preamble, size and client
+// random of a new license request.
 func TestEncodeNewLicenseRequest(t *testing.T) {
 	clientRandom := bytes.Repeat([]byte{0xBB}, 32)
 	encPreMaster := bytes.Repeat([]byte{0xCC}, 64)
 
-	data := EncodeNewLicenseRequest(clientRandom, encPreMaster, "user", "host")
+	data, err := EncodeNewLicenseRequest(clientRandom, encPreMaster, "user", "host")
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// Verify preamble
 	if data[0] != NewLicenseRequest {
@@ -344,22 +488,12 @@ func TestEncodeNewLicenseRequest(t *testing.T) {
 	}
 }
 
+// TestDecodePlatformChallenge checks the fields of a platform challenge.
 func TestDecodePlatformChallenge(t *testing.T) {
-	// Build synthetic PLATFORM_CHALLENGE
-	var buf []byte
-
-	// ConnectFlags
-	var tmp [4]byte
-	binary.LittleEndian.PutUint32(tmp[:], 0x00000001)
-	buf = append(buf, tmp[:]...)
-
-	// EncryptedChallenge blob
+	// ConnectFlags, the EncryptedChallenge blob and MACData.
 	challenge := bytes.Repeat([]byte{0xDD}, 16)
-	buf = append(buf, EncodeBlob(Blob{Type: BBEncryptedBlob, Data: challenge})...)
-
-	// MACData (16 bytes)
 	mac := bytes.Repeat([]byte{0xEE}, 16)
-	buf = append(buf, mac...)
+	buf := slices.Concat(u32(1), blobBytes(BBEncryptedBlob, challenge), mac)
 
 	pc, err := DecodePlatformChallenge(buf)
 	if err != nil {
@@ -377,6 +511,7 @@ func TestDecodePlatformChallenge(t *testing.T) {
 	}
 }
 
+// TestDecodeErrorAlert checks the error code and state transition.
 func TestDecodeErrorAlert(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -410,12 +545,17 @@ func TestDecodeErrorAlert(t *testing.T) {
 	}
 }
 
+// TestEncodePlatformChallengeResponse checks the preamble, size and MAC
+// position of a challenge response.
 func TestEncodePlatformChallengeResponse(t *testing.T) {
 	encResp := []byte{0x01, 0x02, 0x03, 0x04}
 	encHWID := bytes.Repeat([]byte{0xAA}, 20)
 	mac := bytes.Repeat([]byte{0xBB}, 16)
 
-	data := EncodePlatformChallengeResponse(encResp, encHWID, mac)
+	data, err := EncodePlatformChallengeResponse(encResp, encHWID, mac)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// Verify preamble
 	if data[0] != PlatformChallengeResponse {
@@ -429,5 +569,100 @@ func TestEncodePlatformChallengeResponse(t *testing.T) {
 	// Verify MAC is at the end
 	if !bytes.Equal(data[len(data)-16:], mac) {
 		t.Error("MACData at end mismatch")
+	}
+}
+
+// TestEncodeLayout compares whole encoded messages with bytes written
+// out by hand from MS-RDPELE 2.2.2.2 and 2.2.2.5.
+func TestEncodeLayout(t *testing.T) {
+	newLicense, err := EncodeNewLicenseRequest(sequence(0x20, 32), []byte{0xE1, 0xE2, 0xE3}, "us", "pc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err2 := EncodePlatformChallengeResponse([]byte{0xA1, 0xA2}, []byte{0xB1}, sequence(0xC0, 16))
+	if err2 != nil {
+		t.Fatal(err2)
+	}
+	for _, tt := range []struct {
+		name      string
+		got, want []byte
+	}{
+		{"new license request", newLicense, slices.Concat(
+			[]byte{0x13, 0x03, 65, 0}, // preamble: type, version 3, size
+			[]byte{1, 0, 0, 0},        // KEY_EXCHANGE_ALG_RSA
+			[]byte{0x01, 0x04, 0x00, 0x04},
+			sequence(0x20, 32),
+			[]byte{0x02, 0, 3, 0, 0xE1, 0xE2, 0xE3}, // BB_RANDOM_BLOB
+			[]byte{0x01, 0, 3, 0, 'u', 's', 0},
+			[]byte{0x01, 0, 3, 0, 'p', 'c', 0})},
+		{"platform challenge response", response, slices.Concat(
+			[]byte{0x15, 0x03, 31, 0},
+			[]byte{0x01, 0, 2, 0, 0xA1, 0xA2},
+			[]byte{0x01, 0, 1, 0, 0xB1},
+			sequence(0xC0, 16))},
+	} {
+		if !bytes.Equal(tt.got, tt.want) {
+			t.Errorf("%s:\n got %x\nwant %x", tt.name, tt.got, tt.want)
+		}
+	}
+}
+
+// TestEncodeLimits checks the 16-bit length fields: a blob of 65535
+// bytes and a message of 65535 bytes are written, one byte more is
+// refused.
+func TestEncodeLimits(t *testing.T) {
+	// The new license request has 44 fixed bytes, an empty pre-master
+	// blob (4) and an empty host name blob (5): 58 plus the user name.
+	// The challenge response has 28 bytes besides the response data.
+	tests := []struct {
+		name   string
+		encode func() ([]byte, error)
+		size   int // 0 for an error
+	}{
+		{"blob of 65535 bytes", func() ([]byte, error) { return EncodeBlob(Blob{Data: make([]byte, 65535)}) }, 65539},
+		{"blob of 65536 bytes", func() ([]byte, error) { return EncodeBlob(Blob{Data: make([]byte, 65536)}) }, 0},
+		{"license request of 65535 bytes", newLicenseOfSize(65535 - 58), 65535},
+		{"license request of 65536 bytes", newLicenseOfSize(65536 - 58), 0},
+		{"user name blob of 65536 bytes", newLicenseOfSize(65535), 0},
+		{"pre-master blob of 65536 bytes", func() ([]byte, error) {
+			return EncodeNewLicenseRequest(make([]byte, 32), make([]byte, 65536), "", "")
+		}, 0},
+		{"host name blob of 65536 bytes", func() ([]byte, error) {
+			return EncodeNewLicenseRequest(make([]byte, 32), nil, "", string(make([]byte, 65535)))
+		}, 0},
+		{"challenge response of 65535 bytes", responseOfSize(65535-28, 0), 65535},
+		{"challenge response of 65536 bytes", responseOfSize(65536-28, 0), 0},
+		{"response blob of 65536 bytes", responseOfSize(65536, 0), 0},
+		{"hardware ID blob of 65536 bytes", responseOfSize(0, 65536), 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tt.encode()
+			switch {
+			case tt.size == 0 && !errors.Is(err, errTooLong):
+				t.Errorf("got %d bytes and %v, want a length error", len(got), err)
+			case tt.size > 0 && (err != nil || len(got) != tt.size):
+				t.Errorf("got %d bytes and %v, want %d bytes", len(got), err, tt.size)
+			case tt.size > 0 && binary.LittleEndian.Uint16(got[2:4]) != 65535:
+				// wBlobLen of the blob, wMsgSize of the messages.
+				t.Errorf("length field %d, want 65535", binary.LittleEndian.Uint16(got[2:4]))
+			}
+		})
+	}
+}
+
+// newLicenseOfSize returns an encoder of a new license request whose
+// user name has n bytes.
+func newLicenseOfSize(n int) func() ([]byte, error) {
+	return func() ([]byte, error) {
+		return EncodeNewLicenseRequest(make([]byte, 32), nil, string(bytes.Repeat([]byte{'u'}, n)), "")
+	}
+}
+
+// responseOfSize returns an encoder of a challenge response with n bytes
+// of response data and hwid bytes of hardware ID.
+func responseOfSize(n, hwid int) func() ([]byte, error) {
+	return func() ([]byte, error) {
+		return EncodePlatformChallengeResponse(make([]byte, n), make([]byte, hwid), make([]byte, 16))
 	}
 }

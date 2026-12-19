@@ -1,0 +1,235 @@
+[
+  {
+    "name": "Accept any counted length",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tif int64(n) > int64(len(data)) {",
+    "new": "\tif false && int64(n) > int64(len(data)) {"
+  },
+  {
+    "name": "Compare counted lengths in 32 bits",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tif int64(n) > int64(len(data)) {",
+    "new": "\tif int64(int32(n)) > int64(len(data)) {"
+  },
+  {
+    "name": "Refuse a field that ends the data",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tif int64(n) > int64(len(data)) {",
+    "new": "\tif int64(n) >= int64(len(data)) {"
+  },
+  {
+    "name": "Reserve every counted scope",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tif int64(count) > int64(len(data)/4) {",
+    "new": "\tif false && int64(count) > int64(len(data)/4) {",
+    "run": "^TestDecodeLicenseRequestLimits$"
+  },
+  {
+    "name": "Refuse scopes that fill the data",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tif int64(count) > int64(len(data)/4) {",
+    "new": "\tif int64(count) >= int64(len(data)/4) {"
+  },
+  {
+    "name": "Read every scope from the same place",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\t\tdata = rest\n",
+    "new": "\t\t_ = rest\n"
+  },
+  {
+    "name": "Drop the server certificate",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tlr.ServerCert = cert.Data\n",
+    "new": "\tlr.ServerCert = cert.Data[:0]\n"
+  },
+  {
+    "name": "Misread the product version",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tp.Version = binary.LittleEndian.Uint32(data)\n",
+    "new": "\tp.Version = binary.LittleEndian.Uint32(data) + 1\n"
+  },
+  {
+    "name": "Allow a blob of 65536 bytes",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tif n > math.MaxUint16 {",
+    "new": "\tif false && n > math.MaxUint16 {"
+  },
+  {
+    "name": "Refuse a blob of 65535 bytes",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tif n > math.MaxUint16 {",
+    "new": "\tif n >= math.MaxUint16 {"
+  },
+  {
+    "name": "Allow a message of 65536 bytes",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tif size > math.MaxUint16 {",
+    "new": "\tif false && size > math.MaxUint16 {"
+  },
+  {
+    "name": "Refuse a message of 65535 bytes",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tif size > math.MaxUint16 {",
+    "new": "\tif size >= math.MaxUint16 {"
+  },
+  {
+    "name": "Leave the preamble out of the size",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tsize := uint64(4)\n",
+    "new": "\tsize := uint64(0)\n"
+  },
+  {
+    "name": "Ignore a long pre-master secret",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tif err := errors.Join(err, err2, err3); err != nil {",
+    "new": "\tif err := errors.Join(func() error { _ = err; return nil }(), err2, err3); err != nil {"
+  },
+  {
+    "name": "Ignore a long user name",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tif err := errors.Join(err, err2, err3); err != nil {",
+    "new": "\tif err := errors.Join(err, func() error { _ = err2; return nil }(), err3); err != nil {"
+  },
+  {
+    "name": "Ignore a long host name",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tif err := errors.Join(err, err2, err3); err != nil {",
+    "new": "\tif err := errors.Join(err, err2, func() error { _ = err3; return nil }()); err != nil {"
+  },
+  {
+    "name": "Ignore a long challenge response",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tif err := errors.Join(err, err2); err != nil {",
+    "new": "\tif err := errors.Join(func() error { _ = err; return nil }(), err2); err != nil {"
+  },
+  {
+    "name": "Ignore a long hardware ID",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tif err := errors.Join(err, err2); err != nil {",
+    "new": "\tif err := errors.Join(err, func() error { _ = err2; return nil }()); err != nil {"
+  },
+  {
+    "name": "Send the names without terminators",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "Data: append([]byte(username), 0)}",
+    "new": "Data: []byte(username)}"
+  },
+  {
+    "name": "Send version 2 preambles",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "EncodePreamble(msgType, PreambleVersion30, uint16(size))",
+    "new": "EncodePreamble(msgType, PreambleVersion20, uint16(size))"
+  },
+  {
+    "name": "Swap the user and machine names",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "clientRandom, preMaster, user, host)",
+    "new": "clientRandom, preMaster, host, user)"
+  },
+  {
+    "name": "Send the hardware ID first",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "encodeMessage(PlatformChallengeResponse, response, hwid, macData)",
+    "new": "encodeMessage(PlatformChallengeResponse, hwid, response, macData)"
+  },
+  {
+    "name": "Derive the session key blob with the client random first",
+    "file": "protocol/lic/crypto.go",
+    "package": "./protocol/lic",
+    "old": "saltedHash(masterSecret, []byte(\"A\"), serverRandom, clientRandom)",
+    "new": "saltedHash(masterSecret, []byte(\"A\"), clientRandom, serverRandom)"
+  },
+  {
+    "name": "Take the encryption key from the MAC salt half",
+    "file": "protocol/lic/crypto.go",
+    "package": "./protocol/lic",
+    "old": "finalHash(sessionKeyBlob[16:32], clientRandom, serverRandom)",
+    "new": "finalHash(sessionKeyBlob[0:16], clientRandom, serverRandom)"
+  },
+  {
+    "name": "Finish the encryption key with the server random first",
+    "file": "protocol/lic/crypto.go",
+    "package": "./protocol/lic",
+    "old": "finalHash(sessionKeyBlob[16:32], clientRandom, serverRandom)",
+    "new": "finalHash(sessionKeyBlob[16:32], serverRandom, clientRandom)"
+  },
+  {
+    "name": "Hash the secret before the label",
+    "file": "protocol/lic/crypto.go",
+    "package": "./protocol/lic",
+    "old": "\tsha.Write(iter)\n\tsha.Write(secret)\n",
+    "new": "\tsha.Write(secret)\n\tsha.Write(iter)\n"
+  },
+  {
+    "name": "Leave the length out of the MAC",
+    "file": "protocol/lic/crypto.go",
+    "package": "./protocol/lic",
+    "old": "\tsha.Write(lenBuf[:])\n",
+    "new": "\tsha.Write(lenBuf[:0])\n"
+  },
+  {
+    "name": "Use the first pad twice",
+    "file": "protocol/lic/crypto.go",
+    "package": "./protocol/lic",
+    "old": "\tmd.Write(pad2[:])\n",
+    "new": "\tmd.Write(pad1[:])\n"
+  },
+  {
+    "name": "Change the second pad",
+    "file": "protocol/lic/crypto.go",
+    "package": "./protocol/lic",
+    "old": "\t\tpad2[i] = 0x5C\n",
+    "new": "\t\tpad2[i] = 0x5D\n"
+  },
+  {
+    "name": "Leave the salt out of the MAC's MD5",
+    "file": "protocol/lic/crypto.go",
+    "package": "./protocol/lic",
+    "old": "\tmd.Write(lc.MACSaltKey)\n",
+    "new": "\tmd.Write(nil)\n"
+  },
+  {
+    "name": "Change the first pad",
+    "file": "protocol/lic/crypto.go",
+    "package": "./protocol/lic",
+    "old": "\t\tpad1[i] = 0x36\n",
+    "new": "\t\tpad1[i] = 0x37\n"
+  },
+  {
+    "name": "Encrypt with the MAC salt key",
+    "file": "protocol/lic/crypto.go",
+    "package": "./protocol/lic",
+    "old": "rc4.NewCipher(lc.LicensingEncryptKey)",
+    "new": "rc4.NewCipher(lc.MACSaltKey)"
+  },
+  {
+    "name": "Send an unencodable license request",
+    "file": "client.go",
+    "package": ".",
+    "old": "mcs.DefaultClientName)\n\tif err != nil {",
+    "new": "mcs.DefaultClientName)\n\tif false && err != nil {",
+    "run": "^TestLicensingLongUserName$"
+  }
+]
