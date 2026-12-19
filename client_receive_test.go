@@ -12,6 +12,7 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/protocol/mcs"
 	"github.com/frostedpinecone/gopher-rdp/protocol/mppc"
 	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
+	"github.com/frostedpinecone/gopher-rdp/protocol/tpkt"
 )
 
 // Flags of a static virtual channel chunk (MS-RDPBCGR 2.2.6.1.1).
@@ -206,10 +207,13 @@ func dataTPDU(mcsPDU []byte) []byte {
 // Data Indication, then ends the session on a Disconnect Provider
 // Ultimatum before reading on.
 func TestReceiveLoopDispatch(t *testing.T) {
-	c, conn := captureClient()
-	c.log, c.logX224, c.logPdu, c.logSec = discardLogger, discardLogger, discardLogger, discardLogger
-	c.opts.AutoReconnect = false
-	c.done = make(chan struct{})
+	c, err := NewClient(&Options{Host: "example.invalid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := &packetCapture{}
+	c.tpktConn = tpkt.NewConn(conn, discardLogger)
+	c.ioChannelID = 1003
 	c.channelMap = map[uint16]string{1004: "test"}
 	var got []string
 	c.registerChannelHandler("test", func(_ uint16, data []byte) { got = append(got, string(data)) })

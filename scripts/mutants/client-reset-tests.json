@@ -36,8 +36,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
-    "old": "\tc.clearHandlers()\n",
-    "new": ""
+    "old": "\tc.clearHandlers()\n\tc.clearDrawing()",
+    "new": "\tc.clearDrawing()"
   },
   {
     "name": "resetForReconnect: drop c.clearDrawing()",
@@ -444,7 +444,7 @@
     "file": "client.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
-    "old": "\tc.closeTransport()\n\tc.closeHandlers()\n\n\tc.log.LogAttrs(context.Background(), slog.LevelInfo, \"connection closed\")",
-    "new": "\tc.closeTransport()\n\n\tc.log.LogAttrs(context.Background(), slog.LevelInfo, \"connection closed\")"
+    "old": "\tc.closeHandlers()\n\treturn nil\n}",
+    "new": "\treturn nil\n}"
   }
 ]

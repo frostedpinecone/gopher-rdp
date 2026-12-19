@@ -238,6 +238,11 @@ The repository includes targeted mutation cases.
   resize. The [tests](../client_reconnect_test.go) use in-memory sockets
   and a simulated clock to close the client on either side of the final
   handshake and check which callbacks run.
+- [Session cases](../scripts/mutants/client-session-tests.json) check
+  the two completion channels, callback order and cleanup after failed
+  attempts. The [local peer](../client_session_test.go) sends a distinct
+  pixel after each of two recoveries. Other tests hold a bitmap callback
+  or a heartbeat timeout open across the next retry.
 - [Refusal cases](../scripts/mutants/client-refusal-tests.json) check
   that certificate and credential refusals, server disconnects and
   redirects stop retries. The [local tests](../client_refusal_test.go)

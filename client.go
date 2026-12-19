@@ -298,13 +298,15 @@ type Client struct {
 	lastReceived atomic.Int64
 
 	// Control
-	lifetime        context.Context // canceled by Close, survives individual connections
+	lifetime        context.Context // canceled on final shutdown, survives individual connections
 	cancel          context.CancelFunc
 	done            chan struct{}
 	receiveLoopDone chan struct{} // closed when receiveLoop exits
+	announced       chan struct{} // closed after announcing the new connection
+	timers          sync.WaitGroup
 	closeMu         sync.Mutex
-	closed          bool
-	reconnecting    bool // true while reconnectLoop is running
+	closed          bool // read under closeMu or stateMu, written under both
+	reconnecting    bool // true until a replacement is installed or recovery fails
 }
 
 // NewClient validates opts and retains the pointer for the session.
@@ -345,6 +347,7 @@ func NewClient(opts *Options) (*Client, error) {
 
 // Connect dials the server and blocks through session negotiation.
 // On success the client receives updates in the background.
+// An initial failure ends the session and is returned directly.
 func (c *Client) Connect() error {
 	c.closeMu.Lock()
 	if c.closed {
@@ -356,6 +359,7 @@ func (c *Client) Connect() error {
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "connecting",
 		slog.String("addr", net.JoinHostPort(c.opts.Host, strconv.Itoa(c.opts.Port))))
 	if err := c.redial(); err != nil {
+		c.abortConnect()
 		return fmt.Errorf("%w: %w", ErrConnectionFailed, err)
 	}
 	if err := c.negotiateSecurity(); err != nil {
@@ -366,11 +370,7 @@ func (c *Client) Connect() error {
 		c.abortConnect()
 		return err
 	}
-	if err := c.startSession(); err != nil {
-		return err
-	}
-	c.log.LogAttrs(context.Background(), slog.LevelInfo, "connection established", slog.String("state", c.State().String()))
-	return nil
+	return c.startSession()
 }
 
 // TLS and CredSSP versions the client pins, newest first, when CredSSP
@@ -576,10 +576,19 @@ func (c *Client) startSession() error {
 	c.desktopSaveBuf = new(orders.DesktopSaveCache)
 
 	c.closeMu.Lock()
-	defer c.closeMu.Unlock()
 	if c.closed {
+		c.closeMu.Unlock()
 		return net.ErrClosed
 	}
+	// Accept another loss as soon as the reader starts. Only the next
+	// notification has to wait for this one. Done closes immediately.
+	var announced chan struct{}
+	if c.reconnecting {
+		c.reconnecting = false
+		announced = make(chan struct{})
+		c.announced = announced
+	}
+	done := c.done
 	c.connectedAt = time.Now()
 	c.setState(StateConnected)
 
@@ -587,8 +596,22 @@ func (c *Client) startSession() error {
 	go c.receiveLoop()
 	if c.opts.HeartbeatTimeout > 0 {
 		c.lastReceived.Store(time.Now().UnixNano())
-		go c.keepAliveLoop()
-		go c.heartbeatLoop()
+		c.timers.Go(c.keepAliveLoop)
+		c.timers.Go(c.heartbeatLoop)
+	}
+	c.closeMu.Unlock()
+
+	c.log.LogAttrs(context.Background(), slog.LevelInfo, "connection established", slog.String("state", c.State().String()))
+	if announced != nil {
+		defer close(announced)
+		select {
+		case <-done: // The connection was lost before it could be announced.
+			return nil
+		default:
+		}
+		if fn := loadCallback(c, &c.onReconnected); fn != nil {
+			fn()
+		}
 	}
 	return nil
 }
@@ -1820,6 +1843,9 @@ func (c *Client) resetForReconnect() {
 	c.setState(StateDisconnected)
 	c.closeTransport()
 	c.waitForReceiver()
+	// Retire both timers before replacing done. A late heartbeat from
+	// the previous connection must not disconnect the next one.
+	c.timers.Wait()
 	c.clearConnection()
 	c.closeHandlers()
 	c.clearHandlers()
@@ -1931,52 +1957,58 @@ func (c *Client) reconnectLoop() {
 		c.log.LogAttrs(context.Background(), slog.LevelWarn, "reconnecting", slog.Int("attempt", attempt), slog.Duration("delay", reconnectDelay))
 		select {
 		case <-c.lifetime.Done():
-			c.finishReconnect(context.Canceled)
+			c.failReconnect(context.Canceled)
 			return
 		case <-time.After(reconnectDelay):
 		}
 		c.resetForReconnect()
-		if err := c.Connect(); err != nil {
-			if c.lifetime.Err() != nil || !c.mayReconnect(err) {
-				c.finishReconnect(err)
-				return
-			}
-			c.log.LogAttrs(context.Background(), slog.LevelError, "reconnect attempt failed", slog.Int("attempt", attempt), slog.Any("err", err))
-			continue
+		err := c.Connect()
+		if err == nil {
+			return // startSession already handed off to the new reader.
 		}
-		c.finishReconnect(nil)
-		return
+		if c.lifetime.Err() != nil || !c.mayReconnect(err) {
+			c.failReconnect(err)
+			return
+		}
+		// Release a failed attempt before sleeping. Otherwise a waiter
+		// can be stranded on its channel when the next one replaces it.
+		c.closeMu.Lock()
+		c.setState(StateDisconnected)
+		c.closeDone()
+		c.closeMu.Unlock()
+		c.closeHandlers()
+		c.clearHandlers()
+		c.log.LogAttrs(context.Background(), slog.LevelError, "reconnect attempt failed", slog.Int("attempt", attempt), slog.Any("err", err))
 	}
-	c.finishReconnect(fmt.Errorf("%w: %d attempts exhausted", ErrReconnectFailed, limit))
+	c.failReconnect(fmt.Errorf("%w: %d attempts exhausted", ErrReconnectFailed, limit))
 }
 
-// finishReconnect hands the client back to the caller. During a reconnect
-// Close interrupts the transport, but only the worker can safely clean up
-// handlers created during negotiation. Never publish a canceled attempt.
-func (c *Client) finishReconnect(err error) {
+// failReconnect ends recovery. If Close interrupted a pending reconnect,
+// only this worker can release the handlers without racing the reader.
+func (c *Client) failReconnect(err error) {
 	c.closeMu.Lock()
 	c.reconnecting = false
 	if c.closed {
 		c.closeMu.Unlock()
-		c.setState(StateDisconnected)
 		c.waitForReceiver()
 		c.closeHandlers()
 		return
 	}
-	if err != nil {
-		c.closed = true
-		c.closeDone()
-	}
+	c.endSession()
 	c.closeMu.Unlock()
-	if err != nil {
-		c.setState(StateDisconnected)
-		c.closeHandlers()
-		if fn := loadCallback(c, &c.onDisconnect); fn != nil {
-			fn(err)
-		}
-		return
+	c.closeHandlers()
+	if fn := loadCallback(c, &c.onDisconnect); fn != nil {
+		fn(err)
 	}
-	if fn := loadCallback(c, &c.onReconnected); fn != nil {
+}
+
+// notifyReconnecting orders consecutive loss and recovery callbacks even
+// when a new connection drops while OnReconnected is still running.
+func (c *Client) notifyReconnecting() {
+	if c.announced != nil {
+		<-c.announced
+	}
+	if fn := loadCallback(c, &c.onReconnecting); fn != nil && c.lifetime.Err() == nil {
 		fn()
 	}
 }
@@ -1991,18 +2023,18 @@ func (c *Client) resizeViaReconnect() {
 		return
 	}
 	c.reconnecting = true
+	c.setState(StateDisconnected)
 	close(c.done)
 	c.closeMu.Unlock()
 	// Stop dispatching updates before notifying the viewer.
 	c.closeTransport()
 	c.waitForReceiver()
 
-	if fn := loadCallback(c, &c.onReconnecting); fn != nil {
-		fn()
-	}
-
+	c.notifyReconnecting()
 	c.resetForReconnect()
-	c.finishReconnect(c.Connect())
+	if err := c.Connect(); err != nil {
+		c.failReconnect(err)
+	}
 }
 
 // handleDisconnect is called when the connection is lost.
@@ -2017,30 +2049,30 @@ func (c *Client) handleDisconnect(err error) {
 		return
 	}
 
-	// Close done to stop receiveLoop, keepAliveLoop, heartbeatLoop.
-	close(c.done)
-
 	if c.opts.AutoReconnect && c.mayReconnect(err) {
 		c.reconnecting = true
-		c.closeMu.Unlock()
-		if fn := loadCallback(c, &c.onReconnecting); fn != nil {
-			fn()
-		}
-		go c.reconnectLoop()
-	} else {
-		c.closed = true
-		c.closeMu.Unlock()
 		c.setState(StateDisconnected)
-		c.closeTransport()
-		// Only the heartbeat runs outside the reader. Interrupt its
-		// socket before waiting for any pending dispatch to finish.
-		if errors.Is(err, ErrHeartbeatTimeout) {
-			c.waitForReceiver()
-		}
-		c.closeHandlers()
-		if fn := loadCallback(c, &c.onDisconnect); fn != nil {
-			fn(err)
-		}
+		close(c.done)
+		c.closeMu.Unlock()
+		c.notifyReconnecting()
+		go c.reconnectLoop()
+		return
+	}
+
+	c.endSession()
+	c.closeMu.Unlock()
+	c.closeTransport()
+	// Only the heartbeat runs outside the reader. Interrupt its
+	// socket before waiting for any pending dispatch to finish.
+	if errors.Is(err, ErrHeartbeatTimeout) {
+		c.waitForReceiver()
+	}
+	if c.announced != nil {
+		<-c.announced
+	}
+	c.closeHandlers()
+	if fn := loadCallback(c, &c.onDisconnect); fn != nil {
+		fn(err)
 	}
 }
 
@@ -3392,10 +3424,12 @@ func (c *Client) State() ConnectionState {
 	return c.state
 }
 
-// setState records the connection state for State.
+// setState ignores late progress from a canceled handshake.
 func (c *Client) setState(state ConnectionState) {
 	c.stateMu.Lock()
-	c.state = state
+	if !c.closed {
+		c.state = state
+	}
 	c.stateMu.Unlock()
 }
 
@@ -3499,21 +3533,27 @@ func (c *Client) OnDynChannel(fn func(name string, ch *dvc.DynChannel)) {
 // OnDisconnect sets the callback for a terminal disconnect. With automatic
 // reconnect enabled it reports exhausted retries, or the original failure
 // if the server ends or redirects the session, credentials are refused,
-// or the certificate verifier rejects the server. Local Close is silent.
+// or the certificate verifier rejects the server. [Client.SessionDone]
+// closes first. Local Close and initial Connect failures are silent.
 func (c *Client) OnDisconnect(fn func(error)) {
 	c.cbMu.Lock()
 	c.onDisconnect = fn
 	c.cbMu.Unlock()
 }
 
-// OnReconnecting sets the callback fired when auto-reconnect starts.
+// OnReconnecting sets the callback fired once per recovery, including
+// reconnect-based resizes. [Client.Done] closes before the callback.
+// Return promptly so that the first attempt can start.
 func (c *Client) OnReconnecting(fn func()) {
 	c.cbMu.Lock()
 	c.onReconnecting = fn
 	c.cbMu.Unlock()
 }
 
-// OnReconnected sets the callback fired after a successful auto-reconnect.
+// OnReconnected sets the callback fired when a replacement is ready.
+// The reader is already running. A loss before the announcement can
+// skip this callback. The next OnReconnecting or OnDisconnect waits
+// for this callback to return, even if [Client.Done] closes sooner.
 func (c *Client) OnReconnected(fn func()) {
 	c.cbMu.Lock()
 	c.onReconnected = fn
@@ -3687,15 +3727,23 @@ func (c *Client) RequestClipboardImage() error {
 	return c.clipHandler.RequestRemoteImage()
 }
 
-// Done returns the current connection's completion channel. It closes
-// on disconnect, including when an automatic reconnect is about to start.
-// Use [Client.OnReconnected] and [Client.OnDisconnect] to distinguish
-// recovery from a terminal disconnect when reconnection is enabled.
+// Done returns a channel that closes when the current connection or
+// attempt ends. Each reconnect attempt gets a new channel. Use
+// [Client.SessionDone] to wait through automatic reconnects and resizes.
 func (c *Client) Done() <-chan struct{} {
 	c.closeMu.Lock()
 	done := c.done
 	c.closeMu.Unlock()
 	return done
+}
+
+// SessionDone returns the same channel for the lifetime of the client.
+// It stays open across reconnects and closes on [Client.Close], initial
+// Connect failure or a terminal disconnect. At that point State is
+// StateDisconnected and [Client.Done] is closed. Handler cleanup and
+// [Client.OnDisconnect] may still be pending.
+func (c *Client) SessionDone() <-chan struct{} {
+	return c.lifetime.Done()
 }
 
 // SendKeyboard sends a keyboard event
@@ -3977,10 +4025,21 @@ func (c *Client) closeDone() {
 	}
 }
 
+// endSession commits final shutdown under closeMu. Publish the state
+// and end the current connection before waking SessionDone waiters.
+func (c *Client) endSession() {
+	c.stateMu.Lock()
+	c.closed = true
+	c.state = StateDisconnected
+	c.stateMu.Unlock()
+	c.closeDone()
+	c.cancel()
+}
+
 // Close stops the client, including any pending or in-progress reconnect.
 // It is safe to call repeatedly and from [Client.OnReconnecting].
-// The reconnect worker finishes cleanup asynchronously. Close returns
-// nil and logs network close errors at debug level.
+// A pending reconnect or receive callback finishes cleanup asynchronously.
+// Close returns nil and logs network close errors at debug level.
 func (c *Client) Close() error {
 	c.closeMu.Lock()
 	defer c.closeMu.Unlock()
@@ -3988,24 +4047,32 @@ func (c *Client) Close() error {
 	if c.closed {
 		return nil
 	}
-	c.closed = true
-	c.cancel()
-	c.closeDone()
+	c.endSession()
 	if c.reconnecting {
 		// Interrupt blocked setup reads and writes without touching the
 		// TLS and channel handlers that the worker is still setting up.
-		c.setState(StateDisconnected)
 		if c.conn != nil {
 			c.logCloseError(c.conn.Close())
 		}
 		return nil
 	}
 
-	c.setState(StateDisconnected)
 	c.closeTransport()
-	c.closeHandlers()
-
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "connection closed")
+	// Close may be called inside a receive callback. Keep its handlers
+	// alive until it returns, without waiting on the caller itself.
+	if c.receiveLoopDone != nil {
+		select {
+		case <-c.receiveLoopDone:
+		default:
+			go func() {
+				c.waitForReceiver()
+				c.closeHandlers()
+			}()
+			return nil
+		}
+	}
+	c.closeHandlers()
 	return nil
 }
 

@@ -1,0 +1,456 @@
+package rdp
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"slices"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/frostedpinecone/gopher-rdp/protocol/tpkt"
+	"github.com/frostedpinecone/gopher-rdp/protocol/urbdrc"
+)
+
+// sessionLogger pauses a worker at a particular event.
+type sessionLogger struct {
+	slog.Handler
+	message string
+	pause   func()
+}
+
+// Handle waits at the selected event.
+func (l sessionLogger) Handle(_ context.Context, r slog.Record) error {
+	if r.Message == l.message {
+		l.pause()
+	}
+	return nil
+}
+
+// checkSessionSignals checks both channels, including the identity of
+// the one the application retained before its first disconnect.
+func checkSessionSignals(t *testing.T, c *Client, final <-chan struct{}, lost, ended bool) {
+	t.Helper()
+	if c.SessionDone() != final {
+		t.Error("SessionDone changed across connections")
+	}
+	select {
+	case <-c.Done():
+		if !lost {
+			t.Error("current connection ended early")
+		}
+	default:
+		if lost {
+			t.Error("current connection still open")
+		}
+	}
+	select {
+	case <-final:
+		if !ended {
+			t.Error("session ended during recovery")
+		}
+	default:
+		if ended {
+			t.Error("session still open after shutdown")
+		}
+	}
+}
+
+// sendSessionFrame sends one uncompressed 16-bit pixel over the connection.
+func sendSessionFrame(t *testing.T, conn net.Conn, value byte) {
+	t.Helper()
+	frame := serverShareData("bitmap", 2, 0, buildBitmapPayload([]byte{value, 0x7f}))
+	if _, err := conn.Write(frame.data); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Wait()
+}
+
+// TestSessionSecondDrop loses the first replacement connection either
+// before success is announced or while that callback is on the stack.
+func TestSessionSecondDrop(t *testing.T) {
+	for _, where := range []string{"handoff", "callback", "logoff", "cancel"} {
+		t.Run(where, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				first, peer1 := net.Pipe()
+				second, peer2 := net.Pipe()
+				defer peer1.Close()
+				defer peer2.Close()
+				dials := 0
+				c := reconnectClient(t, func(context.Context, string, string) (net.Conn, error) {
+					dials++
+					switch dials {
+					case 1:
+						return first, nil
+					case 2:
+						return second, nil
+					default:
+						t.Error("unexpected extra dial")
+						return nil, io.EOF
+					}
+				})
+				defer c.Close()
+				c.opts.Clipboard = false
+				c.opts.Width, c.opts.Height = 320, 240
+				c.opts.HeartbeatTimeout = 0
+				c.opts.MaxReconnectAttempts = 1
+				final, old := c.SessionDone(), c.Done()
+				checkSessionSignals(t, c, final, false, false)
+
+				paused, release := make(chan struct{}), make(chan struct{})
+				pause := func() {
+					if dials == 1 {
+						close(paused)
+						<-release
+					}
+				}
+				if where == "handoff" {
+					c.log = slog.New(sessionLogger{slog.NewTextHandler(io.Discard, nil), "connection established", pause})
+				}
+				var events []string
+				var frames []byte
+				c.OnBitmap(func(u *BitmapUpdate) { frames = append(frames, u.Data[0]) })
+				c.OnReconnecting(func() {
+					checkSessionSignals(t, c, final, true, false)
+					events = append(events, "lost")
+				})
+				c.OnReconnected(func() {
+					checkSessionSignals(t, c, final, false, false)
+					events = append(events, "ready")
+					if where != "handoff" {
+						pause()
+					}
+				})
+				c.OnDisconnect(func(err error) {
+					checkSessionSignals(t, c, final, true, true)
+					if !errors.Is(err, ErrDisconnected) {
+						t.Errorf("unexpected terminal error %v", err)
+					}
+					events = append(events, "ended")
+				})
+				conn, peer := net.Pipe()
+				c.conn, c.tpktConn = conn, tpkt.NewConn(conn, discardLogger)
+				c.receiveLoopDone = make(chan struct{})
+				go c.receiveLoop()
+				peer.Close()
+				synctest.Wait()
+				checkSessionSignals(t, c, final, true, false)
+				s1 := reconnectServer(t, peer1)
+				if _, err := s1.Write(fontMapPDU.data); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				select {
+				case <-paused:
+				default:
+					close(release)
+					t.Fatal("first recovery did not reach the barrier")
+				}
+				replacement := c.Done()
+				if replacement == old || c.State() != StateConnected {
+					t.Error("first recovery did not install a fresh connection")
+				}
+				sendSessionFrame(t, s1, 0x31)
+				if where == "logoff" {
+					if _, err := s1.Write(errorInfoPDU(2, 0).data); err != nil {
+						close(release)
+						t.Fatal(err)
+					}
+				}
+				peer1.Close()
+				synctest.Wait()
+				checkSessionSignals(t, c, final, true, where == "logoff")
+				want := []string{"lost"}
+				if where != "handoff" {
+					want = append(want, "ready")
+				}
+				if !slices.Equal(events, want) {
+					t.Errorf("overlapping callbacks: %v, want %v", events, want)
+				}
+				if where == "cancel" {
+					c.Close()
+				}
+				close(release)
+				synctest.Wait()
+				if where == "cancel" || where == "logoff" {
+					if where == "logoff" {
+						want = append(want, "ended")
+					}
+					time.Sleep(4 * time.Second)
+					synctest.Wait()
+					checkSessionSignals(t, c, final, true, true)
+					if !slices.Equal(events, want) || dials != 1 || c.State() != StateDisconnected {
+						t.Errorf("after %s: %v, %d dials, state %v", where, events, dials, c.State())
+					}
+					return
+				}
+				want = append(want, "lost")
+				if !slices.Equal(events, want) || c.State() != StateDisconnected {
+					t.Fatalf("second drop left events %v and state %v, want %v and disconnected", events, c.State(), want)
+				}
+				s2 := reconnectServer(t, peer2)
+				if _, err := s2.Write(fontMapPDU.data); err != nil {
+					t.Fatal(err)
+				}
+				sendSessionFrame(t, s2, 0x72)
+				checkSessionSignals(t, c, final, false, false)
+				if c.Done() == replacement || dials != 2 || !slices.Equal(events, append(want, "ready")) ||
+					!slices.Equal(frames, []byte{0x31, 0x72}) {
+					t.Fatalf("after recovery: dials %d, events %v, pixels %x", dials, events, frames)
+				}
+				go c.Close()
+				if !waitClosed(s2) {
+					t.Error("second replacement socket still open")
+				}
+				synctest.Wait()
+				checkSessionSignals(t, c, final, true, true)
+			})
+		})
+	}
+}
+
+// TestSessionShutdown covers the ways a session can end without a
+// successful reconnect, including cancellation from a callback.
+func TestSessionShutdown(t *testing.T) {
+	for _, reason := range []string{"close", "cancel", "disabled", "logoff", "exhausted", "resize", "initial"} {
+		t.Run(reason, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				dials := 0
+				c := reconnectClient(t, func(context.Context, string, string) (net.Conn, error) {
+					dials++
+					return nil, io.EOF
+				})
+				final := c.SessionDone()
+				checkSessionSignals(t, c, final, false, false)
+				c.opts.MaxReconnectAttempts = 2
+				var reported []error
+				c.OnDisconnect(func(err error) {
+					checkSessionSignals(t, c, final, true, true)
+					if c.State() != StateDisconnected {
+						t.Errorf("terminal callback in state %v", c.State())
+					}
+					reported = append(reported, err)
+				})
+				var want error
+				wantDials := 0
+				switch reason {
+				case "initial":
+					c.setState(StateDisconnected)
+					wantDials = 1
+					if err := c.Connect(); !errors.Is(err, io.EOF) {
+						t.Fatalf("initial dial returned %v", err)
+					}
+				case "close":
+					c.Close()
+				case "cancel":
+					c.OnReconnecting(func() { c.Close() })
+					c.handleDisconnect(io.EOF)
+				case "disabled":
+					c.opts.AutoReconnect = false
+					want = io.EOF
+					c.handleDisconnect(want)
+				case "logoff":
+					want = ErrDisconnected
+					c.handleDisconnect(want)
+				case "exhausted":
+					want, wantDials = ErrReconnectFailed, 2
+					c.handleDisconnect(io.EOF)
+				case "resize":
+					want, wantDials = io.EOF, 1
+					if err := c.Resize(900, 600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				time.Sleep(7 * time.Second)
+				synctest.Wait()
+				checkSessionSignals(t, c, final, true, true)
+				if reason == "cancel" {
+					// A handshake step that already read its reply can
+					// advance to its next phase after cancellation.
+					c.setState(StateFinalization)
+				}
+				if c.State() != StateDisconnected {
+					t.Errorf("shutdown left state %v", c.State())
+				}
+				c.Close()
+				c.Close()
+				if dials != wantDials || (want == nil && len(reported) != 0) ||
+					(want != nil && (len(reported) != 1 || !errors.Is(reported[0], want))) {
+					t.Errorf("got %d dials and disconnects %v, want %d and %v", dials, reported, wantDials, want)
+				}
+			})
+		})
+	}
+}
+
+// TestFailedAttemptCleanup drops a connection late in setup and holds
+// the next attempt in the retry delay. Its devices and Done channel
+// must have been released already.
+func TestFailedAttemptCleanup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn, peer := net.Pipe()
+		defer peer.Close()
+		dials := 0
+		c := reconnectClient(t, func(context.Context, string, string) (net.Conn, error) {
+			dials++
+			if dials == 1 {
+				return conn, nil
+			}
+			return nil, io.EOF
+		})
+		c.opts.Clipboard = false
+		c.opts.MaxReconnectAttempts = 2
+		var failure error
+		c.OnDisconnect(func(err error) { failure = err })
+		final := c.SessionDone()
+		c.handleDisconnect(io.EOF)
+		reconnectServer(t, peer)
+		synctest.Wait()
+		if c.State() != StateFinalization {
+			t.Fatal("attempt did not reach finalization")
+		}
+		attempt := c.Done()
+		checkSessionSignals(t, c, final, false, false)
+		device := &closingUSBDevice{}
+		c.urbdrcHandler = urbdrc.NewHandler(func(uint32, []byte) error { return nil }, discardLogger)
+		c.urbdrcHandler.AddDevice(device)
+		peer.Close()
+		synctest.Wait()
+		checkSessionSignals(t, c, final, true, false)
+		if device.closed != 1 || dials != 1 || c.State() != StateDisconnected {
+			t.Errorf("between attempts: closed %d times, %d dials, state %v", device.closed, dials, c.State())
+		}
+		time.Sleep(4 * time.Second)
+		synctest.Wait()
+		select {
+		case <-attempt:
+		default:
+			t.Error("abandoned the previous attempt's Done channel")
+		}
+		if dials != 2 || !errors.Is(failure, ErrReconnectFailed) || device.closed != 1 {
+			t.Errorf("after exhaustion: %d dials, %v, closed %d times", dials, failure, device.closed)
+		}
+		checkSessionSignals(t, c, final, true, true)
+	})
+}
+
+// TestSessionHeartbeat delays a timeout until after the reader reports
+// the same loss. The old timer must finish before the next dial.
+func TestSessionHeartbeat(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dials := 0
+		c := reconnectClient(t, func(context.Context, string, string) (net.Conn, error) {
+			dials++
+			return nil, io.EOF
+		})
+		defer c.Close()
+		c.opts.HeartbeatTimeout = time.Second
+		c.opts.MaxReconnectAttempts = 1
+		conn, peer := net.Pipe()
+		defer peer.Close()
+		c.conn, c.tpktConn = conn, tpkt.NewConn(conn, discardLogger)
+		paused, release := make(chan struct{}), make(chan struct{})
+		c.log = slog.New(sessionLogger{slog.NewTextHandler(io.Discard, nil), "heartbeat timeout", func() {
+			close(paused)
+			<-release
+		}})
+		var failure error
+		c.OnDisconnect(func(err error) { failure = err })
+		if err := c.startSession(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		select {
+		case <-paused:
+		default:
+			close(release)
+			t.Fatal("heartbeat did not reach the timeout")
+		}
+		peer.Close()
+		time.Sleep(4 * time.Second)
+		synctest.Wait()
+		if !c.reconnecting || dials != 0 {
+			t.Errorf("while old heartbeat paused: reconnecting %v, %d dials", c.reconnecting, dials)
+		}
+		close(release)
+		synctest.Wait()
+		if dials != 1 || !errors.Is(failure, ErrReconnectFailed) {
+			t.Errorf("after timeout returned: %d dials, %v", dials, failure)
+		}
+	})
+}
+
+// TestSessionBlockedReader holds a real bitmap callback past a heartbeat
+// timeout and the next retry. The old handlers must survive until the
+// reader returns, even if Close interrupts the pending recovery.
+func TestSessionBlockedReader(t *testing.T) {
+	for _, action := range []string{"exhaust", "cancel", "close"} {
+		synctest.Test(t, func(t *testing.T) {
+			device := &closingUSBDevice{}
+			dials := 0
+			c := reconnectClient(t, func(context.Context, string, string) (net.Conn, error) {
+				dials++
+				if device.closed != 1 {
+					t.Error("new connection started before old handler cleanup")
+				}
+				return nil, io.EOF
+			})
+			c.opts.HeartbeatTimeout = time.Second
+			c.opts.MaxReconnectAttempts = 1
+			c.opts.Width, c.opts.Height = 320, 240
+			c.urbdrcHandler = urbdrc.NewHandler(func(uint32, []byte) error { return nil }, discardLogger)
+			c.urbdrcHandler.AddDevice(device)
+			conn, peer := net.Pipe()
+			defer peer.Close()
+			c.conn, c.tpktConn = conn, tpkt.NewConn(conn, discardLogger)
+			c.ioChannelID = 1003
+			c.userChannelID = 1006
+			final := c.SessionDone()
+			entered, release := make(chan struct{}), make(chan struct{})
+			c.OnBitmap(func(*BitmapUpdate) {
+				if action == "close" {
+					c.Close()
+				}
+				close(entered)
+				<-release
+			})
+			var failure error
+			c.OnDisconnect(func(err error) { failure = err })
+			if err := c.startSession(); err != nil {
+				t.Fatal(err)
+			}
+			sendSessionFrame(t, peer, 0x11)
+			select {
+			case <-entered:
+			default:
+				t.Fatal("reader did not reach bitmap callback")
+			}
+			time.Sleep(2 * time.Second)
+			synctest.Wait()
+			checkSessionSignals(t, c, final, true, action == "close")
+			if c.State() != StateDisconnected {
+				t.Errorf("heartbeat left a dead connection in state %v", c.State())
+			}
+			time.Sleep(3 * time.Second)
+			synctest.Wait()
+			if action == "cancel" {
+				c.Close()
+				checkSessionSignals(t, c, final, true, true)
+			}
+			if device.closed != 0 || dials != 0 {
+				t.Errorf("during dispatch: %d device closes, %d dials", device.closed, dials)
+			}
+			close(release)
+			synctest.Wait()
+			checkSessionSignals(t, c, final, true, true)
+			if device.closed != 1 || (action != "exhaust" && (dials != 0 || failure != nil)) ||
+				(action == "exhaust" && (dials != 1 || !errors.Is(failure, ErrReconnectFailed))) {
+				t.Errorf("after reader exit: %d device closes, %d dials, %v", device.closed, dials, failure)
+			}
+		})
+	}
+}

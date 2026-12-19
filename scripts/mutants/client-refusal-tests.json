@@ -188,24 +188,24 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestReconnectRefusal$",
-    "old": "c.closed = true\n\t\tc.closeDone()",
-    "new": "c.closed = true"
+    "old": "\tc.closeDone()\n\tc.cancel()",
+    "new": "\tc.cancel()"
   },
   {
     "name": "Leave devices open after the server ends a reconnect",
     "file": "client.go",
     "package": ".",
     "run": "^TestServerEndsSession$/^finalizing$",
-    "old": "c.setState(StateDisconnected)\n\t\tc.closeHandlers()",
-    "new": "c.setState(StateDisconnected)"
+    "old": "c.endSession()\n\tc.closeMu.Unlock()\n\tc.closeHandlers()",
+    "new": "c.endSession()\n\tc.closeMu.Unlock()"
   },
   {
     "name": "Leave devices open after an active disconnect",
     "file": "client.go",
     "package": ".",
     "run": "^TestServerEndsSession$/^active$",
-    "old": "c.waitForReceiver()\n\t\t}\n\t\tc.closeHandlers()",
-    "new": "c.waitForReceiver()\n\t\t}"
+    "old": "<-c.announced\n\t}\n\tc.closeHandlers()",
+    "new": "<-c.announced\n\t}"
   },
   {
     "name": "Release a device while a timed-out reader is still dispatching",
@@ -220,7 +220,7 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestServerEndsSession$/^active$/^disconnect$",
-    "old": "c.setState(StateDisconnected)\n\t\tc.closeTransport()",
-    "new": "c.setState(StateDisconnected)"
+    "old": "c.endSession()\n\tc.closeMu.Unlock()\n\tc.closeTransport()",
+    "new": "c.endSession()\n\tc.closeMu.Unlock()"
   }
 ]

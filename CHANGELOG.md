@@ -197,6 +197,11 @@
   receives the original reason, including the target of a redirect.
   `SingleAuthAttempt` also stops recovery if NLA fails after sending
   credentials.
+- Added `Client.SessionDone()` for applications waiting through reconnects.
+  `Client.Done()` still reports each lost connection. A second drop during
+  recovery now starts another retry cycle. Failed attempts release their
+  devices before the next retry. A failed initial dial ends the session,
+  so callers need a new client to try again.
 
 ## Inherited upstream history
 

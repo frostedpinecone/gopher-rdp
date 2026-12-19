@@ -49,7 +49,8 @@ needs exactly one primary display at the origin.
 ## Connect and receive events
 
 Follow [ExampleClient_Connect](../example_test.go) for the call sequence.
-It illustrates the lifecycle with a placeholder host and no credentials.
+It enables up to three reconnect attempts per loss and waits for final
+shutdown. It uses a placeholder host and no credentials.
 
 1. Choose how to verify the server and whether to require NLA. Read
    [connection policy](security.md#server-identity) before adding credentials.
@@ -62,10 +63,29 @@ It illustrates the lifecycle with a placeholder host and no credentials.
    connection and the TLS handshake each give up after 10 seconds. On
    success the client processes incoming data in the background. Use
    `State` for diagnostics.
-5. Without automatic reconnection you can wait on `Done()`. A disconnect
-   closes the current channel even if the client is about to retry. With
-   reconnect enabled, track `OnReconnecting`, `OnReconnected` and
-   `OnDisconnect`.
+5. Wait on `<-client.SessionDone()` to keep your application running
+   through reconnects. Wait on `<-client.Done()` if you want to stop at
+   the first lost connection.
+
+### Connection and session lifetime
+
+You can keep the channel from `SessionDone()` for the whole session.
+It stays open across retries and resizes that require a new connection.
+Each attempt has its own `Done()` channel. Read it again after recovery
+to watch the new connection.
+
+1. When recovery starts, the client enters `StateDisconnected` and
+   closes the old `Done()` before calling `OnReconnecting` once. The
+   first attempt waits for that callback to return.
+2. The new reader can deliver updates as soon as the client reaches
+   `StateConnected`. If it loses the connection before the client can
+   announce success, the client can skip `OnReconnected`. If it drops
+   during that callback, `Done()` closes immediately. The next
+   `OnReconnecting` or `OnDisconnect` waits for the callback to return.
+3. On final shutdown, the client enters `StateDisconnected` and closes
+   `Done()` before `SessionDone()`. Cleanup and `OnDisconnect` can still
+   be pending. Use the callback to get the reason for a remote failure.
+   Local `Close` and a failed initial `Connect` skip that callback.
 
 ### When recovery stops
 
@@ -82,8 +102,9 @@ when the retry count is unlimited.
 | The server disconnects or logs off the session | `ErrDisconnected` with the server's reason |
 | The server redirects the session | `ErrServerRedirect` and a `*RedirectError` with the target. The caller decides whether to connect there. |
 
-An initial `Connect` returns the error directly. During recovery
-`OnDisconnect` receives the error once. Use `errors.Is` for the
+An initial `Connect` returns the error directly and ends the session.
+Create a new client to try again, even if the first dial failed.
+During recovery `OnDisconnect` receives the error once. Use `errors.Is` for the
 [error values](../errors.go) and `errors.As` for the redirect details.
 If transient failures exhaust a finite retry limit, the callback
 receives `ErrReconnectFailed`.

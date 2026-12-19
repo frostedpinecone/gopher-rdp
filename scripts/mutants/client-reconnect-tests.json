@@ -4,8 +4,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestCloseDuringReconnectSetup$/^partial$",
-    "old": "if c.closed {\n\t\treturn nil\n\t}\n\tc.closed = true",
-    "new": "if c.closed || c.reconnecting {\n\t\treturn nil\n\t}\n\tc.closed = true"
+    "old": "if c.closed {\n\t\treturn nil\n\t}\n\tc.endSession()",
+    "new": "if c.closed || c.reconnecting {\n\t\treturn nil\n\t}\n\tc.endSession()"
   },
   {
     "name": "Wait out the retry delay despite cancellation",
@@ -36,8 +36,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestCloseDuringReconnectSetup$",
-    "old": "\tc.cancel()\n\tc.closeDone()\n\tif c.reconnecting",
-    "new": "\tc.cancel()\n\tif c.reconnecting"
+    "old": "\tc.closeDone()\n\tc.cancel()",
+    "new": "\tc.cancel()"
   },
   {
     "name": "Keep the stalled setup socket open",
@@ -84,8 +84,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestCloseAtReconnectSuccess$/^before$",
-    "old": "if c.closed {\n\t\treturn net.ErrClosed\n\t}\n\tc.connectedAt",
-    "new": "if false && c.closed {\n\t\treturn net.ErrClosed\n\t}\n\tc.connectedAt"
+    "old": "if c.closed {\n\t\tc.closeMu.Unlock()\n\t\treturn net.ErrClosed\n\t}\n\t// Accept another loss",
+    "new": "if false && c.closed {\n\t\tc.closeMu.Unlock()\n\t\treturn net.ErrClosed\n\t}\n\t// Accept another loss"
   },
   {
     "name": "Lose the success callback after a retry",
@@ -100,23 +100,23 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestCloseDuringReconnectCleanup$/^reset$",
-    "old": "\tc.waitForReceiver()\n\tc.clearConnection()",
-    "new": "\tc.clearConnection()"
+    "old": "\tc.waitForReceiver()\n\t// Retire both timers",
+    "new": "\t// Retire both timers"
   },
   {
     "name": "Let Connect start another attempt on a closed client",
     "file": "client.go",
     "package": ".",
     "run": "^TestCloseBeforeReconnectDial$",
-    "old": "if c.closed {\n\t\tc.closeMu.Unlock()\n\t\treturn net.ErrClosed",
-    "new": "if false && c.closed {\n\t\tc.closeMu.Unlock()\n\t\treturn net.ErrClosed"
+    "old": "if c.closed {\n\t\tc.closeMu.Unlock()\n\t\treturn net.ErrClosed\n\t}\n\tc.setState(StateConnecting)",
+    "new": "if false && c.closed {\n\t\tc.closeMu.Unlock()\n\t\treturn net.ErrClosed\n\t}\n\tc.setState(StateConnecting)"
   },
   {
     "name": "Skip reconnect cleanup on resize",
     "file": "client.go",
     "package": ".",
     "run": "^TestCloseDuringReconnectSetup$/^resize$",
-    "old": "c.finishReconnect(c.Connect())",
+    "old": "if err := c.Connect(); err != nil {\n\t\tc.failReconnect(err)\n\t}",
     "new": "_ = c.Connect()"
   }
 ]

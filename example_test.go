@@ -36,12 +36,15 @@ func ExampleNewClient() {
 	// Output: Disconnected
 }
 
-// ExampleClient_Connect shows the lifecycle with automatic reconnect off.
+// ExampleClient_Connect waits for final shutdown across up to three
+// reconnect attempts per connection loss.
 // Supply a trusted host and a certificate verifier before real use.
 func ExampleClient_Connect() {
 	opts := rdp.DefaultOptions()
 	opts.Host = "desktop.example.org"
 	opts.Clipboard = false
+	opts.AutoReconnect = true
+	opts.MaxReconnectAttempts = 3
 
 	client, err := rdp.NewClient(opts)
 	if err != nil {
@@ -69,5 +72,5 @@ func ExampleClient_Connect() {
 		return
 	}
 
-	<-client.Done()
+	<-client.SessionDone()
 }

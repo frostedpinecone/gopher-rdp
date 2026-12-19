@@ -164,7 +164,7 @@
     "file": "client.go",
     "package": ".",
     "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
-    "old": "\tc.setState(StateDisconnected)\n\tc.closeTransport()\n\tc.closeHandlers()\n",
-    "new": "\tc.setState(StateDisconnected)\n\tif c.conn != nil {\n\t\tc.logCloseError(c.conn.Close())\n\t}\n\tc.closeHandlers()\n"
+    "old": "\tc.closeTransport()\n\tc.log.LogAttrs(context.Background(), slog.LevelInfo, \"connection closed\")",
+    "new": "\tif c.conn != nil {\n\t\tc.logCloseError(c.conn.Close())\n\t}\n\tc.log.LogAttrs(context.Background(), slog.LevelInfo, \"connection closed\")"
   }
 ]

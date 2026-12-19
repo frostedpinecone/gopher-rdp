@@ -65,11 +65,13 @@ coordinates back to the virtual desktop using the current monitor position.
 
 ## Disconnection
 
-The client closes its current completion channel on disconnect. An
-unexpected loss may start a reconnect loop. A successful reconnect
-establishes a new connection lifetime. A server logoff is terminal.
-The [library guide](library.md#connect-and-receive-events) describes which
-callbacks applications should observe.
+The [client](../client.go) closes `Done()` on each loss. Recovery waits
+for the old reader and heartbeat tasks to stop before replacing the
+connection. The new reader can report another loss immediately, even
+while the application handles the previous recovery. `SessionDone()`
+stays open until final shutdown, including logoff and local close.
+The [library guide](library.md#connection-and-session-lifetime) describes
+the order of signals and callbacks.
 
 ## Resources
 

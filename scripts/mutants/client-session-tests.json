@@ -1,0 +1,146 @@
+[
+  {
+    "name": "Use the connection channel as the final signal",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSessionSecondDrop$/^callback$",
+    "old": "return c.lifetime.Done()",
+    "new": "return c.Done()"
+  },
+  {
+    "name": "Leave the session open when recovery is disabled",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSessionShutdown$/^disabled$",
+    "old": "c.closeDone()\n\tc.cancel()",
+    "new": "c.closeDone()"
+  },
+  {
+    "name": "Leave both channels open after an initial dial error",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSessionShutdown$/^initial$",
+    "old": "if err := c.redial(); err != nil {\n\t\tc.abortConnect()",
+    "new": "if err := c.redial(); err != nil {"
+  },
+  {
+    "name": "Leave the final signal open after exhaustion",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSessionShutdown$/^exhausted$",
+    "old": "c.endSession()\n\tc.closeMu.Unlock()\n\tc.closeHandlers()",
+    "new": "c.closeMu.Unlock()\n\tc.closeHandlers()"
+  },
+  {
+    "name": "Allow late handshake progress after shutdown",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSessionShutdown$/^cancel$",
+    "old": "if !c.closed {\n\t\tc.state = state",
+    "new": "if true {\n\t\tc.state = state"
+  },
+  {
+    "name": "Ignore a drop before the first recovery announcement",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSessionSecondDrop$/^handoff$",
+    "old": "func (c *Client) handleDisconnect(err error) {\n\tc.closeMu.Lock()\n\tif c.closed || c.reconnecting {",
+    "new": "func (c *Client) handleDisconnect(err error) {\n\tc.closeMu.Lock()\n\tif c.closed || c.reconnecting || c.announced != nil {"
+  },
+  {
+    "name": "Announce a connection already lost",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSessionSecondDrop$/^handoff$",
+    "old": "case <-done: // The connection was lost before it could be announced.\n\t\t\treturn nil",
+    "new": "case <-done:"
+  },
+  {
+    "name": "Notify a second loss during OnReconnected",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSessionSecondDrop$/^callback$",
+    "old": "func (c *Client) notifyReconnecting() {\n\tif c.announced != nil {",
+    "new": "func (c *Client) notifyReconnecting() {\n\tif false && c.announced != nil {"
+  },
+  {
+    "name": "Report logoff during OnReconnected",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSessionSecondDrop$/^logoff$",
+    "old": "if c.announced != nil {\n\t\t<-c.announced\n\t}\n\tc.closeHandlers()",
+    "new": "c.closeHandlers()"
+  },
+  {
+    "name": "Notify a queued retry after local close",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSessionSecondDrop$/^cancel$",
+    "old": "fn != nil && c.lifetime.Err() == nil",
+    "new": "fn != nil"
+  },
+  {
+    "name": "Keep a failed attempt's completion channel open",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestFailedAttemptCleanup$",
+    "old": "\t\tc.closeDone()\n\t\tc.closeMu.Unlock()",
+    "new": "\t\tc.closeMu.Unlock()"
+  },
+  {
+    "name": "Keep the failed attempt in its last setup phase",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestFailedAttemptCleanup$",
+    "old": "\t\tc.setState(StateDisconnected)\n\t\tc.closeDone()",
+    "new": "\t\tc.closeDone()"
+  },
+  {
+    "name": "Discard failed handlers without closing their devices",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestFailedAttemptCleanup$",
+    "old": "\t\tc.closeHandlers()\n\t\tc.clearHandlers()",
+    "new": "\t\tc.clearHandlers()"
+  },
+  {
+    "name": "Keep closed handlers for the next attempt to close again",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestFailedAttemptCleanup$",
+    "old": "\t\tc.closeHandlers()\n\t\tc.clearHandlers()",
+    "new": "\t\tc.closeHandlers()"
+  },
+  {
+    "name": "Start the next attempt with a pending heartbeat timeout",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSessionHeartbeat$",
+    "old": "\tc.timers.Wait()\n\tc.clearConnection()",
+    "new": "\tc.clearConnection()"
+  },
+  {
+    "name": "Keep a dead connection in the connected state",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSessionBlockedReader$",
+    "old": "\t\tc.setState(StateDisconnected)\n\t\tclose(c.done)",
+    "new": "\t\tclose(c.done)"
+  },
+  {
+    "name": "Close devices while the receive callback is running",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSessionBlockedReader$",
+    "old": "if c.receiveLoopDone != nil {\n\t\tselect {",
+    "new": "if false && c.receiveLoopDone != nil {\n\t\tselect {"
+  },
+  {
+    "name": "Leave devices open when Close runs in a receive callback",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSessionBlockedReader$",
+    "old": "\t\t\t\tc.waitForReceiver()\n\t\t\t\tc.closeHandlers()",
+    "new": "\t\t\t\tc.waitForReceiver()"
+  }
+]
