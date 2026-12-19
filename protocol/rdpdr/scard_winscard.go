@@ -1,21 +1,25 @@
 //go:build windows
 
-// WinSCard backend for smartcard redirection on Windows.
-// Calls winscard.dll directly via syscall.
-//
-// Windows SCARDCONTEXT and SCARDHANDLE are ULONG_PTR (8 bytes on 64-bit),
-// but the ScardBackend interface uses uint32 (matching the NDR wire format).
-// We maintain bidirectional maps (uintptr↔uint32) so no truncation occurs.
+// WinSCard backend for smart card redirection on Windows: it calls
+// winscard.dll through syscall. SCARDCONTEXT and SCARDHANDLE are
+// ULONG_PTR, 8 bytes on 64-bit Windows, while the wire and the
+// ScardBackend interface carry 32 bits, so the backend maps its own
+// 32-bit IDs to the native handles.
 
 package rdpdr
 
 import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"math"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"unsafe"
 )
 
+// winscard.dll and the functions the backend calls.
 var (
 	winscard             = syscall.NewLazyDLL("winscard.dll")
 	procEstablishContext = winscard.NewProc("SCardEstablishContext")
@@ -35,7 +39,14 @@ var (
 	procCancel           = winscard.NewProc("SCardCancel")
 )
 
+// maxATRSize is the size of SCARD_READERSTATE's ATR array.
 const maxATRSize = 36
+
+// scardResult returns the SCARD return code in a call's result, a LONG
+// in the low 32 bits.
+func scardResult(r uintptr) uint32 {
+	return uint32(r & math.MaxUint32)
+}
 
 // scardIORequest matches the Windows SCARD_IO_REQUEST structure.
 type scardIORequest struct {
@@ -62,6 +73,7 @@ type handleMap struct {
 	fromNat map[uintptr]uint32 // native → synthetic
 }
 
+// newHandleMap returns an empty map whose IDs start at 1.
 func newHandleMap() *handleMap {
 	m := &handleMap{
 		toNat:   make(map[uint32]uintptr),
@@ -71,6 +83,7 @@ func newHandleMap() *handleMap {
 	return m
 }
 
+// add returns the ID of native, giving it a new one if it has none.
 func (m *handleMap) add(native uintptr) uint32 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -83,6 +96,7 @@ func (m *handleMap) add(native uintptr) uint32 {
 	return id
 }
 
+// get returns the native handle of id.
 func (m *handleMap) get(id uint32) (uintptr, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -90,7 +104,8 @@ func (m *handleMap) get(id uint32) (uintptr, bool) {
 	return n, ok
 }
 
-func (m *handleMap) remove(id uint32) uintptr {
+// remove drops id and returns its native handle.
+func (m *handleMap) remove(id uint32) (uintptr, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	n, ok := m.toNat[id]
@@ -98,9 +113,10 @@ func (m *handleMap) remove(id uint32) uintptr {
 		delete(m.toNat, id)
 		delete(m.fromNat, n)
 	}
-	return n
+	return n, ok
 }
 
+// removeAll empties the map and returns the native handles it held.
 func (m *handleMap) removeAll() []uintptr {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -131,6 +147,7 @@ func NewWinSCardBackend(_ string) (*WinSCardBackend, error) {
 	}, nil
 }
 
+// EstablishContext establishes a resource manager context.
 func (w *WinSCardBackend) EstablishContext(scope uint32) (uint32, uint32) {
 	var ctx uintptr
 	r, _, _ := procEstablishContext.Call(
@@ -139,48 +156,50 @@ func (w *WinSCardBackend) EstablishContext(scope uint32) (uint32, uint32) {
 		0, // reserved
 		uintptr(unsafe.Pointer(&ctx)),
 	)
-	rc := uint32(r)
+	rc := scardResult(r)
 	if rc != ScardSuccess {
 		return 0, rc
 	}
 	return w.contexts.add(ctx), ScardSuccess
 }
 
+// ReleaseContext releases a context.
 func (w *WinSCardBackend) ReleaseContext(ctx uint32) uint32 {
-	native := w.contexts.remove(ctx)
+	native, ok := w.contexts.remove(ctx)
+	if !ok {
+		return ScardEInvalidHandle
+	}
 	r, _, _ := procReleaseContext.Call(native)
-	return uint32(r)
+	return scardResult(r)
 }
 
+// IsValidContext checks a context.
 func (w *WinSCardBackend) IsValidContext(ctx uint32) uint32 {
 	native, ok := w.contexts.get(ctx)
 	if !ok {
 		return ScardEInvalidHandle
 	}
 	r, _, _ := procIsValidContext.Call(native)
-	return uint32(r)
+	return scardResult(r)
 }
 
-func (w *WinSCardBackend) ListReaders(ctx uint32, groups []byte) ([]byte, uint32) {
+// ListReaders lists every reader as an ANSI multi-string, as the
+// pcsc-lite backend does. The server's groups are ignored: they come in
+// the call's own encoding, UTF-16 for ListReadersW, and need not end in
+// the two nulls SCardListReadersA would read up to.
+func (w *WinSCardBackend) ListReaders(ctx uint32, _ []byte) ([]byte, uint32) {
 	native, ok := w.contexts.get(ctx)
 	if !ok {
 		return nil, ScardEInvalidHandle
 	}
-
-	var groupsPtr unsafe.Pointer
-	if len(groups) > 0 {
-		groupsPtr = unsafe.Pointer(&groups[0])
-	}
-
-	// Use SCardListReadersA — returns ASCII multi-string matching pcsclite contract.
 	var cchReaders uint32
 	r, _, _ := procListReadersA.Call(
 		native,
-		uintptr(groupsPtr),
+		0, // all readers
 		0, // null pointer → get size
 		uintptr(unsafe.Pointer(&cchReaders)),
 	)
-	rc := uint32(r)
+	rc := scardResult(r)
 	if rc != ScardSuccess {
 		return nil, rc
 	}
@@ -188,17 +207,18 @@ func (w *WinSCardBackend) ListReaders(ctx uint32, groups []byte) ([]byte, uint32
 	buf := make([]byte, cchReaders)
 	r, _, _ = procListReadersA.Call(
 		native,
-		uintptr(groupsPtr),
+		0,
 		uintptr(unsafe.Pointer(&buf[0])),
 		uintptr(unsafe.Pointer(&cchReaders)),
 	)
-	rc = uint32(r)
+	rc = scardResult(r)
 	if rc != ScardSuccess {
 		return nil, rc
 	}
 	return buf[:cchReaders], ScardSuccess
 }
 
+// GetStatusChange waits for a change in the readers' states.
 func (w *WinSCardBackend) GetStatusChange(ctx uint32, timeout uint32, states []ScardReaderState) ([]ScardReaderState, uint32) {
 	if len(states) == 0 {
 		return states, ScardSuccess
@@ -213,14 +233,17 @@ func (w *WinSCardBackend) GetStatusChange(ctx uint32, timeout uint32, states []S
 	winStates := make([]scardReaderStateW, len(states))
 	readerPtrs := make([]*uint16, len(states)) // prevent GC
 	for i, s := range states {
-		ptr, _ := syscall.UTF16PtrFromString(s.Reader)
+		ptr, err := syscall.UTF16PtrFromString(s.Reader)
+		if err != nil {
+			return nil, ScardEInvalidParameter
+		}
 		readerPtrs[i] = ptr
 		winStates[i].Reader = ptr
 		winStates[i].CurrentState = s.CurrentState
 		winStates[i].EventState = s.EventState
 		if len(s.ATR) > 0 {
 			n := copy(winStates[i].Atr[:], s.ATR)
-			winStates[i].AtrLen = uint32(n)
+			winStates[i].AtrLen = length32(winStates[i].Atr[:n])
 		}
 	}
 
@@ -228,9 +251,9 @@ func (w *WinSCardBackend) GetStatusChange(ctx uint32, timeout uint32, states []S
 		native,
 		uintptr(timeout),
 		uintptr(unsafe.Pointer(&winStates[0])),
-		uintptr(len(winStates)),
+		uintptr(length32(winStates)),
 	)
-	rc := uint32(r)
+	rc := scardResult(r)
 	if rc != ScardSuccess {
 		return nil, rc
 	}
@@ -249,13 +272,16 @@ func (w *WinSCardBackend) GetStatusChange(ctx uint32, timeout uint32, states []S
 	return result, ScardSuccess
 }
 
+// Connect connects to a reader.
 func (w *WinSCardBackend) Connect(ctx uint32, reader string, shareMode, preferredProtocol uint32) (uint32, uint32, uint32) {
 	nativeCtx, ok := w.contexts.get(ctx)
 	if !ok {
 		return 0, 0, ScardEInvalidHandle
 	}
-
-	readerPtr, _ := syscall.UTF16PtrFromString(reader)
+	readerPtr, err := syscall.UTF16PtrFromString(reader)
+	if err != nil {
+		return 0, 0, ScardEInvalidParameter
+	}
 	var handle uintptr
 	var activeProtocol uint32
 
@@ -267,19 +293,24 @@ func (w *WinSCardBackend) Connect(ctx uint32, reader string, shareMode, preferre
 		uintptr(unsafe.Pointer(&handle)),
 		uintptr(unsafe.Pointer(&activeProtocol)),
 	)
-	rc := uint32(r)
+	rc := scardResult(r)
 	if rc != ScardSuccess {
 		return 0, 0, rc
 	}
 	return w.handles.add(handle), activeProtocol, ScardSuccess
 }
 
+// Disconnect disconnects a card handle.
 func (w *WinSCardBackend) Disconnect(handle uint32, disposition uint32) uint32 {
-	native := w.handles.remove(handle)
+	native, ok := w.handles.remove(handle)
+	if !ok {
+		return ScardEInvalidHandle
+	}
 	r, _, _ := procDisconnect.Call(native, uintptr(disposition))
-	return uint32(r)
+	return scardResult(r)
 }
 
+// Reconnect reconnects a card handle.
 func (w *WinSCardBackend) Reconnect(handle uint32, shareMode, preferredProtocol, disposition uint32) (uint32, uint32) {
 	native, ok := w.handles.get(handle)
 	if !ok {
@@ -294,31 +325,34 @@ func (w *WinSCardBackend) Reconnect(handle uint32, shareMode, preferredProtocol,
 		uintptr(disposition),
 		uintptr(unsafe.Pointer(&activeProtocol)),
 	)
-	rc := uint32(r)
+	rc := scardResult(r)
 	if rc != ScardSuccess {
 		return 0, rc
 	}
 	return activeProtocol, ScardSuccess
 }
 
+// BeginTransaction starts a transaction.
 func (w *WinSCardBackend) BeginTransaction(handle uint32) uint32 {
 	native, ok := w.handles.get(handle)
 	if !ok {
 		return ScardEInvalidHandle
 	}
 	r, _, _ := procBeginTransaction.Call(native)
-	return uint32(r)
+	return scardResult(r)
 }
 
+// EndTransaction ends a transaction.
 func (w *WinSCardBackend) EndTransaction(handle uint32, disposition uint32) uint32 {
 	native, ok := w.handles.get(handle)
 	if !ok {
 		return ScardEInvalidHandle
 	}
 	r, _, _ := procEndTransaction.Call(native, uintptr(disposition))
-	return uint32(r)
+	return scardResult(r)
 }
 
+// Status returns a card handle's reader and card state.
 func (w *WinSCardBackend) Status(handle uint32) (string, uint32, uint32, []byte, uint32) {
 	native, ok := w.handles.get(handle)
 	if !ok {
@@ -340,7 +374,7 @@ func (w *WinSCardBackend) Status(handle uint32) (string, uint32, uint32, []byte,
 		uintptr(unsafe.Pointer(&atr[0])),
 		uintptr(unsafe.Pointer(&atrLen)),
 	)
-	rc := uint32(r)
+	rc := scardResult(r)
 	if rc != ScardSuccess && rc != ScardEInsufficientBuffer {
 		return "", 0, 0, nil, rc
 	}
@@ -361,7 +395,7 @@ func (w *WinSCardBackend) Status(handle uint32) (string, uint32, uint32, []byte,
 		uintptr(unsafe.Pointer(&atr[0])),
 		uintptr(unsafe.Pointer(&atrLen)),
 	)
-	rc = uint32(r)
+	rc = scardResult(r)
 	if rc != ScardSuccess {
 		return "", 0, 0, nil, rc
 	}
@@ -375,55 +409,46 @@ func (w *WinSCardBackend) Status(handle uint32) (string, uint32, uint32, []byte,
 	return reader, state, protocol, atrSlice, ScardSuccess
 }
 
+// Transmit sends an APDU with the send PCI's protocol, T=1 without
+// one, and returns the card's response.
 func (w *WinSCardBackend) Transmit(handle uint32, sendPCI, sendBuf []byte) ([]byte, []byte, uint32) {
 	native, ok := w.handles.get(handle)
 	if !ok {
 		return nil, nil, ScardEInvalidHandle
 	}
-
-	// Parse send PCI: protocol(4) + length(4)
-	var ioSend scardIORequest
-	if len(sendPCI) >= 8 {
-		ioSend.Protocol = uint32(sendPCI[0]) | uint32(sendPCI[1])<<8 | uint32(sendPCI[2])<<16 | uint32(sendPCI[3])<<24
-		ioSend.PciLength = uint32(unsafe.Sizeof(ioSend))
-	} else {
-		// Default to T1
-		ioSend.Protocol = ScardProtocolT1
-		ioSend.PciLength = uint32(unsafe.Sizeof(ioSend))
+	if len(sendBuf) == 0 {
+		return nil, nil, ScardEInvalidParameter
 	}
 
+	// Parse send PCI: protocol(4) + length(4)
+	ioSend := scardIORequest{Protocol: ScardProtocolT1, PciLength: 8}
+	if len(sendPCI) >= 4 {
+		ioSend.Protocol = binary.LittleEndian.Uint32(sendPCI)
+	}
 	var ioRecv scardIORequest
-	recvBuf := make([]byte, 65536)
-	recvLen := uint32(len(recvBuf))
+	recvLen := uint32(65536)
+	recvBuf := make([]byte, recvLen)
 
 	r, _, _ := procTransmit.Call(
 		native,
 		uintptr(unsafe.Pointer(&ioSend)),
 		uintptr(unsafe.Pointer(&sendBuf[0])),
-		uintptr(len(sendBuf)),
+		uintptr(length32(sendBuf)),
 		uintptr(unsafe.Pointer(&ioRecv)),
 		uintptr(unsafe.Pointer(&recvBuf[0])),
 		uintptr(unsafe.Pointer(&recvLen)),
 	)
-	rc := uint32(r)
+	rc := scardResult(r)
 	if rc != ScardSuccess {
 		return nil, nil, rc
 	}
 
-	// Encode recv PCI
-	recvPCI := make([]byte, 8)
-	recvPCI[0] = byte(ioRecv.Protocol)
-	recvPCI[1] = byte(ioRecv.Protocol >> 8)
-	recvPCI[2] = byte(ioRecv.Protocol >> 16)
-	recvPCI[3] = byte(ioRecv.Protocol >> 24)
-	recvPCI[4] = byte(ioRecv.PciLength)
-	recvPCI[5] = byte(ioRecv.PciLength >> 8)
-	recvPCI[6] = byte(ioRecv.PciLength >> 16)
-	recvPCI[7] = byte(ioRecv.PciLength >> 24)
-
+	recvPCI := binary.LittleEndian.AppendUint32(nil, ioRecv.Protocol)
+	recvPCI = binary.LittleEndian.AppendUint32(recvPCI, ioRecv.PciLength)
 	return recvPCI, recvBuf[:recvLen], ScardSuccess
 }
 
+// Control sends a reader control code.
 func (w *WinSCardBackend) Control(handle uint32, controlCode uint32, inBuf []byte) ([]byte, uint32) {
 	native, ok := w.handles.get(handle)
 	if !ok {
@@ -442,18 +467,19 @@ func (w *WinSCardBackend) Control(handle uint32, controlCode uint32, inBuf []byt
 		native,
 		uintptr(controlCode),
 		uintptr(inPtr),
-		uintptr(len(inBuf)),
+		uintptr(length32(inBuf)),
 		uintptr(unsafe.Pointer(&outBuf[0])),
-		uintptr(len(outBuf)),
+		uintptr(length32(outBuf)),
 		uintptr(unsafe.Pointer(&bytesReturned)),
 	)
-	rc := uint32(r)
+	rc := scardResult(r)
 	if rc != ScardSuccess {
 		return nil, rc
 	}
 	return outBuf[:bytesReturned], ScardSuccess
 }
 
+// GetAttrib returns a reader attribute.
 func (w *WinSCardBackend) GetAttrib(handle uint32, attrID uint32) ([]byte, uint32) {
 	native, ok := w.handles.get(handle)
 	if !ok {
@@ -468,7 +494,7 @@ func (w *WinSCardBackend) GetAttrib(handle uint32, attrID uint32) ([]byte, uint3
 		0,
 		uintptr(unsafe.Pointer(&attrLen)),
 	)
-	rc := uint32(r)
+	rc := scardResult(r)
 	if rc != ScardSuccess && rc != ScardEInsufficientBuffer {
 		return nil, rc
 	}
@@ -483,27 +509,38 @@ func (w *WinSCardBackend) GetAttrib(handle uint32, attrID uint32) ([]byte, uint3
 		uintptr(unsafe.Pointer(&buf[0])),
 		uintptr(unsafe.Pointer(&attrLen)),
 	)
-	rc = uint32(r)
+	rc = scardResult(r)
 	if rc != ScardSuccess {
 		return nil, rc
 	}
 	return buf[:attrLen], ScardSuccess
 }
 
+// Cancel ends the calls waiting on a context.
 func (w *WinSCardBackend) Cancel(ctx uint32) uint32 {
 	native, ok := w.contexts.get(ctx)
 	if !ok {
 		return ScardEInvalidHandle
 	}
 	r, _, _ := procCancel.Call(native)
-	return uint32(r)
+	return scardResult(r)
 }
 
+// Close disconnects every card handle, leaving the cards as they are,
+// and releases every context.
 func (w *WinSCardBackend) Close() error {
-	// Release all tracked contexts
-	for _, native := range w.contexts.removeAll() {
-		procReleaseContext.Call(native)
+	var errs []error
+	for _, native := range w.handles.removeAll() {
+		r, _, _ := procDisconnect.Call(native, uintptr(ScardLeaveCard))
+		if rc := scardResult(r); rc != ScardSuccess {
+			errs = append(errs, fmt.Errorf("SCardDisconnect: 0x%08X", rc))
+		}
 	}
-	w.handles.removeAll()
-	return nil
+	for _, native := range w.contexts.removeAll() {
+		r, _, _ := procReleaseContext.Call(native)
+		if rc := scardResult(r); rc != ScardSuccess {
+			errs = append(errs, fmt.Errorf("SCardReleaseContext: 0x%08X", rc))
+		}
+	}
+	return errors.Join(errs...)
 }

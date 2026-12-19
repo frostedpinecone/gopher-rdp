@@ -311,6 +311,23 @@
   up every redirected device while the IPP server does not answer, and
   an attribute too long for IPP stops the submission instead of sending
   a malformed request. Failed print requests keep their reply fields.
+- Closing the session now closes the smart card backend, which releases
+  the contexts and card handles the server opened; before, they could
+  stay open until the client exited, keeping a card the server held
+  exclusively locked after a reconnect. Applications that pass their own
+  backend to `AddSmartcard` hand it over: the handler closes it. At most
+  32 calls that wait on a reader run at once; more fail with
+  `SCARD_E_SERVER_TOO_BUSY`.
+- Smart card replies follow MS-RDPESC more closely. A failed call
+  returns its whole reply with every other field zero, as the
+  specification requires, instead of only its return code. A call that
+  asks only for a length gets it, and one whose buffer is too small gets
+  `SCARD_E_INSUFFICIENT_BUFFER`. Reader names end at their first null. A
+  server can no longer crash a 32-bit client with a smart card length of
+  2 GiB or more. On Windows, listing readers no longer passes the
+  server's UTF-16 reader groups to `SCardListReadersA`, and a Transmit
+  without a command no longer panics; these Windows fixes have not been
+  tried on Windows.
 
 ## Inherited upstream history
 

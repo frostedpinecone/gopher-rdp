@@ -265,16 +265,17 @@ func (h *Handler) AddPrinter(deviceID uint32, name, driverName, outputDir, ippUR
 	h.devices[deviceID] = NewPrinterDevice(deviceID, name, driverName, outputDir, ippURL, isDefault, h.log)
 }
 
-// AddSmartcard registers a smartcard device for redirection.
+// AddSmartcard registers a smart card device for redirection. The
+// device takes backend over and closes it when the handler closes.
 func (h *Handler) AddSmartcard(deviceID uint32, backend ScardBackend) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.devices[deviceID] = NewSmartcardDevice(deviceID, backend, h.log)
 }
 
-// Close releases resources held by RDPDR devices: it cancels outstanding
-// blocking smartcard operations so their goroutines can exit, and closes
-// the files of drives and the handles of serial and parallel ports.
+// Close releases resources held by RDPDR devices: it cancels waiting
+// smart card calls and closes the smart card backend, and closes the
+// files of drives and the handles of serial and parallel ports.
 func (h *Handler) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -736,8 +737,8 @@ func irpMajorName(fn uint32) string {
 }
 
 // length32 returns the length of b as a 32-bit field. Callers pass
-// names and buffers far below 4 GiB; a longer one is a bug.
-func length32(b []byte) uint32 {
+// names, buffers and lists far below 4 GiB; a longer one is a bug.
+func length32[T any](b []T) uint32 {
 	n := uint64(len(b))
 	if n > math.MaxUint32 {
 		panic(fmt.Sprintf("rdpdr: %d bytes for a 32-bit length", n))

@@ -1,0 +1,210 @@
+[
+  {
+    "name": "Read past the end of a short body",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestNDRWireLengths$",
+    "old": "if r.err || n > math.MaxInt32 || int(n) > len(r.b)-r.off {",
+    "new": "if r.err || n > math.MaxInt32 || false && int(n) > len(r.b)-r.off {"
+  },
+  {
+    "name": "Read a context shorter than 4 bytes",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestNDRShortFields$",
+    "old": "\tif len(b) < 4 {\n\t\tr.err = true",
+    "new": "\tif false && len(b) < 4 {\n\t\tr.err = true"
+  },
+  {
+    "name": "Keep an ATR longer than 36 bytes",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestNDRShortFields$",
+    "old": "cbAtr > 0 && cbAtr <= 36 && atr != nil",
+    "new": "cbAtr > 0 && atr != nil"
+  },
+  {
+    "name": "Keep an ANSI name past its null",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardReaderNameNull$",
+    "old": "if i := bytes.IndexByte(b, 0); i >= 0 {",
+    "new": "if i := bytes.IndexByte(b, 0); false && i >= 0 {"
+  },
+  {
+    "name": "Keep a wide name past its null",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardReaderNameNull$",
+    "old": "if b[i] == 0 && b[i+1] == 0 {",
+    "new": "if false && b[i] == 0 && b[i+1] == 0 {"
+  },
+  {
+    "name": "Accept twelve reader states",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardReaderStateCount$",
+    "old": "!r.ok() || count > scardMaxReaderStates || count > 0 && statesRef == 0",
+    "new": "!r.ok() || false || count > 0 && statesRef == 0"
+  },
+  {
+    "name": "Read states after a NULL array pointer",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardReaderStateCount$",
+    "old": "!r.ok() || count > scardMaxReaderStates || count > 0 && statesRef == 0",
+    "new": "!r.ok() || count > scardMaxReaderStates || false && statesRef == 0"
+  },
+  {
+    "name": "Allow a 33rd blocking call",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardBlockingCallLimit$",
+    "old": "const maxScardWaits = 32",
+    "new": "const maxScardWaits = 33"
+  },
+  {
+    "name": "Keep a blocking call's slot",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardBlockingCallLimit$",
+    "old": "\t\t<-s.waits\n",
+    "new": "\t\t_ = s.waits\n"
+  },
+  {
+    "name": "Send a failure without its zeroed fields",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardFailedReturns$",
+    "old": "w.inline = append(w.inline, make([]byte, zero)...)",
+    "new": "w.inline = append(w.inline, make([]byte, 0*zero)...)"
+  },
+  {
+    "name": "Return more than the IDL allows",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardReturnLimits$",
+    "old": "if len(data) > o.limit {",
+    "new": "if false && len(data) > o.limit {"
+  },
+  {
+    "name": "Ignore the length-only flag",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardBufferRules$",
+    "old": "case o.lengthOnly || o.size == 0 && o.zeroIsLength:",
+    "new": "case false && o.lengthOnly || o.size == 0 && o.zeroIsLength:"
+  },
+  {
+    "name": "Read a zero size as length-only for every call",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardBufferRules$",
+    "old": "case o.lengthOnly || o.size == 0 && o.zeroIsLength:",
+    "new": "case o.lengthOnly || o.size == 0:"
+  },
+  {
+    "name": "Read a zero size as too small for strings",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardBufferRules$",
+    "old": "case o.lengthOnly || o.size == 0 && o.zeroIsLength:",
+    "new": "case o.lengthOnly || false && o.size == 0 && o.zeroIsLength:"
+  },
+  {
+    "name": "Refuse data that fills the buffer exactly",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardBufferRules$",
+    "old": "case uint64(len(data)) > uint64(o.size)*uint64(o.unit):",
+    "new": "case uint64(len(data)) >= uint64(o.size)*uint64(o.unit):"
+  },
+  {
+    "name": "Count wide buffers in bytes",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardBufferRules$|^TestScardStatusAndTransmitRules$",
+    "old": "\tif wide {\n\t\treturn 2\n\t}",
+    "new": "\tif false && wide {\n\t\treturn 2\n\t}"
+  },
+  {
+    "name": "Transmit without an APDU",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardTransmitWithoutAPDU$",
+    "old": "sendLen > scardMaxAPDU || len(apdu) == 0 {",
+    "new": "sendLen > scardMaxAPDU || false && len(apdu) == 0 {"
+  },
+  {
+    "name": "Accept too many PCI extra bytes",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardCallRanges$",
+    "old": "if !r.ok() || extraLen > scardMaxPCIExtra ||",
+    "new": "if !r.ok() || false && extraLen > scardMaxPCIExtra ||"
+  },
+  {
+    "name": "Accept an APDU past 66560 bytes",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardCallRanges$",
+    "old": "|| sendLen > scardMaxAPDU ||",
+    "new": "|| false && sendLen > scardMaxAPDU ||"
+  },
+  {
+    "name": "Accept control input past 66560 bytes",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardCallRanges$",
+    "old": "if !r.ok() || inLen > scardMaxAPDU {",
+    "new": "if !r.ok() || false && inLen > scardMaxAPDU {"
+  },
+  {
+    "name": "Drop the receive PCI",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardTransmit$",
+    "old": "if len(recvPCI) >= 8 {",
+    "new": "if len(recvPCI) >= 9 {"
+  },
+  {
+    "name": "End wide reader names with one null",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardStatus$",
+    "old": "names = append(encodeUTF16LE(reader), 0, 0, 0, 0)",
+    "new": "names = append(encodeUTF16LE(reader), 0, 0)"
+  },
+  {
+    "name": "Leave contexts waiting on Close",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardCloseClosesBackend$",
+    "old": "\t\tfor _, ctx := range ctxs {",
+    "new": "\t\tfor _, ctx := range ctxs[:0] {"
+  },
+  {
+    "name": "Leave the backend open on Close",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardCloseClosesBackend$",
+    "old": "if err := s.backend.Close(); err != nil {",
+    "new": "if err := error(nil); err != nil {"
+  },
+  {
+    "name": "Close the backend twice",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardCloseClosesBackend$",
+    "old": "s.closeOnce.Do(func() {",
+    "new": "func(f func()) { f() }(func() {"
+  },
+  {
+    "name": "Cancel released contexts on Close",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardCloseSkipsReleased$",
+    "old": "if i := slices.Index(s.contexts, ctx); i >= 0 {",
+    "new": "if i := slices.Index(s.contexts, ctx); false && i >= 0 {"
+  }
+]

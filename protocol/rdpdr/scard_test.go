@@ -37,75 +37,91 @@ type mockScardBackend struct {
 	lastDisposition uint32
 }
 
+// EstablishContext records the scope and returns the configured context.
 func (m *mockScardBackend) EstablishContext(scope uint32) (uint32, uint32) {
 	m.lastScope = scope
 	return m.establishCtx, m.establishRC
 }
 
+// ReleaseContext records the context.
 func (m *mockScardBackend) ReleaseContext(ctx uint32) uint32 {
 	m.lastCtx = ctx
 	return m.releaseRC
 }
 
+// IsValidContext records the context.
 func (m *mockScardBackend) IsValidContext(ctx uint32) uint32 {
 	m.lastCtx = ctx
 	return m.isValidRC
 }
 
-func (m *mockScardBackend) ListReaders(ctx uint32, groups []byte) ([]byte, uint32) {
+// ListReaders returns the configured readers.
+func (m *mockScardBackend) ListReaders(uint32, []byte) ([]byte, uint32) {
 	return m.listReadersData, m.listReadersRC
 }
 
-func (m *mockScardBackend) GetStatusChange(ctx uint32, timeout uint32, states []ScardReaderState) ([]ScardReaderState, uint32) {
+// GetStatusChange reports every state as changed.
+func (m *mockScardBackend) GetStatusChange(_, _ uint32, states []ScardReaderState) ([]ScardReaderState, uint32) {
 	for i := range states {
 		states[i].EventState = states[i].CurrentState | ScardStateChanged
 	}
 	return states, ScardSuccess
 }
 
-func (m *mockScardBackend) Connect(ctx uint32, reader string, shareMode, preferredProtocol uint32) (uint32, uint32, uint32) {
+// Connect returns the configured handle.
+func (m *mockScardBackend) Connect(uint32, string, uint32, uint32) (uint32, uint32, uint32) {
 	return m.connectHandle, m.connectProto, m.connectRC
 }
 
+// Disconnect records its arguments.
 func (m *mockScardBackend) Disconnect(handle uint32, disposition uint32) uint32 {
 	m.lastHandle = handle
 	m.lastDisposition = disposition
 	return m.disconnectRC
 }
 
-func (m *mockScardBackend) Reconnect(handle uint32, shareMode, preferredProtocol, disposition uint32) (uint32, uint32) {
+// Reconnect succeeds.
+func (m *mockScardBackend) Reconnect(uint32, uint32, uint32, uint32) (uint32, uint32) {
 	return 0, ScardSuccess
 }
 
-func (m *mockScardBackend) BeginTransaction(handle uint32) uint32 {
+// BeginTransaction succeeds.
+func (m *mockScardBackend) BeginTransaction(uint32) uint32 {
 	return ScardSuccess
 }
 
-func (m *mockScardBackend) EndTransaction(handle uint32, disposition uint32) uint32 {
+// EndTransaction succeeds.
+func (m *mockScardBackend) EndTransaction(uint32, uint32) uint32 {
 	return ScardSuccess
 }
 
-func (m *mockScardBackend) Status(handle uint32) (string, uint32, uint32, []byte, uint32) {
+// Status returns the configured status.
+func (m *mockScardBackend) Status(uint32) (string, uint32, uint32, []byte, uint32) {
 	return m.statusReader, m.statusState, m.statusProto, m.statusATR, m.statusRC
 }
 
-func (m *mockScardBackend) Transmit(handle uint32, sendPCI, sendBuf []byte) ([]byte, []byte, uint32) {
+// Transmit returns the configured response.
+func (m *mockScardBackend) Transmit(uint32, []byte, []byte) ([]byte, []byte, uint32) {
 	return m.transmitRecvPCI, m.transmitRecvBuf, m.transmitRC
 }
 
-func (m *mockScardBackend) Control(handle uint32, controlCode uint32, inBuf []byte) ([]byte, uint32) {
+// Control succeeds with no output.
+func (m *mockScardBackend) Control(uint32, uint32, []byte) ([]byte, uint32) {
 	return nil, ScardSuccess
 }
 
-func (m *mockScardBackend) GetAttrib(handle uint32, attrID uint32) ([]byte, uint32) {
+// GetAttrib returns the configured attribute.
+func (m *mockScardBackend) GetAttrib(uint32, uint32) ([]byte, uint32) {
 	return m.getAttribData, m.getAttribRC
 }
 
+// Cancel records the context.
 func (m *mockScardBackend) Cancel(ctx uint32) uint32 {
 	m.lastCtx = ctx
 	return m.cancelRC
 }
 
+// Close does nothing.
 func (m *mockScardBackend) Close() error { return nil }
 
 // buildScardPayload builds a complete IOCTL payload for testing.
@@ -128,8 +144,8 @@ func buildScardPayload(ioctl uint32, ndrBody []byte) []byte {
 	return payload
 }
 
-// parseScardResponse extracts IoStatus, SCARD ReturnCode, and remaining NDR body
-// from an IO completion PDU.
+// parseScardResponse returns an IO completion's IoStatus, the SCARD
+// ReturnCode and the NDR body after it.
 func parseScardResponse(t *testing.T, pdu []byte) (ioStatus, rc uint32, body []byte) {
 	t.Helper()
 	if len(pdu) < 20 {
@@ -149,6 +165,7 @@ func parseScardResponse(t *testing.T, pdu []byte) (ioStatus, rc uint32, body []b
 	return ioStatus, rc, ndrBody[4:]
 }
 
+// TestSmartcardDeviceInterface checks the device's ID, type and name.
 func TestSmartcardDeviceInterface(t *testing.T) {
 	mock := &mockScardBackend{}
 	dev := NewSmartcardDevice(5, mock, slog.New(slog.DiscardHandler))
@@ -165,6 +182,8 @@ func TestSmartcardDeviceInterface(t *testing.T) {
 	}
 }
 
+// TestSmartcardUnsupportedMajorFn checks that an IRP other than a device
+// control gets STATUS_NOT_SUPPORTED.
 func TestSmartcardUnsupportedMajorFn(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {
@@ -193,6 +212,7 @@ func TestSmartcardUnsupportedMajorFn(t *testing.T) {
 	}
 }
 
+// TestSmartcardAccessStartedEvent checks that AccessStartedEvent succeeds.
 func TestSmartcardAccessStartedEvent(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {
@@ -231,6 +251,8 @@ func TestSmartcardAccessStartedEvent(t *testing.T) {
 	}
 }
 
+// TestSmartcardEstablishContext checks EstablishContext's reply and the
+// scope the backend receives.
 func TestSmartcardEstablishContext(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {
@@ -299,6 +321,8 @@ func TestSmartcardEstablishContext(t *testing.T) {
 	}
 }
 
+// TestNDRReaderWriter reads back a return code and context written by
+// the NDR writer.
 func TestNDRReaderWriter(t *testing.T) {
 	// Test NDR writer produces data that the NDR reader can parse
 	w := ndrNewWriter()
@@ -323,6 +347,8 @@ func TestNDRReaderWriter(t *testing.T) {
 	}
 }
 
+// TestNDRHandleRoundTrip reads back a card handle written by the NDR
+// writer.
 func TestNDRHandleRoundTrip(t *testing.T) {
 	w := ndrNewWriter()
 	w.writeHandle(0xAAAA, 0xBBBB)
@@ -343,11 +369,13 @@ func TestNDRHandleRoundTrip(t *testing.T) {
 	}
 }
 
+// TestNDRByteArrayRoundTrip reads back a counted byte array written by
+// the NDR writer.
 func TestNDRByteArrayRoundTrip(t *testing.T) {
 	testData := []byte("hello\x00world\x00\x00")
 
 	w := ndrNewWriter()
-	w.writeByteArrayPtr(testData)
+	w.writeCounted(length32(testData), testData)
 	ndrData := w.finish()
 
 	r := ndrRead(ndrData)
@@ -370,6 +398,8 @@ func TestNDRByteArrayRoundTrip(t *testing.T) {
 	}
 }
 
+// TestSmartcardDeviceListAnnounce checks the smart card's entry in the
+// device list announce.
 func TestSmartcardDeviceListAnnounce(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {
@@ -423,6 +453,8 @@ func TestSmartcardDeviceListAnnounce(t *testing.T) {
 	}
 }
 
+// TestSmartcardCapabilities checks that the client's capabilities
+// include the smart card set.
 func TestSmartcardCapabilities(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {
@@ -456,7 +488,7 @@ func TestSmartcardCapabilities(t *testing.T) {
 
 	off := 8
 	foundSmartcard := false
-	for i := 0; i < int(numCaps); i++ {
+	for range numCaps {
 		capType := binary.LittleEndian.Uint16(pdu[off : off+2])
 		capLen := binary.LittleEndian.Uint16(pdu[off+2 : off+4])
 		if capType == CapSmartCard {

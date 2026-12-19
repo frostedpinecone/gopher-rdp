@@ -98,6 +98,7 @@ const (
 	ScardENoService          uint32 = 0x8010001D
 	ScardEServiceStopped     uint32 = 0x8010001E
 	ScardENoReadersAvailable uint32 = 0x8010002E
+	ScardEServerTooBusy      uint32 = 0x80100031
 )
 
 // SCARD reader state flags

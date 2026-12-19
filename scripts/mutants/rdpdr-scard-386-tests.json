@@ -1,0 +1,10 @@
+[
+  {
+    "name": "Convert a wire length without its 31-bit bound",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestNDRWireLengths$|^TestScardWireLengths$",
+    "old": "if r.err || n > math.MaxInt32 || int(n) > len(r.b)-r.off {",
+    "new": "if r.err || int(n) > len(r.b)-r.off+0*math.MaxInt32 {"
+  }
+]

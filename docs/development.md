@@ -355,6 +355,14 @@ The repository includes targeted mutation cases.
   order, printer ports, printer cache lengths and capability response.
   [FuzzDriveIRP](../protocol/rdpdr/rdpdr_fuzz_test.go) checks the reply
   to any drive request, and `FuzzProcessPDU` the handler's messages.
+- [Smart card cases](../scripts/mutants/rdpdr-scard-tests.json) check
+  [the smart card device](../protocol/rdpdr/scard_fixes_test.go)'s
+  replies to failed calls, buffer sizes, wire lengths, reader names, its
+  limit on waiting calls and closing its backend. Run the
+  [32-bit case](../scripts/mutants/rdpdr-scard-386-tests.json) as a
+  32-bit build (`GOARCH=386`), where its length wraps.
+  [FuzzScardIOCTL](../protocol/rdpdr/scard_fuzz_test.go) checks the
+  reply to any smart card call.
 - [Web cases](../scripts/mutants/web-tests.json) cover control messages and
   reporting of failed page writes.
 - [Viewer cases](../scripts/mutants/web-viewer-tests.json) check microphone

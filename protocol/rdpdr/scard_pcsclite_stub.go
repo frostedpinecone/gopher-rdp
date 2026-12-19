@@ -4,47 +4,76 @@ package rdpdr
 
 import "errors"
 
-// NewPCSCLiteBackend returns an error on unsupported platforms.
-func NewPCSCLiteBackend(socketPath string) (*PCSCLiteBackend, error) {
+// NewPCSCLiteBackend returns an error: pcsc-lite runs on Linux and
+// macOS only.
+func NewPCSCLiteBackend(_ string) (*PCSCLiteBackend, error) {
 	return nil, errors.New("pcsclite not supported on this platform")
 }
 
-// PCSCLiteBackend is a stub for unsupported platforms.
+// PCSCLiteBackend stands in for the pcsc-lite backend where it cannot
+// run; every call fails with SCARD_E_NO_SERVICE.
 type PCSCLiteBackend struct{}
 
-func (p *PCSCLiteBackend) EstablishContext(scope uint32) (uint32, uint32) { return 0, ScardENoService }
-func (p *PCSCLiteBackend) ReleaseContext(ctx uint32) uint32               { return ScardENoService }
-func (p *PCSCLiteBackend) IsValidContext(ctx uint32) uint32               { return ScardENoService }
-func (p *PCSCLiteBackend) ListReaders(ctx uint32, groups []byte) ([]byte, uint32) {
+// EstablishContext fails with SCARD_E_NO_SERVICE.
+func (*PCSCLiteBackend) EstablishContext(uint32) (uint32, uint32) { return 0, ScardENoService }
+
+// ReleaseContext fails with SCARD_E_NO_SERVICE.
+func (*PCSCLiteBackend) ReleaseContext(uint32) uint32 { return ScardENoService }
+
+// IsValidContext fails with SCARD_E_NO_SERVICE.
+func (*PCSCLiteBackend) IsValidContext(uint32) uint32 { return ScardENoService }
+
+// ListReaders fails with SCARD_E_NO_SERVICE.
+func (*PCSCLiteBackend) ListReaders(uint32, []byte) ([]byte, uint32) {
 	return nil, ScardENoService
 }
-func (p *PCSCLiteBackend) GetStatusChange(ctx uint32, timeout uint32, states []ScardReaderState) ([]ScardReaderState, uint32) {
+
+// GetStatusChange fails with SCARD_E_NO_SERVICE.
+func (*PCSCLiteBackend) GetStatusChange(uint32, uint32, []ScardReaderState) ([]ScardReaderState, uint32) {
 	return nil, ScardENoService
 }
-func (p *PCSCLiteBackend) Connect(ctx uint32, reader string, shareMode, preferredProtocol uint32) (uint32, uint32, uint32) {
+
+// Connect fails with SCARD_E_NO_SERVICE.
+func (*PCSCLiteBackend) Connect(uint32, string, uint32, uint32) (uint32, uint32, uint32) {
 	return 0, 0, ScardENoService
 }
-func (p *PCSCLiteBackend) Disconnect(handle uint32, disposition uint32) uint32 {
-	return ScardENoService
-}
-func (p *PCSCLiteBackend) Reconnect(handle uint32, shareMode, preferredProtocol, disposition uint32) (uint32, uint32) {
+
+// Disconnect fails with SCARD_E_NO_SERVICE.
+func (*PCSCLiteBackend) Disconnect(uint32, uint32) uint32 { return ScardENoService }
+
+// Reconnect fails with SCARD_E_NO_SERVICE.
+func (*PCSCLiteBackend) Reconnect(uint32, uint32, uint32, uint32) (uint32, uint32) {
 	return 0, ScardENoService
 }
-func (p *PCSCLiteBackend) BeginTransaction(handle uint32) uint32 { return ScardENoService }
-func (p *PCSCLiteBackend) EndTransaction(handle uint32, disposition uint32) uint32 {
-	return ScardENoService
-}
-func (p *PCSCLiteBackend) Status(handle uint32) (string, uint32, uint32, []byte, uint32) {
+
+// BeginTransaction fails with SCARD_E_NO_SERVICE.
+func (*PCSCLiteBackend) BeginTransaction(uint32) uint32 { return ScardENoService }
+
+// EndTransaction fails with SCARD_E_NO_SERVICE.
+func (*PCSCLiteBackend) EndTransaction(uint32, uint32) uint32 { return ScardENoService }
+
+// Status fails with SCARD_E_NO_SERVICE.
+func (*PCSCLiteBackend) Status(uint32) (string, uint32, uint32, []byte, uint32) {
 	return "", 0, 0, nil, ScardENoService
 }
-func (p *PCSCLiteBackend) Transmit(handle uint32, sendPCI, sendBuf []byte) ([]byte, []byte, uint32) {
+
+// Transmit fails with SCARD_E_NO_SERVICE.
+func (*PCSCLiteBackend) Transmit(uint32, []byte, []byte) ([]byte, []byte, uint32) {
 	return nil, nil, ScardENoService
 }
-func (p *PCSCLiteBackend) Control(handle uint32, controlCode uint32, inBuf []byte) ([]byte, uint32) {
+
+// Control fails with SCARD_E_NO_SERVICE.
+func (*PCSCLiteBackend) Control(uint32, uint32, []byte) ([]byte, uint32) {
 	return nil, ScardENoService
 }
-func (p *PCSCLiteBackend) GetAttrib(handle uint32, attrID uint32) ([]byte, uint32) {
+
+// GetAttrib fails with SCARD_E_NO_SERVICE.
+func (*PCSCLiteBackend) GetAttrib(uint32, uint32) ([]byte, uint32) {
 	return nil, ScardENoService
 }
-func (p *PCSCLiteBackend) Cancel(ctx uint32) uint32 { return ScardENoService }
-func (p *PCSCLiteBackend) Close() error             { return nil }
+
+// Cancel fails with SCARD_E_NO_SERVICE.
+func (*PCSCLiteBackend) Cancel(uint32) uint32 { return ScardENoService }
+
+// Close does nothing.
+func (*PCSCLiteBackend) Close() error { return nil }
