@@ -11,6 +11,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 )
 
 // backoffWindows lists the longest wait before each attempt, from the
@@ -159,7 +161,7 @@ func TestReconnectAttemptsReset(t *testing.T) {
 		c.OnReconnected(func() { recovered++ })
 		c.OnDisconnect(func(error) {})
 		c.handleDisconnect(io.EOF)
-		server := reconnectServer(t, peer)
+		server := rdptest.Handshake(t, peer)
 		if _, err := server.Write(fontMapPDU.data); err != nil {
 			t.Fatal(err)
 		}

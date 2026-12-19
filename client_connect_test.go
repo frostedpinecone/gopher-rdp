@@ -2,17 +2,12 @@ package rdp
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/asn1"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"net"
 	"slices"
 	"strconv"
@@ -20,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 	"github.com/frostedpinecone/gopher-rdp/protocol/nla"
 	"github.com/frostedpinecone/gopher-rdp/protocol/x224"
 )
@@ -61,31 +57,13 @@ func newFakeServer(t *testing.T, policy func(uint32) (uint32, bool)) *fakeServer
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &fakeServer{t: t, ln: ln, cert: selfSigned(t), policy: policy}
+	s := &fakeServer{t: t, ln: ln, cert: rdptest.Certificate(t), policy: policy}
 	s.wg.Go(s.serve)
 	t.Cleanup(func() {
 		ln.Close()
 		s.wg.Wait()
 	})
 	return s
-}
-
-// selfSigned returns a certificate for 127.0.0.1.
-func selfSigned(t *testing.T) tls.Certificate {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
-		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
 
 // client returns a client for the server with the given options.
@@ -146,13 +124,13 @@ func (s *fakeServer) handle(conn net.Conn) attempt {
 	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		return a
 	}
-	request, err := readTPKT(conn)
+	request, err := rdptest.ReadTPKT(conn)
 	if err != nil || len(request) < 8 {
 		return a
 	}
 	a.protocols = binary.LittleEndian.Uint32(request[len(request)-4:])
 	selected, ok := s.policy(a.protocols)
-	if _, err := conn.Write(confirm(selected, ok)); err != nil || !ok {
+	if _, err := conn.Write(rdptest.Confirm(selected, ok)); err != nil || !ok {
 		a.closed = waitClosed(conn)
 		return a
 	}
@@ -234,36 +212,10 @@ func logonFailure(version int) []byte {
 	return reply
 }
 
-// readTPKT reads one TPKT packet and returns its payload.
-func readTPKT(r io.Reader) ([]byte, error) {
-	var header [4]byte
-	if _, err := io.ReadFull(r, header[:]); err != nil {
-		return nil, err
-	}
-	n := int(binary.BigEndian.Uint16(header[2:])) - 4
-	if n < 0 {
-		return nil, io.ErrUnexpectedEOF
-	}
-	payload := make([]byte, n)
-	_, err := io.ReadFull(r, payload)
-	return payload, err
-}
-
-// confirm builds an X.224 Connection Confirm that selects a protocol or,
-// when ok is false, refuses the request.
-func confirm(selected uint32, ok bool) []byte {
-	record := []byte{x224.TypeRDPNegRsp, 0, 8, 0}
-	if !ok {
-		record[0], selected = x224.TypeRDPNegFail, 1
-	}
-	record = binary.LittleEndian.AppendUint32(record, selected)
-	return slices.Concat([]byte{3, 0, 0, 19, 14, x224.TypeConnectionConfirm, 0, 0, 0x12, 0x34, 0}, record)
-}
-
 // rejectMCS reads the MCS Connect Initial, answers with bytes that are
 // no MCS reply, and waits for the client to hang up.
 func rejectMCS(conn net.Conn) bool {
-	if _, err := readTPKT(conn); err != nil {
+	if _, err := rdptest.ReadTPKT(conn); err != nil {
 		return false
 	}
 	if _, err := conn.Write([]byte{3, 0, 0, 9, 2, 0xf0, 0x80, 0xff, 0xff}); err != nil {

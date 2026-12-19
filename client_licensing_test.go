@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 	"github.com/frostedpinecone/gopher-rdp/protocol/lic"
 	"github.com/frostedpinecone/gopher-rdp/protocol/mcs"
 	"github.com/frostedpinecone/gopher-rdp/protocol/sec"
@@ -109,7 +110,7 @@ func (s *licenseServer) send(msgType byte, body []byte) error {
 		lic.EncodePreamble(msgType, lic.PreambleVersion30, uint16(4+len(body))), body)
 	indication := mcs.EncodeSendDataRequest(1007, 1003, message)
 	indication[0] = mcs.DomainMCSPDUSendDataIndication
-	_, err := s.conn.Write(dataTPDU(indication))
+	_, err := s.conn.Write(rdptest.DataTPDU(indication))
 	return err
 }
 

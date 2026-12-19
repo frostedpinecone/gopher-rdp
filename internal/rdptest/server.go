@@ -1,0 +1,125 @@
+package rdptest
+
+import (
+	"crypto/tls"
+	"net"
+	"sync"
+	"testing"
+	"time"
+)
+
+// Server answers every connection to a loopback port with [Handshake]'s
+// sequence and the Font Map that ends finalization, so each client
+// reaches the connected state. A dropped client that reconnects gets a
+// new [Session].
+type Server struct {
+	ln      net.Listener
+	cert    tls.Certificate
+	results chan result
+	done    chan struct{}
+	wg      sync.WaitGroup
+
+	mu    sync.Mutex
+	conns []net.Conn // every accepted connection, closed when the test ends
+}
+
+// Session is one connection whose handshake completed. Read TLS for
+// what the client sends after finalization, and close Raw to drop the
+// connection without a TLS close_notify, as a lost network does.
+type Session struct {
+	TLS *tls.Conn
+	Raw net.Conn
+}
+
+// result is the outcome of one connection's handshake.
+type result struct {
+	session *Session
+	err     error
+}
+
+// Listen starts a server on 127.0.0.1 that runs until the test ends.
+func Listen(tb testing.TB) *Server {
+	tb.Helper()
+	ln, err := (&net.ListenConfig{}).Listen(tb.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		tb.Fatal(err)
+	}
+	s := &Server{ln: ln, cert: Certificate(tb), results: make(chan result, 8), done: make(chan struct{})}
+	s.wg.Go(s.accept)
+	tb.Cleanup(s.close)
+	return s
+}
+
+// Port returns the port the server listens on.
+func (s *Server) Port() int {
+	addr, ok := s.ln.Addr().(*net.TCPAddr)
+	if !ok {
+		return 0
+	}
+	return addr.Port
+}
+
+// Next waits up to timeout for the next connection's handshake and
+// returns its session. It fails the test when the handshake fails or no
+// connection arrives in time.
+func (s *Server) Next(tb testing.TB, timeout time.Duration) *Session {
+	tb.Helper()
+	select {
+	case r := <-s.results:
+		if r.err != nil {
+			tb.Fatalf("rdptest: handshake failed: %v", r.err)
+		}
+		return r.session
+	case <-time.After(timeout):
+		tb.Fatalf("rdptest: no connection within %v", timeout)
+		return nil
+	}
+}
+
+// accept serves each connection until the listener closes.
+func (s *Server) accept() {
+	for {
+		conn, err := s.ln.Accept()
+		if err != nil {
+			return
+		}
+		s.mu.Lock()
+		s.conns = append(s.conns, conn)
+		s.mu.Unlock()
+		s.wg.Go(func() { s.serve(conn) })
+	}
+}
+
+// serve completes one connection's handshake and finalization and
+// reports the outcome to [Server.Next].
+func (s *Server) serve(conn net.Conn) {
+	server, err := handshake(conn, s.cert)
+	if err == nil {
+		_, err = server.Write(FontMap())
+	}
+	if err == nil {
+		err = conn.SetDeadline(time.Time{})
+	}
+	r := result{err: err}
+	if err == nil {
+		r.session = &Session{TLS: server, Raw: conn}
+	}
+	select {
+	case s.results <- r:
+	case <-s.done:
+	}
+}
+
+// close stops the listener, closes every connection and waits for the
+// handshakes in progress to end. It ignores close errors: a test may
+// already have dropped a connection.
+func (s *Server) close() {
+	close(s.done)
+	_ = s.ln.Close()
+	s.mu.Lock()
+	for _, conn := range s.conns {
+		_ = conn.Close()
+	}
+	s.mu.Unlock()
+	s.wg.Wait()
+}

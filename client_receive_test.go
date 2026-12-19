@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 	"github.com/frostedpinecone/gopher-rdp/protocol/fastpath"
 	"github.com/frostedpinecone/gopher-rdp/protocol/mcs"
 	"github.com/frostedpinecone/gopher-rdp/protocol/mppc"
@@ -109,20 +110,6 @@ func TestStaticChannelMemoryLimit(t *testing.T) {
 	}
 }
 
-// sharePDU wraps a payload of the given type in Share Control and
-// Share Data headers with the given compression flags.
-func sharePDU(pduType2, compression byte, payload []byte) []byte {
-	b := binary.LittleEndian.AppendUint16(nil, uint16(18+len(payload)))
-	b = binary.LittleEndian.AppendUint16(b, pdu.TypeData)
-	b = binary.LittleEndian.AppendUint16(b, 1002)
-	b = binary.LittleEndian.AppendUint32(b, 0x10000)
-	b = append(b, 0, 1)
-	b = binary.LittleEndian.AppendUint16(b, uint16(len(payload)))
-	b = append(b, pduType2, compression)
-	b = binary.LittleEndian.AppendUint16(b, uint16(len(payload)))
-	return append(b, payload...)
-}
-
 // TestSlowPathUnsupportedCompression drops a PDU compressed with RDP 6.0
 // or 6.1 bulk compression, which the client cannot expand, or with MPPC
 // data that does not decompress, instead of reading the compressed bytes
@@ -132,7 +119,7 @@ func TestSlowPathUnsupportedCompression(t *testing.T) {
 		var updates int
 		c := &Client{logPdu: discardLogger, logFp: discardLogger}
 		c.OnBitmap(func(*BitmapUpdate) { updates++ })
-		data := sharePDU(pdu.PDUType2Update, compression, buildBitmapPayload([]byte{0xaa, 0xbb}))
+		data := rdptest.SharePDU(pdu.PDUType2Update, compression, rdptest.BitmapPayload([]byte{0xaa, 0xbb}))
 		if err := c.handleSlowPathPDU(data); err != nil {
 			t.Fatal(err)
 		}
@@ -197,12 +184,6 @@ func TestFastPathReassemblyLimit(t *testing.T) {
 	}
 }
 
-// dataTPDU wraps an MCS PDU in TPKT and X.224 Data headers.
-func dataTPDU(mcsPDU []byte) []byte {
-	b := binary.BigEndian.AppendUint16([]byte{3, 0}, uint16(7+len(mcsPDU)))
-	return slices.Concat(b, []byte{2, 0xf0, 0x80}, mcsPDU)
-}
-
 // TestReceiveLoopDispatch delivers a static channel message from a Send
 // Data Indication, then ends the session on a Disconnect Provider
 // Ultimatum before reading on.
@@ -223,7 +204,7 @@ func TestReceiveLoopDispatch(t *testing.T) {
 	indication := mcs.EncodeSendDataRequest(1007, 1004, channelChunk(2, chunkFirst|chunkLast, "hi"))
 	indication[0] = mcs.DomainMCSPDUSendDataIndication
 	ultimatum := []byte{mcs.DomainMCSPDUDisconnectProviderUltimatum | 1, 0x80}
-	conn.input.Reset(slices.Concat(dataTPDU(indication), dataTPDU(ultimatum), dataTPDU(indication)))
+	conn.input.Reset(slices.Concat(rdptest.DataTPDU(indication), rdptest.DataTPDU(ultimatum), rdptest.DataTPDU(indication)))
 	c.receiveLoop()
 	if !slices.Equal(got, []string{"hi"}) || !errors.Is(disconnect, ErrDisconnected) {
 		t.Fatalf("delivered %q, disconnect %v", got, disconnect)

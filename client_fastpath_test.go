@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 	"github.com/frostedpinecone/gopher-rdp/protocol/fastpath"
 )
 
@@ -30,45 +31,10 @@ func buildUpdate(frag byte, updateData []byte) []byte {
 	return append(buf, updateData...)
 }
 
-// buildBitmapPayload builds a minimal fast-path bitmap update payload:
-// updateType(u16), numRects(u16) and one TS_BITMAP_DATA holding the
-// pixels. It uses 16 bpp and one row, so the width follows the data.
-func buildBitmapPayload(pixels []byte) []byte {
-	// updateType = UPDATETYPE_BITMAP (0x0001)
-	var typeBuf [2]byte
-	binary.LittleEndian.PutUint16(typeBuf[:], 0x0001)
-	payload := append([]byte{}, typeBuf[:]...)
-	// numRects = 1
-	var buf [2]byte
-	binary.LittleEndian.PutUint16(buf[:], 1)
-	payload = append(payload, buf[:]...)
-
-	// 16bpp = 2 bytes per pixel; width = len(pixels)/2, height = 1
-	w := uint16(len(pixels) / 2)
-	if w == 0 {
-		w = 1
-	}
-
-	// TS_BITMAP_DATA: 7 u16 fields (14 bytes) + flags(u16) + bitmapLength(u16) + data
-	var rect [18]byte
-	binary.LittleEndian.PutUint16(rect[0:2], 0)    // destLeft
-	binary.LittleEndian.PutUint16(rect[2:4], 0)    // destTop
-	binary.LittleEndian.PutUint16(rect[4:6], w-1)  // destRight
-	binary.LittleEndian.PutUint16(rect[6:8], 0)    // destBottom
-	binary.LittleEndian.PutUint16(rect[8:10], w)   // width
-	binary.LittleEndian.PutUint16(rect[10:12], 1)  // height
-	binary.LittleEndian.PutUint16(rect[12:14], 16) // bitsPerPixel
-	binary.LittleEndian.PutUint16(rect[14:16], 0)  // flags (uncompressed)
-	binary.LittleEndian.PutUint16(rect[16:18], uint16(len(pixels)))
-	payload = append(payload, rect[:]...)
-	payload = append(payload, pixels...)
-	return payload
-}
-
 // TestHandleFastPathPDU_SingleUpdate delivers an unfragmented update.
 func TestHandleFastPathPDU_SingleUpdate(t *testing.T) {
 	pixels := []byte{0xAA, 0xBB}
-	bmpPayload := buildBitmapPayload(pixels)
+	bmpPayload := rdptest.BitmapPayload(pixels)
 	data := buildUpdate(fastpath.FragSingle, bmpPayload)
 
 	var got []BitmapUpdate
@@ -93,7 +59,7 @@ func TestHandleFastPathPDU_SingleUpdate(t *testing.T) {
 // TestHandleFastPathPDU_FragFirstLast joins an update split in two.
 func TestHandleFastPathPDU_FragFirstLast(t *testing.T) {
 	pixels := []byte{0x01, 0x02, 0x03, 0x04}
-	bmpPayload := buildBitmapPayload(pixels)
+	bmpPayload := rdptest.BitmapPayload(pixels)
 	mid := len(bmpPayload) / 2
 
 	data := slices.Concat(buildUpdate(fastpath.FragFirst, bmpPayload[:mid]), buildUpdate(fastpath.FragLast, bmpPayload[mid:]))
@@ -121,7 +87,7 @@ func TestHandleFastPathPDU_FragFirstLast(t *testing.T) {
 // three.
 func TestHandleFastPathPDU_FragFirstNextLast(t *testing.T) {
 	pixels := []byte{0x10, 0x20, 0x30, 0x40, 0x50, 0x60}
-	bmpPayload := buildBitmapPayload(pixels)
+	bmpPayload := rdptest.BitmapPayload(pixels)
 	third := len(bmpPayload) / 3
 
 	data := slices.Concat(
@@ -151,7 +117,7 @@ func TestHandleFastPathPDU_FragFirstNextLast(t *testing.T) {
 // TestHandleFastPathPDU_OrphanFragments drops middle and last
 // fragments that arrive without a first fragment.
 func TestHandleFastPathPDU_OrphanFragments(t *testing.T) {
-	bmpPayload := buildBitmapPayload([]byte{0xFF})
+	bmpPayload := rdptest.BitmapPayload([]byte{0xFF})
 
 	tests := []struct {
 		name string
@@ -185,12 +151,12 @@ func TestHandleFastPathPDU_OrphanFragments(t *testing.T) {
 func TestHandleFastPathPDU_BufferReuse(t *testing.T) {
 	// First fragmented sequence
 	pixels1 := []byte{0xAA, 0xBB}
-	bmp1 := buildBitmapPayload(pixels1)
+	bmp1 := rdptest.BitmapPayload(pixels1)
 	mid1 := len(bmp1) / 2
 
 	// Second fragmented sequence
 	pixels2 := []byte{0xCC, 0xDD}
-	bmp2 := buildBitmapPayload(pixels2)
+	bmp2 := rdptest.BitmapPayload(pixels2)
 	mid2 := len(bmp2) / 2
 
 	// Callback copies data (as real consumers must — Data sub-slices the

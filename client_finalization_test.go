@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 	"github.com/frostedpinecone/gopher-rdp/protocol/mcs"
 	"github.com/frostedpinecone/gopher-rdp/protocol/mppc"
 	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
@@ -89,16 +90,9 @@ func clientPDUName(packet []byte) string {
 	}
 }
 
-// serverSendData wraps data in a Send Data Indication on channel.
-func serverSendData(channel uint16, data []byte) []byte {
-	indication := mcs.EncodeSendDataRequest(1007, channel, data)
-	indication[0] = mcs.DomainMCSPDUSendDataIndication
-	return dataTPDU(indication)
-}
-
 // serverShareData is a server Share Data PDU on the I/O channel.
 func serverShareData(name string, pduType2, compression byte, payload []byte) serverPacket {
-	return serverPacket{name, serverSendData(1003, sharePDU(pduType2, compression, payload))}
+	return serverPacket{name, rdptest.ShareData(pduType2, compression, payload)}
 }
 
 // Server finalization PDUs for the tests.
@@ -108,7 +102,7 @@ var (
 	grantedPDU   = serverShareData("granted", pdu.PDUType2Control, 0, pdu.EncodeControl(pdu.ControlGrantedControl))
 	fontMapPDU   = serverShareData("font map", pdu.PDUType2FontMap, 0, []byte{0, 0, 0, 0, 3, 0, 4, 0})
 	updatePDU    = serverShareData("update", pdu.PDUType2Update, 0, []byte{3, 0})
-	channelPDU   = serverPacket{"channel", serverSendData(1004, channelChunk(2, chunkFirst|chunkLast, "hi"))}
+	channelPDU   = serverPacket{"channel", rdptest.SendData(1004, channelChunk(2, chunkFirst|chunkLast, "hi"))}
 )
 
 // errorInfoPDU is a Set Error Info PDU with the given code.

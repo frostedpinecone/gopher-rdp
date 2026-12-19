@@ -2,7 +2,6 @@ package rdp
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"io"
 	"net"
@@ -10,7 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/frostedpinecone/gopher-rdp/protocol/lic"
+	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 	"github.com/frostedpinecone/gopher-rdp/protocol/tpkt"
 	"github.com/frostedpinecone/gopher-rdp/protocol/x224"
 )
@@ -167,7 +166,7 @@ func TestCloseDuringReconnectSetup(t *testing.T) {
 					c.handleDisconnect(ErrHeartbeatTimeout)
 				}
 				peer.SetDeadline(time.Now().Add(5 * time.Second))
-				if _, err := readTPKT(peer); err != nil {
+				if _, err := rdptest.ReadTPKT(peer); err != nil {
 					t.Fatal(err)
 				}
 				want := StateX224Negotiation
@@ -177,7 +176,7 @@ func TestCloseDuringReconnectSetup(t *testing.T) {
 						t.Fatal(err)
 					}
 				case "TLS":
-					if _, err := peer.Write(confirm(x224.ProtocolHybrid, true)); err != nil {
+					if _, err := peer.Write(rdptest.Confirm(x224.ProtocolHybrid, true)); err != nil {
 						t.Fatal(err)
 					}
 					record := make([]byte, 65536)
@@ -249,50 +248,6 @@ func TestCloseDuringReconnectCleanup(t *testing.T) {
 	}
 }
 
-// reconnectServer takes the client through TLS and session setup until
-// it needs only the Font Map to start receiving updates.
-func reconnectServer(t *testing.T, peer net.Conn) *tls.Conn {
-	t.Helper()
-	peer.SetDeadline(time.Now().Add(20 * time.Second))
-	read := func(n int) {
-		t.Helper()
-		for range n {
-			if _, err := readTPKT(peer); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	write := func(data []byte) {
-		t.Helper()
-		if _, err := peer.Write(data); err != nil {
-			t.Fatal(err)
-		}
-	}
-	read(1)
-	write(confirm(x224.ProtocolSSL, true))
-	server := tls.Server(peer, &tls.Config{Certificates: []tls.Certificate{selfSigned(t)}, MinVersion: tls.VersionTLS12})
-	peer = server
-	read(1)
-	write(connectResponse(2))
-	read(2) // Erect Domain and Attach User.
-	write(dataTPDU([]byte{0x2e, 0, 0, 5}))
-	for _, id := range []byte{0xee, 0xeb, 0xec, 0xed} {
-		read(1)
-		write(dataTPDU([]byte{0x3e, 0, 0, 5, 3, id, 3, id}))
-	}
-	read(1) // Client Info.
-	if err := (&licenseServer{conn: server}).send(lic.ErrorAlert, errorAlert(lic.StatusValidClient)); err != nil {
-		t.Fatal(err)
-	}
-	// Demand Active with no optional capabilities.
-	write(serverSendData(1003, []byte{22, 0, 0x11, 0, 0xea, 3, 1, 2, 3, 4, 0, 0, 4, 0, 0, 0, 0, 0, 5, 6, 7, 8}))
-	read(4) // Confirm Active, Synchronize and two Control PDUs.
-	write(syncPDU.data)
-	write(cooperatePDU.data)
-	read(2) // Input Synchronize and Font List.
-	return server
-}
-
 // finalReadConn allows Close to run after the last handshake record
 // arrives but before the client processes it.
 type finalReadConn struct {
@@ -345,7 +300,7 @@ func TestCloseAtReconnectSuccess(t *testing.T) {
 				c.receiveLoopDone = make(chan struct{})
 				go c.receiveLoop()
 				remote.Close()
-				server := reconnectServer(t, peer)
+				server := rdptest.Handshake(t, peer)
 				synctest.Wait()
 				if dials != 2 || c.State() != StateFinalization {
 					t.Fatalf("got %d dials and state %v before Font Map", dials, c.State())

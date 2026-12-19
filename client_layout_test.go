@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
 	"github.com/frostedpinecone/gopher-rdp/protocol/x224"
 )
@@ -53,14 +54,14 @@ func replacementConnectInitial(t *testing.T, peer net.Conn) []byte {
 	if err := peer.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readTPKT(peer); err != nil {
+	if _, err := rdptest.ReadTPKT(peer); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := peer.Write(confirm(x224.ProtocolSSL, true)); err != nil {
+	if _, err := peer.Write(rdptest.Confirm(x224.ProtocolSSL, true)); err != nil {
 		t.Fatal(err)
 	}
-	server := tls.Server(peer, &tls.Config{Certificates: []tls.Certificate{selfSigned(t)}, MinVersion: tls.VersionTLS12})
-	data, err := readTPKT(server)
+	server := tls.Server(peer, &tls.Config{Certificates: []tls.Certificate{rdptest.Certificate(t)}, MinVersion: tls.VersionTLS12})
+	data, err := rdptest.ReadTPKT(server)
 	if err != nil {
 		t.Fatal(err)
 	}

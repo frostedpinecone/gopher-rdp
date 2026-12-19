@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 	"github.com/frostedpinecone/gopher-rdp/protocol/nla"
 	"github.com/frostedpinecone/gopher-rdp/protocol/tpkt"
 	"github.com/frostedpinecone/gopher-rdp/protocol/urbdrc"
@@ -93,7 +94,7 @@ func TestReconnectRefusal(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				s := &fakeServer{t: t, cert: selfSigned(t), policy: nlaPolicy, rejectAt: tc.rejectAuth}
+				s := &fakeServer{t: t, cert: rdptest.Certificate(t), policy: nlaPolicy, rejectAt: tc.rejectAuth}
 				if tc.tlsOnly {
 					s.policy = func(uint32) (uint32, bool) { return x224.ProtocolSSL, true }
 				}
@@ -199,10 +200,10 @@ func TestReconnectAfterTLSLoss(t *testing.T) {
 		})
 		c.handleDisconnect(ErrHeartbeatTimeout)
 		stalled.SetDeadline(time.Now().Add(5 * time.Second))
-		if _, err := readTPKT(stalled); err != nil {
+		if _, err := rdptest.ReadTPKT(stalled); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := stalled.Write(confirm(x224.ProtocolSSL, true)); err != nil {
+		if _, err := stalled.Write(rdptest.Confirm(x224.ProtocolSSL, true)); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := stalled.Read(make([]byte, 65536)); err != nil || c.State() != StateTLSHandshake {
@@ -214,7 +215,7 @@ func TestReconnectAfterTLSLoss(t *testing.T) {
 		if dials != 2 {
 			t.Fatalf("got %d dials after the interrupted TLS handshake, want 2", dials)
 		}
-		server := reconnectServer(t, peer)
+		server := rdptest.Handshake(t, peer)
 		if _, err := server.Write(fontMapPDU.data); err != nil {
 			t.Fatal(err)
 		}
@@ -231,8 +232,8 @@ func TestReconnectAfterTLSLoss(t *testing.T) {
 // Server messages that end or redirect a session. The enhanced redirect
 // names host "B" and session 5, distinct from the original client.
 var (
-	serverDisconnect = dataTPDU([]byte{0x21, 0x80})
-	serverRedirect   = serverSendData(1003, []byte{
+	serverDisconnect = rdptest.DataTPDU([]byte{0x21, 0x80})
+	serverRedirect   = rdptest.SendData(1003, []byte{
 		28, 0, 0x1a, 0, 0xea, 3, 0, 0, 0, 4, 20, 0, 5, 0, 0, 0,
 		1, 0, 0, 0, 4, 0, 0, 0, 'B', 0, 0, 0,
 	})
@@ -279,7 +280,7 @@ func TestServerEndsSession(t *testing.T) {
 						server.SetDeadline(time.Now().Add(5 * time.Second))
 					} else {
 						c.handleDisconnect(io.EOF)
-						server = reconnectServer(t, peer)
+						server = rdptest.Handshake(t, peer)
 						wantDials = 1
 					}
 					synctest.Wait()
@@ -373,7 +374,7 @@ func TestSetupDisconnect(t *testing.T) {
 			case "reactivation":
 				// Deactivate All, followed by a standard redirect in
 				// place of the next Demand Active.
-				conn.input.Reset(serverSendData(1003, []byte{
+				conn.input.Reset(rdptest.SendData(1003, []byte{
 					20, 0, 0x14, 0, 0xea, 3, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 'C', 0, 0, 0,
 				}))
 				want = ErrServerRedirect
@@ -399,7 +400,7 @@ func FuzzSessionOutcome(f *testing.F) {
 			return
 		}
 		c := &Client{logPdu: discardLogger}
-		_, got, _, err := c.decodeSharePDU(sharePDU(kind, 0, body))
+		_, got, _, err := c.decodeSharePDU(rdptest.SharePDU(kind, 0, body))
 		if kind == 47 && len(body) >= 4 && binary.LittleEndian.Uint32(body) != 0 {
 			if !errors.Is(err, ErrDisconnected) {
 				t.Fatalf("server disconnect returned %v", err)

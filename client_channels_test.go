@@ -2,59 +2,21 @@ package rdp
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
+	"net"
 	"slices"
 	"testing"
+	"testing/synctest"
 
-	"github.com/frostedpinecone/gopher-rdp/protocol/ber"
+	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
 	"github.com/frostedpinecone/gopher-rdp/protocol/dvc"
-	"github.com/frostedpinecone/gopher-rdp/protocol/mcs"
 	"github.com/frostedpinecone/gopher-rdp/protocol/urbdrc"
 )
-
-// connectResponse builds a successful MCS Connect Response whose server
-// network data assigns IDs from 1004 to n static channels.
-func connectResponse(n int) []byte {
-	return connectResponseResult(0, n)
-}
-
-// connectResponseResult builds an MCS Connect Response with the given
-// result.
-func connectResponseResult(result, n int) []byte {
-	core := binary.LittleEndian.AppendUint16(nil, mcs.ServerCoreDataType)
-	core = binary.LittleEndian.AppendUint16(core, 16)
-	core = binary.LittleEndian.AppendUint32(core, mcs.VersionRDP5)
-	core = append(core, make([]byte, 8)...)
-	sec := binary.LittleEndian.AppendUint16(nil, mcs.ServerSecurityDataType)
-	sec = binary.LittleEndian.AppendUint16(sec, 12)
-	sec = append(sec, make([]byte, 8)...)
-	network := binary.LittleEndian.AppendUint16(nil, mcs.ServerNetworkDataType)
-	network = binary.LittleEndian.AppendUint16(network, uint16(8+2*n+2*(n%2)))
-	network = binary.LittleEndian.AppendUint16(network, 1003)
-	network = binary.LittleEndian.AppendUint16(network, uint16(n))
-	for i := range n {
-		network = binary.LittleEndian.AppendUint16(network, uint16(1004+i))
-	}
-	network = append(network, make([]byte, 2*(n%2))...)
-	blocks := slices.Concat(core, sec, network)
-	gcc := slices.Concat(make([]byte, 5), []byte("McDn"), []byte{byte(len(blocks))}, blocks)
-
-	var content bytes.Buffer
-	ber.WriteEnumerated(&content, result)
-	ber.WriteInteger(&content, 0)
-	ber.WriteDomainParameters(&content, ber.DomainParameters{
-		MaxChannelIDs: 34, MaxUserIDs: 2, NumPriorities: 1, MaxHeight: 1, MaxMCSPDUSize: 65535, ProtocolVersion: 2,
-	})
-	ber.WriteOctetString(&content, gcc)
-	var full bytes.Buffer
-	ber.WriteTag(&full, ber.ClassApplication, ber.Constructed, mcs.TagConnectResponse)
-	ber.WriteLength(&full, content.Len())
-	full.Write(content.Bytes())
-	return dataTPDU(full.Bytes())
-}
 
 // channelSession runs mcsConnect against a scripted response that
 // assigns IDs to the static channels the options request.
@@ -67,7 +29,7 @@ func channelSession(t *testing.T, change func(*Options)) (*Client, *packetCaptur
 		change(c.opts)
 	}
 	// The client maps as many IDs as it requested channels.
-	conn.input.Reset(connectResponse(4))
+	conn.input.Reset(rdptest.ConnectResponse(0, 4))
 	if err := c.mcsConnect(); err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +323,7 @@ func TestGraphicsReset(t *testing.T) {
 func TestConnectResponseRefused(t *testing.T) {
 	c, conn := captureClient()
 	c.log = discardLogger
-	conn.input.Reset(connectResponseResult(1, 4))
+	conn.input.Reset(rdptest.ConnectResponse(1, 4))
 	if err := c.mcsConnect(); !errors.Is(err, ErrMCSConnectFailed) || c.channelMap != nil || c.dvc != nil {
 		t.Fatalf("mcsConnect = %v, channels %v", err, c.channelMap)
 	}
@@ -378,5 +340,50 @@ func TestConnectDesktopSize(t *testing.T) {
 	})
 	if c.opts.Width != 1824 || c.opts.Height != 868 {
 		t.Fatalf("desktop %dx%d, want 1824x868", c.opts.Width, c.opts.Height)
+	}
+}
+
+// TestHandshakeChannels connects through the shared fake server with
+// each set of static channels the options request, and checks that the
+// server gave every requested channel an ID.
+func TestHandshakeChannels(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*Options)
+		want   []string
+	}{
+		{"clipboard off", func(o *Options) { o.Clipboard = false }, []string{"drdynvc", "rdpdr"}},
+		{"clipboard on", func(*Options) {}, []string{"cliprdr", "drdynvc", "rdpdr"}},
+		{"drive", func(o *Options) { o.Drives = []DriveRedirect{{Name: "share", LocalPath: t.TempDir()}} },
+			[]string{"cliprdr", "drdynvc", "rdpdr", "rdpsnd"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				conn, peer := net.Pipe()
+				defer peer.Close()
+				opts := DefaultOptions()
+				opts.Host, opts.HeartbeatTimeout = "example.invalid", 0
+				tc.change(opts)
+				c, err := NewClient(opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer c.Close()
+				c.dialContext = func(context.Context, string, string) (net.Conn, error) { return conn, nil }
+				connected := make(chan error, 1)
+				go func() { connected <- c.Connect() }()
+				server := rdptest.Handshake(t, peer)
+				if _, err := server.Write(rdptest.FontMap()); err != nil {
+					t.Fatal(err)
+				}
+				if err := <-connected; err != nil {
+					t.Fatal(err)
+				}
+				got := slices.Sorted(maps.Values(c.channelMap))
+				if !slices.Equal(got, tc.want) {
+					t.Errorf("channels with IDs %v, want %v", got, tc.want)
+				}
+			})
+		})
 	}
 }

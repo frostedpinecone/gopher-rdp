@@ -154,6 +154,15 @@ exits with status 1 and shows the differences when any case differs.
 just compare-cli
 ```
 
+Tests that need a server use [rdptest](../internal/rdptest/rdptest.go).
+It answers a client's connection over TLS without NLA through
+finalization, gives every static channel the client asks for an ID, and
+builds the server's messages and bitmap frames. `rdptest.Handshake`
+serves one end of an in-memory connection. `rdptest.Listen` serves a
+loopback port for clients that dial on their own, such as the web
+viewer's; closing a session's `Raw` connection drops it, and the
+client's reconnection arrives as the next session.
+
 Inspect coverage without creating a report file.
 
 ```bash

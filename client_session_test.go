@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 	"github.com/frostedpinecone/gopher-rdp/protocol/tpkt"
 	"github.com/frostedpinecone/gopher-rdp/protocol/urbdrc"
 )
@@ -66,8 +67,7 @@ func checkSessionSignals(t *testing.T, c *Client, final <-chan struct{}, lost, e
 // sendSessionFrame sends one uncompressed 16-bit pixel over the connection.
 func sendSessionFrame(t *testing.T, conn net.Conn, value byte) {
 	t.Helper()
-	frame := serverShareData("bitmap", 2, 0, buildBitmapPayload([]byte{value, 0x7f}))
-	if _, err := conn.Write(frame.data); err != nil {
+	if _, err := conn.Write(rdptest.Frame(value)); err != nil {
 		t.Fatal(err)
 	}
 	synctest.Wait()
@@ -142,7 +142,7 @@ func TestSessionSecondDrop(t *testing.T) {
 				peer.Close()
 				synctest.Wait()
 				checkSessionSignals(t, c, final, true, false)
-				s1 := reconnectServer(t, peer1)
+				s1 := rdptest.Handshake(t, peer1)
 				if _, err := s1.Write(fontMapPDU.data); err != nil {
 					t.Fatal(err)
 				}
@@ -195,7 +195,7 @@ func TestSessionSecondDrop(t *testing.T) {
 				if !slices.Equal(events, want) || c.State() != StateDisconnected {
 					t.Fatalf("second drop left events %v and state %v, want %v and disconnected", events, c.State(), want)
 				}
-				s2 := reconnectServer(t, peer2)
+				s2 := rdptest.Handshake(t, peer2)
 				if _, err := s2.Write(fontMapPDU.data); err != nil {
 					t.Fatal(err)
 				}
@@ -340,7 +340,7 @@ func TestFailedAttemptCleanup(t *testing.T) {
 		c.OnDisconnect(func(err error) { failure = err })
 		final := c.SessionDone()
 		c.handleDisconnect(io.EOF)
-		reconnectServer(t, peer)
+		rdptest.Handshake(t, peer)
 		synctest.Wait()
 		if c.State() != StateFinalization {
 			t.Fatal("attempt did not reach finalization")
