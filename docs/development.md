@@ -284,6 +284,12 @@ and run it again.
   exhaustion and the CLI's attempt lines and default limit. The
   [tests](../client_backoff_test.go) compare each announced wait with the
   simulated time until the next dial.
+- [Web recovery cases](../scripts/mutants/web-recovery-tests.json) check
+  that a single browser tab stays open through a lost connection, hears
+  when recovery starts and ends and redraws the whole desktop, and that
+  the CLI prints the web session's lines and final reason. The
+  [tests](../display/web/recovery_test.go) run the viewer against
+  [rdptest](../internal/rdptest/rdptest.go)'s loopback server.
 - [Session cases](../scripts/mutants/client-session-tests.json) check
   the two completion channels, callback order and cleanup after failed
   attempts. The [local peer](../client_session_test.go) sends a distinct

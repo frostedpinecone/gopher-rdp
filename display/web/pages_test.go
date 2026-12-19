@@ -33,7 +33,7 @@ func TestViewerPageWriteErrors(t *testing.T) {
 	var logs bytes.Buffer
 	opts := rdp.DefaultOptions()
 	opts.Logger = slog.New(slog.NewTextHandler(&logs, nil))
-	auto, _ := NewAutoWebHandler(opts)
+	auto, _ := NewAutoWebHandler(opts, nil)
 	single := NewWebHandler(nil, opts.Logger, 800, 600, rdp.KeyboardScancode)
 	monitors := []MonitorRect{{Width: 800, Height: 600, Primary: true}, {Index: 1}}
 	d := NewDispatcher(opts, monitors, opts.Logger, rdp.KeyboardScancode)

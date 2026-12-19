@@ -1,0 +1,114 @@
+[
+  {
+    "name": "Close the tab when the connection drops",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^(TestTabSurvivesRDPDrop|TestTabClosedDuringRecovery|TestTabLogoff)$",
+    "old": "\t\tcase <-client.SessionDone():\n\t\t\tconn.shutdown(log, true)",
+    "new": "\t\tcase <-client.Done():\n\t\t\tconn.shutdown(log, true)"
+  },
+  {
+    "name": "End the session at the first drop",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^(TestTabSurvivesRDPDrop|TestTabClosedDuringRecovery|TestTabLogoff)$",
+    "old": "\t\t\t<-v.client.SessionDone()\n\t\t\tclose(v.done)",
+    "new": "\t\t\t<-v.client.Done()\n\t\t\tclose(v.done)"
+  },
+  {
+    "name": "Keep the loss from the tab",
+    "file": "display/web/recovery.go",
+    "package": "./display/web",
+    "run": "^(TestTabSurvivesRDPDrop|TestTabClosedDuringRecovery|TestTabLogoff)$",
+    "old": "\t\ttabs(func(b browserControls) { b.status(statusReconnecting) })",
+    "new": "\t\t_ = statusReconnecting"
+  },
+  {
+    "name": "Keep the recovery from the tab",
+    "file": "display/web/recovery.go",
+    "package": "./display/web",
+    "run": "^(TestTabSurvivesRDPDrop|TestTabClosedDuringRecovery|TestTabLogoff)$",
+    "old": "\t\ttabs(func(b browserControls) { b.status(statusConnected) })",
+    "new": "\t\t_ = statusConnected"
+  },
+  {
+    "name": "Skip the redraw after recovery",
+    "file": "display/web/recovery.go",
+    "package": "./display/web",
+    "run": "^(TestTabSurvivesRDPDrop|TestTabClosedDuringRecovery|TestTabLogoff)$",
+    "old": "\t\tredraw()\n",
+    "new": "\t\t_ = redraw\n"
+  },
+  {
+    "name": "Redraw one pixel after recovery",
+    "file": "display/web/recovery.go",
+    "package": "./display/web",
+    "run": "^(TestTabSurvivesRDPDrop|TestTabClosedDuringRecovery|TestTabLogoff)$",
+    "old": "client.RefreshRect(0, 0, w, h)",
+    "new": "client.RefreshRect(0, 0, 0*w, 0*h)"
+  },
+  {
+    "name": "Leave the open tab unknown",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^(TestTabSurvivesRDPDrop|TestTabClosedDuringRecovery|TestTabLogoff)$",
+    "old": "\ttab.session.Store(s)\n",
+    "new": "\t_ = tab\n"
+  },
+  {
+    "name": "Connect without the viewer's setup",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^(TestTabSurvivesRDPDrop|TestTabClosedDuringRecovery|TestTabLogoff)$",
+    "old": "\tsetup(client)\n\tif err := client.Connect(); err != nil {",
+    "new": "\t_ = setup\n\tif err := client.Connect(); err != nil {"
+  },
+  {
+    "name": "Send the reconnecting status as connected",
+    "file": "display/web/recovery.go",
+    "package": "./display/web",
+    "run": "^(TestTabSurvivesRDPDrop|TestTabClosedDuringRecovery|TestTabLogoff)$",
+    "old": "\tstatusReconnecting byte = 1",
+    "new": "\tstatusReconnecting byte = 0"
+  },
+  {
+    "name": "Keep the CLI from watching the web viewer",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestWebSessionLog$",
+    "old": "\t\treturn web.NewAutoWebHandler(opts, session.watch)",
+    "new": "\t\treturn web.NewAutoWebHandler(opts, nil)"
+  },
+  {
+    "name": "Forget the client the CLI watches",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestWebSessionLog$",
+    "old": "\ts.client.Store(client)\n",
+    "new": "\t_ = client\n"
+  },
+  {
+    "name": "Report no cause for the web session's end",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestWebSessionLog$",
+    "old": "\t\treturn c.DisconnectCause()\n",
+    "new": "\t\treturn nil\n"
+  },
+  {
+    "name": "Drop the CLI's loss line in web mode",
+    "file": "display/web/recovery.go",
+    "package": "./client",
+    "run": "^TestWebSessionLog$",
+    "old": "\t\tif lost != nil {\n\t\t\tlost()",
+    "new": "\t\tif false && lost != nil {\n\t\t\tlost()"
+  },
+  {
+    "name": "Drop the CLI's recovery line in web mode",
+    "file": "display/web/recovery.go",
+    "package": "./client",
+    "run": "^TestWebSessionLog$",
+    "old": "\t\tif back != nil {\n\t\t\tback()",
+    "new": "\t\tif false && back != nil {\n\t\t\tback()"
+  }
+]

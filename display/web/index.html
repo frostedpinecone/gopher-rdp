@@ -778,6 +778,15 @@
       showOverlay("Disconnected");
       ws.close();
       return;
+    } else if (msgType === 0x0E) {
+      // Session status: [0x0E][1] while the client reconnects, [0x0E][0] once it is back
+      if (buf[1] === 1) {
+        spinner.style.display = "";
+        overlayText.textContent = "Reconnecting...";
+        overlay.classList.remove("hidden");
+      } else {
+        overlay.classList.add("hidden");
+      }
     } else if (msgType === 0x04) {
       // Server resize confirmation: [0x04][w:u16][h:u16]
       if (buf.length < 5) return;

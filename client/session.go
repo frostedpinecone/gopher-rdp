@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
@@ -14,12 +15,14 @@ import (
 // sessionLog reports the first shutdown once, even if the viewer exits
 // while the terminal disconnect callback is still pending.
 type sessionLog struct {
-	once sync.Once
-	done chan struct{}
+	once   sync.Once
+	done   chan struct{}
+	client atomic.Pointer[rdp.Client] // the client watched last
 }
 
 // watch keeps temporary connection loss separate from final shutdown.
 func (s *sessionLog) watch(client *rdp.Client) {
+	s.client.Store(client)
 	client.OnDisconnect(func(err error) { s.end(err, "Disconnected") })
 	client.OnReconnecting(func() { cliLogf("Connection lost, reconnecting...") })
 	client.OnReconnectAttempt(func(a rdp.ReconnectAttempt) { cliLogf("%s", attemptMessage(a)) })
@@ -50,6 +53,14 @@ func (s *sessionLog) finishGUI(client *rdp.Client, viewerErr error) int {
 		s.end(client.DisconnectCause(), "Disconnected by user (window closed)")
 	}
 	return 0
+}
+
+// cause returns why the watched client's session ended, or nil.
+func (s *sessionLog) cause() error {
+	if c := s.client.Load(); c != nil {
+		return c.DisconnectCause()
+	}
+	return nil
 }
 
 // end writes the final message before waking the terminal session.

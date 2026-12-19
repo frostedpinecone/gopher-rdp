@@ -1,12 +1,29 @@
 package web
 
 import (
+	"crypto/tls"
+	"encoding/binary"
+	"log/slog"
+	"net"
+	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
 	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
+	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 )
+
+// recoveryOptions connects to srv and retries a lost connection three
+// times, without heartbeats.
+func recoveryOptions(srv *rdptest.Server) *rdp.Options {
+	opts := rdp.DefaultOptions()
+	opts.Host, opts.Port = "127.0.0.1", srv.Port()
+	opts.AutoReconnect, opts.MaxReconnectAttempts = true, 3
+	opts.HeartbeatTimeout = 0
+	return opts
+}
 
 // waitFrame waits for the next frame the client delivers and checks
 // that it is the one the server sent.
@@ -27,10 +44,7 @@ func waitFrame(t *testing.T, frames <-chan byte, want byte) {
 // replacement reports recovery and delivers the next frame.
 func TestRDPRecovery(t *testing.T) {
 	srv := rdptest.Listen(t)
-	opts := rdp.DefaultOptions()
-	opts.Host, opts.Port = "127.0.0.1", srv.Port()
-	opts.AutoReconnect, opts.MaxReconnectAttempts = true, 3
-	opts.HeartbeatTimeout = 0
+	opts := recoveryOptions(srv)
 	opts.Width, opts.Height = 320, 240
 	client, err := rdp.NewClient(opts)
 	if err != nil {
@@ -69,4 +83,219 @@ func TestRDPRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFrame(t, frames, 0x72)
+}
+
+// openTab starts a single-tab viewer of srv's desktop and connects a tab
+// to it. It returns the tab and the channel that closes when the
+// session ends.
+func openTab(t *testing.T, srv *rdptest.Server) (net.Conn, <-chan struct{}) {
+	t.Helper()
+	handler, done := NewAutoWebHandler(recoveryOptions(srv), nil)
+	viewer := httptest.NewServer(handler)
+	t.Cleanup(viewer.Close)
+	tab := dialWebSocket(t, viewer.URL, "/ws?w=320&h=240")
+	t.Cleanup(func() { _ = tab.Close() })
+	return tab, done
+}
+
+// nextMessage reads the tab's messages until one of type want, failing
+// on any of the types in refuse.
+func nextMessage(t *testing.T, tab net.Conn, want byte, refuse ...byte) []byte {
+	t.Helper()
+	if err := tab.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 1<<16)
+	for {
+		msg, err := readWSFrame(tab, buf, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatalf("waiting for message %#x: %v", want, err)
+		}
+		switch {
+		case len(msg) == 0:
+		case msg[0] == want:
+			return slices.Clone(msg)
+		case slices.Contains(refuse, msg[0]):
+			t.Fatalf("tab received message %#x while waiting for %#x", msg, want)
+		}
+	}
+}
+
+// pressKey sends a key press from the tab.
+func pressKey(t *testing.T, tab net.Conn, scancode uint16) {
+	t.Helper()
+	msg := binary.LittleEndian.AppendUint16([]byte{0x01}, scancode)
+	if err := sendClientFrame(tab, binary.LittleEndian.AppendUint16(msg, 0)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// shareData returns the pduType2 and body of a Share Data PDU in a
+// client's slow-path packet: X.224 Data (3 bytes), an MCS Send Data
+// Request (6 bytes and a PER length of 1 or 2), a Share Control header
+// (6 bytes) and a Share Data header (12 bytes, pduType2 at its 9th).
+func shareData(packet []byte) (byte, []byte, bool) {
+	if len(packet) < 10 || packet[3] != 0x64 {
+		return 0, nil, false
+	}
+	i := 10
+	if packet[9]&0x80 != 0 {
+		i = 11
+	}
+	if len(packet) < i+18 {
+		return 0, nil, false
+	}
+	return packet[i+14], packet[i+18:], true
+}
+
+// keyPresses returns the scancodes of the key presses (event type 4
+// without the release flag 0x8000) in an Input PDU's body.
+func keyPresses(body []byte) []uint16 {
+	if len(body) < 4 {
+		return nil
+	}
+	var keys []uint16
+	events := body[4:]
+	for range binary.LittleEndian.Uint16(body) {
+		if len(events) < 12 {
+			break
+		}
+		if binary.LittleEndian.Uint16(events[4:]) == 4 && binary.LittleEndian.Uint16(events[6:])&0x8000 == 0 {
+			keys = append(keys, binary.LittleEndian.Uint16(events[8:]))
+		}
+		events = events[12:]
+	}
+	return keys
+}
+
+// clientUntilKey reads what the client sends on s until a key press
+// arrives, and returns the bodies of its Refresh Rect PDUs (type 33)
+// and the keys.
+func clientUntilKey(t *testing.T, s *rdptest.Session) ([][]byte, []uint16) {
+	t.Helper()
+	if err := s.Raw.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var refreshes [][]byte
+	for {
+		packet, err := rdptest.ReadTPKT(s.TLS)
+		if err != nil {
+			t.Fatalf("reading the client after %d refreshes: %v", len(refreshes), err)
+		}
+		pduType2, body, ok := shareData(packet)
+		switch {
+		case !ok:
+		case pduType2 == 33:
+			refreshes = append(refreshes, body)
+		case pduType2 == 28 && len(keyPresses(body)) > 0:
+			return refreshes, keyPresses(body)
+		}
+	}
+}
+
+// tabReady waits for the redraw the viewer requests once the tab's
+// callbacks are in place; a frame or status sent sooner can be lost.
+func tabReady(t *testing.T, s *rdptest.Session) {
+	t.Helper()
+	if err := s.Raw.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		packet, err := rdptest.ReadTPKT(s.TLS)
+		if err != nil {
+			t.Fatalf("waiting for the tab's redraw: %v", err)
+		}
+		if pduType2, _, ok := shareData(packet); ok && pduType2 == 33 {
+			return
+		}
+	}
+}
+
+// writeServer writes a server message on a session.
+func writeServer(t *testing.T, conn *tls.Conn, message []byte) {
+	t.Helper()
+	if _, err := conn.Write(message); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestTabSurvivesRDPDrop drops only the RDP connection behind an open
+// tab. The tab hears that the client is reconnecting and then that it
+// is back; a key pressed in between never reaches the server, while
+// a redraw of the whole 320×240 desktop and the next key do, and the
+// tab draws the next frame.
+func TestTabSurvivesRDPDrop(t *testing.T) {
+	srv := rdptest.Listen(t)
+	tab, done := openTab(t, srv)
+	first := srv.Next(t, 10*time.Second)
+	tabReady(t, first)
+	writeServer(t, first.TLS, rdptest.Frame(0x31))
+	nextMessage(t, tab, wsMsgBitmap)
+
+	if err := first.Raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := nextMessage(t, tab, wsMsgStatus); !slices.Equal(got, []byte{wsMsgStatus, 1}) {
+		t.Fatalf("status at the loss %#x, want reconnecting", got)
+	}
+	pressKey(t, tab, 0x10)
+	second := srv.Next(t, 10*time.Second)
+	if got := nextMessage(t, tab, wsMsgStatus); !slices.Equal(got, []byte{wsMsgStatus, 0}) {
+		t.Fatalf("status after recovery %#x, want connected", got)
+	}
+	pressKey(t, tab, 0x11)
+	// One area from (0, 0) to (319, 239), inclusive, after the area
+	// count and three bytes of padding.
+	whole := []byte{1, 0, 0, 0, 0, 0, 0, 0, 0x3f, 1, 0xef, 0}
+	refreshes, keys := clientUntilKey(t, second)
+	if !slices.ContainsFunc(refreshes, func(b []byte) bool { return slices.Equal(b, whole) }) ||
+		!slices.Equal(keys, []uint16{0x11}) {
+		t.Errorf("after recovery the client asked to redraw %#x and sent keys %#x, want %#x and only key 0x11", refreshes, keys, whole)
+	}
+	writeServer(t, second.TLS, rdptest.Frame(0x72))
+	nextMessage(t, tab, wsMsgBitmap)
+	select {
+	case <-done:
+		t.Error("the session ended after recovery")
+	default:
+	}
+}
+
+// TestTabClosedDuringRecovery closes the tab while the client retries.
+// The session must end, which stops the CLI's server.
+func TestTabClosedDuringRecovery(t *testing.T) {
+	srv := rdptest.Listen(t)
+	tab, done := openTab(t, srv)
+	first := srv.Next(t, 10*time.Second)
+	tabReady(t, first)
+	if err := first.Raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	nextMessage(t, tab, wsMsgStatus)
+	if err := tab.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the session went on after its tab closed")
+	}
+}
+
+// TestTabLogoff logs the session off. The tab is told it is
+// disconnected, without a reconnecting status, and the session ends.
+func TestTabLogoff(t *testing.T) {
+	srv := rdptest.Listen(t)
+	tab, done := openTab(t, srv)
+	first := srv.Next(t, 10*time.Second)
+	writeServer(t, first.TLS, rdptest.ShareData(pdu.PDUType2SetErrorInfo, 0, binary.LittleEndian.AppendUint32(nil, 0x0C)))
+	if err := first.Raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	nextMessage(t, tab, wsMsgDisconnect, wsMsgStatus)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the session went on after a logoff")
+	}
 }

@@ -70,6 +70,11 @@ func (b browserControls) stopCamera() {
 	b.send("camera stop", []byte{wsMsgCameraCtrl, 0x02})
 }
 
+// status tells the viewer whether the client is reconnecting.
+func (b browserControls) status(state byte) {
+	b.send("session status", []byte{wsMsgStatus, state}, "reconnecting", state == statusReconnecting)
+}
+
 // resize forwards a confirmed desktop size to the viewer.
 func (b browserControls) resize(width, height int) {
 	if width < 0 || width > math.MaxUint16 || height < 0 || height > math.MaxUint16 {

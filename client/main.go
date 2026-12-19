@@ -1143,21 +1143,11 @@ func checkModes(f *cliFlags, webAddr string) error {
 func serveWeb(addr string, opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Logger) int {
 	addr = web.ListenAddr(addr)
 	token := rand.Text()
-	var handler http.Handler
-	var done <-chan struct{}
+	session := &sessionLog{done: make(chan struct{})}
+	handler, done := webViewer(opts, monitors, logger, session)
 	if len(monitors) > 1 {
-		monRects := make([]web.MonitorRect, len(monitors))
-		for i, m := range monitors {
-			monRects[i] = web.MonitorRect{
-				Index: i, X: m.X, Y: m.Y,
-				Width: m.Width, Height: m.Height, Primary: m.Primary,
-			}
-		}
-		d := web.NewDispatcher(opts, monRects, logger, opts.KeyboardMode)
-		handler, done = web.NewMultiMonitorHandler(d), d.Done()
 		cliLogf("Web viewer at http://%s/?token=%s (%d displays)", addr, token, len(monitors))
 	} else {
-		handler, done = web.NewAutoWebHandler(opts)
 		cliLogf("Web viewer at http://%s/?token=%s", addr, token)
 	}
 	srv := &http.Server{Addr: addr, Handler: web.WithSessionToken(handler, token), ReadHeaderTimeout: 10 * time.Second}
@@ -1171,8 +1161,27 @@ func serveWeb(addr string, opts *rdp.Options, monitors []rdp.MonitorConfig, logg
 		cliLogf("Web server error: %v", err)
 		return 1
 	}
-	cliLogf("Disconnected (web viewer closed)")
+	session.end(session.cause(), "Disconnected (web viewer closed)")
 	return 0
+}
+
+// webViewer returns the web viewer's handler and the channel that closes
+// when its session ends. With one monitor, session watches the client
+// the viewer creates.
+func webViewer(opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Logger,
+	session *sessionLog) (http.Handler, <-chan struct{}) {
+	if len(monitors) <= 1 {
+		return web.NewAutoWebHandler(opts, session.watch)
+	}
+	monRects := make([]web.MonitorRect, len(monitors))
+	for i, m := range monitors {
+		monRects[i] = web.MonitorRect{
+			Index: i, X: m.X, Y: m.Y,
+			Width: m.Width, Height: m.Height, Primary: m.Primary,
+		}
+	}
+	d := web.NewDispatcher(opts, monRects, logger, opts.KeyboardMode)
+	return web.NewMultiMonitorHandler(d), d.Done()
 }
 
 // guiSize reads the -gui WxH window size, 1600x900 by default.

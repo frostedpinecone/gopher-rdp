@@ -50,7 +50,7 @@ func TestSessionToken(t *testing.T) {
 // TestViewerTokenRedirects checks tokens in redirects and monitor links.
 func TestViewerTokenRedirects(t *testing.T) {
 	opts := rdp.DefaultOptions()
-	auto, _ := NewAutoWebHandler(opts)
+	auto, _ := NewAutoWebHandler(opts, nil)
 	d := NewDispatcher(opts, []MonitorRect{{Index: 0, Width: 640, Height: 480, Primary: true}}, slog.New(slog.DiscardHandler), rdp.KeyboardScancode)
 	defer d.Close()
 	multi := NewMultiMonitorHandler(d)

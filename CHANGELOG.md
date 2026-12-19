@@ -360,6 +360,14 @@
   server without the display channel, where a multi-monitor resize
   reconnects at once, the new layout was lost. `ResizeMulti` now also
   stores the layout in `Options.Monitors`.
+- A single-display web viewer tab stays open when the RDP connection
+  drops and shows “Reconnecting...” while the client retries, then
+  redraws the desktop. Before, the tab and the CLI's web server closed at
+  the first drop, and the retries were lost. In `-web` mode the terminal
+  now prints the lost connection, each attempt, the recovery and the
+  server's final reason, instead of always `Disconnected (web viewer
+  closed)`. Applications that call `web.NewAutoWebHandler` pass a
+  function that sees the client before it connects, or nil.
 
 ## Inherited upstream history
 
