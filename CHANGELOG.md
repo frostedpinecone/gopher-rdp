@@ -232,6 +232,10 @@
   ask for 17 GB. On 32-bit builds, large pointer mask lengths from 2^31
   up are refused instead of panicking. `pointer.PointerUpdate` is now
   `pointer.Update`.
+- Camera redirection keeps at most 32 sample requests waiting for a
+  frame and drops further ones. Each waiting request holds a goroutine,
+  so a server that kept asking while the browser sent no frames could
+  add goroutines without limit until the session ended.
 
 ## Inherited upstream history
 

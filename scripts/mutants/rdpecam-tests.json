@@ -1,0 +1,142 @@
+[
+  {
+    "name": "Let requests wait without a limit",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "\t\tpending:    make(chan struct{}, maxPendingSamples),",
+    "new": "\t\tpending:    make(chan struct{}, 1000),"
+  },
+  {
+    "name": "Allow one more waiting request",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "const maxPendingSamples = 32",
+    "new": "const maxPendingSamples = 33"
+  },
+  {
+    "name": "Never free a waiting place",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "\t\tdefer func() { <-h.pending }()",
+    "new": "\t\tdefer func() {}()"
+  },
+  {
+    "name": "Ignore the requested stream",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "\t\tstreamIdx = data[2]",
+    "new": "\t\tstreamIdx = 0"
+  },
+  {
+    "name": "Skip the device announcement",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "\tif msgID == msgSelectVersionResponse {",
+    "new": "\tif false && msgID == msgSelectVersionResponse {"
+  },
+  {
+    "name": "Leave the device name unterminated",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "\tnameBytes := make([]byte, (len(nameUTF16)+1)*2)",
+    "new": "\tnameBytes := make([]byte, len(nameUTF16)*2)"
+  },
+  {
+    "name": "Leave the channel name unterminated",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "\tchanName = append(chanName, 0) // null-terminate",
+    "new": "\tchanName = chanName[:len(h.deviceID)] // null-terminate"
+  },
+  {
+    "name": "Write the height as the width",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "\tbinary.LittleEndian.PutUint32(buf[1:], m.Width)",
+    "new": "\tbinary.LittleEndian.PutUint32(buf[1:], m.Height)"
+  },
+  {
+    "name": "Misread the frame rate denominator",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "\t\tFPSDenom: binary.LittleEndian.Uint32(data[13:]),",
+    "new": "\t\tFPSDenom: binary.LittleEndian.Uint32(data[9:]),"
+  },
+  {
+    "name": "Misread the flags",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "\t\tFlags:    data[25],",
+    "new": "\t\tFlags:    data[24],"
+  },
+  {
+    "name": "Ignore the frame rate denominator",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "\t\tfps = int(mt.FPSNum / mt.FPSDenom)",
+    "new": "\t\tfps = int(mt.FPSNum)"
+  },
+  {
+    "name": "Divide by a zero denominator",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "\tif mt.FPSDenom > 0 {",
+    "new": "\tif mt.FPSDenom >= 0 {"
+  },
+  {
+    "name": "Keep a zero frame rate",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "\tif fps <= 0 {",
+    "new": "\tif fps < 0 {"
+  },
+  {
+    "name": "Keep frames queued across a stop",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "\t// Drain sample channel\n\tfor {",
+    "new": "\t// Drain sample channel\n\tgoto drained\n\tfor {"
+  },
+  {
+    "name": "Stop capture without streaming",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "\tif wasStreaming && h.onStopCapture != nil {",
+    "new": "\tif (wasStreaming || true) && h.onStopCapture != nil {"
+  },
+  {
+    "name": "Never stop capture on Stop",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "\tif wasStreaming && h.onStopCapture != nil {",
+    "new": "\tif false && wasStreaming && h.onStopCapture != nil {"
+  },
+  {
+    "name": "Remember only the chosen flags",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "\th.currentMedia = mt\n",
+    "new": "\th.currentMedia.Flags = mt.Flags\n"
+  },
+  {
+    "name": "Answer a property list request with success",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "newDeviceMessage(msgPropertyListResponse))",
+    "new": "newDeviceMessage(msgSuccessResponse))"
+  },
+  {
+    "name": "Offer the stream as not selected",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "\tpayload[3] = 1 // Selected",
+    "new": "\tpayload[3] = 0 // Selected"
+  },
+  {
+    "name": "Answer activation with nothing",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "old": "\tcase msgActivateDeviceRequest:\n\t\th.sendDevMsg(chID, newDeviceMessage(msgSuccessResponse))",
+    "new": "\tcase msgActivateDeviceRequest:\n\t\t_ = chID"
+  }
+]

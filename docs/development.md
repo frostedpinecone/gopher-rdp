@@ -305,6 +305,12 @@ The repository includes targeted mutation cases.
   against hashes of its output for each depth, taken before it was split
   into steps. [FuzzDecodePointer](../protocol/pointer/pointer_fuzz_test.go)
   checks the size, data and hot spot of every pointer that decodes.
+- [Camera redirection cases](../scripts/mutants/rdpecam-tests.json)
+  check the [RDPECAM handler](../protocol/rdpecam/rdpecam_test.go)'s
+  limit on waiting sample requests, the device announcement and stream
+  list bytes, the media type the server chooses, the frame rate given to
+  the browser and stopping. [FuzzProcessPDU](../protocol/rdpecam/rdpecam_fuzz_test.go)
+  checks the replies to arbitrary server messages.
 - [Packet framing cases](../scripts/mutants/framing-tests.json) check dynamic
   channel fragments, monitor layouts, fast-path updates, TPKT writes and
   X.224 negotiation with in-memory transports.

@@ -1,8 +1,10 @@
 // Package rdpecam implements the MS-RDPECAM webcam redirection protocol.
 //
 // The protocol uses two DVC channel types:
-//   - Enumeration channel ("RDCamera_Device_Enumerator"): version negotiation + device announcements
-//   - Per-device channel (deviceId as name): stream negotiation + H.264 sample delivery
+//   - Enumeration channel ("RDCamera_Device_Enumerator"): version
+//     negotiation and device announcements
+//   - Per-device channel (deviceId as name): stream negotiation and
+//     H.264 sample delivery
 //
 // This implementation is web-only: the browser captures webcam frames via
 // getUserMedia, encodes them as H.264 with WebCodecs VideoEncoder, and sends
@@ -17,11 +19,17 @@ import (
 	"unicode/utf16"
 )
 
-// Channel name for the camera device enumerator.
+// EnumChannelName is the channel name of the camera device enumerator.
 const EnumChannelName = "RDCamera_Device_Enumerator"
 
-// Protocol version.
+// protoVersion is the MS-RDPECAM version the client speaks.
 const protoVersion = 0x02
+
+// maxPendingSamples limits the sample requests waiting for a frame at
+// once. Each waits in its own goroutine; without a limit, a server that
+// keeps asking while the browser sends no frames would add one per
+// request until the handler stops.
+const maxPendingSamples = 32
 
 // Message IDs (MS-RDPECAM 2.2).
 const (
@@ -59,12 +67,6 @@ const (
 	streamCategoryCapt = 0x01
 )
 
-// Error codes.
-const (
-	errNone            = 0x00000000
-	errUnexpectedError = 0x00000001
-)
-
 // MediaType describes an offered camera media type (26 bytes on wire).
 type MediaType struct {
 	Format   byte
@@ -77,6 +79,7 @@ type MediaType struct {
 	Flags    byte // bit0=DecodingRequired
 }
 
+// marshal writes the 26-byte wire form of m into buf.
 func (m *MediaType) marshal(buf []byte) {
 	buf[0] = m.Format
 	binary.LittleEndian.PutUint32(buf[1:], m.Width)
@@ -88,6 +91,7 @@ func (m *MediaType) marshal(buf []byte) {
 	buf[25] = m.Flags
 }
 
+// unmarshalMediaType reads a media type from its 26-byte wire form.
 func unmarshalMediaType(data []byte) MediaType {
 	return MediaType{
 		Format:   data[0],
@@ -125,12 +129,14 @@ type Handler struct {
 
 	// Camera data from browser
 	sampleCh chan *deviceMessage
+	pending  chan struct{} // one token per sample request waiting for a frame
 	done     chan struct{}
 	doneOnce sync.Once
 }
 
 // NewHandler creates an RDPECAM handler for a virtual webcam.
-// deviceName is the human-readable name shown in Windows (e.g. "gopher-rdp Camera").
+// deviceName is the human-readable name shown in Windows (e.g.
+// "gopher-rdp Camera").
 func NewHandler(log *slog.Logger, deviceName string) *Handler {
 	return &Handler{
 		log:        log,
@@ -138,6 +144,7 @@ func NewHandler(log *slog.Logger, deviceName string) *Handler {
 		deviceName: deviceName,
 		devSendFns: make(map[uint32]func([]byte) error),
 		sampleCh:   make(chan *deviceMessage, 8),
+		pending:    make(chan struct{}, maxPendingSamples),
 		done:       make(chan struct{}),
 		currentMedia: MediaType{
 			Format:   FormatH264,
@@ -214,8 +221,7 @@ func (h *Handler) ProcessEnumPDU(data []byte) {
 	h.log.LogAttrs(context.Background(), slog.LevelDebug, "RDPECAM enum PDU",
 		slog.Int("version", int(h.version)), slog.Int("msgId", int(msgID)))
 
-	switch msgID {
-	case msgSelectVersionResponse:
+	if msgID == msgSelectVersionResponse {
 		h.handleSelectVersionResponse()
 	}
 }
@@ -267,6 +273,8 @@ func (h *Handler) DevChannelOpened(chID uint32) {
 
 // --- Enumeration channel handlers ---
 
+// handleSelectVersionResponse announces the virtual camera once the
+// server has chosen a version.
 func (h *Handler) handleSelectVersionResponse() {
 	h.log.LogAttrs(context.Background(), slog.LevelInfo, "RDPECAM version negotiated",
 		slog.Int("version", int(h.version)))
@@ -293,6 +301,7 @@ func (h *Handler) handleSelectVersionResponse() {
 
 // --- Per-device channel handlers ---
 
+// handleStreamListRequest offers one color capture stream.
 func (h *Handler) handleStreamListRequest(chID uint32) {
 	// One stream: Color capture, selected, not shared.
 	// No count byte — server derives count from payload_length / 5.
@@ -306,18 +315,23 @@ func (h *Handler) handleStreamListRequest(chID uint32) {
 	h.sendDevMsg(chID, newDeviceMessage(msgStreamListResponse, payload[:]))
 }
 
+// handleMediaTypeListRequest offers the current media type, the only
+// one the camera has.
 func (h *Handler) handleMediaTypeListRequest(chID uint32) {
 	var buf [26]byte
 	h.currentMedia.marshal(buf[:])
 	h.sendDevMsg(chID, newDeviceMessage(msgMediaTypeListResponse, buf[:]))
 }
 
+// handleCurrentMediaTypeRequest reports the current media type.
 func (h *Handler) handleCurrentMediaTypeRequest(chID uint32) {
 	var buf [26]byte
 	h.currentMedia.marshal(buf[:])
 	h.sendDevMsg(chID, newDeviceMessage(msgCurrentMediaTypeResp, buf[:]))
 }
 
+// handleStartStreams takes the media type the server chose and asks
+// the browser to start capturing.
 func (h *Handler) handleStartStreams(chID uint32, data []byte) {
 	// Format: [version(1)][msgId(1)][StreamIndex(1)][MediaTypeDescription(26)]
 	// No N_Infos byte — count is payload_length / 27.
@@ -352,6 +366,8 @@ func (h *Handler) handleStartStreams(chID uint32, data []byte) {
 	}
 }
 
+// handleStopStreams drops queued frames and asks the browser to stop
+// capturing.
 func (h *Handler) handleStopStreams(chID uint32) {
 	h.mu.Lock()
 	h.streaming = false
@@ -376,6 +392,8 @@ drained:
 	}
 }
 
+// handleDeactivate stops streaming when the server deactivates the
+// device.
 func (h *Handler) handleDeactivate(chID uint32) {
 	h.handleStopStreams(chID)
 }
@@ -391,13 +409,20 @@ func (h *Handler) handleSampleRequest(chID uint32, data []byte) {
 	// a SampleResponse (not an error) — sending SampleErrorResponse causes
 	// the server to stop requesting samples entirely.
 	// Run in a goroutine so we don't block the DVC receive loop.
+	select {
+	case h.pending <- struct{}{}:
+	default:
+		h.log.LogAttrs(context.Background(), slog.LevelWarn, "RDPECAM dropped a sample request: too many waiting",
+			slog.Int("limit", maxPendingSamples))
+		return
+	}
 	go func() {
+		defer func() { <-h.pending }()
 		select {
 		case msg := <-h.sampleCh:
 			msg.data[2] = streamIdx
 			h.sendDevMsg(chID, msg)
 		case <-h.done:
-			return
 		}
 	}()
 }
@@ -419,6 +444,7 @@ func (h *Handler) Stop() {
 
 // --- Send helpers ---
 
+// sendEnumMsg sends a message on the enumeration channel.
 func (h *Handler) sendEnumMsg(msgID byte, payload []byte) {
 	buf := make([]byte, 2+len(payload))
 	buf[0] = protoVersion
@@ -444,7 +470,11 @@ var sendBufPool = sync.Pool{New: func() any {
 
 // newDeviceMessage copies the header and payload into one pooled buffer.
 func newDeviceMessage(msgID byte, parts ...[]byte) *deviceMessage {
-	msg := sendBufPool.Get().(*deviceMessage)
+	msg, ok := sendBufPool.Get().(*deviceMessage)
+	if !ok {
+		// The pool only holds messages; New makes one when it is empty.
+		msg = new(deviceMessage)
+	}
 	msg.data = append(msg.data[:0], protoVersion, msgID)
 	for _, part := range parts {
 		msg.data = append(msg.data, part...)
