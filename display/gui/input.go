@@ -6,6 +6,7 @@ import (
 	"context"
 	"log/slog"
 	"math"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 
@@ -23,6 +24,7 @@ import (
 type inputSink interface {
 	key(scancode uint16, pressed, extended bool)
 	pause()
+	lockKeys(keys rdp.LockKeys)
 	unicode(unit uint16, pressed bool)
 	mouse(x, y int, flags uint16)
 	wheel(x, y, steps int, horizontal bool)
@@ -53,12 +55,29 @@ var mouseButtons = [...]struct {
 // inputState is what a viewer's input polling keeps between ticks.
 type inputState struct {
 	lastX, lastY int
+	// focused reports whether the window had focus at the last poll,
+	// and locks the lock keys' states it saw at the last focused one.
+	focused bool
+	locks   rdp.LockKeys
+	// locksSent reports whether the session has the local lock keys'
+	// states. A reconnect clears it: it turns every toggle key off.
+	locksSent atomic.Bool
 }
 
 // poll sends one tick's keyboard, mouse and wheel input to sink. In
 // Unicode mode, typed characters go as UTF-16 units and only the keys
 // in controlKeys as scancodes.
 func (s *inputState) poll(sink inputSink, mode rdp.KeyboardMode) {
+	// Ebitengine reports Caps Lock and Num Lock, not Scroll Lock, which
+	// the session therefore gets as off.
+	var locks rdp.LockKeys
+	if ebiten.IsCapsLockOn() {
+		locks |= rdp.CapsLock
+	}
+	if ebiten.IsNumLockOn() {
+		locks |= rdp.NumLock
+	}
+	synced := s.syncLocks(sink, ebiten.IsFocused(), locks)
 	if mode == rdp.KeyboardUnicode {
 		sendChars(sink, ebiten.AppendInputChars(nil))
 	}
@@ -70,26 +89,48 @@ func (s *inputState) poll(sink inputSink, mode rdp.KeyboardMode) {
 		if mode == rdp.KeyboardUnicode && !controlKeys[key] {
 			continue
 		}
-		if keyRepeats(inpututil.KeyPressDuration(key)) {
+		// The lock keys' Synchronize event released every key: press
+		// the held ones again.
+		if ticks := inpututil.KeyPressDuration(key); keyRepeats(ticks) || synced && ticks > 0 {
 			sink.key(entry.scancode, true, entry.extended)
 		}
 		if inpututil.IsKeyJustReleased(key) {
 			sink.key(entry.scancode, false, entry.extended)
 		}
 	}
-	s.pollMouse(sink)
+	s.pollMouse(sink, synced)
+}
+
+// syncLocks sends the local lock keys' states when the session lacks
+// them: at the first focused poll of each connection, and when the
+// window regains focus after they changed elsewhere. It reports
+// whether it sent them.
+func (s *inputState) syncLocks(sink inputSink, focused bool, locks rdp.LockKeys) bool {
+	regained := focused && !s.focused
+	s.focused = focused
+	if !focused {
+		return false
+	}
+	changed := regained && locks != s.locks
+	s.locks = locks
+	if s.locksSent.Swap(true) && !changed {
+		return false
+	}
+	sink.lockKeys(locks)
+	return true
 }
 
 // pollMouse sends a move when the pointer moved, then button changes
-// and wheel steps at its position.
-func (s *inputState) pollMouse(sink inputSink) {
+// and wheel steps at its position. After the lock keys' Synchronize
+// event, synced, it presses the held buttons again.
+func (s *inputState) pollMouse(sink inputSink, synced bool) {
 	x, y := ebiten.CursorPosition()
 	if x != s.lastX || y != s.lastY {
 		s.lastX, s.lastY = x, y
 		sink.mouse(x, y, pdu.PtrFlagsMove)
 	}
 	for _, b := range mouseButtons {
-		if inpututil.IsMouseButtonJustPressed(b.button) {
+		if inpututil.IsMouseButtonJustPressed(b.button) || synced && ebiten.IsMouseButtonPressed(b.button) {
 			sink.mouse(x, y, pdu.PtrFlagsDown|b.flag)
 		}
 		if inpututil.IsMouseButtonJustReleased(b.button) {
@@ -203,6 +244,11 @@ func (s clientSink) key(scancode uint16, pressed, extended bool) {
 // pause sends the Pause key's sequence.
 func (s clientSink) pause() {
 	s.debug("SendPause failed", s.client.SendPause())
+}
+
+// lockKeys sends the lock keys' states.
+func (s clientSink) lockKeys(keys rdp.LockKeys) {
+	s.debug("SendLockKeys failed", s.client.SendLockKeys(keys))
 }
 
 // unicode sends a Unicode key event.

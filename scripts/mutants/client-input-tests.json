@@ -246,5 +246,37 @@
     "run": "^TestSendPause$",
     "old": "payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsExtended1|pdu.KbdFlagsRelease)\n",
     "new": "payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsExtended1)\n"
+  },
+  {
+    "name": "Send lock keys while disconnected",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSendLockKeys$",
+    "old": "func (c *Client) SendLockKeys(keys LockKeys) error {\n\tif c.State() != StateConnected {",
+    "new": "func (c *Client) SendLockKeys(keys LockKeys) error {\n\tif false && c.State() != StateConnected {"
+  },
+  {
+    "name": "Send the lock keys without their flags",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSendLockKeys$",
+    "old": "pdu.AppendSyncEvent(payload, uint32(keys))",
+    "new": "pdu.AppendSyncEvent(payload, uint32(keys)&^0x0F)"
+  },
+  {
+    "name": "Write the toggle flags over the padding",
+    "file": "protocol/pdu/pdu.go",
+    "package": ".",
+    "run": "^TestSendLockKeys$",
+    "old": "binary.LittleEndian.PutUint32(buf[8:12], toggleFlags)",
+    "new": "binary.LittleEndian.PutUint32(buf[6:10], toggleFlags)"
+  },
+  {
+    "name": "Send the lock keys as a scancode event",
+    "file": "protocol/pdu/pdu.go",
+    "package": ".",
+    "run": "^TestSendLockKeys$",
+    "old": "binary.LittleEndian.PutUint16(buf[4:6], InputSynchronize)",
+    "new": "binary.LittleEndian.PutUint16(buf[4:6], InputScancode)"
   }
 ]

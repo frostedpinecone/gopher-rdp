@@ -28,6 +28,13 @@ type inputRecorder struct {
 	errResize   error
 	refreshes   []MonitorRect
 	pauses      int
+	locks       []rdp.LockKeys
+}
+
+// SendLockKeys records the lock keys.
+func (r *inputRecorder) SendLockKeys(keys rdp.LockKeys) error {
+	r.locks = append(r.locks, keys)
+	return nil
 }
 
 // SendPause counts the Pause key's sequences.
@@ -104,6 +111,16 @@ func TestViewerInput(t *testing.T) {
 		}
 		if r.pauses != 1 || r.key != 0x20 {
 			t.Fatalf("Pause sent %d sequences and key %x, want one sequence and no key", r.pauses, r.key)
+		}
+		// The page sends the lock keys as a Synchronize event's toggle
+		// flags; a message without them sends nothing.
+		for _, msg := range [][]byte{{0x08, 0x05}, {0x08}} {
+			if err := s.handleInput(&r, msg); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !slices.Equal(r.locks, []rdp.LockKeys{rdp.ScrollLock | rdp.CapsLock}) {
+			t.Fatalf("lock keys went out as %v, want Scroll Lock and Caps Lock once", r.locks)
 		}
 		wheel := []byte{3, 5, 0, 10, 0, 0x88, 0xff, 1}
 		if err := s.handleInput(&r, wheel); err != nil {

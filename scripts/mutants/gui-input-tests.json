@@ -198,5 +198,69 @@
     "run": "^TestForwardInput$",
     "old": "\t\t\tcase flags&pdu.KbdFlagsRelease == 0:\n\t\t\t\tsink.pause()",
     "new": "\t\t\tcase true || flags&pdu.KbdFlagsRelease == 0:\n\t\t\t\tsink.pause()"
+  },
+  {
+    "name": "Sync the lock keys on every focused tick",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestSyncLocks$",
+    "old": "\tif s.locksSent.Swap(true) && !changed {",
+    "new": "\tif false && s.locksSent.Swap(true) && !changed {"
+  },
+  {
+    "name": "Record the lock keys only when focus returns",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestSyncLocks$",
+    "old": "\tchanged := regained && locks != s.locks\n\ts.locks = locks\n",
+    "new": "\tchanged := regained && locks != s.locks\n\tif regained {\n\t\ts.locks = locks\n\t}\n"
+  },
+  {
+    "name": "Sync the lock keys when focus returns unchanged",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestSyncLocks$",
+    "old": "\tchanged := regained && locks != s.locks\n",
+    "new": "\tchanged := regained || locks != s.locks && false\n"
+  },
+  {
+    "name": "Sync a lock key pressed in the window",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestSyncLocks$",
+    "old": "\tchanged := regained && locks != s.locks\n",
+    "new": "\tchanged := (regained || true) && locks != s.locks\n"
+  },
+  {
+    "name": "Sync the lock keys without focus",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestSyncLocks$",
+    "old": "\ts.focused = focused\n\tif !focused {\n\t\treturn false\n\t}",
+    "new": "\ts.focused = focused\n\tif false && !focused {\n\t\treturn false\n\t}"
+  },
+  {
+    "name": "Forward a child's lock keys without Num Lock",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestForwardInput$",
+    "old": "sink.lockKeys(rdp.LockKeys(payload[0]))",
+    "new": "sink.lockKeys(rdp.LockKeys(payload[0]) &^ rdp.NumLock)"
+  },
+  {
+    "name": "Ask no window for its lock keys after a reconnect",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerResendsLocks$",
+    "old": "\t\ts.sendToAllChildren(MsgResendLocks, nil)\n",
+    "new": "\t\t_ = MsgResendLocks\n"
+  },
+  {
+    "name": "Drop the earlier reconnected callback",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerResendsLocks$",
+    "old": "\t\tif prevReconnected != nil {",
+    "new": "\t\tif false && prevReconnected != nil {"
   }
 ]

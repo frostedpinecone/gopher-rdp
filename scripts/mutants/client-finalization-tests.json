@@ -92,8 +92,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestFinalization$",
-    "old": "\tc.sendInputSynchronize()\n\tif err := c.sendDataPDU(pdu.PDUType2FontList",
-    "new": "\tif err := c.sendDataPDU(pdu.PDUType2FontList"
+    "old": "\tif err := c.sendSync(0); err != nil {\n",
+    "new": "\tif err := error(nil); err != nil {\n"
   },
   {
     "name": "Send no font list",
@@ -198,5 +198,13 @@
     "run": "^TestFinalization$",
     "old": "\tpayload, _ = c.bulkDecompress(c.logPdu, payload, hdr.CompressedType)\n",
     "new": "\tif p, ok := c.bulkDecompress(c.logPdu, payload, hdr.CompressedType); ok {\n\t\tpayload = p\n\t}\n"
+  },
+  {
+    "name": "Send the connect-time toggle keys on",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestFinalization$",
+    "old": "\tif err := c.sendSync(0); err != nil {\n",
+    "new": "\tif err := c.sendSync(CapsLock); err != nil {\n"
   }
 ]

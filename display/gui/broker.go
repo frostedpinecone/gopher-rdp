@@ -305,6 +305,10 @@ func forwardInput(sink inputSink, msgType byte, payload []byte, monX, monY int) 
 				sink.pause()
 			}
 		}
+	case MsgLockKeys:
+		if len(payload) >= 1 {
+			sink.lockKeys(rdp.LockKeys(payload[0]))
+		}
 	case MsgUnicodeInput:
 		if len(payload) >= 4 {
 			unit, flags := DecodeUnicode(payload)
@@ -462,6 +466,13 @@ func (s *brokerState) registerBrokerCallbacks() {
 		s.log.Info("RDP disconnected", "error", err)
 		if prevDisconnect != nil {
 			prevDisconnect(err)
+		}
+	})
+	prevReconnected := s.client.GetOnReconnected()
+	s.client.OnReconnected(func() {
+		s.sendToAllChildren(MsgResendLocks, nil)
+		if prevReconnected != nil {
+			prevReconnected()
 		}
 	})
 }

@@ -57,7 +57,8 @@ func (f *finalizationConn) Write(b []byte) (int, error) {
 }
 
 // clientPDUName names a client Share Data PDU by its type, with the
-// action of a Control PDU and the first event of an Input PDU.
+// action of a Control PDU and the first event of an Input PDU: its type
+// and the toggle flags a Synchronize event carries in its last field.
 func clientPDUName(packet []byte) string {
 	request, err := x224.DecodeDataTPDU(packet[4:])
 	if err != nil {
@@ -82,7 +83,8 @@ func clientPDUName(packet []byte) string {
 	case pdu.PDUType2Control:
 		return fmt.Sprintf("control %d", binary.LittleEndian.Uint16(payload))
 	case pdu.PDUType2Input:
-		return fmt.Sprintf("input %d", binary.LittleEndian.Uint16(payload[pdu.InputPDUHeaderSize+4:]))
+		event := payload[pdu.InputPDUHeaderSize:]
+		return fmt.Sprintf("input %d flags %d", binary.LittleEndian.Uint16(event[4:]), binary.LittleEndian.Uint32(event[8:]))
 	case pdu.PDUType2FontList:
 		return "font list"
 	default:
@@ -121,7 +123,7 @@ func times[T any](n int, v T) []T {
 // the server's, and how each sequence ends.
 func TestFinalization(t *testing.T) {
 	clientStart := []string{"> synchronize 1006", "> control 4", "> control 1"}
-	fontList := []string{"> input 0", "> font list"}
+	fontList := []string{"> input 0 flags 0", "> font list"}
 	for _, tc := range []struct {
 		name    string
 		packets []serverPacket

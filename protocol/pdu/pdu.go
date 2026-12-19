@@ -415,6 +415,7 @@ const (
 	UnicodeEventSize   = 12 // eventTime(u32) + messageType(u16) + flags(u16) + unicodeCode(u16) + pad(u16)
 	MouseEventSize     = 12 // eventTime(u32) + messageType(u16) + flags(u16) + xPos(u16) + yPos(u16)
 	MouseXEventSize    = 12 // eventTime(u32) + messageType(u16) + flags(u16) + xPos(u16) + yPos(u16)
+	SyncEventSize      = 12 // eventTime(u32) + messageType(u16) + pad(u16) + toggleFlags(u32)
 )
 
 // AppendInputPDUHeader appends a 4-byte Input PDU header to dst.
@@ -430,6 +431,16 @@ func AppendScancodeEvent(dst []byte, scancode, flags uint16) []byte {
 	binary.LittleEndian.PutUint16(buf[4:6], InputScancode)
 	binary.LittleEndian.PutUint16(buf[6:8], flags)
 	binary.LittleEndian.PutUint16(buf[8:10], scancode)
+	return append(dst, buf[:]...)
+}
+
+// AppendSyncEvent appends a 12-byte Synchronize input event to dst,
+// with the toggle flags of the keys that are on.
+// MS-RDPBCGR 2.2.8.1.1.3.1.1.5 - TS_SYNC_EVENT.
+func AppendSyncEvent(dst []byte, toggleFlags uint32) []byte {
+	var buf [SyncEventSize]byte
+	binary.LittleEndian.PutUint16(buf[4:6], InputSynchronize)
+	binary.LittleEndian.PutUint32(buf[8:12], toggleFlags)
 	return append(dst, buf[:]...)
 }
 

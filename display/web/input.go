@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"slices"
 
+	rdp "github.com/frostedpinecone/gopher-rdp"
 	"github.com/frostedpinecone/gopher-rdp/protocol/audin"
 	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
 	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
@@ -14,6 +15,7 @@ type inputClient interface {
 	SendKeyboardExtended(scancode uint16, pressed, extended bool) error
 	SendUnicode(codepoint uint16, pressed bool) error
 	SendPause() error
+	SendLockKeys(keys rdp.LockKeys) error
 	SendMouse(x, y int, buttons uint16) error
 	SendMouseWheel(x, y, delta int, horizontal bool) error
 	Resize(width, height int) error
@@ -46,6 +48,8 @@ func (s *monitorSession) handleInput(client inputClient, payload []byte) error {
 		return s.resizeDesktop(client, w, h)
 	case 0x05:
 		return client.SetClipboard(string(payload[1:]))
+	case 0x08: // lock keys: [0x08][toggle flags:u8], as a Synchronize event has them
+		return client.SendLockKeys(rdp.LockKeys(payload[1]))
 	case 0x09:
 		if s.dispatcher == nil {
 			// The clipboard holds the image until the server requests it.

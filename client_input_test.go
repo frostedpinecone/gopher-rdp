@@ -224,3 +224,32 @@ func TestSendPause(t *testing.T) {
 		t.Errorf("SendPause while disconnected returned %v", err)
 	}
 }
+
+// TestSendLockKeys sends the lock keys as a Synchronize event, whose
+// toggle flags are 1 for Scroll Lock, 2 Num Lock, 4 Caps Lock and 8
+// Kana Lock (MS-RDPBCGR 2.2.8.1.1.3.1.1.5).
+func TestSendLockKeys(t *testing.T) {
+	c, conn := connectedClient(t)
+	for _, tt := range []struct {
+		keys LockKeys
+		want uint16
+	}{
+		{NumLock | CapsLock, 0x06},
+		{ScrollLock | KanaLock, 0x09},
+		{0, 0},
+	} {
+		if err := c.SendLockKeys(tt.keys); err != nil {
+			t.Fatal(err)
+		}
+		// One event: eventTime (two words), messageType 0, padding and
+		// the flags as two words.
+		want := []uint16{1, 0, 0, 0, 0, 0, tt.want, 0}
+		if got := lastWords(t, conn, len(want)); !slices.Equal(got, want) {
+			t.Errorf("lock keys %#x went out as %x, want %x", tt.keys, got, want)
+		}
+	}
+	c.setState(StateDisconnected)
+	if err := c.SendLockKeys(CapsLock); !errors.Is(err, ErrNotConnected) {
+		t.Errorf("SendLockKeys while disconnected returned %v", err)
+	}
+}

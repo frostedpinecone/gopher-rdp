@@ -410,6 +410,12 @@
   keys of Brazilian and Japanese keyboards. Before, those keys did
   nothing. The new `SendPause` sends Pause as a keyboard does, Ctrl with
   the 0xE1 prefix and Num Lock.
+- Both viewers give the session the local Caps Lock and Num Lock states,
+  and the browser viewer also Scroll Lock, after each connection and
+  reconnect and when the window or tab regains the focus after they
+  changed. Before, every session started with them all off, so the
+  numpad moved the cursor instead of typing digits. The new
+  `SendLockKeys` sends the states.
 
 ## Inherited upstream history
 

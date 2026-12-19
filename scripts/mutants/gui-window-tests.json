@@ -454,5 +454,61 @@
     "run": "^TestChildWindow$",
     "old": "EncodeKeyboard(0x1D, pdu.KbdFlagsExtended1)",
     "new": "EncodeKeyboard(0x1D, 0*pdu.KbdFlagsExtended1)"
+  },
+  {
+    "name": "Press no held key again after a sync",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "keyRepeats(ticks) || synced && ticks > 0",
+    "new": "keyRepeats(ticks) || false && synced && ticks > 0"
+  },
+  {
+    "name": "Press no held button again after a sync",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "|| synced && ebiten.IsMouseButtonPressed(b.button)",
+    "new": "|| false && synced && ebiten.IsMouseButtonPressed(b.button)"
+  },
+  {
+    "name": "Ignore the broker's lock key request",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "\t\t\tg.input.locksSent.Store(false)\n",
+    "new": "\t\t\tg.input.locksSent.Store(true)\n"
+  },
+  {
+    "name": "Keep the lock keys sent through a reconnect",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionWindow$",
+    "old": "\t\tg.polled.locksSent.Store(false)\n",
+    "new": "\t\tg.polled.locksSent.Store(true)\n"
+  },
+  {
+    "name": "Read Caps Lock as Num Lock",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "\tif ebiten.IsCapsLockOn() {\n\t\tlocks |= rdp.CapsLock\n",
+    "new": "\tif ebiten.IsCapsLockOn() {\n\t\tlocks |= rdp.NumLock\n"
+  },
+  {
+    "name": "Read no Num Lock",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "\tif ebiten.IsNumLockOn() {\n",
+    "new": "\tif false && ebiten.IsNumLockOn() {\n"
+  },
+  {
+    "name": "Send a child's lock keys as off",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "s.g.sendMsg(MsgLockKeys, []byte{byte(keys)})",
+    "new": "s.g.sendMsg(MsgLockKeys, []byte{byte(keys) & 0x01})"
   }
 ]

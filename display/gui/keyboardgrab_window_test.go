@@ -150,7 +150,7 @@ func TestChildKeyboardGrabWindow(t *testing.T) {
 	c.run("keydown", "a")
 	c.expect(MsgKeyboard, press)
 	c.run("keyup", "a")
-	c.expectRelease("a", press, le16(0x1E, 0x8000))
+	c.expectRelease(MsgKeyboard, "a", press, le16(0x1E, 0x8000))
 	c.tapKey("F12")
 	c.expect(MsgKeyboard, le16(0x58, 0))
 	c.expect(MsgKeyboard, le16(0x58, 0x8000))

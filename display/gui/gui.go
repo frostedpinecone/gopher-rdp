@@ -419,6 +419,7 @@ func (g *game) registerSession() {
 	prevReconnected := g.client.GetOnReconnected()
 	g.client.OnReconnected(func() {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "RDP reconnected")
+		g.polled.locksSent.Store(false)
 		g.disconnected.Store(false)
 		if prevReconnected != nil {
 			prevReconnected()

@@ -90,6 +90,8 @@ func TestChildWindow(t *testing.T) {
 	requireWindowTest(t)
 	c := startWindowChild(t, false, rdp.KeyboardScancode)
 	checkBitmaps(c)
+	checkLockKeys(c)
+	checkResendLocks(c)
 	checkKeyboard(c)
 	checkMouse(c)
 	checkDrag(c)
@@ -175,7 +177,7 @@ func checkKeyboard(c *windowChild) {
 		c.run("keydown", k.key)
 		c.expect(MsgKeyboard, press)
 		c.run("keyup", k.key)
-		c.expectRelease(k.key, press, le16(k.scancode, k.flags|0x8000))
+		c.expectRelease(MsgKeyboard, k.key, press, le16(k.scancode, k.flags|0x8000))
 	}
 	// Pause (keycode 127) goes as Ctrl with EXTENDED1, once: its release
 	// sends nothing, so the next message is F4's.
@@ -183,6 +185,70 @@ func checkKeyboard(c *windowChild) {
 	c.expect(MsgKeyboard, le16(0x1D, 0x0200))
 	c.run("keyup", "127")
 	c.checkRemoteShortcuts(MsgKeyboard)
+}
+
+// checkLockKeys checks when a child window sends the lock keys' states,
+// and that it forwards Caps Lock pressed in it as a key. A lock key
+// pressed elsewhere goes to the root window, with the pointer outside
+// the viewer's: with it inside, X sends the key to the viewer. The check
+// turns the lock keys off again.
+func checkLockKeys(c *windowChild) {
+	c.t.Helper()
+	root := c.run("search", "--maxdepth", "0", "--name", "")
+	c.focus()
+	// The first focused tick sends the states, all off on Xvfb.
+	c.expect(MsgLockKeys, []byte{0x00})
+	away := func() {
+		c.run("windowfocus", "--sync", root)
+		time.Sleep(3 * inputHold) // ticks without focus
+	}
+	elsewhere := func(key string) {
+		c.run("mousemove", "1279", "799")
+		away()
+		c.tapKey(key)
+		c.focus()
+	}
+	// Caps Lock turned on while another window has focus goes when the
+	// window regains it.
+	elsewhere("Caps_Lock")
+	c.expect(MsgLockKeys, []byte{0x04})
+	// Caps Lock pressed in the window goes as a key; neither it nor a
+	// focus change without a lock change sends the states again, so the
+	// next ones are those of Num Lock, turned on elsewhere.
+	c.tapKey("Caps_Lock")
+	c.expect(MsgKeyboard, le16(0x3A, 0))
+	c.expect(MsgKeyboard, le16(0x3A, 0x8000))
+	away()
+	c.focus()
+	elsewhere("Num_Lock")
+	c.expect(MsgLockKeys, []byte{0x02})
+	elsewhere("Num_Lock")
+	c.expect(MsgLockKeys, []byte{0x00})
+}
+
+// checkResendLocks sends a MsgResendLocks, as the broker does after a
+// reconnect, while a key and a button are held: the window sends the
+// lock keys' states and then presses both again, since the session
+// released them.
+func checkResendLocks(c *windowChild) {
+	c.t.Helper()
+	c.focus()
+	c.run("mousemove", "--window", c.window, "30", "20")
+	c.expect(MsgMouse, le16(30, 20, 0x0800))
+	// The key repeats after half a second, so the check releases both
+	// sooner: a press between the lock keys and the release is the one
+	// sent again. Each expectation skips the other kinds' messages, so
+	// they follow the order the window sends them in.
+	c.run("keydown", "a", "mousedown", "1")
+	c.expect(MsgKeyboard, le16(0x1E, 0))
+	c.expect(MsgMouse, le16(30, 20, 0x9000))
+	c.send(MsgResendLocks, nil)
+	c.expect(MsgLockKeys, []byte{0x00})
+	c.run("keyup", "a", "mouseup", "1")
+	c.expect(MsgKeyboard, le16(0x1E, 0))
+	c.expect(MsgMouse, le16(30, 20, 0x9000))
+	c.expect(MsgKeyboard, le16(0x1E, 0x8000))
+	c.expect(MsgMouse, le16(30, 20, 0x1000))
 }
 
 // checkRemoteShortcuts verifies plain F4, Left Ctrl+F4 and modified
@@ -240,15 +306,15 @@ func (c *windowChild) disconnect(expectRequest bool) {
 	}
 }
 
-// expectRelease checks that the child's next keyboard message after any
-// auto-repeated presses is the wanted release.
-func (c *windowChild) expectRelease(key string, press, want []byte) {
+// expectRelease checks that the child's next key message, of kind kind,
+// after any auto-repeated presses is the wanted release.
+func (c *windowChild) expectRelease(kind byte, key string, press, want []byte) {
 	c.t.Helper()
 	repeats := 0
-	got, err := c.poll(MsgKeyboard)
+	got, err := c.poll(kind)
 	for err == nil && bytes.Equal(got, press) {
 		repeats++
-		got, err = c.poll(MsgKeyboard)
+		got, err = c.poll(kind)
 	}
 	if err != nil {
 		c.t.Fatalf("release of %s: want %x after %d repeated presses: %v",

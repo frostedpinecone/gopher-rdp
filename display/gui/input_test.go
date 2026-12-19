@@ -14,6 +14,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	rdp "github.com/frostedpinecone/gopher-rdp"
 )
 
 // inputRecorder records the input a viewer or the broker sends, one
@@ -48,6 +50,9 @@ func (r *inputRecorder) key(scancode uint16, pressed, extended bool) {
 
 // pause records the Pause key.
 func (r *inputRecorder) pause() { r.addf("pause") }
+
+// lockKeys records the toggle flags of the lock keys that are on.
+func (r *inputRecorder) lockKeys(k rdp.LockKeys) { r.addf("locks %02x", byte(k)) }
 
 // unicode records a Unicode event.
 func (r *inputRecorder) unicode(unit uint16, pressed bool) {
@@ -122,6 +127,7 @@ func TestForwardInput(t *testing.T) {
 		{MsgKeyboard, le16(0x56, 0x0000), "key 56 down"},
 		{MsgKeyboard, le16(0x1D, 0x0100), "key 1d down extended"},
 		{MsgKeyboard, le16(0x1D, 0x0200), "pause"},
+		{MsgLockKeys, []byte{0x06}, "locks 06"},
 	} {
 		var r inputRecorder
 		if !forwardInput(&r, tt.kind, tt.payload, 1920, 0) {
@@ -140,6 +146,9 @@ func TestForwardInput(t *testing.T) {
 		if !forwardInput(&r, kind, []byte{1, 2, 3}, 0, 0) {
 			t.Errorf("short message %d not taken as input", kind)
 		}
+	}
+	if !forwardInput(&r, MsgLockKeys, nil, 0, 0) {
+		t.Error("empty lock keys message not taken as input")
 	}
 	if forwardInput(&r, MsgChildResize, le16(800, 600), 0, 0) {
 		t.Error("resize taken as input")
@@ -249,5 +258,44 @@ func TestChildLogHandlerGroups(t *testing.T) {
 	h := newChildLogHandler(&buf, slog.LevelInfo)
 	if got := h.WithGroup(""); got != slog.Handler(h) {
 		t.Errorf("WithGroup(\"\") returned %v, not the handler", got)
+	}
+}
+
+// TestSyncLocks feeds syncLocks a window's focus and lock keys tick by
+// tick and checks when it sends the lock keys: at the first focused
+// tick, after a reconnect, and when focus returns with them changed
+// since the last focused tick, not when they change while focused.
+func TestSyncLocks(t *testing.T) {
+	const caps, num = rdp.CapsLock, rdp.NumLock
+	var s inputState
+	var r inputRecorder
+	for i, tick := range []struct {
+		focused   bool
+		locks     rdp.LockKeys
+		reconnect bool
+		want      string
+	}{
+		{focused: false, locks: caps},
+		{focused: true, locks: num, want: "locks 02"},
+		{focused: true, locks: num},
+		{focused: true, locks: num | caps}, // Caps Lock pressed in the window
+		{focused: false, locks: num | caps},
+		{focused: true, locks: num | caps},
+		{focused: false, locks: num},
+		{focused: false, locks: caps},
+		{focused: true, locks: caps, want: "locks 04"},
+		{focused: true, locks: caps, reconnect: true, want: "locks 04"},
+		{focused: true, locks: caps},
+		{focused: false, locks: caps, reconnect: true},
+		{focused: true, locks: caps, want: "locks 04"},
+	} {
+		if tick.reconnect {
+			s.locksSent.Store(false)
+		}
+		r.events = nil
+		sent := s.syncLocks(&r, tick.focused, tick.locks)
+		if got := strings.Join(r.recorded(), ","); got != tick.want || sent != (tick.want != "") {
+			t.Errorf("tick %d: sent %q and reported %t, want %q", i, got, sent, tick.want)
+		}
 	}
 }

@@ -1663,7 +1663,11 @@ func (c *Client) handleFinalization() error {
 	if err != nil {
 		return err
 	}
-	c.sendInputSynchronize()
+	// The session's toggle keys start off; a viewer sends its own with
+	// SendLockKeys once connected.
+	if err := c.sendSync(0); err != nil {
+		c.log.LogAttrs(context.Background(), slog.LevelWarn, "failed to send input synchronize", slog.Any("err", err))
+	}
 	if err := c.sendDataPDU(pdu.PDUType2FontList, pdu.EncodeFontList()); err != nil {
 		return fmt.Errorf("%w: sending font list: %w", ErrFinalizationFailed, err)
 	}
@@ -2320,21 +2324,13 @@ func (c *Client) handleReactivation() error {
 	return nil
 }
 
-// sendInputSynchronize sends a TS_INPUT_EVENT with
-// messageType=INPUT_SYNCHRONIZE. This notifies the server of the
-// client's toggle key state (numlock, capslock, etc.)
-// (MS-RDPBCGR 2.2.8.1.1.3.1.1).
-func (c *Client) sendInputSynchronize() {
-	// Build: eventTime(4) + messageType(2) + pad(2) + toggleFlags(4)
-	var event [12]byte
-	// messageType=0 (INPUT_SYNCHRONIZE), all other fields 0
-	var payload [pdu.InputPDUHeaderSize + 12]byte
-	binary.LittleEndian.PutUint16(payload[0:2], 1) // numEvents
-	copy(payload[pdu.InputPDUHeaderSize:], event[:])
-
-	if err := c.sendDataPDU(pdu.PDUType2Input, payload[:]); err != nil {
-		c.log.LogAttrs(context.Background(), slog.LevelWarn, "failed to send input synchronize", slog.Any("err", err))
-	}
+// sendSync sends a Synchronize input event with the toggle keys in
+// keys on.
+func (c *Client) sendSync(keys LockKeys) error {
+	var buf [pdu.InputPDUHeaderSize + pdu.SyncEventSize]byte
+	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
+	payload = pdu.AppendSyncEvent(payload, uint32(keys))
+	return c.sendDataPDU(pdu.PDUType2Input, payload)
 }
 
 // handleUpdatePDU dispatches slow-path update PDU subtypes (bitmap,
@@ -3922,6 +3918,31 @@ func (c *Client) SendPause() error {
 	payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsExtended1|pdu.KbdFlagsRelease)
 	payload = pdu.AppendScancodeEvent(payload, numLock, pdu.KbdFlagsRelease)
 	return c.sendDataPDU(pdu.PDUType2Input, payload)
+}
+
+// LockKeys holds the keyboard's toggle keys that are on, with the bits
+// a Synchronize event gives them.
+type LockKeys uint8
+
+// The toggle keys of LockKeys.
+const (
+	ScrollLock LockKeys = 0x01 // TS_SYNC_SCROLL_LOCK
+	NumLock    LockKeys = 0x02 // TS_SYNC_NUM_LOCK
+	CapsLock   LockKeys = 0x04 // TS_SYNC_CAPS_LOCK
+	KanaLock   LockKeys = 0x08 // TS_SYNC_KANA_LOCK
+)
+
+// SendLockKeys sets the session's toggle keys to keys, with a
+// Synchronize event (TS_SYNC_EVENT, MS-RDPBCGR 2.2.8.1.1.3.1.1.5). The
+// event also releases every key and mouse button on the server: press
+// the ones still held down again after it. Each connection, and each
+// reconnect, starts with every toggle key off, so a viewer sends the
+// local states once connected and again when it regains focus.
+func (c *Client) SendLockKeys(keys LockKeys) error {
+	if c.State() != StateConnected {
+		return ErrNotConnected
+	}
+	return c.sendSync(keys)
 }
 
 // SendMouse sends a mouse event. Positions outside the 16-bit range of

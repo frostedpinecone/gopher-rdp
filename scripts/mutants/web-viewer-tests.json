@@ -358,5 +358,13 @@
     "run": "^TestViewerInput$",
     "old": "\t\tif pressed {\n\t\t\treturn client.SendPause()",
     "new": "\t\tif true || pressed {\n\t\t\treturn client.SendPause()"
+  },
+  {
+    "name": "Forward the page's lock keys without Scroll Lock",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestViewerInput$",
+    "old": "return client.SendLockKeys(rdp.LockKeys(payload[1]))",
+    "new": "return client.SendLockKeys(rdp.LockKeys(payload[1]) &^ rdp.ScrollLock)"
   }
 ]

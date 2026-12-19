@@ -5,6 +5,7 @@ package web
 import (
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -184,16 +185,18 @@ func (p *browserPage) mouse(kind string, x, y float64, held bool) {
 }
 
 // viewerSocket serves the viewer page and records what the page sends
-// over its WebSocket, without a session behind it.
+// over its WebSocket, without a session behind it. Messages on out go
+// to the page.
 type viewerSocket struct {
 	url      string
 	messages chan []byte
+	out      chan []byte
 }
 
 // serveViewerPage starts a server for the page and its WebSocket.
 func serveViewerPage(t *testing.T) *viewerSocket {
 	t.Helper()
-	v := &viewerSocket{messages: make(chan []byte, 256)}
+	v := &viewerSocket{messages: make(chan []byte, 256), out: make(chan []byte, 16)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writePage(w, slog.New(slog.DiscardHandler), "viewer", indexHTML)
@@ -204,6 +207,20 @@ func serveViewerPage(t *testing.T) *viewerSocket {
 			return
 		}
 		defer conn.shutdown(slog.New(slog.DiscardHandler), false)
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			for {
+				select {
+				case msg := <-v.out:
+					if writeWSFrame(conn, msg) != nil {
+						return
+					}
+				case <-done:
+					return
+				}
+			}
+		}()
 		buf := make([]byte, 1<<16)
 		for {
 			msg, err := readWSFrame(conn, buf, slog.New(slog.DiscardHandler))
@@ -221,17 +238,17 @@ func serveViewerPage(t *testing.T) *viewerSocket {
 
 // next returns the page's next message of type kind, such as 0x01 for a
 // key or 0x02 for the pointer.
-func (v *viewerSocket) next(t *testing.T, kind byte) []byte {
+func (v *viewerSocket) next(t *testing.T, kinds ...byte) []byte {
 	t.Helper()
 	timeout := time.After(10 * time.Second)
 	for {
 		select {
 		case msg := <-v.messages:
-			if len(msg) > 0 && msg[0] == kind {
+			if len(msg) > 0 && slices.Contains(kinds, msg[0]) {
 				return msg
 			}
 		case <-timeout:
-			t.Fatalf("the page sent no message %#x", kind)
+			t.Fatalf("the page sent no message of types %#x", kinds)
 			return nil
 		}
 	}
@@ -365,5 +382,96 @@ func TestPageKeys(t *testing.T) {
 	page.key("rawKeyDown", "Pause", "Pause", 19)
 	if got := v.next(t, 0x01); !slices.Equal(got, []byte{0x01, 0x1D, 0, 0x00, 0x02}) {
 		t.Errorf("Pause in Unicode mode went out as %x, want Ctrl with EXTENDED1", got)
+	}
+}
+
+// TestPageLockKeys checks when the page sends the lock keys, as
+// [0x08][toggle flags]: with the first input event of a connection and
+// of a reconnect, and with the first after the tab regains focus when
+// they changed meanwhile. A Synchronize event releases every key and
+// button on the server, so after a reconnect's the page presses the held
+// ones again. The test sets the lock keys an event reports, which CDP
+// cannot.
+func TestPageLockKeys(t *testing.T) {
+	page := openBrowser(t)
+	v := serveViewerPage(t)
+	left, top := openViewer(t, page, v, "scancode")
+	page.eval(`window.testLocks = {NumLock: true, ScrollLock: true};
+		KeyboardEvent.prototype.getModifierState = MouseEvent.prototype.getModifierState =
+			function(k) { return !!window.testLocks[k]; }`, nil)
+	tapA := func() {
+		page.key("rawKeyDown", "KeyA", "a", 65)
+		page.key("keyUp", "KeyA", "a", 65)
+	}
+	tapCaps := func() {
+		page.key("rawKeyDown", "CapsLock", "CapsLock", 20)
+		page.key("keyUp", "CapsLock", "CapsLock", 20)
+	}
+	expect := func(what string, want ...[]byte) {
+		t.Helper()
+		for _, w := range want {
+			if got := v.next(t, 0x01, 0x02, 0x08); !slices.Equal(got, w) {
+				t.Fatalf("%s: the page sent %x, want %x", what, got, w)
+			}
+		}
+	}
+	refocus := func(change string) {
+		page.eval("window.dispatchEvent(new Event('blur')); "+change+"; window.dispatchEvent(new Event('focus'))", nil)
+	}
+	aDown, aUp := []byte{0x01, 0x1E, 0, 0, 0}, []byte{0x01, 0x1E, 0, 0, 0x80}
+	capsDown, capsUp := []byte{0x01, 0x3A, 0, 0, 0}, []byte{0x01, 0x3A, 0, 0, 0x80}
+
+	tapA()
+	expect("first event", []byte{0x08, 0x03}, aDown, aUp)
+	// Caps Lock pressed in the tab goes as a key; its own event and the
+	// next ones send no lock keys.
+	page.eval(`window.testLocks.CapsLock = true`, nil)
+	tapCaps()
+	tapA()
+	expect("Caps Lock in the tab", capsDown, capsUp, aDown, aUp)
+	// Focus returning without a change sends none; with Num Lock turned
+	// off elsewhere, the states go before the first event.
+	refocus("")
+	tapA()
+	refocus("window.testLocks.NumLock = false")
+	tapA()
+	expect("focus", aDown, aUp, []byte{0x08, 0x05}, aDown, aUp)
+	// A lock key pressed first after focus returns goes as a key alone,
+	// even when its event reports the state after the press; the next
+	// event sends the states.
+	refocus("")
+	page.eval(`window.testLocks.CapsLock = false`, nil)
+	tapCaps()
+	tapA()
+	expect("Caps Lock first", capsDown, capsUp, []byte{0x08, 0x01}, aDown, aUp)
+	// After a reconnect the next event sends them, though unchanged, and
+	// Shift and the left button, held through it, go again.
+	page.key("rawKeyDown", "ShiftLeft", "Shift", 16)
+	page.mouse("mousePressed", left+40, top+30, true)
+	// The overlay shows while the session reconnects; once it hides
+	// again, the page has taken the status.
+	for _, status := range []byte{1, 0} {
+		v.out <- []byte{0x0E, status}
+		waitFor(t, page, fmt.Sprintf("document.getElementById('overlay').classList.contains('hidden') === %t", status == 0))
+	}
+	tapA()
+	shift, press := []byte{0x01, 0x2A, 0, 0, 0}, []byte{0x02, 40, 0, 30, 0, 0x00, 0x90}
+	expect("reconnect", shift, press, []byte{0x08, 0x01}, shift, press, aDown, aUp)
+}
+
+// waitFor waits until a JavaScript expression in the page is true.
+func waitFor(t *testing.T, page *browserPage, expression string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var ok bool
+		page.eval(expression, &ok)
+		if ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s stayed false", expression)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

@@ -5,7 +5,6 @@ package gui
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"sync"
 	"testing"
@@ -33,6 +32,12 @@ const (
 	msgSessionMouse byte = 0x52
 	// msgSessionResize carries one resize request, as MsgChildResize does.
 	msgSessionResize byte = 0x53
+	// msgSessionLocks carries the lock keys the session was given, as
+	// [toggle flags:u8].
+	msgSessionLocks byte = 0x54
+	// msgSessionReconnect, sent to the viewer, runs its client's
+	// reconnected callback.
+	msgSessionReconnect byte = 0x55
 )
 
 // TestForwardKeyboard checks that the broker keeps the release and
@@ -87,6 +92,11 @@ func (s *stdoutSink) key(scancode uint16, pressed, extended bool) {
 	s.write(msgSessionKey, le16(scancode, flags))
 }
 
+// lockKeys writes a msgSessionLocks.
+func (s *stdoutSink) lockKeys(k rdp.LockKeys) {
+	s.write(msgSessionLocks, []byte{byte(k)})
+}
+
 // pause writes Pause as a msgSessionKey, as the protocol sends it: Ctrl
 // with EXTENDED1.
 func (s *stdoutSink) pause() {
@@ -136,7 +146,8 @@ func (r *readyGame) Update() error {
 // runSessionChild runs a single-window session viewer for
 // TestSessionWindow and returns the exit status. Its client never
 // connects; key events go to stdout instead of a server. Closing its
-// stdin marks the session disconnected, as a failed connection does.
+// stdin marks the session disconnected, as a failed connection does,
+// and a msgSessionReconnect on it runs the reconnected callback.
 func runSessionChild(grabKeyboard bool, mode rdp.KeyboardMode) int {
 	opts := &rdp.Options{Host: "session.test", Width: sessionTestW, Height: sessionTestH,
 		NoDPR: true, GrabKeyboard: grabKeyboard, KeyboardMode: mode}
@@ -148,7 +159,15 @@ func runSessionChild(grabKeyboard bool, mode rdp.KeyboardMode) int {
 	g := newGame(client, opts, sessionTestW, sessionTestH)
 	g.input = &stdoutSink{}
 	go func() {
-		_, _ = io.Copy(io.Discard, os.Stdin)
+		for {
+			kind, _, err := ReadMsg(os.Stdin, nil)
+			if err != nil {
+				break
+			}
+			if kind == msgSessionReconnect {
+				client.GetOnReconnected()()
+			}
+		}
 		g.disconnected.Store(true)
 	}()
 	if err := runWindow(&readyGame{game: g}, sessionTestW, sessionTestH, true, "gopher-rdp"); err != nil {
@@ -182,7 +201,22 @@ func TestSessionWindow(t *testing.T) {
 	if _, err := c.poll(msgSessionReady); err != nil {
 		c.t.Fatal(err)
 	}
+	// The first focused tick sends the lock keys' states, all off on
+	// Xvfb. TestChildWindow checks the focus changes: this window takes
+	// the focus back from the root window within a tick (roadmap #65).
 	c.focus()
+	c.expect(msgSessionLocks, []byte{0x00})
+	// After a reconnect the viewer sends the lock keys' states again and
+	// presses a held key again. The key repeats after half a second, so
+	// the check releases it sooner: a press between the lock keys and
+	// the release is the one sent again.
+	c.run("keydown", "a")
+	c.expect(msgSessionKey, le16(0x1E, 0))
+	c.send(msgSessionReconnect, nil)
+	c.expect(msgSessionLocks, []byte{0x00})
+	c.run("keyup", "a")
+	c.expect(msgSessionKey, le16(0x1E, 0))
+	c.expect(msgSessionKey, le16(0x1E, 0x8000))
 	for _, k := range []struct {
 		key      string
 		scancode uint16

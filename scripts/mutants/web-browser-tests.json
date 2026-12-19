@@ -94,5 +94,109 @@
     "run": "^TestPageKeys$",
     "old": "\"PrintScreen\", \"Pause\", \"Insert\"",
     "new": "\"PrintScreen\", \"Insert\""
+  },
+  {
+    "name": "Sync the lock keys on a lock key's own event",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageLockKeys$",
+    "old": "    if (lockKeyCodes.has(e.code)) return;\n",
+    "new": "    if (false) return;\n"
+  },
+  {
+    "name": "Sync the lock keys on every change",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageLockKeys$",
+    "old": "    var send = checkLocks && flags !== seenLocks;",
+    "new": "    var send = flags !== seenLocks;"
+  },
+  {
+    "name": "Sync the lock keys when focus returns unchanged",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageLockKeys$",
+    "old": "    var send = checkLocks && flags !== seenLocks;",
+    "new": "    var send = checkLocks;"
+  },
+  {
+    "name": "Keep comparing after the first event",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageLockKeys$",
+    "old": "    checkLocks = false;\n    seenLocks = flags;",
+    "new": "    seenLocks = flags;"
+  },
+  {
+    "name": "Remember no lock keys",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageLockKeys$",
+    "old": "    checkLocks = false;\n    seenLocks = flags;",
+    "new": "    checkLocks = false;"
+  },
+  {
+    "name": "Ignore a regained focus",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageLockKeys$",
+    "old": "window.addEventListener(\"focus\", function() { checkLocks = true; });",
+    "new": "window.addEventListener(\"focus\", function() {});"
+  },
+  {
+    "name": "Keep the lock keys seen before a reconnect",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageLockKeys$",
+    "old": "        seenLocks = -1;\n        checkLocks = true;",
+    "new": "        checkLocks = true;"
+  },
+  {
+    "name": "Wait for focus after a reconnect",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageLockKeys$",
+    "old": "        seenLocks = -1;\n        checkLocks = true;",
+    "new": "        seenLocks = -1;"
+  },
+  {
+    "name": "Press no held key again after a sync",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageLockKeys$",
+    "old": "    heldKeys.forEach(function(code) { sendKey(code, true); });",
+    "new": "    heldKeys.forEach(function(code) {});"
+  },
+  {
+    "name": "Press no held button again after a sync",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageLockKeys$",
+    "old": "      if (heldButtons & btn) sendPointer(lastX, lastY, 0x8000 | btn);",
+    "new": "      if (false) sendPointer(lastX, lastY, 0x8000 | btn);"
+  },
+  {
+    "name": "Read no Scroll Lock in the page",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageLockKeys$",
+    "old": "(e.getModifierState(\"ScrollLock\") ? 0x01 : 0)",
+    "new": "(e.getModifierState(\"ScrollLock\") ? 0x00 : 0)"
+  },
+  {
+    "name": "Read no Num Lock in the page",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageLockKeys$",
+    "old": "(e.getModifierState(\"NumLock\") ? 0x02 : 0)",
+    "new": "(e.getModifierState(\"NumLock\") ? 0x00 : 0)"
+  },
+  {
+    "name": "Read no Caps Lock in the page",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageLockKeys$",
+    "old": "(e.getModifierState(\"CapsLock\") ? 0x04 : 0)",
+    "new": "(e.getModifierState(\"CapsLock\") ? 0x00 : 0)"
   }
 ]

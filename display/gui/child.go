@@ -174,6 +174,8 @@ func (g *childGame) recvLoop(r io.Reader) {
 			g.handleClipboard(string(payload))
 		case MsgAudio:
 			g.handleAudio(payload)
+		case MsgResendLocks:
+			g.input.locksSent.Store(false)
 		}
 	}
 }
@@ -331,6 +333,11 @@ func (s brokerSink) key(scancode uint16, pressed, extended bool) {
 // the EXTENDED1 prefix, which the broker turns into the whole sequence.
 func (s brokerSink) pause() {
 	s.g.sendMsg(MsgKeyboard, EncodeKeyboard(0x1D, pdu.KbdFlagsExtended1))
+}
+
+// lockKeys sends a MsgLockKeys.
+func (s brokerSink) lockKeys(keys rdp.LockKeys) {
+	s.g.sendMsg(MsgLockKeys, []byte{byte(keys)})
 }
 
 // unicode sends a MsgUnicodeInput.

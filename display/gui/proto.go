@@ -21,6 +21,9 @@ const (
 	MsgAudio      byte = 0x06 // [channels:u16][rate:u32][bps:u16][pcm...]
 	MsgBeginPaint byte = 0x07 // (empty)
 	MsgEndPaint   byte = 0x08 // (empty)
+	// MsgResendLocks tells a child the session reconnected, which turned
+	// its toggle keys off: the focused child sends its lock keys again.
+	MsgResendLocks byte = 0x09 // (empty)
 )
 
 // Child → Broker message types. Positions are relative to the child's
@@ -33,6 +36,7 @@ const (
 	MsgChildClipboard  byte = 0x05 // [utf8...]
 	MsgUnicodeInput    byte = 0x06 // [unit:u16][flags:u16]
 	MsgChildDisconnect byte = 0x07 // (empty) — child requests session disconnect
+	MsgLockKeys        byte = 0x08 // [toggle flags:u8], as a Synchronize event has them
 )
 
 // Cursor subtypes within MsgCursor.

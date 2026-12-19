@@ -244,3 +244,32 @@ func TestSendToPrimary(t *testing.T) {
 		t.Errorf("the primary window's first message is %d %q, %v, want the clipboard text", kind, payload, err)
 	}
 }
+
+// TestBrokerResendsLocks runs the client's reconnected callback: the
+// broker asks every window for its lock keys, since the new connection
+// turned them off, and still runs the callback set before it.
+func TestBrokerResendsLocks(t *testing.T) {
+	c, err := rdp.NewClient(&rdp.Options{Host: "session.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlier := 0
+	c.OnReconnected(func() { earlier++ })
+	children := []*childProc{{writeCh: make(chan []byte, 1)}, {writeCh: make(chan []byte, 1)}}
+	s := brokerState{client: c, log: slog.New(slog.DiscardHandler),
+		monitors: []MonitorInfo{{Primary: true}, {}}, children: children}
+	s.registerBrokerCallbacks()
+	c.GetOnReconnected()()
+	if earlier != 1 {
+		t.Errorf("the earlier callback ran %d times, want once", earlier)
+	}
+	for i, child := range children {
+		if len(child.writeCh) != 1 {
+			t.Fatalf("window %d has %d messages queued, want 1", i, len(child.writeCh))
+		}
+		if kind, payload, err := ReadMsg(bytes.NewReader(<-child.writeCh), nil); err != nil ||
+			kind != MsgResendLocks || len(payload) != 0 {
+			t.Errorf("window %d got message %d %x, %v, want an empty resend", i, kind, payload, err)
+		}
+	}
+}

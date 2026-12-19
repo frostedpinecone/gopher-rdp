@@ -48,6 +48,10 @@ need those options.
   on ISO keyboards, the extra Brazilian and Japanese keys and Pause. If
   the local and remote layouts differ, try `-keyboard unicode` for typed
   text.
+- The page gives the session the local Caps Lock, Num Lock and Scroll
+  Lock states with the first key press, click or pointer move after it
+  connects or reconnects, and after the tab regains the focus when they
+  changed meanwhile.
 - The browser keeps F11 for fullscreen. The page forwards F12 if the
   browser delivers it. The [desktop viewer's disconnect shortcut](gui-viewer.md#session-shortcuts)
   applies only to native windows.

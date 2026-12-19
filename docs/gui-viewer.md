@@ -86,6 +86,12 @@ keyboards, which types `<` and `>` on many European layouts, and Pause.
 The extra keys of Brazilian and Japanese keyboards do not reach it:
 Ebitengine reports no key for them. The browser viewer sends them.
 
+The viewer gives the session the local Caps Lock and Num Lock states
+when it connects or reconnects, and when its window regains the focus
+after they changed while another window had it, so the numpad types
+digits when Num Lock is on. Ebitengine does not report Scroll Lock: the session gets it
+as off.
+
 The diagnostic shortcuts also send their keys to the remote in scancode
 mode. **Ctrl+Shift+D can save sensitive screen content.** It writes
 `framebuf_*.ppm`, `screen_*.ppm` and any available `surface_*.ppm`

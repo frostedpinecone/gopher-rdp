@@ -786,6 +786,9 @@
         overlay.classList.remove("hidden");
       } else {
         overlay.classList.add("hidden");
+        // The new connection's lock keys start off.
+        seenLocks = -1;
+        checkLocks = true;
       }
     } else if (msgType === 0x04) {
       // Server resize confirmation: [0x04][w:u16][h:u16]
@@ -1146,7 +1149,36 @@
     ws.send(buf);
   }
 
+  // Lock keys: [0x08][toggle flags:u8], as a Synchronize event has them.
+  // Each connection and reconnect starts with every lock key off, so
+  // the page sends the local states with the first input event after
+  // one, and with the first after the tab regains focus when they
+  // changed meanwhile. The event releases every key and button on the
+  // server, so the page then presses the held ones again.
+  var seenLocks = -1;    // the lock keys of the last input event; -1 before the first
+  var checkLocks = true; // compare the next input event's lock keys with seenLocks
+  var lockKeyCodes = new Set(["CapsLock", "NumLock", "ScrollLock"]);
+
+  function syncLocks(e) {
+    // A lock key's own event can carry its state from before the press.
+    if (lockKeyCodes.has(e.code)) return;
+    var flags = (e.getModifierState("ScrollLock") ? 0x01 : 0) |
+      (e.getModifierState("NumLock") ? 0x02 : 0) |
+      (e.getModifierState("CapsLock") ? 0x04 : 0);
+    var send = checkLocks && flags !== seenLocks;
+    checkLocks = false;
+    seenLocks = flags;
+    if (!send || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(new Uint8Array([0x08, flags]));
+    heldKeys.forEach(function(code) { sendKey(code, true); });
+    [0x1000, 0x2000, 0x4000].forEach(function(btn) {
+      if (heldButtons & btn) sendPointer(lastX, lastY, 0x8000 | btn);
+    });
+  }
+  window.addEventListener("focus", function() { checkLocks = true; });
+
   document.addEventListener("keydown", function(e) {
+    syncLocks(e);
     // Ctrl+V / Cmd+V: let browser fire paste event (handled below).
     // Do NOT preventDefault — that would suppress the paste event.
     if (e.code === "KeyV" && (e.ctrlKey || e.metaKey)) {
@@ -1220,6 +1252,7 @@
     }
   });
   document.addEventListener("keyup", function(e) {
+    syncLocks(e);
     if (e.code === "F11") return;
     // macOS: suppress Meta (Cmd) release — we never sent it as Win key.
     if (isMac && (e.code === "MetaLeft" || e.code === "MetaRight")) return;
@@ -1256,11 +1289,13 @@
   }
 
   canvas.addEventListener("pointermove", function(e) {
+    syncLocks(e);
     pointerPosition(e);
     sendPointer(lastX, lastY, 0x0800); // PTRFLAGS_MOVE
   });
 
   canvas.addEventListener("pointerdown", function(e) {
+    syncLocks(e);
     var btn = buttonFlags[e.button];
     if (!btn) return;
     e.preventDefault();
@@ -1271,6 +1306,7 @@
   });
 
   canvas.addEventListener("pointerup", function(e) {
+    syncLocks(e);
     var btn = buttonFlags[e.button];
     if (!btn || !(heldButtons & btn)) return;
     e.preventDefault();
@@ -1293,6 +1329,7 @@
   window.addEventListener("blur", releaseHeld);
 
   canvas.addEventListener("wheel", function(e) {
+    syncLocks(e);
     e.preventDefault();
     var rect = canvas.getBoundingClientRect();
     var x = Math.round((e.clientX - rect.left) * (W / rect.width));
