@@ -1,0 +1,76 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+
+	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/display"
+)
+
+// sessionLog reports the first shutdown once, even if the viewer exits
+// while the terminal disconnect callback is still pending.
+type sessionLog struct {
+	once     sync.Once
+	done     chan struct{}
+	attempts int
+}
+
+// watch keeps temporary connection loss separate from final shutdown.
+func (s *sessionLog) watch(client *rdp.Client) {
+	client.OnDisconnect(func(err error) { s.end(err, "Disconnected") })
+	client.OnReconnecting(func() { cliLog("Connection lost, reconnecting...") })
+	client.OnReconnected(func() { cliLog("Reconnected") })
+}
+
+// finishGUI handles both the connection form and a preconnected viewer.
+// Closing the form before connecting is not a disconnect.
+func (s *sessionLog) finishGUI(client *rdp.Client, viewerErr error) int {
+	if client != nil {
+		closeClient(client)
+	}
+	if viewerErr != nil {
+		cliLog("GUI error: %v", viewerErr)
+		return 1
+	}
+	if client != nil {
+		s.end(client.DisconnectCause(), "Disconnected by user (window closed)")
+	}
+	return 0
+}
+
+// end writes the final message before waking the terminal session.
+func (s *sessionLog) end(cause error, fallback string) {
+	s.once.Do(func() {
+		cliLog("%s", s.message(cause, fallback))
+		close(s.done)
+	})
+}
+
+// message keeps the server's numeric reason and any unrecognized errors.
+func (s *sessionLog) message(cause error, fallback string) string {
+	if cause == nil {
+		return fallback
+	}
+	if mcs, ok := errors.AsType[*rdp.MCSDisconnectError](cause); ok {
+		switch mcs.Reason {
+		case 1:
+			return "Disconnected by server (provider-initiated, reason=1)"
+		case 3:
+			return "Disconnected by server (user-requested, reason=3)"
+		}
+	}
+	switch {
+	case errors.Is(cause, display.ErrDisconnectShortcut):
+		return "Disconnected by user (Right Ctrl+F4)"
+	case errors.Is(cause, rdp.ErrReconnectFailed):
+		return fmt.Sprintf("Reconnect attempts exhausted (limit %d)", s.attempts)
+	case errors.Is(cause, rdp.ErrDisconnected):
+		if detail, ok := strings.CutPrefix(cause.Error(), rdp.ErrDisconnected.Error()); ok {
+			return "Disconnected by server" + detail
+		}
+	}
+	return "Disconnected: " + cause.Error()
+}

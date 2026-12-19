@@ -78,7 +78,8 @@ broker shares the remote session with the viewer processes.
 Use the **right** Ctrl key and no other modifier to disconnect. Left
 Ctrl+F4, plain F4 and F12 go to the remote desktop when the viewer
 receives them. To disconnect with the mouse, close the viewer window
-or the last remaining monitor window.
+or the last remaining monitor window. Check the
+[CLI status messages](cli.md#logging) to see how the session ended.
 
 The diagnostic shortcuts also send their keys to the remote in scancode
 mode. **Ctrl+Shift+D can save sensitive screen content.** It writes

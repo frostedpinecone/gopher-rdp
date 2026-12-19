@@ -105,6 +105,12 @@
 - Changed the desktop viewer's disconnect shortcut from F12 to
   Right Ctrl+F4. F12 now reaches the remote desktop when the viewer
   receives it. See [session shortcuts](docs/gui-viewer.md#session-shortcuts).
+- The CLI now reports the disconnect shortcut, a window close, a server
+  disconnect or exhausted retries even with logging off. Applications
+  can read the first disconnect reason with `Client.DisconnectCause()`
+  and record a local reason with `Client.CloseWithCause`.
+- Fixed a race that could leave another monitor window open after
+  Right Ctrl+F4 or a server disconnect.
 - NLA sign-in now checks the mechListMIC that the server sends with its
   final SPNEGO token and stops when it does not verify. A server that
   sends none is still accepted.

@@ -4,8 +4,63 @@ package gui
 
 import (
 	"bytes"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
 	"testing"
+	"time"
+
+	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/display"
 )
+
+// TestBrokerDisconnect reads the same request a monitor sends on Right
+// Ctrl+F4. The other monitor's writer runs late, after the broker has
+// handled the request. It must still deliver a disconnect before EOF.
+func TestBrokerDisconnect(t *testing.T) {
+	c, err := rdp.NewClient(&rdp.Options{Host: "session.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var messages bytes.Buffer
+	if err := WriteMsg(&messages, MsgChildDisconnect, nil); err != nil {
+		t.Fatal(err)
+	}
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	child := &childProc{
+		cmd: &exec.Cmd{}, stdin: writer, stdout: io.NopCloser(&messages),
+		done: make(chan struct{}), writeCh: make(chan []byte, 1),
+	}
+	in, out, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	defer out.Close()
+	other := &childProc{stdin: out, done: make(chan struct{}), writeCh: make(chan []byte, 1)}
+	defer close(other.done)
+	s := brokerState{
+		client: c, log: slog.New(slog.DiscardHandler),
+		monitors: []MonitorInfo{{Primary: true}, {}}, children: []*childProc{child, other},
+	}
+	s.runInputReader(0)
+	if err := in.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	go s.runChildWriter(1)
+	if kind, _, err := ReadMsg(in, nil); err != nil || kind != MsgDisconnect {
+		t.Errorf("remaining monitor got message %d, %v, want disconnect", kind, err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(c.DisconnectCause(), display.ErrDisconnectShortcut) {
+		t.Errorf("broker lost the disconnect shortcut, got %v", c.DisconnectCause())
+	}
+}
 
 func TestClipBitmapToMonitor(t *testing.T) {
 	// Helper to make pixel data of a given size (w*h*4 bytes).

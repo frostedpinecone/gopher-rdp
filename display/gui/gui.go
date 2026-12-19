@@ -569,7 +569,7 @@ func (g *game) Update() error {
 	g.grab.update(ebiten.IsFocused() && !g.disconnected.Load())
 	if disconnectPressed() {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "hotkey: disconnect")
-		_ = g.client.Close() // Close logs transport errors and always returns nil.
+		_ = g.client.CloseWithCause(display.ErrDisconnectShortcut)
 		return ebiten.Termination
 	}
 	if g.disconnected.Load() {

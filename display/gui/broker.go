@@ -189,8 +189,17 @@ func spawnChild(idx int, mon MonitorInfo, kbMode rdp.KeyboardMode, grabKeyboard 
 // runChildWriter drains the write channel and writes to the child's stdin pipe.
 func (s *brokerState) runChildWriter(idx int) {
 	child := s.children[idx]
+	ended := s.client.SessionDone()
 	for {
 		select {
+		case <-ended:
+			// A bare EOF leaves the disconnected screen open. Write
+			// the exit request here, in order with any pending write,
+			// instead of queuing it and closing the pipe underneath it.
+			if err := WriteMsg(child.stdin, MsgDisconnect, nil); err != nil {
+				s.log.Debug("child disconnect failed", "monitor", idx, "error", err)
+			}
+			return
 		case data, ok := <-child.writeCh:
 			if !ok {
 				return
@@ -306,11 +315,7 @@ func (s *brokerState) runInputReader(idx int) {
 			}
 		case MsgChildDisconnect:
 			s.log.Info("child requested disconnect", "monitor", idx)
-			s.sendToAllChildren(MsgDisconnect, nil)
-			for _, c := range s.children {
-				c.stdin.Close()
-			}
-			s.client.Close()
+			_ = s.client.CloseWithCause(display.ErrDisconnectShortcut)
 			return
 		}
 	}
@@ -521,10 +526,6 @@ func (s *brokerState) registerBrokerCallbacks() {
 	prevDisconnect := s.client.GetOnDisconnect()
 	s.client.OnDisconnect(func(err error) {
 		s.log.Info("RDP disconnected", "error", err)
-		s.sendToAllChildren(MsgDisconnect, nil)
-		for _, child := range s.children {
-			child.stdin.Close()
-		}
 		if prevDisconnect != nil {
 			prevDisconnect(err)
 		}

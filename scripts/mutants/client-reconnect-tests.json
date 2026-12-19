@@ -4,8 +4,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestCloseDuringReconnectSetup$/^partial$",
-    "old": "if c.closed {\n\t\treturn nil\n\t}\n\tc.endSession()",
-    "new": "if c.closed || c.reconnecting {\n\t\treturn nil\n\t}\n\tc.endSession()"
+    "old": "if c.closed {\n\t\treturn nil\n\t}\n\tc.endSession(cause)",
+    "new": "if c.closed || c.reconnecting {\n\t\treturn nil\n\t}\n\tc.endSession(cause)"
   },
   {
     "name": "Wait out the retry delay despite cancellation",

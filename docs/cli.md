@@ -98,6 +98,16 @@ a boolean flag such as `-auto-reconnect`. Use `-gui=1920x1080` or
 
 ## Logging
 
+The CLI prints session status to stderr even without `-log`. The desktop
+viewer reports whether you closed the window or pressed Right Ctrl+F4.
+If the server disconnects, the CLI includes the reason it sent. For
+example, `provider-initiated, reason=1` identifies who initiated the
+disconnect but cannot tell you whether the server shut down.
+
+During automatic recovery, `Connection lost, reconnecting...` means
+the session is still open. Watch for `Reconnected` or the final reason.
+Closing a disconnected viewer leaves that final message intact.
+
 | Flag | Default | Description |
 |------|---------|-------------|
 | `-log [COMP,...]` | disabled | Enable logging to stderr, optionally filtered by component |

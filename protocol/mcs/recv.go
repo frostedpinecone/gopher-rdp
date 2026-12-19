@@ -16,8 +16,7 @@ func PDUType(data []byte) byte {
 }
 
 // DecodeDisconnectProviderUltimatum parses an MCS disconnect.
-// Returns the reason code (0=domain-not-hierarchical, 1=user-requested,
-// 2=token-purged, 3=provider-initiated).
+// RDP uses reason 1 for provider-initiated and 3 for user-requested.
 // The DPU is 2 bytes: byte0[1:0] || byte1[7] = 3-bit reason.
 func DecodeDisconnectProviderUltimatum(log *slog.Logger, data []byte) (reason int, err error) {
 	if len(data) < 2 {

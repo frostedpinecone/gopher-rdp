@@ -305,8 +305,9 @@ type Client struct {
 	announced       chan struct{} // closed after announcing the new connection
 	timers          sync.WaitGroup
 	closeMu         sync.Mutex
-	closed          bool // read under closeMu or stateMu, written under both
-	reconnecting    bool // true until a replacement is installed or recovery fails
+	closed          bool  // read under closeMu or stateMu, written under both
+	disconnectCause error // guarded by stateMu, fixed before SessionDone closes
+	reconnecting    bool  // true until a replacement is installed or recovery fails
 }
 
 // NewClient validates opts and retains the pointer for the session.
@@ -976,7 +977,7 @@ func (c *Client) decodeMCS(data []byte) ([]byte, error) {
 	}
 	if mcs.PDUType(payload) == mcs.DomainMCSPDUDisconnectProviderUltimatum {
 		reason, _ := mcs.DecodeDisconnectProviderUltimatum(c.logMcs, payload)
-		return nil, fmt.Errorf("%w: MCS Disconnect Provider Ultimatum (reason=%d)", ErrDisconnected, reason)
+		return nil, &MCSDisconnectError{Reason: reason}
 	}
 	return payload, nil
 }
@@ -1994,7 +1995,7 @@ func (c *Client) failReconnect(err error) {
 		c.closeHandlers()
 		return
 	}
-	c.endSession()
+	c.endSession(err)
 	c.closeMu.Unlock()
 	c.closeHandlers()
 	if fn := loadCallback(c, &c.onDisconnect); fn != nil {
@@ -2059,7 +2060,7 @@ func (c *Client) handleDisconnect(err error) {
 		return
 	}
 
-	c.endSession()
+	c.endSession(err)
 	c.closeMu.Unlock()
 	c.closeTransport()
 	// Only the heartbeat runs outside the reader. Interrupt its
@@ -3746,6 +3747,16 @@ func (c *Client) SessionDone() <-chan struct{} {
 	return c.lifetime.Done()
 }
 
+// DisconnectCause returns the terminal disconnect error or the cause
+// supplied to [Client.CloseWithCause]. It is nil while the session is
+// active, after an ordinary [Client.Close] or after a failed initial
+// connection. Connect returns initial errors directly.
+func (c *Client) DisconnectCause() error {
+	c.stateMu.RLock()
+	defer c.stateMu.RUnlock()
+	return c.disconnectCause
+}
+
 // SendKeyboard sends a keyboard event
 func (c *Client) SendKeyboard(scancode uint16, pressed bool) error {
 	return c.SendKeyboardExtended(scancode, pressed, false)
@@ -4027,9 +4038,10 @@ func (c *Client) closeDone() {
 
 // endSession commits final shutdown under closeMu. Publish the state
 // and end the current connection before waking SessionDone waiters.
-func (c *Client) endSession() {
+func (c *Client) endSession(cause error) {
 	c.stateMu.Lock()
 	c.closed = true
+	c.disconnectCause = cause
 	c.state = StateDisconnected
 	c.stateMu.Unlock()
 	c.closeDone()
@@ -4041,13 +4053,20 @@ func (c *Client) endSession() {
 // A pending reconnect or receive callback finishes cleanup asynchronously.
 // Close returns nil and logs network close errors at debug level.
 func (c *Client) Close() error {
+	return c.CloseWithCause(nil)
+}
+
+// CloseWithCause stops the client like [Client.Close] and records a local
+// reason for [Client.DisconnectCause]. The first shutdown wins. Neither
+// local close method invokes [Client.OnDisconnect].
+func (c *Client) CloseWithCause(cause error) error {
 	c.closeMu.Lock()
 	defer c.closeMu.Unlock()
 
 	if c.closed {
 		return nil
 	}
-	c.endSession()
+	c.endSession(cause)
 	if c.reconnecting {
 		// Interrupt blocked setup reads and writes without touching the
 		// TLS and channel handlers that the worker is still setting up.

@@ -1,5 +1,29 @@
 [
   {
+    "name": "Close the monitor pipe before sending disconnect",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerDisconnect$",
+    "old": "if err := WriteMsg(child.stdin, MsgDisconnect, nil); err != nil {",
+    "new": "_ = child.stdin.Close()\n\t\t\tif err := WriteMsg(child.stdin, MsgDisconnect, nil); err != nil {"
+  },
+  {
+    "name": "Lose the local shortcut in a single window",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionWindow$",
+    "old": "g.client.CloseWithCause(display.ErrDisconnectShortcut)",
+    "new": "g.client.Close()"
+  },
+  {
+    "name": "Lose the local shortcut from a monitor",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerDisconnect$",
+    "old": "s.client.CloseWithCause(display.ErrDisconnectShortcut)",
+    "new": "s.client.Close()"
+  },
+  {
     "name": "Place bitmaps one column to the right",
     "file": "display/gui/child.go",
     "package": "./display/gui",
@@ -364,7 +388,7 @@
     "file": "display/gui/gui.go",
     "package": "./display/gui",
     "run": "^TestSessionWindow$",
-    "old": "_ = g.client.Close() // Close logs transport errors and always returns nil.",
+    "old": "_ = g.client.CloseWithCause(display.ErrDisconnectShortcut)",
     "new": ""
   },
   {

@@ -116,8 +116,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestServerEndsSession$/^active$/^disconnect$",
-    "old": "ErrDisconnected, reason)",
-    "new": "ErrDisconnected, reason+1)"
+    "old": "&MCSDisconnectError{Reason: reason}",
+    "new": "&MCSDisconnectError{Reason: reason+1}"
   },
   {
     "name": "Ignore a disconnect before the MCS connect response",
@@ -196,8 +196,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestServerEndsSession$/^finalizing$",
-    "old": "c.endSession()\n\tc.closeMu.Unlock()\n\tc.closeHandlers()",
-    "new": "c.endSession()\n\tc.closeMu.Unlock()"
+    "old": "c.endSession(err)\n\tc.closeMu.Unlock()\n\tc.closeHandlers()",
+    "new": "c.endSession(err)\n\tc.closeMu.Unlock()"
   },
   {
     "name": "Leave devices open after an active disconnect",
@@ -220,7 +220,7 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestServerEndsSession$/^active$/^disconnect$",
-    "old": "c.endSession()\n\tc.closeMu.Unlock()\n\tc.closeTransport()",
-    "new": "c.endSession()\n\tc.closeMu.Unlock()"
+    "old": "c.endSession(err)\n\tc.closeMu.Unlock()\n\tc.closeTransport()",
+    "new": "c.endSession(err)\n\tc.closeMu.Unlock()"
   }
 ]

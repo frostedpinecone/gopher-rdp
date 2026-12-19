@@ -1170,6 +1170,7 @@ func serveWeb(addr string, opts *rdp.Options, monitors []rdp.MonitorConfig, logg
 		cliLog("Web server error: %v", err)
 		return 1
 	}
+	cliLog("Disconnected (web viewer closed)")
 	return 0
 }
 
@@ -1239,51 +1240,42 @@ func shiftToPrimary(monitors []rdp.MonitorConfig) []rdp.MonitorConfig {
 // or, without -gui, a terminal session that ends on an interrupt or a
 // disconnect.
 func runSession(f *cliFlags, opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Logger, useForm bool) int {
-	disconnectCh := make(chan struct{}, 1)
+	session := &sessionLog{done: make(chan struct{}), attempts: opts.MaxReconnectAttempts}
 	if useForm {
 		// The window opens first and connects when the user submits
 		// the form.
 		client, err := runGUIForm(opts, int(opts.Width), int(opts.Height),
 			func(o *rdp.Options) (*rdp.Client, error) {
-				return connectClient(o, logger, false, disconnectCh)
+				return connectClient(o, logger, false, session)
 			})
-		if err != nil {
-			cliLog("GUI error: %v", err)
-			return 1
-		}
-		closeClient(client)
-		return 0
+		return session.finishGUI(client, err)
 	}
-	client, err := connectClient(opts, logger, !f.gui.set, disconnectCh)
+	client, err := connectClient(opts, logger, !f.gui.set, session)
 	if err != nil {
 		return 1
 	}
-	defer closeClient(client)
 	if f.gui.set {
 		if len(monitors) > 1 {
 			cliLog("Multi-display GUI: %d monitors", len(monitors))
 		}
-		if err := runGUI(client, opts, monitors, int(opts.Width), int(opts.Height)); err != nil {
-			cliLog("GUI error: %v", err)
-			return 1
-		}
-		return 0
+		err := runGUI(client, opts, monitors, int(opts.Width), int(opts.Height))
+		return session.finishGUI(client, err)
 	}
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigChan)
 	select {
-	case <-sigChan:
-		cliLog("Shutting down...")
-	case <-disconnectCh:
+	case sig := <-sigChan:
+		closeClient(client)
+		session.end(client.DisconnectCause(), fmt.Sprintf("Disconnected (%s)", sig))
+	case <-session.done:
+		closeClient(client)
 	}
 	return 0
 }
 
-// closeClient closes a client, if there is one, and reports a failure.
+// closeClient closes the client and reports a failure.
 func closeClient(client *rdp.Client) {
-	if client == nil {
-		return
-	}
 	if err := client.Close(); err != nil {
 		cliLog("Close failed: %v", err)
 	}
@@ -1297,9 +1289,8 @@ func cliLog(format string, args ...any) {
 
 // connectClient creates a client for opts, reports its connection events
 // on the terminal and connects it. With logBitmaps it also logs bitmap
-// updates, for runs without a viewer. disconnected receives a value when
-// the session ends.
-func connectClient(opts *rdp.Options, logger *slog.Logger, logBitmaps bool, disconnected chan<- struct{}) (*rdp.Client, error) {
+// updates, for runs without a viewer.
+func connectClient(opts *rdp.Options, logger *slog.Logger, logBitmaps bool, session *sessionLog) (*rdp.Client, error) {
 	// NewClient fills in defaults such as the user name; the hint below
 	// depends on what was given.
 	user, pass := opts.Username, opts.Password
@@ -1322,24 +1313,7 @@ func connectClient(opts *rdp.Options, logger *slog.Logger, logBitmaps bool, disc
 		})
 	}
 
-	// Handle disconnection and reconnection
-	client.OnDisconnect(func(err error) {
-		if err != nil {
-			cliLog("Disconnected: %v", err)
-		} else {
-			cliLog("Disconnected")
-		}
-		select {
-		case disconnected <- struct{}{}:
-		default:
-		}
-	})
-	client.OnReconnecting(func() {
-		cliLog("Disconnected, reconnecting...")
-	})
-	client.OnReconnected(func() {
-		cliLog("Reconnected")
-	})
+	session.watch(client)
 
 	cliLog("Connecting to %s:%d as %s...", opts.Host, opts.Port, user)
 	if err := client.Connect(); err != nil {

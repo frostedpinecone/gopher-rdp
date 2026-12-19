@@ -295,6 +295,12 @@ func TestServerEndsSession(t *testing.T) {
 					}
 					peer.Close()
 					err := checkRefusal(t, c, &reported, tc.want)
+					if tc.name == "disconnect" {
+						reason, ok := errors.AsType[*MCSDisconnectError](c.DisconnectCause())
+						if !ok || reason.Reason != 3 {
+							t.Errorf("lost MCS disconnect reason: %v", c.DisconnectCause())
+						}
+					}
 					if device.closed != 1 {
 						t.Errorf("closed redirected device %d times", device.closed)
 					}

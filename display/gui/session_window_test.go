@@ -3,6 +3,7 @@
 package gui
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/display"
 )
 
 // Session window test settings.
@@ -125,6 +127,10 @@ func runSessionChild(grabKeyboard bool, mode rdp.KeyboardMode) int {
 	}
 	select {
 	case <-client.SessionDone():
+		if !errors.Is(client.DisconnectCause(), display.ErrDisconnectShortcut) {
+			fmt.Fprintln(os.Stderr, "viewer lost the disconnect shortcut", client.DisconnectCause())
+			return 1
+		}
 		return 0
 	default:
 		fmt.Fprintln(os.Stderr, "viewer exited without closing the session")

@@ -1,5 +1,29 @@
 [
   {
+    "name": "Lose the local shortcut on close",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCloseWithCause$",
+    "old": "c.endSession(cause)",
+    "new": "c.endSession(nil)"
+  },
+  {
+    "name": "Discard the error when recovery ends",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSessionShutdown$/^exhausted$",
+    "old": "c.endSession(err)\n\tc.closeMu.Unlock()\n\tc.closeHandlers()",
+    "new": "c.endSession(nil)\n\tc.closeMu.Unlock()\n\tc.closeHandlers()"
+  },
+  {
+    "name": "Lose the server's reason before the terminal callback",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestServerEndsSession$/^active$/^disconnect$",
+    "old": "c.endSession(err)\n\tc.closeMu.Unlock()\n\tc.closeTransport()",
+    "new": "c.endSession(nil)\n\tc.closeMu.Unlock()\n\tc.closeTransport()"
+  },
+  {
     "name": "Use the connection channel as the final signal",
     "file": "client.go",
     "package": ".",
@@ -28,7 +52,7 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestSessionShutdown$/^exhausted$",
-    "old": "c.endSession()\n\tc.closeMu.Unlock()\n\tc.closeHandlers()",
+    "old": "c.endSession(err)\n\tc.closeMu.Unlock()\n\tc.closeHandlers()",
     "new": "c.closeMu.Unlock()\n\tc.closeHandlers()"
   },
   {

@@ -1,5 +1,53 @@
 [
   {
+    "name": "Skip the desktop disconnect message",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestSessionLog$/^window$",
+    "old": "if client != nil {\n\t\ts.end(client.DisconnectCause()",
+    "new": "if false && client != nil {\n\t\ts.end(client.DisconnectCause()"
+  },
+  {
+    "name": "Treat the shortcut as a window close",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestSessionLog$/^shortcut$",
+    "old": "s.end(client.DisconnectCause(),",
+    "new": "s.end(nil,"
+  },
+  {
+    "name": "Use the wrong MCS disconnect reason",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestSessionLog$/^provider$",
+    "old": "case 1:",
+    "new": "case 2:"
+  },
+  {
+    "name": "Hide the retry limit",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestSessionLog$/^exhausted$",
+    "old": "s.attempts)",
+    "new": "s.attempts+1)"
+  },
+  {
+    "name": "Report a remote disconnect again on viewer exit",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestSessionLog$/^transport$",
+    "old": "s.once.Do(func() {\n\t\tcliLog(\"%s\", s.message(cause, fallback))",
+    "new": "cliLog(\"%s\", s.message(cause, fallback))\n\ts.once.Do(func() {"
+  },
+  {
+    "name": "Report a retry as a final disconnect",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestSessionRecovery$",
+    "old": "cliLog(\"Connection lost, reconnecting...\")",
+    "new": "s.end(nil, \"Disconnected\")"
+  },
+  {
     "name": "Keep going after -version",
     "file": "client/main.go",
     "package": "./client",

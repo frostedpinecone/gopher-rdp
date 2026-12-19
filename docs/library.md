@@ -84,8 +84,11 @@ to watch the new connection.
    `OnReconnecting` or `OnDisconnect` waits for the callback to return.
 3. On final shutdown, the client enters `StateDisconnected` and closes
    `Done()` before `SessionDone()`. Cleanup and `OnDisconnect` can still
-   be pending. Use the callback to get the reason for a remote failure.
-   Local `Close` and a failed initial `Connect` skip that callback.
+   be pending. After `SessionDone()` closes, `DisconnectCause()` returns
+   the terminal error even if the callback has yet to run. Local closes
+   and a failed initial `Connect` skip that callback. In both cases the
+   cause is nil unless you supplied a local reason to `CloseWithCause`.
+   The first close or terminal error determines the cause.
 
 ### When recovery stops
 
@@ -105,7 +108,8 @@ when the retry count is unlimited.
 An initial `Connect` returns the error directly and ends the session.
 Create a new client to try again, even if the first dial failed.
 During recovery `OnDisconnect` receives the error once. Use `errors.Is` for the
-[error values](../errors.go) and `errors.As` for the redirect details.
+[error values](../errors.go) and `errors.As` for the redirect details
+or the numeric `Reason` in a `*MCSDisconnectError`.
 If transient failures exhaust a finite retry limit, the callback
 receives `ErrReconnectFailed`.
 

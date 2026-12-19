@@ -1,0 +1,135 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/display"
+)
+
+// sessionMessages captures the ordinary CLI output, including its prefix,
+// without enabling the optional protocol logger.
+func sessionMessages(t *testing.T, run func()) []string {
+	t.Helper()
+	f, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	saved := os.Stderr
+	os.Stderr = f
+	defer func() { os.Stderr = saved }()
+	run()
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var messages []string
+	for line := range strings.Lines(string(data)) {
+		_, msg, ok := strings.Cut(line, " [GOPHER-RDP CLI] ")
+		if !ok {
+			t.Fatalf("unexpected stderr line %q", line)
+		}
+		messages = append(messages, strings.TrimSuffix(msg, "\n"))
+	}
+	return messages
+}
+
+// TestSessionLog checks both orders of the terminal callback and viewer
+// cleanup. A delayed callback must not produce a second message.
+func TestSessionLog(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cause error
+		want  string
+	}{
+		{"window", nil, "Disconnected by user (window closed)"},
+		{"shortcut", display.ErrDisconnectShortcut, "Disconnected by user (Right Ctrl+F4)"},
+		{"provider", &rdp.MCSDisconnectError{Reason: 1}, "Disconnected by server (provider-initiated, reason=1)"},
+		{"user", &rdp.MCSDisconnectError{Reason: 3}, "Disconnected by server (user-requested, reason=3)"},
+		{"unknown", &rdp.MCSDisconnectError{Reason: 7}, "Disconnected by server: MCS Disconnect Provider Ultimatum (reason=7)"},
+		{"logoff", fmt.Errorf("%w: server error info: 0x00000002 (ERRINFO_RPC_INITIATED_LOGOFF)", rdp.ErrDisconnected),
+			"Disconnected by server: server error info: 0x00000002 (ERRINFO_RPC_INITIATED_LOGOFF)"},
+		{"exhausted", fmt.Errorf("%w: 4 attempts exhausted", rdp.ErrReconnectFailed), "Reconnect attempts exhausted (limit 4)"},
+		{"transport", io.ErrUnexpectedEOF, "Disconnected: unexpected EOF"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := rdp.NewClient(&rdp.Options{Host: "session.test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := &sessionLog{done: make(chan struct{}), attempts: 4}
+			s.watch(c)
+			got := sessionMessages(t, func() {
+				notify := c.GetOnDisconnect()
+				if tc.cause != nil {
+					// Publish the cause before invoking the callback, as
+					// the receive loop does on a terminal error.
+					if err := c.CloseWithCause(tc.cause); err != nil {
+						t.Fatal(err)
+					}
+				}
+				remote := tc.cause != nil && !errors.Is(tc.cause, display.ErrDisconnectShortcut)
+				if remote && tc.name != "provider" {
+					notify(tc.cause)
+					select {
+					case <-s.done:
+					default:
+						t.Fatal("terminal callback did not wake the CLI")
+					}
+				}
+				if code := s.finishGUI(c, nil); code != 0 {
+					t.Fatalf("viewer exited with %d", code)
+				}
+				if remote && tc.name == "provider" {
+					notify(tc.cause)
+				}
+			})
+			if !slices.Equal(got, []string{tc.want}) {
+				t.Errorf("CLI messages = %q, want only %q", got, tc.want)
+			}
+			select {
+			case <-c.SessionDone():
+			default:
+				t.Error("viewer left the session open")
+			}
+		})
+	}
+}
+
+// TestSessionRecovery checks that canceling the form logs no disconnect
+// and that a temporary outage leaves the final message available.
+func TestSessionRecovery(t *testing.T) {
+	c, err := rdp.NewClient(&rdp.Options{Host: "session.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &sessionLog{done: make(chan struct{})}
+	s.watch(c)
+	got := sessionMessages(t, func() {
+		if code := s.finishGUI(nil, nil); code != 0 {
+			t.Fatalf("canceled form exited with %d", code)
+		}
+		c.GetOnReconnecting()()
+		c.GetOnReconnected()()
+		select {
+		case <-s.done:
+			t.Fatal("recovery ended the session")
+		default:
+		}
+		s.finishGUI(c, nil)
+	})
+	want := []string{"Connection lost, reconnecting...", "Reconnected", "Disconnected by user (window closed)"}
+	if !slices.Equal(got, want) {
+		t.Errorf("CLI messages = %q, want %q", got, want)
+	}
+}

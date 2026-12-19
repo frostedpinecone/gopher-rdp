@@ -277,12 +277,36 @@ func TestSessionShutdown(t *testing.T) {
 				}
 				c.Close()
 				c.Close()
+				if got := c.DisconnectCause(); !errors.Is(got, want) {
+					t.Errorf("disconnect cause after cleanup = %v, want %v", got, want)
+				}
 				if dials != wantDials || (want == nil && len(reported) != 0) ||
 					(want != nil && (len(reported) != 1 || !errors.Is(reported[0], want))) {
 					t.Errorf("got %d dials and disconnects %v, want %d and %v", dials, reported, wantDials, want)
 				}
 			})
 		})
+	}
+}
+
+// TestCloseWithCause verifies that a local action survives repeated
+// cleanup without appearing as a remote disconnect.
+func TestCloseWithCause(t *testing.T) {
+	c, err := NewClient(&Options{Host: "session.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.OnDisconnect(func(err error) { t.Errorf("unexpected disconnect callback: %v", err) })
+	reason := errors.New("local shortcut")
+	if err := c.CloseWithCause(reason); err != nil {
+		t.Fatal(err)
+	}
+	checkSessionSignals(t, c, c.SessionDone(), true, true)
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.DisconnectCause(); !errors.Is(got, reason) {
+		t.Errorf("local disconnect cause = %v, want %v", got, reason)
 	}
 }
 

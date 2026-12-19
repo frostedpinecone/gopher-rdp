@@ -1,6 +1,9 @@
 package rdp
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // Client errors
 var (
@@ -36,3 +39,17 @@ var errBitmapFormat = errors.New("unsupported bitmap layout")
 // errMonitorLayout reports a multi-monitor layout that does not span a
 // desktop the protocol can describe.
 var errMonitorLayout = errors.New("invalid monitor layout")
+
+// MCSDisconnectError carries the reason code sent by the server in an
+// MCS Disconnect Provider Ultimatum.
+type MCSDisconnectError struct {
+	Reason int
+}
+
+// Error includes the raw reason even for unknown codes.
+func (e *MCSDisconnectError) Error() string {
+	return fmt.Sprintf("%s: MCS Disconnect Provider Ultimatum (reason=%d)", ErrDisconnected, e.Reason)
+}
+
+// Unwrap identifies the message as a server disconnect.
+func (e *MCSDisconnectError) Unwrap() error { return ErrDisconnected }
