@@ -286,5 +286,109 @@
     "run": "^TestPageWheel$",
     "old": "wheelSteps(\"y\", -deltaSteps(e.deltaY, e.deltaMode))",
     "new": "wheelSteps(\"y\", deltaSteps(e.deltaY, e.deltaMode))"
+  },
+  {
+    "name": "Send an emoji key only when it is one unit",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageText$",
+    "old": "if (Array.from(e.key).length === 1) sendText(e.key);",
+    "new": "if (e.key.length === 1) sendText(e.key);"
+  },
+  {
+    "name": "Send a surrogate's press without its release",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageText$",
+    "old": "      sendUnicode(unit, true);\n      sendUnicode(unit, false);\n",
+    "new": "      sendUnicode(unit, true);\n"
+  },
+  {
+    "name": "Cancel a dead key",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageText$",
+    "old": "(e.isComposing || e.key === \"Dead\" || e.key === \"Process\")",
+    "new": "(e.isComposing || e.key === \"Process\")"
+  },
+  {
+    "name": "Cancel an input method's key",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageText$",
+    "old": "(e.isComposing || e.key === \"Dead\" || e.key === \"Process\")",
+    "new": "(e.isComposing || e.key === \"Dead\")"
+  },
+  {
+    "name": "Send keys pressed during a composition",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageText$",
+    "old": "(e.isComposing || e.key === \"Dead\" || e.key === \"Process\")",
+    "new": "(e.key === \"Dead\" || e.key === \"Process\")"
+  },
+  {
+    "name": "Drop composed text",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageText$",
+    "old": "      sendText(e.data || \"\");\n      textField.value = \"\";\n    });\n    textField.addEventListener(\"input\"",
+    "new": "      textField.value = \"\";\n    });\n    textField.addEventListener(\"input\""
+  },
+  {
+    "name": "Keep composed text in the field",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageText$",
+    "old": "      sendText(e.data || \"\");\n      textField.value = \"\";\n    });\n    textField.addEventListener(\"input\"",
+    "new": "      sendText(e.data || \"\");\n    });\n    textField.addEventListener(\"input\""
+  },
+  {
+    "name": "Drop inserted text",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageText$",
+    "old": "      if (e.inputType === \"insertText\") sendText(e.data || \"\");\n",
+    "new": ""
+  },
+  {
+    "name": "Keep inserted text in the field",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageText$",
+    "old": "      if (e.inputType === \"insertText\") sendText(e.data || \"\");\n      textField.value = \"\";\n",
+    "new": "      if (e.inputType === \"insertText\") sendText(e.data || \"\");\n"
+  },
+  {
+    "name": "Clear the field during a composition",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageText$",
+    "old": "      if (e.isComposing) return;\n",
+    "new": ""
+  },
+  {
+    "name": "Leave the focus off the text field at first",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageText$",
+    "old": "    document.body.appendChild(textField);\n",
+    "new": "    document.body.appendChild(textField);\n    window.setTimeout(function() { textField.blur(); }, 0);\n"
+  },
+  {
+    "name": "Leave the focus where a click left it",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageText$",
+    "old": "    e.preventDefault();\n    if (textField) textField.focus({preventScroll: true});",
+    "new": "    e.preventDefault();"
+  },
+  {
+    "name": "Make the text field in scancode mode too",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageText$",
+    "old": "  if (kbMode === \"unicode\") {\n    textField = document.createElement(\"textarea\");",
+    "new": "  if (true) {\n    textField = document.createElement(\"textarea\");"
   }
 ]

@@ -432,6 +432,9 @@
   whatever unit the browser reports.
 - Horizontal scrolling goes the right way in both viewers; it used to be
   reversed.
+- In Unicode mode the browser viewer sends emoji typed from the keyboard,
+  characters composed with dead keys, input methods' text and text from
+  mobile keyboards. Before, it dropped them all.
 
 ## Inherited upstream history
 

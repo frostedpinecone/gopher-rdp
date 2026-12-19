@@ -47,7 +47,10 @@ need those options.
 - `-keyboard scancode` sends physical keys, including the key left of Z
   on ISO keyboards, the extra Brazilian and Japanese keys and Pause,
   which goes as Break with Ctrl held. If the local and remote layouts
-  differ, try `-keyboard unicode` for typed text.
+  differ, try `-keyboard unicode` for typed text. In Unicode mode the
+  page also sends emoji, characters composed with dead keys, text from
+  input methods such as those for Chinese and Japanese, and text from
+  mobile keyboards; a hidden text field holds the focus for them.
 - The page gives the session the local Caps Lock, Num Lock and Scroll
   Lock states with the first key press, click or pointer move after it
   connects or reconnects, and after the tab regains the focus when they

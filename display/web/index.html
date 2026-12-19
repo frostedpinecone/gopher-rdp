@@ -1158,6 +1158,44 @@
     ws.send(buf);
   }
 
+  // sendText presses and releases each UTF-16 unit of text, so that a
+  // character outside the Basic Multilingual Plane, such as an emoji,
+  // goes as its surrogate pair.
+  function sendText(text) {
+    for (var i = 0; i < text.length; i++) {
+      var unit = text.charCodeAt(i);
+      sendUnicode(unit, true);
+      sendUnicode(unit, false);
+    }
+  }
+
+  // In Unicode mode a hidden text field holds the focus: dead keys and
+  // input methods compose text only in an editable element, and the
+  // field's compositionend sends what they compose. Text a mobile
+  // keyboard inserts goes from there too.
+  var textField = null;
+  if (kbMode === "unicode") {
+    textField = document.createElement("textarea");
+    textField.id = "text-input";
+    textField.setAttribute("aria-label", "Keyboard input for the remote desktop");
+    textField.setAttribute("autocomplete", "off");
+    textField.setAttribute("autocapitalize", "off");
+    textField.spellcheck = false;
+    textField.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;" +
+      "opacity:0;border:0;padding:0;resize:none;overflow:hidden;";
+    document.body.appendChild(textField);
+    textField.addEventListener("compositionend", function(e) {
+      sendText(e.data || "");
+      textField.value = "";
+    });
+    textField.addEventListener("input", function(e) {
+      if (e.isComposing) return;
+      if (e.inputType === "insertText") sendText(e.data || "");
+      textField.value = "";
+    });
+    textField.focus({preventScroll: true});
+  }
+
   // Lock keys: [0x08][toggle flags:u8], as a Synchronize event has them.
   // Each connection and reconnect starts with every lock key off, so
   // the page sends the local states with the first input event after
@@ -1212,15 +1250,17 @@
     if (e.code === "F11") {
       return;
     }
+    // A dead key or an input method composes text in the text field,
+    // whose compositionend sends it.
+    if (kbMode === "unicode" && (e.isComposing || e.key === "Dead" || e.key === "Process")) {
+      return;
+    }
     e.preventDefault();
     if (kbMode === "unicode" && !controlKeyCodes.has(e.code) && !e.ctrlKey && !e.altKey && !e.metaKey) {
       // In unicode mode, send printable characters via unicode events.
-      // e.key is the character produced by the current keyboard layout.
-      if (e.key.length === 1) {
-        var cp = e.key.charCodeAt(0);
-        sendUnicode(cp, true);
-        sendUnicode(cp, false);
-      }
+      // e.key is the character the current layout produces: one code
+      // point, which may take two UTF-16 units.
+      if (Array.from(e.key).length === 1) sendText(e.key);
       return;
     }
     sendKey(e.code, true);
@@ -1307,7 +1347,9 @@
     syncLocks(e);
     var btn = buttonFlags[e.button];
     if (!btn) return;
+    // The click keeps the focus where it is, so give it back to the text field.
     e.preventDefault();
+    if (textField) textField.focus({preventScroll: true});
     canvas.setPointerCapture(e.pointerId);
     pointerPosition(e);
     heldButtons |= btn;

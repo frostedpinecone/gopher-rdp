@@ -513,6 +513,87 @@ func TestPageWheel(t *testing.T) {
 	}
 }
 
+// TestPageText types in Unicode mode and checks the UTF-16 units the
+// page sends, each pressed and released: an emoji key as its surrogate
+// pair, a dead key's composition, which needs the hidden text field's
+// focus, and text a mobile keyboard inserts. The dead key itself sends
+// nothing and keeps its default, so that the composition can start.
+func TestPageText(t *testing.T) {
+	page := openBrowser(t)
+	v := serveViewerPage(t)
+	left, top := openViewer(t, page, v, "unicode")
+	expectUnits := func(what string, units ...uint16) {
+		t.Helper()
+		for _, u := range units {
+			for _, flags := range []byte{0x00, 0x80} {
+				want := []byte{0x06, byte(u), byte(u >> 8), 0, flags}
+				if got := v.next(t, 0x01, 0x06); !slices.Equal(got, want) {
+					t.Fatalf("%s: the page sent %x, want %x", what, got, want)
+				}
+			}
+		}
+	}
+	activeID := func() string {
+		var id string
+		page.eval(`document.activeElement.id`, &id)
+		return id
+	}
+	if id := activeID(); id != "text-input" {
+		t.Fatalf("after loading, the focus is on %q, want the text field", id)
+	}
+	page.key("rawKeyDown", "", "\U0001F600", 0)
+	page.key("keyUp", "", "\U0001F600", 0)
+	expectUnits("emoji key", 0xD83D, 0xDE00)
+
+	page.eval(`window.addEventListener("keydown", function(e) { window.testPrevented = e.defaultPrevented; })`, nil)
+	for _, key := range []string{"Dead", "Process"} {
+		page.key("rawKeyDown", "BracketLeft", key, 219)
+		var prevented bool
+		page.eval(`window.testPrevented`, &prevented)
+		if prevented {
+			t.Errorf("the page cancelled the %s key, which stops its composition", key)
+		}
+		page.key("keyUp", "BracketLeft", key, 219)
+	}
+	// A key pressed during the composition is the input method's; only
+	// the composed text goes.
+	page.call("Input.imeSetComposition", map[string]any{"text": "\u00b4", "selectionStart": 1, "selectionEnd": 1})
+	page.key("rawKeyDown", "KeyE", "e", 69)
+	page.key("keyUp", "KeyE", "e", 69)
+	page.call("Input.imeSetComposition", map[string]any{"text": "\u00e9", "selectionStart": 1, "selectionEnd": 1})
+	page.call("Input.insertText", map[string]any{"text": "\u00e9"})
+	expectUnits("composed text", 0x00E9)
+	fieldValue := func() string {
+		var value string
+		page.eval(`document.getElementById("text-input").value`, &value)
+		return value
+	}
+	if value := fieldValue(); value != "" {
+		t.Errorf("after the composition the text field kept %q", value)
+	}
+	page.call("Input.insertText", map[string]any{"text": "\u017e\U0001F600"})
+	expectUnits("inserted text", 0x017E, 0xD83D, 0xDE00)
+	if value := fieldValue(); value != "" {
+		t.Errorf("after inserted text the text field kept %q", value)
+	}
+
+	// A click on the screen gives the focus back to the text field.
+	page.eval(`document.getElementById("text-input").blur()`, nil)
+	page.mouse("mousePressed", left+40, top+30, true)
+	page.mouse("mouseReleased", left+40, top+30, false)
+	if id := activeID(); id != "text-input" {
+		t.Errorf("after a click, the focus is on %q, want the text field", id)
+	}
+
+	// Scancode mode sends keys, not text, and has no text field.
+	openViewer(t, page, v, "scancode")
+	var exists bool
+	page.eval(`document.getElementById("text-input") !== null`, &exists)
+	if exists {
+		t.Error("scancode mode has the text field")
+	}
+}
+
 // waitFor waits until a JavaScript expression in the page is true.
 func waitFor(t *testing.T, page *browserPage, expression string) {
 	t.Helper()

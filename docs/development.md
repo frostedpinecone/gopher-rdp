@@ -322,9 +322,11 @@ and run it again.
   that the page releases held keys and buttons when it loses focus,
   sends drag moves without button flags, keeps a captured pointer's
   release on the desktop, sends the ISO, Brazilian and Japanese keys,
-  Pause and Break and wheel steps in proportion, and sends the lock keys when it should, pressing held keys and
-  buttons again after them. Run the list with `GOPHER_RDP_BROWSER` set to
-  a Chromium binary; without it the tests skip.
+  Pause and Break, wheel steps in proportion, emoji and composed text in
+  Unicode mode, and sends the lock keys when it should, pressing held
+  keys and buttons again after them. Run the list with
+  `GOPHER_RDP_BROWSER` set to a Chromium binary; without it the tests
+  skip.
 - [Session cases](../scripts/mutants/client-session-tests.json) check
   the two completion channels, callback order and cleanup after failed
   attempts. The [local peer](../client_session_test.go) sends a distinct
