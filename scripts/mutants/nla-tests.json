@@ -374,7 +374,7 @@
     "new": "\tif len(challengeMsg) < 0 {"
   },
   {
-    "name": "Accept any signature",
+    "name": "Accept a challenge without the NTLMSSP signature",
     "file": "protocol/nla/ntlm.go",
     "package": "./protocol/nla",
     "old": "\tif string(challengeMsg[0:8]) != string(ntlmSignature[:]) {",
@@ -696,7 +696,7 @@
     "new": "\tstate[3] = d\n"
   },
   {
-    "name": "Accept any signature",
+    "name": "Accept a sealed message with any signature",
     "file": "protocol/nla/seal.go",
     "package": "./protocol/nla",
     "old": "\tif !hmac.Equal(sig, expected[:]) {",

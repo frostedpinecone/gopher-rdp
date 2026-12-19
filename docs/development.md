@@ -174,7 +174,12 @@ server free of output assertions so the test runner only compiles them.
 
 ## Check a regression test
 
-The repository includes targeted mutation cases.
+The repository includes targeted mutation cases. `just test` checks that
+each still fits the code ([mutants_test.go](../scripts/mutants/mutants_test.go)):
+its `old` text occurs once in its file, its name once in its list, and
+each alternative of its `run` pattern names a test. When a change edits
+the code a case mutates, or renames a test a case runs, update the case
+and run it again.
 
 - [Activation cases](../scripts/mutants/activation-tests.json) check the
   negotiated capabilities, packet lengths and redirection fields. An
