@@ -206,5 +206,261 @@
     "run": "^TestScardCloseSkipsReleased$",
     "old": "if i := slices.Index(s.contexts, ctx); i >= 0 {",
     "new": "if i := slices.Index(s.contexts, ctx); false && i >= 0 {"
+  },
+  {
+    "name": "Announce protocol 4.0",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteVersion$",
+    "old": "pcscProtocolMinor uint32 = 4",
+    "new": "pcscProtocolMinor uint32 = 0"
+  },
+  {
+    "name": "Accept a refused protocol version",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteVersion$",
+    "old": "\tif rv := binary.LittleEndian.Uint32(buf[8:12]); rv != ScardSuccess {\n\t\treturn fmt.Errorf(",
+    "new": "\tif rv := binary.LittleEndian.Uint32(buf[8:12]); false && rv != ScardSuccess {\n\t\treturn fmt.Errorf("
+  },
+  {
+    "name": "Wait for an event without a deadline",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteStatusChangeTimeout$",
+    "old": "rv, err := readEvent(conn, deadline)",
+    "new": "rv, err := readEvent(conn, time.Time{}.Add(0*time.Until(deadline)))"
+  },
+  {
+    "name": "Report a timeout as a communication error",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteStatusChangeTimeout$",
+    "old": "if errors.Is(err, os.ErrDeadlineExceeded) {",
+    "new": "if false && errors.Is(err, os.ErrDeadlineExceeded) {"
+  },
+  {
+    "name": "Return after an event that changed nothing",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteStatusChangeEvents$",
+    "old": "\t\tif rv != ScardSuccess {\n\t\t\treturn nil, rv\n\t\t}\n\t}",
+    "new": "\t\tif rv != ScardSuccess {\n\t\t\treturn nil, rv\n\t\t}\n\t\treturn result, ScardSuccess\n\t}"
+  },
+  {
+    "name": "Report a cancelled wait as a communication error",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteCancel$",
+    "old": "\tresult, rc := waitStatusChange(conn, timeout, states)\n\tif w.cancelled.Load() {",
+    "new": "\tresult, rc := waitStatusChange(conn, timeout, states)\n\tif false && w.cancelled.Load() {"
+  },
+  {
+    "name": "Cancel every context's waits",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteCancel$",
+    "old": "p.endWaits(func(w *pcscWaiter) bool { return w.ctx == ctx })",
+    "new": "p.endWaits(func(w *pcscWaiter) bool { return w != nil })"
+  },
+  {
+    "name": "Leave waits running on Close",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteCloseEndsWait$",
+    "old": "\tp.closed = true\n\tp.endWaits(func(*pcscWaiter) bool { return true })",
+    "new": "\tp.closed = true"
+  },
+  {
+    "name": "Accept contexts after Close",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteCloseEndsWait$",
+    "old": "\tp.closed = true\n",
+    "new": "\tp.closed = false\n"
+  },
+  {
+    "name": "Send a reader name pcscd cuts short",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteLongReaderName$",
+    "old": "if len(reader) >= pcscMaxReaderName {",
+    "new": "if len(reader) > pcscMaxReaderName {"
+  },
+  {
+    "name": "Read any reply length",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReplyLength$",
+    "old": "if n > pcscMaxBufferSizeExt {\n\t\t_ = pc.conn.Close()",
+    "new": "if false && n > pcscMaxBufferSizeExt {\n\t\t_ = pc.conn.Close()"
+  },
+  {
+    "name": "Return any attribute length",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReplyLength$",
+    "old": "if n > pcscMaxBufferSizeExt {\n\t\treturn nil, ScardFCommError",
+    "new": "if false && n > pcscMaxBufferSizeExt {\n\t\treturn nil, ScardFCommError"
+  },
+  {
+    "name": "Ignore a new event count",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "changed := cur&0xFFFF0000 != 0 && rs.EventCounter != (cur>>16)&0xFFFF",
+    "new": "changed := false && cur&0xFFFF0000 != 0 && rs.EventCounter != (cur>>16)&0xFFFF"
+  },
+  {
+    "name": "Compare a missing event count",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "changed := cur&0xFFFF0000 != 0 && rs.EventCounter != (cur>>16)&0xFFFF",
+    "new": "changed := rs.EventCounter != (cur>>16)&0xFFFF"
+  },
+  {
+    "name": "Ignore a reader coming back",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "changed = changed || cur&ScardStateUnknown != 0",
+    "new": "changed = changed || false && cur&ScardStateUnknown != 0"
+  },
+  {
+    "name": "Ignore an unaware caller",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "return evt | presence | sharing, changed || cur == ScardStateUnaware",
+    "new": "return evt | presence | sharing, changed"
+  },
+  {
+    "name": "Ignore a removed card",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "return ScardStateEmpty, cur&ScardStatePresent != 0",
+    "new": "return ScardStateEmpty, false && cur&ScardStatePresent != 0"
+  },
+  {
+    "name": "Ignore an inserted card",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "changed := cur&ScardStateEmpty != 0 || mute != (cur&ScardStateMute != 0)",
+    "new": "changed := false && cur&ScardStateEmpty != 0 || mute != (cur&ScardStateMute != 0)"
+  },
+  {
+    "name": "Ignore a mute change",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "changed := cur&ScardStateEmpty != 0 || mute != (cur&ScardStateMute != 0)",
+    "new": "changed := cur&ScardStateEmpty != 0 || false && mute != (cur&ScardStateMute != 0)"
+  },
+  {
+    "name": "Drop the mute flag",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "return ScardStatePresent | ScardStateMute, changed",
+    "new": "return ScardStatePresent, changed"
+  },
+  {
+    "name": "Ignore an exclusive hold",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "return ScardStateExclusive, cur&ScardStateInuse != 0",
+    "new": "return ScardStateExclusive, false && cur&ScardStateInuse != 0"
+  },
+  {
+    "name": "Read one sharing context as none",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "case rs.Sharing >= 1 && rs.Sharing <= math.MaxInt32:",
+    "new": "case rs.Sharing >= 2 && rs.Sharing <= math.MaxInt32:"
+  },
+  {
+    "name": "Report a shared reader without a card in use",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "if rs.State&pcscStatePresent == 0 {\n\t\t\treturn 0, false",
+    "new": "if false && rs.State&pcscStatePresent == 0 {\n\t\t\treturn 0, false"
+  },
+  {
+    "name": "Ignore a shared reader",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "return ScardStateInuse, cur&ScardStateExclusive != 0",
+    "new": "return ScardStateInuse, false && cur&ScardStateExclusive != 0"
+  },
+  {
+    "name": "Ignore an exclusive hold ending",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "return 0, cur&(ScardStateInuse|ScardStateExclusive) != 0",
+    "new": "return 0, cur&ScardStateInuse != 0"
+  },
+  {
+    "name": "Ignore sharing ending",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "return 0, cur&(ScardStateInuse|ScardStateExclusive) != 0",
+    "new": "return 0, cur&ScardStateExclusive != 0"
+  },
+  {
+    "name": "Compare an unknown reader count",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "if count != known && known != 0 {",
+    "new": "if count != known {"
+  },
+  {
+    "name": "Ignore a new reader count",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "if count != known && known != 0 {",
+    "new": "if false && count != known && known != 0 {"
+  },
+  {
+    "name": "Ignore a reader going away",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "if st.CurrentState&ScardStateUnknown == 0 {\n\t\t\tout.EventState |= ScardStateChanged",
+    "new": "if false && st.CurrentState&ScardStateUnknown == 0 {\n\t\t\tout.EventState |= ScardStateChanged"
+  },
+  {
+    "name": "Drop a present card's ATR",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "if rs.State&pcscStateAbsent == 0 && rs.State&pcscStatePresent != 0 {",
+    "new": "if false && rs.State&pcscStateAbsent == 0 && rs.State&pcscStatePresent != 0 {"
+  },
+  {
+    "name": "Report an ATR for an absent card",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "if rs.State&pcscStateAbsent == 0 && rs.State&pcscStatePresent != 0 {",
+    "new": "if rs.State&pcscStatePresent != 0 {"
+  },
+  {
+    "name": "Drop SCARD_STATE_CHANGED",
+    "file": "protocol/rdpdr/scard_pcsclite.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPCSCLiteReaderStates$",
+    "old": "\tif changed {\n\t\tevt |= ScardStateChanged\n\t}",
+    "new": "\tif false && changed {\n\t\tevt |= ScardStateChanged\n\t}"
   }
 ]

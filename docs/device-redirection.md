@@ -82,6 +82,9 @@ On Linux and macOS, the smartcard backend uses pcsc-lite. The default
 socket is `/var/run/pcscd/pcscd.comm`. Supply another socket with
 `smartcard /custom/path/pcscd.comm`. On Windows the backend uses WinSCard.
 
+The client speaks pcsc-lite's protocol 4.4, which pcscd 2.5.5 accepts.
+If pcscd refuses it, the server sees no smart card service.
+
 ## Raw USB on Linux
 
 Raw USB shares the whole device. The client tries to claim every interface

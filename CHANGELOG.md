@@ -311,6 +311,14 @@
   up every redirected device while the IPP server does not answer, and
   an attribute too long for IPP stops the submission instead of sending
   a malformed request. Failed print requests keep their reply fields.
+- Smart card redirection on Linux and macOS works with current pcscd. The
+  client announced pcsc-lite's protocol 4.0, so pcscd 2.5.5 never sent
+  the reader states a status change wait reads first, and every wait
+  hung. It now announces 4.4 and reports no smart card service when
+  pcscd refuses it. A wait also ends when its timeout passes, when the
+  server cancels it and when the session closes, where before only a
+  reader event ended it, and an event for another reader no longer ends
+  it early. This was tested against pcscd 2.5.5 without a reader.
 - Closing the session now closes the smart card backend, which releases
   the contexts and card handles the server opened; before, they could
   stay open until the client exited, keeping a card the server held

@@ -17,6 +17,9 @@ permissions and hardware.
 systems. The [non-Linux USB backend](../protocol/urbdrc/usbdevfs_stub.go)
 reports unsupported device access. Smartcard support still requires a reader,
 local middleware and a server that accepts smartcard redirection.
+Smartcard redirection has been checked against pcscd 2.5.5 without a
+reader. It has not been tried with a card in a session, and the WinSCard
+backend has only been compiled.
 
 Serial and parallel ports are tested on Linux. On macOS a serial port's
 settings use Linux system calls, so changing its speed, line control or

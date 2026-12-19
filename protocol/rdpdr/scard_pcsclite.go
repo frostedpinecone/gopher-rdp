@@ -1,61 +1,74 @@
 //go:build linux || darwin
 
-// pcsclite backend for smartcard redirection.
-// Communicates with pcscd via its Unix socket protocol.
-//
-// Protocol: client sends rxHeader{size(4), command(4)} + struct payload.
-// Server responds with the same struct (filled in), NO header.
-// Some commands (Transmit, Control) exchange extra data buffers after the struct.
-// Reader enumeration uses CMD_GET_READERS_STATE which returns READER_STATE[16].
+// pcsc-lite backend for smart card redirection: it talks to pcscd over
+// its Unix socket. The client sends a header, size(4) and command(4),
+// then the command's struct; pcscd answers with the struct filled in
+// and no header. Transmit and Control send and receive a data buffer
+// after their structs. The backend speaks protocol 4.4, which pcscd
+// still accepts from older clients, and reads reader states as an
+// array of 16 READER_STATE.
 
 package rdpdr
 
 import (
+	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
+	"math"
 	"net"
+	"os"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
-// pcsclite command codes (pcsclite source: winscard_msg.h)
+// pcsc-lite command codes (winscard_msg.h).
 const (
-	pcscCmdEstablishContext             uint32 = 0x01
-	pcscCmdReleaseContext               uint32 = 0x02
-	pcscCmdConnect                      uint32 = 0x04
-	pcscCmdReconnect                    uint32 = 0x05
-	pcscCmdDisconnect                   uint32 = 0x06
-	pcscCmdBeginTransaction             uint32 = 0x07
-	pcscCmdEndTransaction               uint32 = 0x08
-	pcscCmdTransmit                     uint32 = 0x09
-	pcscCmdControl                      uint32 = 0x0A
-	pcscCmdStatus                       uint32 = 0x0B
-	pcscCmdCancel                       uint32 = 0x0D
-	pcscCmdGetAttrib                    uint32 = 0x0E
-	pcscCmdGetVersion                   uint32 = 0x11
-	pcscCmdGetReadersState              uint32 = 0x12
-	pcscCmdWaitReaderStateChange        uint32 = 0x13
-	pcscCmdStopWaitingReaderStateChange uint32 = 0x14
+	pcscCmdEstablishContext      uint32 = 0x01
+	pcscCmdReleaseContext        uint32 = 0x02
+	pcscCmdConnect               uint32 = 0x04
+	pcscCmdReconnect             uint32 = 0x05
+	pcscCmdDisconnect            uint32 = 0x06
+	pcscCmdBeginTransaction      uint32 = 0x07
+	pcscCmdEndTransaction        uint32 = 0x08
+	pcscCmdTransmit              uint32 = 0x09
+	pcscCmdControl               uint32 = 0x0A
+	pcscCmdStatus                uint32 = 0x0B
+	pcscCmdGetAttrib             uint32 = 0x0E
+	pcscCmdGetVersion            uint32 = 0x11
+	pcscCmdGetReadersState       uint32 = 0x12
+	pcscCmdWaitReaderStateChange uint32 = 0x13
 )
 
-// pcsclite protocol version
-const pcscProtocolVersionMajor uint32 = 4
+// The protocol version the backend announces. pcscd 2.5.5 speaks 4.6
+// and still serves 4.4 clients the old way, sending the reader states
+// after CMD_WAIT_READER_STATE_CHANGE; to a client announcing an older
+// version it sends none, and a wait for them never ends.
+const (
+	pcscProtocolMajor uint32 = 4
+	pcscProtocolMinor uint32 = 4
+)
 
-// pcsclite struct sizes (all fields including rv and output fields)
+// pcsc-lite sizes (pcsclite.h, eventhandler.h).
 const (
 	pcscMaxReaderName    = 128
 	pcscMaxATRSize       = 33
-	pcscMaxBufferSizeExt = 131080 // MAX_BUFFER_SIZE_EXTENDED (protocol v4+)
+	pcscMaxBufferSizeExt = 131080 // MAX_BUFFER_SIZE_EXTENDED
 
-	// READER_STATE: readerName(128) + eventCounter(4) + readerState(4) +
-	//   readerSharing(4) + cardAtr(33) + pad(3) + cardAtrLength(4) + cardProtocol(4) = 184
+	// pcscReaderStateSize is a READER_STATE: readerName(128) +
+	// eventCounter(4) + readerState(4) + readerSharing(4) + cardAtr(33)
+	// + pad(3) + cardAtrLength(4) + cardProtocol(4).
 	pcscReaderStateSize = 184
 	pcscMaxReaders      = 16 // PCSCLITE_MAX_READERS_CONTEXTS
 )
 
-// Internal pcsclite reader state flags (eventhandler.h) — different from public SCARD_STATE!
+// pcscd's internal reader state flags (eventhandler.h), unlike the
+// public SCARD_STATE ones.
 const (
-	pcscStateUnknown    uint32 = 0x0001
 	pcscStateAbsent     uint32 = 0x0002
 	pcscStatePresent    uint32 = 0x0004
 	pcscStateSwallowed  uint32 = 0x0008
@@ -64,23 +77,49 @@ const (
 	pcscStateSpecific   uint32 = 0x0040
 )
 
-// pcscContext holds a pcscd socket connection and its mutex.
+// pcscSharingExclusive is readerSharing for a reader one context holds
+// exclusively: -1 as a 32-bit field. Positive values count the
+// contexts sharing it.
+const pcscSharingExclusive uint32 = 0xFFFFFFFF
+
+// scardInfinite is a GetStatusChange timeout that never expires.
+const scardInfinite uint32 = 0xFFFFFFFF
+
+// pnpReaderPrefix starts the name of the pseudo-reader whose state
+// carries the reader count, \\?PnP?\Notification.
+const pnpReaderPrefix = `\\?PnP?\`
+
+// pcscContext is a context's pcscd connection; mu serializes the
+// commands on it.
 type pcscContext struct {
 	conn net.Conn
 	mu   sync.Mutex
 }
 
-// PCSCLiteBackend implements ScardBackend by communicating with pcscd.
+// pcscWaiter is a GetStatusChange waiting on its own pcscd connection.
+// pcscd's SCARD_CANCEL signals only the connection that established the
+// context, so the backend cancels a wait by closing its connection.
+type pcscWaiter struct {
+	ctx       uint32
+	conn      net.Conn
+	cancelled atomic.Bool
+}
+
+// PCSCLiteBackend implements ScardBackend by talking to pcscd.
 type PCSCLiteBackend struct {
 	socketPath string
 
 	mu         sync.Mutex
-	contexts   map[uint32]*pcscContext // pcscd context handle → connection
-	cardCtx    map[uint32]uint32       // card handle → context handle
-	cardReader map[uint32]string       // card handle → reader name (for Status)
+	closed     bool
+	contexts   map[uint32]*pcscContext // pcscd context → its connection
+	cardCtx    map[uint32]uint32       // card handle → context
+	cardReader map[uint32]string       // card handle → reader, for Status
+	waiters    map[*pcscWaiter]struct{}
 }
 
-// NewPCSCLiteBackend creates a pcsclite backend.
+// NewPCSCLiteBackend returns a backend for the pcscd listening on
+// socketPath, by default /var/run/pcscd/pcscd.comm. It connects when
+// the server establishes a context.
 func NewPCSCLiteBackend(socketPath string) (*PCSCLiteBackend, error) {
 	if socketPath == "" {
 		socketPath = "/var/run/pcscd/pcscd.comm"
@@ -90,66 +129,52 @@ func NewPCSCLiteBackend(socketPath string) (*PCSCLiteBackend, error) {
 		contexts:   make(map[uint32]*pcscContext),
 		cardCtx:    make(map[uint32]uint32),
 		cardReader: make(map[uint32]string),
+		waiters:    make(map[*pcscWaiter]struct{}),
 	}, nil
 }
 
-func (p *PCSCLiteBackend) dial() (net.Conn, error) {
-	return net.Dial("unix", p.socketPath)
+// open connects to pcscd and agrees on the protocol version.
+func (p *PCSCLiteBackend) open() (net.Conn, uint32) {
+	p.mu.Lock()
+	closed := p.closed
+	p.mu.Unlock()
+	if closed {
+		return nil, ScardENoService
+	}
+	d := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := d.DialContext(context.Background(), "unix", p.socketPath)
+	if err != nil {
+		return nil, ScardENoService
+	}
+	if err := negotiateVersion(conn); err != nil {
+		_ = conn.Close() // the connection was never used
+		return nil, ScardENoService
+	}
+	return conn, ScardSuccess
 }
 
-// sendRecv sends a command with fixed-size struct payload, then reads the response
-// back into the same buffer. The pcsclite protocol: client sends rxHeader(8) + struct,
-// server responds with just the struct (same size, no header).
-func sendRecv(conn net.Conn, cmd uint32, buf []byte) error {
-	// Send header: size(4) + command(4)
-	var hdr [8]byte
-	binary.LittleEndian.PutUint32(hdr[0:4], uint32(len(buf)))
-	binary.LittleEndian.PutUint32(hdr[4:8], cmd)
-	if _, err := conn.Write(hdr[:]); err != nil {
-		return fmt.Errorf("pcsclite write header: %w", err)
-	}
-	if len(buf) > 0 {
-		if _, err := conn.Write(buf); err != nil {
-			return fmt.Errorf("pcsclite write payload: %w", err)
-		}
-	}
-	// Read response: struct only (same size), no header
-	if len(buf) > 0 {
-		if _, err := readFull(conn, buf); err != nil {
-			return fmt.Errorf("pcsclite read response: %w", err)
-		}
+// sendCommand sends a header and a command's struct.
+func sendCommand(conn net.Conn, cmd uint32, buf []byte) error {
+	msg := binary.LittleEndian.AppendUint32(make([]byte, 0, 8+len(buf)), length32(buf))
+	msg = binary.LittleEndian.AppendUint32(msg, cmd)
+	if _, err := conn.Write(append(msg, buf...)); err != nil {
+		return fmt.Errorf("pcsclite write: %w", err)
 	}
 	return nil
 }
 
-// sendCommandOnly sends header + payload without reading a response.
-func sendCommandOnly(conn net.Conn, cmd uint32, buf []byte) error {
-	var hdr [8]byte
-	binary.LittleEndian.PutUint32(hdr[0:4], uint32(len(buf)))
-	binary.LittleEndian.PutUint32(hdr[4:8], cmd)
-	if _, err := conn.Write(hdr[:]); err != nil {
+// sendRecv sends a command and reads pcscd's answer into buf.
+func sendRecv(conn net.Conn, cmd uint32, buf []byte) error {
+	if err := sendCommand(conn, cmd, buf); err != nil {
 		return err
 	}
-	if len(buf) > 0 {
-		if _, err := conn.Write(buf); err != nil {
-			return err
-		}
+	if _, err := io.ReadFull(conn, buf); err != nil {
+		return fmt.Errorf("pcsclite read: %w", err)
 	}
 	return nil
 }
 
-func readFull(conn net.Conn, buf []byte) (int, error) {
-	total := 0
-	for total < len(buf) {
-		n, err := conn.Read(buf[total:])
-		total += n
-		if err != nil {
-			return total, err
-		}
-	}
-	return total, nil
-}
-
+// getCtx returns a context's connection.
 func (p *PCSCLiteBackend) getCtx(ctx uint32) (*pcscContext, bool) {
 	p.mu.Lock()
 	pc, ok := p.contexts[ctx]
@@ -157,61 +182,71 @@ func (p *PCSCLiteBackend) getCtx(ctx uint32) (*pcscContext, bool) {
 	return pc, ok
 }
 
+// getCtxForCard returns the connection of a card handle's context.
 func (p *PCSCLiteBackend) getCtxForCard(handle uint32) (*pcscContext, bool) {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	ctx, ok := p.cardCtx[handle]
 	if !ok {
-		p.mu.Unlock()
 		return nil, false
 	}
 	pc, ok := p.contexts[ctx]
-	p.mu.Unlock()
 	return pc, ok
 }
 
-// negotiateVersion sends CMD_GET_VERSION and checks compatibility.
+// negotiateVersion sends CMD_GET_VERSION and requires pcscd to accept
+// the backend's protocol.
 func negotiateVersion(conn net.Conn) error {
-	// version_struct: major(4) + minor(4) + rv(4) = 12 bytes
+	// version_struct: major(4) + minor(4) + rv(4).
 	var buf [12]byte
-	binary.LittleEndian.PutUint32(buf[0:4], pcscProtocolVersionMajor)
-	binary.LittleEndian.PutUint32(buf[4:8], 0) // minor
-	// buf[8:12] = rv = 0
+	binary.LittleEndian.PutUint32(buf[0:4], pcscProtocolMajor)
+	binary.LittleEndian.PutUint32(buf[4:8], pcscProtocolMinor)
 	if err := sendRecv(conn, pcscCmdGetVersion, buf[:]); err != nil {
 		return err
 	}
-	// rv is informational — pcscd may return non-zero (e.g. SCARD_E_SERVICE_STOPPED)
-	// even when the protocol works fine. Only check that the server speaks v4+.
-	major := binary.LittleEndian.Uint32(buf[0:4])
-	if major < pcscProtocolVersionMajor {
-		return fmt.Errorf("pcsclite protocol version %d too old (need %d+)", major, pcscProtocolVersionMajor)
+	if rv := binary.LittleEndian.Uint32(buf[8:12]); rv != ScardSuccess {
+		return fmt.Errorf("pcscd %d.%d refused protocol %d.%d: 0x%08X",
+			binary.LittleEndian.Uint32(buf[0:4]), binary.LittleEndian.Uint32(buf[4:8]),
+			pcscProtocolMajor, pcscProtocolMinor, rv)
 	}
 	return nil
 }
 
-// getReadersState sends CMD_GET_READERS_STATE and returns the READER_STATE array.
-func getReadersState(conn net.Conn) ([]byte, error) {
-	// CMD_GET_READERS_STATE: send header with size=0, no payload.
-	// Response: READER_STATE[16] = 16 * 184 = 2944 bytes, no header.
-	if err := sendCommandOnly(conn, pcscCmdGetReadersState, nil); err != nil {
+// readReaderStates reads the READER_STATE array that pcscd sends.
+func readReaderStates(conn net.Conn) ([]readerStateInfo, error) {
+	data := make([]byte, pcscReaderStateSize*pcscMaxReaders)
+	if _, err := io.ReadFull(conn, data); err != nil {
 		return nil, err
 	}
-	resp := make([]byte, pcscReaderStateSize*pcscMaxReaders)
-	if _, err := readFull(conn, resp); err != nil {
-		return nil, err
+	var readers []readerStateInfo
+	for i := range pcscMaxReaders {
+		if rs := parseReaderState(data[i*pcscReaderStateSize : (i+1)*pcscReaderStateSize]); rs.Name != "" {
+			readers = append(readers, rs)
+		}
 	}
-	return resp, nil
+	return readers, nil
 }
 
-// parseReaderState extracts fields from a single 184-byte READER_STATE.
+// getReadersState sends CMD_GET_READERS_STATE and returns the readers
+// pcscd knows.
+func getReadersState(conn net.Conn) ([]readerStateInfo, error) {
+	if err := sendCommand(conn, pcscCmdGetReadersState, nil); err != nil {
+		return nil, err
+	}
+	return readReaderStates(conn)
+}
+
+// readerStateInfo is one READER_STATE.
 type readerStateInfo struct {
 	Name         string
 	EventCounter uint32
-	State        uint32 // internal pcsclite state flags
-	Sharing      int32
+	State        uint32 // pcscd's internal flags
+	Sharing      uint32 // readerSharing, pcscSharingExclusive or a count
 	ATR          []byte
 	Protocol     uint32
 }
 
+// parseReaderState reads a 184-byte READER_STATE.
 func parseReaderState(data []byte) readerStateInfo {
 	var rs readerStateInfo
 	if len(data) < pcscReaderStateSize {
@@ -220,17 +255,17 @@ func parseReaderState(data []byte) readerStateInfo {
 	rs.Name = cString(data[0:pcscMaxReaderName])
 	rs.EventCounter = binary.LittleEndian.Uint32(data[128:132])
 	rs.State = binary.LittleEndian.Uint32(data[132:136])
-	rs.Sharing = int32(binary.LittleEndian.Uint32(data[136:140]))
+	rs.Sharing = binary.LittleEndian.Uint32(data[136:140])
 	atrLen := binary.LittleEndian.Uint32(data[176:180])
 	if atrLen > 0 && atrLen <= pcscMaxATRSize {
-		rs.ATR = make([]byte, atrLen)
-		copy(rs.ATR, data[140:140+atrLen])
+		rs.ATR = slices.Clone(data[140 : 140+atrLen])
 	}
 	rs.Protocol = binary.LittleEndian.Uint32(data[180:184])
 	return rs
 }
 
-// SCardStatus dwState values (MS-RDPESC 2.2.3.9) — sequential, NOT bitmasks.
+// SCardStatus dwState values (MS-RDPESC 2.2.4), a sequence rather than
+// the bits of SCARD_STATE.
 const (
 	scardUnknown    uint32 = 0
 	scardAbsent     uint32 = 1
@@ -241,8 +276,8 @@ const (
 	scardSpecific   uint32 = 6
 )
 
-// mapInternalToCardState converts pcsclite internal state to SCardStatus dwState.
-// These are sequential 0-6 values, different from SCARD_STATE_* bitmask flags.
+// mapInternalToCardState converts pcscd's reader flags to SCardStatus's
+// dwState.
 func mapInternalToCardState(rs readerStateInfo) uint32 {
 	switch {
 	case rs.State&pcscStateSpecific != 0:
@@ -262,46 +297,37 @@ func mapInternalToCardState(rs readerStateInfo) uint32 {
 	}
 }
 
+// EstablishContext connects to pcscd and establishes a context, which
+// keeps the connection until it is released.
 func (p *PCSCLiteBackend) EstablishContext(scope uint32) (uint32, uint32) {
-	conn, err := p.dial()
-	if err != nil {
-		return 0, ScardENoService
+	conn, rc := p.open()
+	if rc != ScardSuccess {
+		return 0, rc
 	}
-
-	if err := negotiateVersion(conn); err != nil {
-		conn.Close()
-		return 0, ScardENoService
-	}
-
-	// establish_struct: scope(4) + hContext(4) + rv(4) = 12 bytes
+	// establish_struct: scope(4) + hContext(4) + rv(4).
 	var buf [12]byte
 	binary.LittleEndian.PutUint32(buf[0:4], scope)
-	// buf[4:8] = hContext = 0 (output)
-	// buf[8:12] = rv = 0
 	if err := sendRecv(conn, pcscCmdEstablishContext, buf[:]); err != nil {
-		conn.Close()
+		_ = conn.Close() // the exchange already failed
 		return 0, ScardFCommError
 	}
-
 	hContext := binary.LittleEndian.Uint32(buf[4:8])
-	rv := binary.LittleEndian.Uint32(buf[8:12])
-	if rv != ScardSuccess {
-		conn.Close()
+	if rv := binary.LittleEndian.Uint32(buf[8:12]); rv != ScardSuccess {
+		_ = conn.Close() // pcscd refused the context
 		return 0, rv
 	}
-
 	p.mu.Lock()
 	p.contexts[hContext] = &pcscContext{conn: conn}
 	p.mu.Unlock()
-
 	return hContext, ScardSuccess
 }
 
+// ReleaseContext releases a context and closes its connection, which
+// ends its card handles.
 func (p *PCSCLiteBackend) ReleaseContext(ctx uint32) uint32 {
 	p.mu.Lock()
 	pc, ok := p.contexts[ctx]
 	delete(p.contexts, ctx)
-	// Clean up any card handles for this context
 	for h, c := range p.cardCtx {
 		if c == ctx {
 			delete(p.cardCtx, h)
@@ -309,350 +335,292 @@ func (p *PCSCLiteBackend) ReleaseContext(ctx uint32) uint32 {
 		}
 	}
 	p.mu.Unlock()
-
 	if !ok {
 		return ScardEInvalidHandle
 	}
-
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
-
-	// release_struct: hContext(4) + rv(4) = 8 bytes
+	// release_struct: hContext(4) + rv(4).
 	var buf [8]byte
 	binary.LittleEndian.PutUint32(buf[0:4], ctx)
 	err := sendRecv(pc.conn, pcscCmdReleaseContext, buf[:])
-	pc.conn.Close()
+	if cerr := pc.conn.Close(); err == nil && cerr != nil {
+		err = cerr
+	}
 	if err != nil {
 		return ScardFCommError
 	}
 	return binary.LittleEndian.Uint32(buf[4:8])
 }
 
+// IsValidContext reports whether the backend holds ctx.
 func (p *PCSCLiteBackend) IsValidContext(ctx uint32) uint32 {
-	_, ok := p.getCtx(ctx)
-	if !ok {
+	if _, ok := p.getCtx(ctx); !ok {
 		return ScardEInvalidHandle
 	}
 	return ScardSuccess
 }
 
-func (p *PCSCLiteBackend) ListReaders(ctx uint32, groups []byte) ([]byte, uint32) {
+// ListReaders returns every reader pcscd knows as a multi-string; pcscd
+// has no reader groups, so groups is ignored.
+func (p *PCSCLiteBackend) ListReaders(ctx uint32, _ []byte) ([]byte, uint32) {
 	pc, ok := p.getCtx(ctx)
 	if !ok {
 		return nil, ScardEInvalidHandle
 	}
-
 	pc.mu.Lock()
-	defer pc.mu.Unlock()
-
-	// Use CMD_GET_READERS_STATE to enumerate readers
-	stateData, err := getReadersState(pc.conn)
+	readers, err := getReadersState(pc.conn)
+	pc.mu.Unlock()
 	if err != nil {
 		return nil, ScardFCommError
 	}
-
-	// Build multi-string from reader names (null-separated, double-null terminated)
-	var names []byte
-	found := false
-	for i := range pcscMaxReaders {
-		rs := parseReaderState(stateData[i*pcscReaderStateSize : (i+1)*pcscReaderStateSize])
-		if rs.Name == "" {
-			continue
-		}
-		found = true
-		names = append(names, rs.Name...)
-		names = append(names, 0) // null separator
-	}
-	if !found {
+	if len(readers) == 0 {
 		return nil, ScardENoReadersAvailable
 	}
-	names = append(names, 0) // double-null terminator
-	return names, ScardSuccess
+	var names []byte
+	for _, rs := range readers {
+		names = append(append(names, rs.Name...), 0)
+	}
+	return append(names, 0), ScardSuccess
 }
 
+// GetStatusChange waits until a reader's state differs from the
+// caller's, up to timeout milliseconds or without limit for
+// 0xFFFFFFFF. It waits on a connection of its own, so that the
+// context's other calls go on meanwhile; Cancel and Close end it.
 func (p *PCSCLiteBackend) GetStatusChange(ctx uint32, timeout uint32, states []ScardReaderState) ([]ScardReaderState, uint32) {
-	// Verify context exists but do NOT lock it — GetStatusChange can block
-	// for a long time and must not prevent other operations (ListReaders,
-	// BeginTransaction, Transmit, etc.) on the same context.
-	// CMD_WAIT_READER_STATE_CHANGE and CMD_GET_READERS_STATE are global
-	// operations that don't require a context, so we use a dedicated
-	// temporary connection.
-	_, ok := p.getCtx(ctx)
-	if !ok {
+	if _, ok := p.getCtx(ctx); !ok {
 		return nil, ScardEInvalidHandle
 	}
-
-	conn, err := p.dial()
-	if err != nil {
-		return nil, ScardENoService
+	conn, rc := p.open()
+	if rc != ScardSuccess {
+		return nil, rc
 	}
-	defer conn.Close()
-
-	if err := negotiateVersion(conn); err != nil {
-		return nil, ScardENoService
+	w := &pcscWaiter{ctx: ctx, conn: conn}
+	p.mu.Lock()
+	if p.closed {
+		w.cancelled.Store(true)
+	} else {
+		p.waiters[w] = struct{}{}
 	}
-
-	// pcsclite protocol for GetStatusChange:
-	// 1. Send CMD_WAIT_READER_STATE_CHANGE header (size=0, no payload) to
-	//    register for events and get a snapshot of reader states.
-	// 2. Read READER_STATE[16] = 2944 bytes (sent immediately by pcscd).
-	// 3. Compare states. If changed: send CMD_STOP_WAITING to unregister,
-	//    read the 8-byte wait_reader_state_change ack, and return.
-	// 4. If not changed: block reading 8-byte event notification, then
-	//    re-read states via CMD_GET_READERS_STATE.
-
-	if err := sendCommandOnly(conn, pcscCmdWaitReaderStateChange, nil); err != nil {
-		return nil, ScardFCommError
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		delete(p.waiters, w)
+		p.mu.Unlock()
+		_ = conn.Close() // closing also unregisters it from pcscd's events
+	}()
+	if w.cancelled.Load() {
+		return nil, ScardECancelled
 	}
-
-	stateData := make([]byte, pcscReaderStateSize*pcscMaxReaders)
-	if _, err := readFull(conn, stateData); err != nil {
-		return nil, ScardFCommError
+	result, rc := waitStatusChange(conn, timeout, states)
+	if w.cancelled.Load() {
+		return nil, ScardECancelled
 	}
+	return result, rc
+}
 
-	readerMap := buildReaderMap(stateData)
+// waitStatusChange registers conn for pcscd's events, which also sends
+// the reader states, and returns once they differ from states. Until
+// then it waits for an event, after which pcscd has dropped the
+// registration, and registers again, as pcsc-lite's client does.
+func waitStatusChange(conn net.Conn, timeout uint32, states []ScardReaderState) ([]ScardReaderState, uint32) {
+	var deadline time.Time
+	if timeout != scardInfinite {
+		deadline = time.Now().Add(time.Duration(timeout) * time.Millisecond)
+	}
 	result := make([]ScardReaderState, len(states))
-	changed := compareReaderStates(states, readerMap, result)
-
-	if changed || timeout == 0 {
-		// Unregister from event notifications
-		if err := unregisterFromEvents(conn); err != nil {
+	for {
+		if err := sendCommand(conn, pcscCmdWaitReaderStateChange, nil); err != nil {
 			return nil, ScardFCommError
 		}
-		if changed {
+		readers, err := readReaderStates(conn)
+		if err != nil {
+			return pcscWaitError(result, err)
+		}
+		if compareReaderStates(states, readers, result) {
 			return result, ScardSuccess
 		}
+		// A deadline that has passed, as for a timeout of 0, ends the
+		// read at once.
+		rv, err := readEvent(conn, deadline)
+		if err != nil {
+			return pcscWaitError(result, err)
+		}
+		if rv != ScardSuccess {
+			return nil, rv
+		}
+	}
+}
+
+// readEvent waits until deadline, or without limit for a zero one, for
+// pcscd's wait_reader_state_change { timeOut, rv }.
+func readEvent(conn net.Conn, deadline time.Time) (uint32, error) {
+	if err := conn.SetReadDeadline(deadline); err != nil {
+		return 0, err
+	}
+	var buf [8]byte
+	if _, err := io.ReadFull(conn, buf[:]); err != nil {
+		return 0, err
+	}
+	return binary.LittleEndian.Uint32(buf[4:8]), nil
+}
+
+// pcscWaitError returns SCARD_E_TIMEOUT for a read that reached the
+// timeout and SCARD_F_COMM_ERROR otherwise.
+func pcscWaitError(result []ScardReaderState, err error) ([]ScardReaderState, uint32) {
+	if errors.Is(err, os.ErrDeadlineExceeded) {
 		return result, ScardETimeout
 	}
-
-	// Block until event notification (8 bytes: timeout + rv)
-	var waitBuf [8]byte
-	if _, err := readFull(conn, waitBuf[:]); err != nil {
-		return nil, ScardFCommError
-	}
-	rv := binary.LittleEndian.Uint32(waitBuf[4:8])
-	if rv != ScardSuccess {
-		return nil, rv
-	}
-
-	// Re-read states after change notification
-	stateData, err = getReadersState(conn)
-	if err != nil {
-		return nil, ScardFCommError
-	}
-
-	readerMap = buildReaderMap(stateData)
-	compareReaderStates(states, readerMap, result)
-	return result, ScardSuccess
+	return nil, ScardFCommError
 }
 
-// buildReaderMap parses the 2944-byte READER_STATE array into a name→info map.
-func buildReaderMap(stateData []byte) map[string]readerStateInfo {
-	m := make(map[string]readerStateInfo)
-	for i := range pcscMaxReaders {
-		rs := parseReaderState(stateData[i*pcscReaderStateSize : (i+1)*pcscReaderStateSize])
-		if rs.Name != "" {
-			m[rs.Name] = rs
-		}
-	}
-	return m
-}
-
-// compareReaderStates fills result from states+readerMap, returns true if any changed.
-// Logic mirrors pcsclite's SCardGetStatusChange (winscard_clnt.c):
-//  1. Event counter (upper 16 bits of dwCurrentState, only when non-zero)
-//  2. State flag transitions (EMPTY↔PRESENT, MUTE, EXCLUSIVE↔INUSE)
-//  3. SCARD_STATE_UNAWARE (dwCurrentState == 0) always returns CHANGED
-func compareReaderStates(states []ScardReaderState, readerMap map[string]readerStateInfo, result []ScardReaderState) bool {
+// compareReaderStates fills result with each reader's event state and
+// reports whether any differs from the caller's current state.
+func compareReaderStates(states []ScardReaderState, readers []readerStateInfo, result []ScardReaderState) bool {
 	changed := false
 	for i, st := range states {
-		result[i].Reader = st.Reader
-
-		if strings.HasPrefix(st.Reader, "\\\\?PnP?\\") {
-			// PnP notification pseudo-reader: upper 16 bits = reader count.
-			readerCount := uint32(len(readerMap))
-			curCount := st.CurrentState >> 16
-			result[i].CurrentState = st.CurrentState
-			result[i].EventState = readerCount << 16
-			if readerCount != curCount && curCount != 0 {
-				result[i].EventState |= ScardStateChanged
-				changed = true
-			}
-			continue
-		}
-
-		rs, exists := readerMap[st.Reader]
-		if !exists {
-			result[i].CurrentState = st.CurrentState
-			if st.CurrentState&ScardStateUnknown == 0 {
-				result[i].EventState = ScardStateUnknown | ScardStateChanged
-				changed = true
-			} else {
-				result[i].EventState = ScardStateUnknown
-			}
-			continue
-		}
-
-		// Build EventState from pcscd internal state (matching pcsclite logic)
-		var evtState uint32
-
-		// Event counter in upper 16 bits
-		evtState |= uint32(rs.EventCounter) << 16
-
-		// Check event counter (only when client has one — upper bits non-zero)
-		breakFlag := false
-		if st.CurrentState&0xFFFF0000 != 0 {
-			curCounter := (st.CurrentState >> 16) & 0xFFFF
-			if rs.EventCounter != curCounter {
-				evtState |= ScardStateChanged
-				breakFlag = true
-			}
-		}
-
-		// Reader was UNKNOWN but now exists — it "came back"
-		if st.CurrentState&ScardStateUnknown != 0 {
-			evtState |= ScardStateChanged
-			evtState &^= ScardStateUnknown
-			breakFlag = true
-		}
-
-		// Card presence/absence
-		if rs.State&pcscStateAbsent != 0 {
-			evtState |= ScardStateEmpty
-			if st.CurrentState&ScardStatePresent != 0 {
-				evtState |= ScardStateChanged
-				breakFlag = true
-			}
-		} else if rs.State&pcscStatePresent != 0 {
-			evtState |= ScardStatePresent
-			if st.CurrentState&ScardStateEmpty != 0 {
-				evtState |= ScardStateChanged
-				breakFlag = true
-			}
-			// Mute (swallowed)
-			if rs.State&pcscStateSwallowed != 0 {
-				evtState |= ScardStateMute
-				if st.CurrentState&ScardStateMute == 0 {
-					evtState |= ScardStateChanged
-					breakFlag = true
-				}
-			} else if st.CurrentState&ScardStateMute != 0 {
-				evtState |= ScardStateChanged
-				breakFlag = true
-			}
-			// ATR
-			result[i].ATR = rs.ATR
-		}
-
-		// Sharing modes (matching pcsclite exactly)
-		if rs.Sharing == -1 { // EXCLUSIVE
-			evtState |= ScardStateExclusive
-			evtState &^= ScardStateInuse
-			if st.CurrentState&ScardStateInuse != 0 {
-				evtState |= ScardStateChanged
-				breakFlag = true
-			}
-		} else if rs.Sharing >= 1 { // SHARED (card must be present)
-			if rs.State&pcscStatePresent != 0 {
-				evtState |= ScardStateInuse
-				evtState &^= ScardStateExclusive
-				if st.CurrentState&ScardStateExclusive != 0 {
-					evtState |= ScardStateChanged
-					breakFlag = true
-				}
-			}
-		} else { // NO_CONTEXT (sharing == 0)
-			evtState &^= ScardStateInuse
-			evtState &^= ScardStateExclusive
-			if st.CurrentState&ScardStateInuse != 0 {
-				evtState |= ScardStateChanged
-				breakFlag = true
-			} else if st.CurrentState&ScardStateExclusive != 0 {
-				evtState |= ScardStateChanged
-				breakFlag = true
-			}
-		}
-
-		// SCARD_STATE_UNAWARE: always return immediately with CHANGED
-		if st.CurrentState == ScardStateUnaware {
-			evtState |= ScardStateChanged
-			breakFlag = true
-		}
-
-		result[i].CurrentState = st.CurrentState
-		result[i].EventState = evtState
-		if breakFlag {
-			changed = true
-		}
+		var c bool
+		result[i], c = readerEventState(st, readers)
+		changed = changed || c
 	}
 	return changed
 }
 
-// unregisterFromEvents sends CMD_STOP_WAITING and reads the 8-byte ack.
-func unregisterFromEvents(conn net.Conn) error {
-	if err := sendCommandOnly(conn, pcscCmdStopWaitingReaderStateChange, nil); err != nil {
-		return err
+// readerEventState returns the event state of one reader the caller
+// asked about and whether it differs from the caller's.
+func readerEventState(st ScardReaderState, readers []readerStateInfo) (ScardReaderState, bool) {
+	out := ScardReaderState{Reader: st.Reader, CurrentState: st.CurrentState}
+	if strings.HasPrefix(st.Reader, pnpReaderPrefix) {
+		// The upper 16 bits carry the reader count; a caller that
+		// sends 0 there does not know it yet.
+		count, known := length32(readers), st.CurrentState>>16
+		out.EventState = count << 16
+		if count != known && known != 0 {
+			out.EventState |= ScardStateChanged
+			return out, true
+		}
+		return out, false
 	}
-	var buf [8]byte
-	_, err := readFull(conn, buf[:])
-	return err
+	i := slices.IndexFunc(readers, func(rs readerStateInfo) bool { return rs.Name == st.Reader })
+	if i < 0 {
+		out.EventState = ScardStateUnknown
+		if st.CurrentState&ScardStateUnknown == 0 {
+			out.EventState |= ScardStateChanged
+			return out, true
+		}
+		return out, false
+	}
+	rs := readers[i]
+	evt, changed := readerFlags(st.CurrentState, rs)
+	if rs.State&pcscStateAbsent == 0 && rs.State&pcscStatePresent != 0 {
+		out.ATR = rs.ATR
+	}
+	if changed {
+		evt |= ScardStateChanged
+	}
+	out.EventState = evt
+	return out, changed
 }
 
+// readerFlags returns the SCARD_STATE flags and event counter of a
+// reader pcscd reports, and whether they differ from cur, the caller's
+// current state, as pcsc-lite's SCardGetStatusChange decides.
+func readerFlags(cur uint32, rs readerStateInfo) (uint32, bool) {
+	// The event counter goes in the upper 16 bits; a caller that sends
+	// none there is not compared on it.
+	evt := rs.EventCounter << 16
+	changed := cur&0xFFFF0000 != 0 && rs.EventCounter != (cur>>16)&0xFFFF
+	// A reader the caller knew as unknown is back.
+	changed = changed || cur&ScardStateUnknown != 0
+	presence, c := presenceFlags(cur, rs)
+	changed = changed || c
+	sharing, c := sharingFlags(cur, rs)
+	changed = changed || c
+	return evt | presence | sharing, changed || cur == ScardStateUnaware
+}
+
+// presenceFlags returns SCARD_STATE_EMPTY or PRESENT, with MUTE for a
+// swallowed card, and whether that changed from cur.
+func presenceFlags(cur uint32, rs readerStateInfo) (uint32, bool) {
+	switch {
+	case rs.State&pcscStateAbsent != 0:
+		return ScardStateEmpty, cur&ScardStatePresent != 0
+	case rs.State&pcscStatePresent != 0:
+		mute := rs.State&pcscStateSwallowed != 0
+		changed := cur&ScardStateEmpty != 0 || mute != (cur&ScardStateMute != 0)
+		if mute {
+			return ScardStatePresent | ScardStateMute, changed
+		}
+		return ScardStatePresent, changed
+	}
+	return 0, false
+}
+
+// sharingFlags returns SCARD_STATE_EXCLUSIVE or INUSE and whether that
+// changed from cur.
+func sharingFlags(cur uint32, rs readerStateInfo) (uint32, bool) {
+	switch {
+	case rs.Sharing == pcscSharingExclusive:
+		return ScardStateExclusive, cur&ScardStateInuse != 0
+	case rs.Sharing >= 1 && rs.Sharing <= math.MaxInt32:
+		if rs.State&pcscStatePresent == 0 {
+			return 0, false
+		}
+		return ScardStateInuse, cur&ScardStateExclusive != 0
+	}
+	return 0, cur&(ScardStateInuse|ScardStateExclusive) != 0
+}
+
+// Connect connects to a reader. pcscd takes reader names up to 127
+// bytes, so a longer one is unknown rather than cut short.
 func (p *PCSCLiteBackend) Connect(ctx uint32, reader string, shareMode, preferredProtocol uint32) (uint32, uint32, uint32) {
+	if len(reader) >= pcscMaxReaderName {
+		return 0, 0, ScardEUnknownReader
+	}
 	pc, ok := p.getCtx(ctx)
 	if !ok {
 		return 0, 0, ScardEInvalidHandle
 	}
-
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
-
 	// connect_struct: hContext(4) + szReader(128) + dwShareMode(4) +
-	//   dwPreferredProtocols(4) + hCard(4) + dwActiveProtocol(4) + rv(4) = 152 bytes
+	// dwPreferredProtocols(4) + hCard(4) + dwActiveProtocol(4) + rv(4).
 	var buf [152]byte
 	binary.LittleEndian.PutUint32(buf[0:4], ctx)
 	copy(buf[4:4+pcscMaxReaderName], reader)
 	binary.LittleEndian.PutUint32(buf[132:136], shareMode)
 	binary.LittleEndian.PutUint32(buf[136:140], preferredProtocol)
-	// buf[140:144] = hCard = 0 (output)
-	// buf[144:148] = dwActiveProtocol = 0 (output)
-	// buf[148:152] = rv = 0
-
 	if err := sendRecv(pc.conn, pcscCmdConnect, buf[:]); err != nil {
 		return 0, 0, ScardFCommError
 	}
-
 	hCard := binary.LittleEndian.Uint32(buf[140:144])
 	activeProtocol := binary.LittleEndian.Uint32(buf[144:148])
 	rv := binary.LittleEndian.Uint32(buf[148:152])
-
 	if rv == ScardSuccess {
 		p.mu.Lock()
 		p.cardCtx[hCard] = ctx
 		p.cardReader[hCard] = reader
 		p.mu.Unlock()
 	}
-
 	return hCard, activeProtocol, rv
 }
 
+// Disconnect disconnects a card handle.
 func (p *PCSCLiteBackend) Disconnect(handle uint32, disposition uint32) uint32 {
 	pc, ok := p.getCtxForCard(handle)
 	if !ok {
 		return ScardEInvalidHandle
 	}
-
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
-
-	// disconnect_struct: hCard(4) + dwDisposition(4) + rv(4) = 12 bytes
+	// disconnect_struct: hCard(4) + dwDisposition(4) + rv(4).
 	var buf [12]byte
 	binary.LittleEndian.PutUint32(buf[0:4], handle)
 	binary.LittleEndian.PutUint32(buf[4:8], disposition)
 	if err := sendRecv(pc.conn, pcscCmdDisconnect, buf[:]); err != nil {
 		return ScardFCommError
 	}
-
 	rv := binary.LittleEndian.Uint32(buf[8:12])
 	if rv == ScardSuccess {
 		p.mu.Lock()
@@ -663,327 +631,250 @@ func (p *PCSCLiteBackend) Disconnect(handle uint32, disposition uint32) uint32 {
 	return rv
 }
 
+// Reconnect reconnects a card handle.
 func (p *PCSCLiteBackend) Reconnect(handle uint32, shareMode, preferredProtocol, disposition uint32) (uint32, uint32) {
 	pc, ok := p.getCtxForCard(handle)
 	if !ok {
 		return 0, ScardEInvalidHandle
 	}
-
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
-
-	// reconnect_struct: hCard(4) + dwShareMode(4) + dwPreferredProtocols(4) +
-	//   dwInitialization(4) + dwActiveProtocol(4) + rv(4) = 24 bytes
+	// reconnect_struct: hCard(4) + dwShareMode(4) +
+	// dwPreferredProtocols(4) + dwInitialization(4) +
+	// dwActiveProtocol(4) + rv(4).
 	var buf [24]byte
 	binary.LittleEndian.PutUint32(buf[0:4], handle)
 	binary.LittleEndian.PutUint32(buf[4:8], shareMode)
 	binary.LittleEndian.PutUint32(buf[8:12], preferredProtocol)
 	binary.LittleEndian.PutUint32(buf[12:16], disposition)
-	// buf[16:20] = dwActiveProtocol = 0 (output)
-	// buf[20:24] = rv = 0
-
 	if err := sendRecv(pc.conn, pcscCmdReconnect, buf[:]); err != nil {
 		return 0, ScardFCommError
 	}
-
-	activeProtocol := binary.LittleEndian.Uint32(buf[16:20])
-	rv := binary.LittleEndian.Uint32(buf[20:24])
-	return activeProtocol, rv
+	return binary.LittleEndian.Uint32(buf[16:20]), binary.LittleEndian.Uint32(buf[20:24])
 }
 
+// cardCommand sends a card handle's command whose struct is the handle
+// and an rv, with an optional field between them, and returns the rv.
+func (p *PCSCLiteBackend) cardCommand(handle, cmd uint32, extra ...uint32) uint32 {
+	pc, ok := p.getCtxForCard(handle)
+	if !ok {
+		return ScardEInvalidHandle
+	}
+	pc.mu.Lock()
+	defer pc.mu.Unlock()
+	buf := binary.LittleEndian.AppendUint32(nil, handle)
+	for _, v := range extra {
+		buf = binary.LittleEndian.AppendUint32(buf, v)
+	}
+	buf = append(buf, 0, 0, 0, 0)
+	if err := sendRecv(pc.conn, cmd, buf); err != nil {
+		return ScardFCommError
+	}
+	return binary.LittleEndian.Uint32(buf[len(buf)-4:])
+}
+
+// BeginTransaction sends begin_struct { hCard, rv }.
 func (p *PCSCLiteBackend) BeginTransaction(handle uint32) uint32 {
-	pc, ok := p.getCtxForCard(handle)
-	if !ok {
-		return ScardEInvalidHandle
-	}
-
-	pc.mu.Lock()
-	defer pc.mu.Unlock()
-
-	// begin_struct: hCard(4) + rv(4) = 8 bytes
-	var buf [8]byte
-	binary.LittleEndian.PutUint32(buf[0:4], handle)
-	if err := sendRecv(pc.conn, pcscCmdBeginTransaction, buf[:]); err != nil {
-		return ScardFCommError
-	}
-	return binary.LittleEndian.Uint32(buf[4:8])
+	return p.cardCommand(handle, pcscCmdBeginTransaction)
 }
 
+// EndTransaction sends end_struct { hCard, dwDisposition, rv }.
 func (p *PCSCLiteBackend) EndTransaction(handle uint32, disposition uint32) uint32 {
-	pc, ok := p.getCtxForCard(handle)
-	if !ok {
-		return ScardEInvalidHandle
-	}
-
-	pc.mu.Lock()
-	defer pc.mu.Unlock()
-
-	// end_struct: hCard(4) + dwDisposition(4) + rv(4) = 12 bytes
-	var buf [12]byte
-	binary.LittleEndian.PutUint32(buf[0:4], handle)
-	binary.LittleEndian.PutUint32(buf[4:8], disposition)
-	if err := sendRecv(pc.conn, pcscCmdEndTransaction, buf[:]); err != nil {
-		return ScardFCommError
-	}
-	return binary.LittleEndian.Uint32(buf[8:12])
+	return p.cardCommand(handle, pcscCmdEndTransaction, disposition)
 }
 
+// Status checks the card handle and returns its reader's state.
 func (p *PCSCLiteBackend) Status(handle uint32) (string, uint32, uint32, []byte, uint32) {
+	if rv := p.cardCommand(handle, pcscCmdStatus); rv != ScardSuccess {
+		return "", 0, 0, nil, rv
+	}
 	pc, ok := p.getCtxForCard(handle)
 	if !ok {
 		return "", 0, 0, nil, ScardEInvalidHandle
 	}
-
 	pc.mu.Lock()
-	defer pc.mu.Unlock()
-
-	// status_struct: hCard(4) + rv(4) = 8 bytes
-	var buf [8]byte
-	binary.LittleEndian.PutUint32(buf[0:4], handle)
-	if err := sendRecv(pc.conn, pcscCmdStatus, buf[:]); err != nil {
-		return "", 0, 0, nil, ScardFCommError
-	}
-	rv := binary.LittleEndian.Uint32(buf[4:8])
-	if rv != ScardSuccess {
-		return "", 0, 0, nil, rv
-	}
-
-	// Get reader info from CMD_GET_READERS_STATE
-	stateData, err := getReadersState(pc.conn)
+	readers, err := getReadersState(pc.conn)
+	pc.mu.Unlock()
 	if err != nil {
 		return "", 0, 0, nil, ScardFCommError
 	}
-
-	// Look up reader name from our tracking
 	p.mu.Lock()
-	readerName := p.cardReader[handle]
+	name := p.cardReader[handle]
 	p.mu.Unlock()
-
-	// Find the reader in the state array
-	for i := range pcscMaxReaders {
-		rs := parseReaderState(stateData[i*pcscReaderStateSize : (i+1)*pcscReaderStateSize])
-		if rs.Name == readerName {
-			dwState := mapInternalToCardState(rs)
-			return rs.Name, dwState, rs.Protocol, rs.ATR, ScardSuccess
+	for _, rs := range readers {
+		if rs.Name == name {
+			return rs.Name, mapInternalToCardState(rs), rs.Protocol, rs.ATR, ScardSuccess
 		}
 	}
-
-	// Reader not found in states, return what we know
-	return readerName, 0, 0, nil, ScardSuccess
+	return name, 0, 0, nil, ScardSuccess
 }
 
+// readReply reads the n bytes of data pcscd sends after a struct. A
+// length past what the backend asked for leaves the connection out of
+// step, so it is closed.
+func readReply(pc *pcscContext, n uint32) ([]byte, uint32) {
+	if n > pcscMaxBufferSizeExt {
+		_ = pc.conn.Close() // the stream cannot be followed any more
+		return nil, ScardFCommError
+	}
+	if n == 0 {
+		return nil, ScardSuccess
+	}
+	buf := make([]byte, n)
+	if _, err := io.ReadFull(pc.conn, buf); err != nil {
+		return nil, ScardFCommError
+	}
+	return buf, ScardSuccess
+}
+
+// Transmit sends an APDU with the send PCI's protocol and returns the
+// card's response.
 func (p *PCSCLiteBackend) Transmit(handle uint32, sendPCI, sendBuf []byte) ([]byte, []byte, uint32) {
 	pc, ok := p.getCtxForCard(handle)
 	if !ok {
 		return nil, nil, ScardEInvalidHandle
 	}
-
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
-
-	// Parse sendPCI: dwProtocol(4) + cbPciLength(4)
 	var sendProtocol uint32
 	if len(sendPCI) >= 4 {
 		sendProtocol = binary.LittleEndian.Uint32(sendPCI[0:4])
 	}
-
-	// transmit_struct: hCard(4) + ioSendPciProtocol(4) + ioSendPciLength(4) +
-	//   cbSendLength(4) + ioRecvPciProtocol(4) + ioRecvPciLength(4) +
-	//   pcbRecvLength(4) + rv(4) = 32 bytes
+	// transmit_struct: hCard(4) + ioSendPciProtocol(4) +
+	// ioSendPciLength(4) + cbSendLength(4) + ioRecvPciProtocol(4) +
+	// ioRecvPciLength(4) + pcbRecvLength(4) + rv(4).
 	var buf [32]byte
 	binary.LittleEndian.PutUint32(buf[0:4], handle)
 	binary.LittleEndian.PutUint32(buf[4:8], sendProtocol)
-	binary.LittleEndian.PutUint32(buf[8:12], 8) // ioSendPciLength (standard PCI = 8)
-	binary.LittleEndian.PutUint32(buf[12:16], uint32(len(sendBuf)))
-	// buf[16:20] = ioRecvPciProtocol = 0
-	// buf[20:24] = ioRecvPciLength = 0
-	binary.LittleEndian.PutUint32(buf[24:28], pcscMaxBufferSizeExt) // pcbRecvLength (max)
-	// buf[28:32] = rv = 0
-
-	// 1. Send header + transmit_struct
-	if err := sendCommandOnly(pc.conn, pcscCmdTransmit, buf[:]); err != nil {
+	binary.LittleEndian.PutUint32(buf[8:12], 8)
+	binary.LittleEndian.PutUint32(buf[12:16], length32(sendBuf))
+	binary.LittleEndian.PutUint32(buf[24:28], pcscMaxBufferSizeExt)
+	if err := sendCommand(pc.conn, pcscCmdTransmit, buf[:]); err != nil {
 		return nil, nil, ScardFCommError
 	}
-
-	// 2. Send APDU data (raw, no header)
-	if len(sendBuf) > 0 {
-		if _, err := pc.conn.Write(sendBuf); err != nil {
-			return nil, nil, ScardFCommError
-		}
-	}
-
-	// 3. Read transmit_struct response
-	if _, err := readFull(pc.conn, buf[:]); err != nil {
+	if _, err := pc.conn.Write(sendBuf); err != nil {
 		return nil, nil, ScardFCommError
 	}
-
-	rv := binary.LittleEndian.Uint32(buf[28:32])
-	if rv != ScardSuccess {
+	if _, err := io.ReadFull(pc.conn, buf[:]); err != nil {
+		return nil, nil, ScardFCommError
+	}
+	if rv := binary.LittleEndian.Uint32(buf[28:32]); rv != ScardSuccess {
 		return nil, nil, rv
 	}
-
-	recvProtocol := binary.LittleEndian.Uint32(buf[16:20])
-	recvLen := binary.LittleEndian.Uint32(buf[24:28])
-
-	// 4. Read response data
-	var recvBuf []byte
-	if recvLen > 0 {
-		recvBuf = make([]byte, recvLen)
-		if _, err := readFull(pc.conn, recvBuf); err != nil {
-			return nil, nil, ScardFCommError
-		}
+	recvBuf, rc := readReply(pc, binary.LittleEndian.Uint32(buf[24:28]))
+	if rc != ScardSuccess {
+		return nil, nil, rc
 	}
-
-	// Build recvPCI
-	recvPCIBuf := make([]byte, 8)
-	binary.LittleEndian.PutUint32(recvPCIBuf[0:4], recvProtocol)
-	binary.LittleEndian.PutUint32(recvPCIBuf[4:8], 8)
-
-	return recvPCIBuf, recvBuf, ScardSuccess
+	recvPCI := binary.LittleEndian.AppendUint32(nil, binary.LittleEndian.Uint32(buf[16:20]))
+	return binary.LittleEndian.AppendUint32(recvPCI, 8), recvBuf, ScardSuccess
 }
 
+// Control sends a reader control code and returns the reader's output.
 func (p *PCSCLiteBackend) Control(handle uint32, controlCode uint32, inBuf []byte) ([]byte, uint32) {
 	pc, ok := p.getCtxForCard(handle)
 	if !ok {
 		return nil, ScardEInvalidHandle
 	}
-
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
-
 	// control_struct: hCard(4) + dwControlCode(4) + cbSendLength(4) +
-	//   cbRecvLength(4) + dwBytesReturned(4) + rv(4) = 24 bytes
+	// cbRecvLength(4) + dwBytesReturned(4) + rv(4).
 	var buf [24]byte
 	binary.LittleEndian.PutUint32(buf[0:4], handle)
 	binary.LittleEndian.PutUint32(buf[4:8], controlCode)
-	binary.LittleEndian.PutUint32(buf[8:12], uint32(len(inBuf)))
-	binary.LittleEndian.PutUint32(buf[12:16], pcscMaxBufferSizeExt) // cbRecvLength (max)
-	// buf[16:20] = dwBytesReturned = 0 (output)
-	// buf[20:24] = rv = 0
-
-	// 1. Send header + control_struct
-	if err := sendCommandOnly(pc.conn, pcscCmdControl, buf[:]); err != nil {
+	binary.LittleEndian.PutUint32(buf[8:12], length32(inBuf))
+	binary.LittleEndian.PutUint32(buf[12:16], pcscMaxBufferSizeExt)
+	if err := sendCommand(pc.conn, pcscCmdControl, buf[:]); err != nil {
 		return nil, ScardFCommError
 	}
-
-	// 2. Send input data (raw, no header)
-	if len(inBuf) > 0 {
-		if _, err := pc.conn.Write(inBuf); err != nil {
-			return nil, ScardFCommError
-		}
-	}
-
-	// 3. Read control_struct response
-	if _, err := readFull(pc.conn, buf[:]); err != nil {
+	if _, err := pc.conn.Write(inBuf); err != nil {
 		return nil, ScardFCommError
 	}
-
-	bytesReturned := binary.LittleEndian.Uint32(buf[16:20])
-	rv := binary.LittleEndian.Uint32(buf[20:24])
-	if rv != ScardSuccess {
+	if _, err := io.ReadFull(pc.conn, buf[:]); err != nil {
+		return nil, ScardFCommError
+	}
+	if rv := binary.LittleEndian.Uint32(buf[20:24]); rv != ScardSuccess {
 		return nil, rv
 	}
-
-	// 4. Read output data
-	var outBuf []byte
-	if bytesReturned > 0 {
-		outBuf = make([]byte, bytesReturned)
-		if _, err := readFull(pc.conn, outBuf); err != nil {
-			return nil, ScardFCommError
-		}
-	}
-
-	return outBuf, ScardSuccess
+	return readReply(pc, binary.LittleEndian.Uint32(buf[16:20]))
 }
 
+// GetAttrib returns a reader attribute.
 func (p *PCSCLiteBackend) GetAttrib(handle uint32, attrID uint32) ([]byte, uint32) {
 	pc, ok := p.getCtxForCard(handle)
 	if !ok {
 		return nil, ScardEInvalidHandle
 	}
-
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
-
-	// getset_struct: hCard(4) + dwAttrId(4) + pbAttr(MAX_BUFFER_SIZE_EXTENDED) +
-	//   cbAttrLen(4) + rv(4)
-	const structSize = 4 + 4 + pcscMaxBufferSizeExt + 4 + 4 // 131096
-	buf := make([]byte, structSize)
+	// getset_struct: hCard(4) + dwAttrId(4) +
+	// pbAttr(MAX_BUFFER_SIZE_EXTENDED) + cbAttrLen(4) + rv(4).
+	const lenAt = 8 + pcscMaxBufferSizeExt
+	buf := make([]byte, lenAt+8)
 	binary.LittleEndian.PutUint32(buf[0:4], handle)
 	binary.LittleEndian.PutUint32(buf[4:8], attrID)
-	// Request max attribute size
-	binary.LittleEndian.PutUint32(buf[8+pcscMaxBufferSizeExt:8+pcscMaxBufferSizeExt+4], pcscMaxBufferSizeExt) // cbAttrLen
-	// rv = 0
-
+	binary.LittleEndian.PutUint32(buf[lenAt:lenAt+4], pcscMaxBufferSizeExt)
 	if err := sendRecv(pc.conn, pcscCmdGetAttrib, buf); err != nil {
 		return nil, ScardFCommError
 	}
-
-	cbAttrLen := binary.LittleEndian.Uint32(buf[8+pcscMaxBufferSizeExt : 8+pcscMaxBufferSizeExt+4])
-	rv := binary.LittleEndian.Uint32(buf[8+pcscMaxBufferSizeExt+4 : 8+pcscMaxBufferSizeExt+8])
-	if rv != ScardSuccess {
+	if rv := binary.LittleEndian.Uint32(buf[lenAt+4:]); rv != ScardSuccess {
 		return nil, rv
 	}
-
-	if cbAttrLen > pcscMaxBufferSizeExt {
+	n := binary.LittleEndian.Uint32(buf[lenAt : lenAt+4])
+	if n > pcscMaxBufferSizeExt {
 		return nil, ScardFCommError
 	}
-
-	attr := make([]byte, cbAttrLen)
-	copy(attr, buf[8:8+cbAttrLen])
-	return attr, ScardSuccess
+	return slices.Clone(buf[8 : 8+n]), ScardSuccess
 }
 
+// endWaits cancels the waits match selects by closing their
+// connections.
+func (p *PCSCLiteBackend) endWaits(match func(*pcscWaiter) bool) {
+	for w := range p.waiters {
+		if match(w) {
+			w.cancelled.Store(true)
+			_ = w.conn.Close() // the wait sees the error and its flag
+		}
+	}
+}
+
+// Cancel ends the GetStatusChange calls waiting on ctx with
+// SCARD_E_CANCELLED.
 func (p *PCSCLiteBackend) Cancel(ctx uint32) uint32 {
-	// Verify context exists (but don't lock it — it's blocked by GetStatusChange).
-	_, ok := p.getCtx(ctx)
-	if !ok {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.contexts[ctx]; !ok {
 		return ScardEInvalidHandle
 	}
-
-	// pcsclite SCardCancel: open a NEW connection, send SCARD_CANCEL with
-	// hContext, read the response, close the connection. The server finds
-	// the blocked context's connection and sends SCARD_E_CANCELLED on it,
-	// waking up the blocked GetStatusChange.
-	conn, err := p.dial()
-	if err != nil {
-		return ScardENoService
-	}
-	defer conn.Close()
-
-	if err := negotiateVersion(conn); err != nil {
-		return ScardENoService
-	}
-
-	// cancel_struct: hContext(4) + rv(4) = 8 bytes
-	var buf [8]byte
-	binary.LittleEndian.PutUint32(buf[0:4], ctx)
-	if err := sendRecv(conn, pcscCmdCancel, buf[:]); err != nil {
-		return ScardFCommError
-	}
-	return binary.LittleEndian.Uint32(buf[4:8])
+	p.endWaits(func(w *pcscWaiter) bool { return w.ctx == ctx })
+	return ScardSuccess
 }
 
+// Close ends every wait and closes every context's connection, which
+// makes pcscd release the contexts and their card handles. The backend
+// then refuses new contexts.
 func (p *PCSCLiteBackend) Close() error {
 	p.mu.Lock()
+	p.closed = true
+	p.endWaits(func(*pcscWaiter) bool { return true })
 	contexts := p.contexts
 	p.contexts = make(map[uint32]*pcscContext)
 	p.cardCtx = make(map[uint32]uint32)
 	p.cardReader = make(map[uint32]string)
 	p.mu.Unlock()
-
+	var errs []error
 	for _, pc := range contexts {
-		pc.conn.Close()
+		if err := pc.conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			errs = append(errs, err)
+		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
-// cString extracts a null-terminated string from a byte slice.
+// cString returns the text before the first null in b.
 func cString(b []byte) string {
-	for i, c := range b {
-		if c == 0 {
-			return string(b[:i])
-		}
+	if i := slices.Index(b, 0); i >= 0 {
+		return string(b[:i])
 	}
 	return string(b)
 }

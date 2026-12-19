@@ -109,6 +109,18 @@ Check the child viewer window and the connection form for data races.
 just test-window -race
 ```
 
+The pcscd tests run the smart card backend against the installed pcscd.
+The [launcher](../scripts/pcscd-test.sh) starts a private pcscd as the
+current user under bubblewrap, with its socket in a temporary directory,
+so no system pcscd or polkit takes part; the private daemon sees no
+readers. A plain `go test` skips these tests and checks the same backend
+against a stand-in for pcscd. They need bwrap and pcscd. Extra arguments
+such as `-v` go to `go test`.
+
+```bash
+just test-pcscd
+```
+
 The form smoke test runs the desktop client against FreeRDP's shadow
 server on 127.0.0.1. It checks that the form reports a refused connection
 and then turns into the session. It needs Xvfb, xdotool, ImageMagick and
@@ -358,7 +370,10 @@ The repository includes targeted mutation cases.
 - [Smart card cases](../scripts/mutants/rdpdr-scard-tests.json) check
   [the smart card device](../protocol/rdpdr/scard_fixes_test.go)'s
   replies to failed calls, buffer sizes, wire lengths, reader names, its
-  limit on waiting calls and closing its backend. Run the
+  limit on waiting calls and closing its backend, and
+  [the pcsc-lite backend](../protocol/rdpdr/scard_pcsclite_test.go)'s
+  protocol version, timeouts, cancellation, reader name and reply
+  lengths and reader state rules against a stand-in for pcscd. Run the
   [32-bit case](../scripts/mutants/rdpdr-scard-386-tests.json) as a
   32-bit build (`GOARCH=386`), where its length wraps.
   [FuzzScardIOCTL](../protocol/rdpdr/scard_fuzz_test.go) checks the

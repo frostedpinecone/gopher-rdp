@@ -154,6 +154,13 @@ test-gui:
 test-window *flags:
     scripts/gui-window-test.sh "$@"
 
+# Run the smart card backend's tests against the installed pcscd, started privately under bubblewrap; flags such as -v go to go test.
+[group('verification')]
+[linux]
+[positional-arguments]
+test-pcscd *flags:
+    scripts/pcscd-test.sh "$@"
+
 # Vet the packages for an OS, including the files only that OS builds.
 [arg('GOOS', pattern='^(linux|windows|darwin)$')]
 [env('CGO_ENABLED', '0')]
