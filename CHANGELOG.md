@@ -225,6 +225,13 @@
   the specification's examples and FreeRDP but have not been tried
   against a Windows license server. Servers that need no license, such
   as Windows 11, are unaffected.
+- A pointer update can no longer make the client reserve gigabytes.
+  Color and new pointers wider or taller than 96 pixels, and large
+  pointers past 384, the most MS-RDPBCGR allows, are refused before any
+  pixel memory is reserved; a 65535×65535 pointer of a few bytes used to
+  ask for 17 GB. On 32-bit builds, large pointer mask lengths from 2^31
+  up are refused instead of panicking. `pointer.PointerUpdate` is now
+  `pointer.Update`.
 
 ## Inherited upstream history
 

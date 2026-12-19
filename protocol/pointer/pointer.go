@@ -8,6 +8,8 @@ package pointer
 import (
 	"context"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"log/slog"
 )
 
@@ -38,8 +40,27 @@ const (
 	SystemPtrDefault uint32 = 0x00007F00
 )
 
-// PointerUpdate holds the decoded cursor shape after AND/XOR → RGBA conversion.
-type PointerUpdate struct {
+// Pointer size limits (MS-RDPBCGR 2.2.9.1.1.4.4 and 2.2.9.1.2.1.11).
+const (
+	// maxPointerSize is the largest width and height of a color or new
+	// pointer: 96 pixels with LARGE_POINTER_FLAG_96x96, which the client
+	// advertises when the server supports large pointers, else 32.
+	maxPointerSize = 96
+	// maxLargePointerSize is the largest width and height of a large
+	// pointer.
+	maxLargePointerSize = 384
+)
+
+var (
+	// errShort reports pointer data that ends before its fields do.
+	errShort = errors.New("pointer data too short")
+	// errTooLarge reports a pointer wider or taller than MS-RDPBCGR
+	// allows.
+	errTooLarge = errors.New("pointer larger than MS-RDPBCGR allows")
+)
+
+// Update holds the decoded cursor shape after AND/XOR → RGBA conversion.
+type Update struct {
 	CacheIndex uint16
 	HotSpotX   uint16
 	HotSpotY   uint16
@@ -48,7 +69,8 @@ type PointerUpdate struct {
 	Data       []byte // top-down RGBA, Width*Height*4 bytes
 }
 
-// DecodeSystem decodes a TS_SYSTEMPOINTERATTRIBUTE (4 bytes → system pointer type).
+// DecodeSystem decodes a TS_SYSTEMPOINTERATTRIBUTE, the 4-byte system
+// pointer type.
 func DecodeSystem(data []byte) (uint32, error) {
 	if len(data) < 4 {
 		return 0, errShort
@@ -65,24 +87,27 @@ func DecodeCached(data []byte) (uint16, error) {
 }
 
 // DecodeColorPointer decodes a TS_COLORPOINTERATTRIBUTE (24bpp fixed).
-// buf is a reusable RGBA buffer; the returned []byte is the (possibly grown) buf.
-func DecodeColorPointer(log *slog.Logger, buf, data []byte) (PointerUpdate, []byte, error) {
+// buf is a reusable RGBA buffer; the returned []byte is the (possibly
+// grown) buf.
+func DecodeColorPointer(log *slog.Logger, buf, data []byte) (Update, []byte, error) {
 	return decodeColorFields(log, buf, data, 24, false)
 }
 
-// DecodeNewPointer decodes a TS_POINTERATTRIBUTE: xorBpp(u16) prefix + color pointer fields.
-func DecodeNewPointer(log *slog.Logger, buf, data []byte) (PointerUpdate, []byte, error) {
+// DecodeNewPointer decodes a TS_POINTERATTRIBUTE: an xorBpp(u16) prefix
+// and the color pointer fields.
+func DecodeNewPointer(log *slog.Logger, buf, data []byte) (Update, []byte, error) {
 	if len(data) < 2 {
-		return PointerUpdate{}, buf, errShort
+		return Update{}, buf, errShort
 	}
 	xorBpp := int(binary.LittleEndian.Uint16(data[:2]))
 	return decodeColorFields(log, buf, data[2:], xorBpp, false)
 }
 
-// DecodeLargePointer decodes a TS_LARGE_POINTER_ATTRIBUTE: xorBpp(u16) prefix + color fields with u32 lengths.
-func DecodeLargePointer(log *slog.Logger, buf, data []byte) (PointerUpdate, []byte, error) {
+// DecodeLargePointer decodes a TS_LARGE_POINTER_ATTRIBUTE: an
+// xorBpp(u16) prefix and the color pointer fields with u32 lengths.
+func DecodeLargePointer(log *slog.Logger, buf, data []byte) (Update, []byte, error) {
 	if len(data) < 2 {
-		return PointerUpdate{}, buf, errShort
+		return Update{}, buf, errShort
 	}
 	xorBpp := int(binary.LittleEndian.Uint16(data[:2]))
 	return decodeColorFields(log, buf, data[2:], xorBpp, true)
@@ -91,55 +116,58 @@ func DecodeLargePointer(log *slog.Logger, buf, data []byte) (PointerUpdate, []by
 // decodeColorFields parses the common color pointer wire format:
 //
 //	cacheIndex(u16) hotX(u16) hotY(u16) w(u16) h(u16) andLen(u16/u32) xorLen(u16/u32) xorMask[] andMask[]
-func decodeColorFields(log *slog.Logger, buf, data []byte, xorBpp int, large bool) (PointerUpdate, []byte, error) {
-	// Minimum header: 5 × u16 = 10, plus andLen/xorLen fields
-	minHdr := 10
+//
+// It refuses a pointer larger than its format allows before reserving
+// memory for its pixels.
+func decodeColorFields(log *slog.Logger, buf, data []byte, xorBpp int, large bool) (Update, []byte, error) {
+	limit, lengths := maxPointerSize, 4 // 2 × u16
 	if large {
-		minHdr += 8 // 2 × u32
-	} else {
-		minHdr += 4 // 2 × u16
+		limit, lengths = maxLargePointerSize, 8 // 2 × u32
 	}
-	if len(data) < minHdr {
-		return PointerUpdate{}, buf, errShort
+	if len(data) < 10+lengths {
+		return Update{}, buf, errShort
 	}
 
-	pu := PointerUpdate{
+	pu := Update{
 		CacheIndex: binary.LittleEndian.Uint16(data[0:2]),
 		HotSpotX:   binary.LittleEndian.Uint16(data[2:4]),
 		HotSpotY:   binary.LittleEndian.Uint16(data[4:6]),
 		Width:      binary.LittleEndian.Uint16(data[6:8]),
 		Height:     binary.LittleEndian.Uint16(data[8:10]),
 	}
+	if int(pu.Width) > limit || int(pu.Height) > limit {
+		return Update{}, buf, fmt.Errorf("%w: %dx%d, at most %dx%d", errTooLarge, pu.Width, pu.Height, limit, limit)
+	}
 	// Clamp hotspot within cursor bounding box
-	if pu.Width > 0 && pu.HotSpotX > pu.Width-1 {
+	if pu.Width > 0 && pu.HotSpotX >= pu.Width {
 		pu.HotSpotX = pu.Width - 1
 	}
-	if pu.Height > 0 && pu.HotSpotY > pu.Height-1 {
+	if pu.Height > 0 && pu.HotSpotY >= pu.Height {
 		pu.HotSpotY = pu.Height - 1
 	}
 
-	off := 10
-	var andLen, xorLen int
-	if large {
-		andLen = int(binary.LittleEndian.Uint32(data[off : off+4]))
-		xorLen = int(binary.LittleEndian.Uint32(data[off+4 : off+8]))
-		off += 8
-	} else {
-		andLen = int(binary.LittleEndian.Uint16(data[off : off+2]))
-		xorLen = int(binary.LittleEndian.Uint16(data[off+2 : off+4]))
-		off += 4
+	andLen, xorLen := maskLengths(data[10:], large)
+	masks := data[10+lengths:]
+	// 64-bit lengths: a 32-bit int holds no length from 2^31 up.
+	if xorLen+andLen > uint64(len(masks)) {
+		return Update{}, buf, errShort
 	}
-
-	if off+xorLen+andLen > len(data) {
-		return PointerUpdate{}, buf, errShort
-	}
-	xorMask := data[off : off+xorLen]
-	andMask := data[off+xorLen : off+xorLen+andLen]
+	xorMask := masks[:xorLen]
+	andMask := masks[xorLen : xorLen+andLen]
 
 	rgba, buf := convertMasksToRGBA(buf, int(pu.Width), int(pu.Height), xorBpp, xorMask, andMask)
 	pu.Data = rgba
 	log.LogAttrs(context.Background(), slog.LevelDebug, "pointer decoded", slog.Int("width", int(pu.Width)), slog.Int("height", int(pu.Height)), slog.Int("hotX", int(pu.HotSpotX)), slog.Int("hotY", int(pu.HotSpotY)), slog.Int("cacheIdx", int(pu.CacheIndex)))
 	return pu, buf, nil
+}
+
+// maskLengths reads lengthAndMask and lengthXorMask: 16 bits each, or
+// 32 for a large pointer.
+func maskLengths(data []byte, large bool) (andLen, xorLen uint64) {
+	if large {
+		return uint64(binary.LittleEndian.Uint32(data[0:4])), uint64(binary.LittleEndian.Uint32(data[4:8]))
+	}
+	return uint64(binary.LittleEndian.Uint16(data[0:2])), uint64(binary.LittleEndian.Uint16(data[2:4]))
 }
 
 // convertMasksToRGBA converts AND/XOR cursor masks to top-down RGBA.
@@ -155,6 +183,7 @@ func decodeColorFields(log *slog.Logger, buf, data []byte, xorBpp int, large boo
 // halo into surrounding transparent pixels. This keeps cursors like the
 // Windows I-beam visible on both light and dark backgrounds.
 // 32bpp special: when AND=0 and XOR alpha != 0, use XOR alpha directly.
+// Pixels past the end of a mask are transparent.
 func convertMasksToRGBA(buf []byte, w, h, bpp int, xorMask, andMask []byte) (rgba []byte, outBuf []byte) {
 	needed := w * h * 4
 	if cap(buf) < needed {
@@ -165,183 +194,155 @@ func convertMasksToRGBA(buf []byte, w, h, bpp int, xorMask, andMask []byte) (rgb
 	// Track XOR-invert pixel positions so the halo pass can distinguish them
 	// from legitimate opaque-black cursor pixels (e.g. the arrow outline).
 	invertMask := make([]bool, w*h)
-
-	// AND mask stride: 1bpp, rows 2-byte aligned
-	andStride := ((w + 7) / 8)
-	andStride = (andStride + 1) &^ 1
-
-	// XOR mask stride: variable bpp, rows 2-byte aligned
-	var xorStride int
-	if bpp >= 8 {
-		xorStride = w * (bpp / 8)
-		xorStride = (xorStride + 1) &^ 1
-	} else {
-		// 1bpp XOR mask
-		xorStride = ((w + 7) / 8)
-		xorStride = (xorStride + 1) &^ 1
-	}
-
-	for y := range h {
-		// AND mask is always top-down for the rows we read, but the
-		// convention depends on bpp. For bpp>=8 the masks are bottom-up
-		// (like DIB), for 1bpp they're top-down.
-		var andRow, xorRow []byte
-		if bpp >= 8 {
-			// Bottom-up: row 0 of the mask = bottom row on screen
-			srcY := h - 1 - y
-			if srcY*andStride < len(andMask) {
-				andRow = andMask[srcY*andStride:]
-			}
-			if srcY*xorStride < len(xorMask) {
-				xorRow = xorMask[srcY*xorStride:]
-			}
-		} else {
-			if y*andStride < len(andMask) {
-				andRow = andMask[y*andStride:]
-			}
-			if y*xorStride < len(xorMask) {
-				xorRow = xorMask[y*xorStride:]
-			}
-		}
-
-		dstOff := y * w * 4
-		for x := range w {
-			di := dstOff + x*4
-			// Read AND bit
-			andBit := byte(1) // default transparent if andMask too short
-			if andRow != nil && x/8 < len(andRow) {
-				andBit = (andRow[x/8] >> (7 - uint(x%8))) & 1
-			}
-
-			var r, g, b, a byte
-			switch {
-			case bpp == 32 && xorRow != nil && x*4+3 < len(xorRow):
-				b = xorRow[x*4]
-				g = xorRow[x*4+1]
-				r = xorRow[x*4+2]
-				xa := xorRow[x*4+3]
-				if andBit == 0 {
-					if xa != 0 {
-						a = xa // per-pixel alpha
-					} else {
-						a = 0xFF
-					}
-				} else {
-					a = 0 // transparent
-				}
-			case bpp == 24 && xorRow != nil && x*3+2 < len(xorRow):
-				b = xorRow[x*3]
-				g = xorRow[x*3+1]
-				r = xorRow[x*3+2]
-				if andBit == 0 {
-					a = 0xFF
-				} else if r == 0 && g == 0 && b == 0 {
-					a = 0
-				} else {
-					// XOR-invert pixel → opaque black, halo pass adds the white outline
-					r, g, b, a = 0, 0, 0, 0xFF
-					invertMask[y*w+x] = true
-				}
-			case bpp == 16 && xorRow != nil && x*2+1 < len(xorRow):
-				pixel := uint16(xorRow[x*2]) | uint16(xorRow[x*2+1])<<8
-				if andBit == 0 {
-					r5 := byte((pixel >> 11) & 0x1F)
-					g6 := byte((pixel >> 5) & 0x3F)
-					b5 := byte(pixel & 0x1F)
-					r = (r5 << 3) | (r5 >> 2)
-					g = (g6 << 2) | (g6 >> 4)
-					b = (b5 << 3) | (b5 >> 2)
-					a = 0xFF
-				} else if pixel == 0 {
-					a = 0
-				} else {
-					// XOR-invert pixel → opaque black, halo pass adds the white outline
-					r, g, b, a = 0, 0, 0, 0xFF
-					invertMask[y*w+x] = true
-				}
-			case bpp == 1:
-				// Monochrome: XOR is 1bpp
-				xorBit := byte(0)
-				if xorRow != nil && x/8 < len(xorRow) {
-					xorBit = (xorRow[x/8] >> (7 - uint(x%8))) & 1
-				}
-				if andBit == 0 {
-					if xorBit == 0 {
-						r, g, b, a = 0, 0, 0, 0xFF // black opaque
-					} else {
-						r, g, b, a = 0xFF, 0xFF, 0xFF, 0xFF // white opaque
-					}
-				} else {
-					if xorBit == 0 {
-						a = 0 // transparent
-					} else {
-						// XOR-invert pixel → opaque black, halo pass adds the white outline
-						r, g, b, a = 0, 0, 0, 0xFF
-						invertMask[y*w+x] = true
-					}
-				}
-			default:
-				// Unknown/missing data: transparent
-				a = 0
-			}
-
-			rgba[di] = r
-			rgba[di+1] = g
-			rgba[di+2] = b
-			rgba[di+3] = a
-		}
-	}
-
-	// Halo pass: paint a 1-pixel opaque-white outline into transparent pixels
-	// adjacent to any XOR-invert pixel. This makes the cursor visible on both
-	// light and dark backgrounds (real XOR-with-screen isn't possible for a
-	// static CSS cursor image).
 	hasInvert := false
-	for _, v := range invertMask {
-		if v {
-			hasInvert = true
-			break
+	layout := newMaskLayout(w, h, bpp)
+	for y := range h {
+		andRow, xorRow := layout.rows(y, andMask, xorMask)
+		for x := range w {
+			px, invert := convertPixel(bpp, xorRow, x, maskBit(andRow, x, 1))
+			copy(rgba[(y*w+x)*4:], px[:])
+			invertMask[y*w+x] = invert
+			hasInvert = hasInvert || invert
 		}
 	}
 	if hasInvert {
-		for y := range h {
-			for x := range w {
-				di := (y*w + x) * 4
-				if rgba[di+3] != 0 {
-					continue // already opaque — don't overwrite cursor content
-				}
-				neighbor := false
-			neighbors:
-				for dy := -1; dy <= 1; dy++ {
-					for dx := -1; dx <= 1; dx++ {
-						if dx == 0 && dy == 0 {
-							continue
-						}
-						ny, nx := y+dy, x+dx
-						if ny < 0 || ny >= h || nx < 0 || nx >= w {
-							continue
-						}
-						if invertMask[ny*w+nx] {
-							neighbor = true
-							break neighbors
-						}
-					}
-				}
-				if neighbor {
-					rgba[di] = 0xFF
-					rgba[di+1] = 0xFF
-					rgba[di+2] = 0xFF
-					rgba[di+3] = 0xFF
-				}
-			}
-		}
+		addHalo(rgba, invertMask, w, h)
 	}
-
 	return rgba, buf
 }
 
-type shortErr string
+// maskLayout says where each screen row's mask data starts: the AND and
+// XOR row lengths, padded to 2 bytes, and whether rows run bottom-up.
+type maskLayout struct {
+	h                    int
+	andStride, xorStride int
+	bottomUp             bool
+}
 
-func (e shortErr) Error() string { return string(e) }
+// newMaskLayout returns the layout of a w×h pointer with bpp-bit XOR
+// data. Masks of 8 bpp and more are bottom-up like a DIB; 1bpp ones
+// are top-down.
+func newMaskLayout(w, h, bpp int) maskLayout {
+	l := maskLayout{h: h, andStride: monoStride(w), xorStride: monoStride(w), bottomUp: bpp >= 8}
+	if bpp >= 8 {
+		l.xorStride = (w*(bpp/8) + 1) &^ 1
+	}
+	return l
+}
 
-var errShort = shortErr("pointer data too short")
+// monoStride is the length of a 1bpp row of w pixels, padded to 2 bytes.
+func monoStride(w int) int {
+	return ((w+7)/8 + 1) &^ 1
+}
+
+// rows returns the AND and XOR mask data from the start of screen row y,
+// nil where a mask ends before it.
+func (l maskLayout) rows(y int, andMask, xorMask []byte) (andRow, xorRow []byte) {
+	src := y
+	if l.bottomUp {
+		src = l.h - 1 - y
+	}
+	return rowFrom(andMask, src*l.andStride), rowFrom(xorMask, src*l.xorStride)
+}
+
+// rowFrom returns mask from off on, or nil if the mask ends before off.
+func rowFrom(mask []byte, off int) []byte {
+	if off < len(mask) {
+		return mask[off:]
+	}
+	return nil
+}
+
+// maskBit returns bit x of a 1bpp row, most significant bit first, or
+// missing if the row ends before it.
+func maskBit(row []byte, x int, missing byte) byte {
+	if x/8 >= len(row) {
+		return missing
+	}
+	return (row[x/8] >> (7 - uint(x%8))) & 1
+}
+
+// convertPixel returns the RGBA color of pixel x of an XOR row and
+// whether it is an XOR-invert pixel. Depths other than 1, 16, 24 and
+// 32, and pixels past the end of the row, are transparent.
+func convertPixel(bpp int, xorRow []byte, x int, andBit byte) (rgba [4]byte, invert bool) {
+	switch {
+	case bpp == 32 && x*4+3 < len(xorRow):
+		return pixel32(xorRow[x*4:x*4+4], andBit), false
+	case bpp == 24 && x*3+2 < len(xorRow):
+		r, g, b := xorRow[x*3+2], xorRow[x*3+1], xorRow[x*3]
+		return maskedPixel(r, g, b, r == 0 && g == 0 && b == 0, andBit)
+	case bpp == 16 && x*2+1 < len(xorRow):
+		return pixel16(uint16(xorRow[x*2])|uint16(xorRow[x*2+1])<<8, andBit)
+	case bpp == 1:
+		v := 0xFF * maskBit(xorRow, x, 0)
+		return maskedPixel(v, v, v, v == 0, andBit)
+	default:
+		return [4]byte{}, false
+	}
+}
+
+// pixel32 converts a BGRA pixel. With the AND bit clear it takes the
+// pixel's alpha, or opaque when that is 0; with the bit set the pixel
+// keeps its color but is transparent.
+func pixel32(bgra []byte, andBit byte) [4]byte {
+	a := byte(0)
+	if andBit == 0 {
+		a = bgra[3]
+		if a == 0 {
+			a = 0xFF
+		}
+	}
+	return [4]byte{bgra[2], bgra[1], bgra[0], a}
+}
+
+// pixel16 converts an RGB565 pixel, expanding each channel to 8 bits.
+func pixel16(pixel uint16, andBit byte) ([4]byte, bool) {
+	r5 := byte((pixel >> 11) & 0x1F)
+	g6 := byte((pixel >> 5) & 0x3F)
+	b5 := byte(pixel & 0x1F)
+	return maskedPixel((r5<<3)|(r5>>2), (g6<<2)|(g6>>4), (b5<<3)|(b5>>2), pixel == 0, andBit)
+}
+
+// maskedPixel applies the AND bit to a color: opaque when the bit is
+// clear; transparent over black when it is set; otherwise an XOR-invert
+// pixel, drawn opaque black.
+func maskedPixel(r, g, b byte, black bool, andBit byte) ([4]byte, bool) {
+	switch {
+	case andBit == 0:
+		return [4]byte{r, g, b, 0xFF}, false
+	case black:
+		return [4]byte{}, false
+	default:
+		return [4]byte{0, 0, 0, 0xFF}, true
+	}
+}
+
+// addHalo paints a 1-pixel opaque-white outline into transparent pixels
+// next to an XOR-invert pixel. This makes the cursor visible on both
+// light and dark backgrounds (real XOR-with-screen isn't possible for a
+// static CSS cursor image).
+func addHalo(rgba []byte, invertMask []bool, w, h int) {
+	for y := range h {
+		for x := range w {
+			di := (y*w + x) * 4
+			// Opaque pixels keep the cursor's own content.
+			if rgba[di+3] == 0 && nearInvert(invertMask, w, h, x, y) {
+				copy(rgba[di:di+4], []byte{0xFF, 0xFF, 0xFF, 0xFF})
+			}
+		}
+	}
+}
+
+// nearInvert reports whether one of the up to 8 neighbors of (x, y) is
+// an XOR-invert pixel. The pixel itself is never one: those are opaque.
+func nearInvert(invertMask []bool, w, h, x, y int) bool {
+	for ny := max(y-1, 0); ny <= min(y+1, h-1); ny++ {
+		for nx := max(x-1, 0); nx <= min(x+1, w-1); nx++ {
+			if invertMask[ny*w+nx] {
+				return true
+			}
+		}
+	}
+	return false
+}

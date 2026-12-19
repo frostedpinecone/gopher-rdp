@@ -2998,7 +2998,7 @@ func (c *Client) handlePointerCached(data []byte) {
 
 // cacheAndNotifyPointer stores an owned copy of the pointer RGBA data in the
 // cache (since pointerBuf is reused) and notifies the callback.
-func (c *Client) cacheAndNotifyPointer(pu *pointer.PointerUpdate) {
+func (c *Client) cacheAndNotifyPointer(pu *pointer.Update) {
 	update := &PointerUpdate{
 		Type:       PointerShape,
 		CacheIndex: pu.CacheIndex,

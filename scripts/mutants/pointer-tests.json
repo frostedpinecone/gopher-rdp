@@ -1,0 +1,226 @@
+[
+  {
+    "name": "Accept any pointer size",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\tif int(pu.Width) > limit || int(pu.Height) > limit {",
+    "new": "\tif false && int(pu.Width) > limit || false && int(pu.Height) > limit {"
+  },
+  {
+    "name": "Check only the width",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\tif int(pu.Width) > limit || int(pu.Height) > limit {",
+    "new": "\tif int(pu.Width) > limit || false && int(pu.Height) > limit {"
+  },
+  {
+    "name": "Check only the height",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\tif int(pu.Width) > limit || int(pu.Height) > limit {",
+    "new": "\tif false && int(pu.Width) > limit || int(pu.Height) > limit {"
+  },
+  {
+    "name": "Allow one pixel more",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\tif int(pu.Width) > limit || int(pu.Height) > limit {",
+    "new": "\tif int(pu.Width) > limit+1 || int(pu.Height) > limit+1 {"
+  },
+  {
+    "name": "Refuse the largest pointer",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\tif int(pu.Width) > limit || int(pu.Height) > limit {",
+    "new": "\tif int(pu.Width) >= limit || int(pu.Height) >= limit {"
+  },
+  {
+    "name": "Give large pointers the small limit",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\t\tlimit, lengths = maxLargePointerSize, 8",
+    "new": "\t\tlimit, lengths = maxPointerSize, 8"
+  },
+  {
+    "name": "Give every pointer the large limit",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\tlimit, lengths := maxPointerSize, 4",
+    "new": "\tlimit, lengths := maxLargePointerSize, 4"
+  },
+  {
+    "name": "Accept any mask length",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\tif xorLen+andLen > uint64(len(masks)) {",
+    "new": "\tif false && xorLen+andLen > uint64(len(masks)) {"
+  },
+  {
+    "name": "Compare mask lengths in 32 bits",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\tif xorLen+andLen > uint64(len(masks)) {",
+    "new": "\tif int32(xorLen+andLen) > int32(len(masks)) {"
+  },
+  {
+    "name": "Read 16-bit lengths from a large pointer",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\tif large {\n\t\treturn uint64(",
+    "new": "\tif false && large {\n\t\treturn uint64("
+  },
+  {
+    "name": "Swap the large mask lengths",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "return uint64(binary.LittleEndian.Uint32(data[0:4])), uint64(binary.LittleEndian.Uint32(data[4:8]))",
+    "new": "return uint64(binary.LittleEndian.Uint32(data[4:8])), uint64(binary.LittleEndian.Uint32(data[0:4]))"
+  },
+  {
+    "name": "Swap the mask lengths",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "return uint64(binary.LittleEndian.Uint16(data[0:2])), uint64(binary.LittleEndian.Uint16(data[2:4]))",
+    "new": "return uint64(binary.LittleEndian.Uint16(data[2:4])), uint64(binary.LittleEndian.Uint16(data[0:2]))"
+  },
+  {
+    "name": "Leave the hot spot's x unclamped",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\tif pu.Width > 0 && pu.HotSpotX >= pu.Width {",
+    "new": "\tif false && pu.Width > 0 && pu.HotSpotX >= pu.Width {"
+  },
+  {
+    "name": "Leave the hot spot's y unclamped",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\tif pu.Height > 0 && pu.HotSpotY >= pu.Height {",
+    "new": "\tif false && pu.Height > 0 && pu.HotSpotY >= pu.Height {"
+  },
+  {
+    "name": "Clamp the hot spot of an empty pointer",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\tif pu.Width > 0 && pu.HotSpotX >= pu.Width {",
+    "new": "\tif pu.Width >= 0 && pu.HotSpotX >= pu.Width {"
+  },
+  {
+    "name": "Ignore the AND bit for 32bpp alpha",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\ta := byte(0)\n\tif andBit == 0 {",
+    "new": "\ta := byte(0)\n\tif andBit == 0 || true {"
+  },
+  {
+    "name": "Keep a zero 32bpp alpha",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\t\tif a == 0 {\n\t\t\ta = 0xFF",
+    "new": "\t\tif false && a == 0 {\n\t\t\ta = 0xFF"
+  },
+  {
+    "name": "Swap red and blue at 24bpp",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\t\tr, g, b := xorRow[x*3+2], xorRow[x*3+1], xorRow[x*3]",
+    "new": "\t\tr, g, b := xorRow[x*3], xorRow[x*3+1], xorRow[x*3+2]"
+  },
+  {
+    "name": "Expand green as 5 bits",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "(g6<<2)|(g6>>4)",
+    "new": "(g6<<3)|(g6>>2)"
+  },
+  {
+    "name": "Read 16bpp big-endian",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "uint16(xorRow[x*2])|uint16(xorRow[x*2+1])<<8",
+    "new": "uint16(xorRow[x*2])<<8|uint16(xorRow[x*2+1])"
+  },
+  {
+    "name": "Draw XOR-invert pixels white",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\t\treturn [4]byte{0, 0, 0, 0xFF}, true",
+    "new": "\t\treturn [4]byte{0xFF, 0xFF, 0xFF, 0xFF}, true"
+  },
+  {
+    "name": "Make masked black opaque",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\tcase black:\n\t\treturn [4]byte{}, false",
+    "new": "\tcase false && black:\n\t\treturn [4]byte{}, false"
+  },
+  {
+    "name": "Read mask bits least significant first",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\treturn (row[x/8] >> (7 - uint(x%8))) & 1",
+    "new": "\treturn (row[x/8] >> uint(x%8)) & 1"
+  },
+  {
+    "name": "Treat missing AND bits as opaque",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "maskBit(andRow, x, 1))",
+    "new": "maskBit(andRow, x, 0))"
+  },
+  {
+    "name": "Read 1bpp masks bottom-up",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "bottomUp: bpp >= 8}",
+    "new": "bottomUp: bpp >= 1}"
+  },
+  {
+    "name": "Pad 1bpp rows to 4 bytes",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\treturn ((w+7)/8 + 1) &^ 1",
+    "new": "\treturn ((w+7)/8 + 3) &^ 3"
+  },
+  {
+    "name": "Leave color rows unpadded",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\t\tl.xorStride = (w*(bpp/8) + 1) &^ 1",
+    "new": "\t\tl.xorStride = w * (bpp / 8)"
+  },
+  {
+    "name": "Skip the halo",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\tif hasInvert {",
+    "new": "\tif false && hasInvert {"
+  },
+  {
+    "name": "Remember only the last XOR-invert pixel",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\t\t\thasInvert = hasInvert || invert",
+    "new": "\t\t\thasInvert = invert"
+  },
+  {
+    "name": "Look for XOR-invert pixels only in the same row",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\tfor ny := max(y-1, 0); ny <= min(y+1, h-1); ny++ {",
+    "new": "\tfor ny := y; ny <= y; ny++ {"
+  },
+  {
+    "name": "Paint the halo over opaque pixels",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\t\t\tif rgba[di+3] == 0 && nearInvert(",
+    "new": "\t\t\tif (true || rgba[di+3] == 0) && nearInvert("
+  },
+  {
+    "name": "Reuse no buffer",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "old": "\tif cap(buf) < needed {",
+    "new": "\tif true || cap(buf) < needed {"
+  }
+]

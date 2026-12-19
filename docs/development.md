@@ -299,6 +299,12 @@ The repository includes targeted mutation cases.
   from the MS-RDPELE formulas, separately from the Go code.
   [FuzzDecodeLicensing](../protocol/lic/lic_fuzz_test.go) runs the
   decoders for the server's licensing messages.
+- [Pointer cases](../scripts/mutants/pointer-tests.json) check the
+  [pointer decoders](../protocol/pointer/convert_test.go)' size limits,
+  mask lengths and hot spot, and every step of the mask conversion
+  against hashes of its output for each depth, taken before it was split
+  into steps. [FuzzDecodePointer](../protocol/pointer/pointer_fuzz_test.go)
+  checks the size, data and hot spot of every pointer that decodes.
 - [Packet framing cases](../scripts/mutants/framing-tests.json) check dynamic
   channel fragments, monitor layouts, fast-path updates, TPKT writes and
   X.224 negotiation with in-memory transports.

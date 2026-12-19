@@ -6,6 +6,8 @@ import (
 	"testing"
 )
 
+// TestDecodeSystem checks the null and default system pointers and a
+// short message.
 func TestDecodeSystem(t *testing.T) {
 	tests := []struct {
 		name string
@@ -33,6 +35,7 @@ func TestDecodeSystem(t *testing.T) {
 	}
 }
 
+// TestDecodeCached checks the cache index and a short message.
 func TestDecodeCached(t *testing.T) {
 	data := []byte{0x05, 0x00}
 	idx, err := DecodeCached(data)
@@ -49,6 +52,8 @@ func TestDecodeCached(t *testing.T) {
 	}
 }
 
+// TestDecodeColorPointer checks a 2x2 24bpp pointer's fields and its
+// bottom-up rows.
 func TestDecodeColorPointer(t *testing.T) {
 	// Build a 2x2 24bpp color pointer
 	w, h := 2, 2
@@ -108,6 +113,7 @@ func TestDecodeColorPointer(t *testing.T) {
 	}
 }
 
+// TestDecodeNewPointer checks a 32bpp pointer's per-pixel alpha.
 func TestDecodeNewPointer(t *testing.T) {
 	// 2x1 32bpp with per-pixel alpha
 	w, h := 2, 1
@@ -156,6 +162,8 @@ func TestDecodeNewPointer(t *testing.T) {
 	}
 }
 
+// TestTransparency checks a transparent pixel next to an XOR-invert
+// pixel, which the halo paints white.
 func TestTransparency(t *testing.T) {
 	// 2x1 24bpp: AND=1+XOR=black → transparent, AND=1+XOR=white → XOR-invert
 	// (rendered as opaque black with white halo painted into transparent neighbors).
@@ -198,6 +206,7 @@ func TestTransparency(t *testing.T) {
 	}
 }
 
+// TestDecodeLargePointer checks a large pointer's 32-bit lengths.
 func TestDecodeLargePointer(t *testing.T) {
 	// 1x1 32bpp large pointer (u32 lengths)
 	w, h := 1, 1
@@ -231,6 +240,7 @@ func TestDecodeLargePointer(t *testing.T) {
 	}
 }
 
+// TestMonochrome checks a 1bpp pointer's opaque and XOR-invert pixels.
 func TestMonochrome(t *testing.T) {
 	// 8x1 monochrome (1bpp) cursor
 	w, h := 8, 1
@@ -281,6 +291,7 @@ func TestMonochrome(t *testing.T) {
 	}
 }
 
+// TestBufferReuse checks that the RGBA buffer is reused across calls.
 func TestBufferReuse(t *testing.T) {
 	// Verify that the buf parameter is reused across calls
 	w, h := 1, 1
