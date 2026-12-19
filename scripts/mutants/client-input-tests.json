@@ -190,5 +190,37 @@
     "run": "^(TestMonitorSize|TestHandlerResize|TestHandlerResizeMultiConstraints)$",
     "old": "if v > maxMonitorSize {",
     "new": "if v > maxMonitorSize+1 {"
+  },
+  {
+    "name": "Keep the layout from the start for reconnects",
+    "file": "client.go",
+    "package": ".",
+    "old": "\tc.opts.Monitors = monitorConfigs(monitors)\n",
+    "new": "\t_ = monitorConfigs(monitors)\n",
+    "run": "^TestReconnectKeepsMonitorLayout$"
+  },
+  {
+    "name": "Announce the sizes a layout asked for",
+    "file": "client.go",
+    "package": ".",
+    "old": "\t\tw, h := disp.MonitorSize(int64(m.Width), int64(m.Height))\n\t\tconfigs[i]",
+    "new": "\t\tw, h := uint16(m.Width), uint16(m.Height)\n\t\tconfigs[i]",
+    "run": "^TestReconnectKeepsMonitorLayout$"
+  },
+  {
+    "name": "Announce every monitor but the primary as primary",
+    "file": "client.go",
+    "package": ".",
+    "old": "\t\t\tPrimary: m.Flags&disp.MonitorLayoutPrimary != 0,",
+    "new": "\t\t\tPrimary: m.Flags&disp.MonitorLayoutPrimary == 0,",
+    "run": "^TestReconnectKeepsMonitorLayout$"
+  },
+  {
+    "name": "Announce positions with their axes swapped",
+    "file": "client.go",
+    "package": ".",
+    "old": "\t\t\tX: int(m.Left), Y: int(m.Top), Width: int(w), Height: int(h),",
+    "new": "\t\t\tX: int(m.Top), Y: int(m.Left), Width: int(w), Height: int(h),",
+    "run": "^TestReconnectKeepsMonitorLayout$"
   }
 ]

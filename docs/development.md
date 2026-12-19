@@ -257,7 +257,9 @@ and run it again.
   changes nothing outside its destination.
 - [Input and resize cases](../scripts/mutants/client-input-tests.json)
   check how mouse, wheel and refresh positions are clamped, the desktop
-  size a resize stores and the box a multi-monitor layout spans.
+  size a resize stores, the box a multi-monitor layout spans and the
+  layout a [replacement connection](../client_layout_test.go) announces
+  after a multi-monitor resize.
 - [Connection cases](../scripts/mutants/client-connect-tests.json) check
   the order of TLS and CredSSP retries, the TLS-only and legacy fallbacks,
   refused credentials, certificate checks, the TLS time limit and that

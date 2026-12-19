@@ -98,6 +98,7 @@ type Options struct {
 	// When set, defines the pre-connect monitor topology sent via TS_UD_CS_MONITOR.
 	// Exactly one monitor must be marked Primary and must be at position (0,0).
 	// When nil, single-monitor behavior is used (Width x Height).
+	// [Client.ResizeMulti] replaces it, so that a reconnect keeps the layout.
 	Monitors []MonitorConfig
 
 	// Logging

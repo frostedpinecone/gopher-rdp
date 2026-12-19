@@ -353,6 +353,13 @@
   same details from the new `OnReconnectAttempt` callback, and the error
   that ends an exhausted recovery now wraps the last attempt's error
   besides `ErrReconnectFailed`.
+- A multi-monitor session keeps its current layout when it reconnects.
+  `ResizeMulti`, which the multi-monitor web and desktop viewers call as
+  monitors attach or resize, changed only the desktop size, so a
+  reconnect went back to the layout the session started with. On a
+  server without the display channel, where a multi-monitor resize
+  reconnects at once, the new layout was lost. `ResizeMulti` now also
+  stores the layout in `Options.Monitors`.
 
 ## Inherited upstream history
 

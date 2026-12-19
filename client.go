@@ -4008,8 +4008,9 @@ func (c *Client) resizeAfterGrace() {
 // Each monitor in the slice describes position, size, and flags. Exactly one
 // monitor must have the primary flag (0x01). The box that spans all
 // monitors, at the sizes the display channel requests, becomes the
-// session's size during reactivation. ResizeMulti copies monitors, so the
-// caller may reuse the slice.
+// session's size during reactivation. The layout also replaces
+// [Options.Monitors], so that a reconnect announces it. ResizeMulti
+// copies monitors, so the caller may reuse the slice.
 //
 // If the display control channel isn't ready yet, the layout is queued and
 // sent automatically when the channel opens.
@@ -4023,6 +4024,7 @@ func (c *Client) ResizeMulti(monitors []disp.MonitorLayout) error {
 		return err
 	}
 	c.opts.Width, c.opts.Height = width, height
+	c.opts.Monitors = monitorConfigs(monitors)
 
 	if c.dispHandler == nil {
 		// Server doesn't support DISP (pre-Win8): reconnect with new dimensions.
@@ -4041,6 +4043,21 @@ func (c *Client) ResizeMulti(monitors []disp.MonitorLayout) error {
 		return err
 	}
 	return nil
+}
+
+// monitorConfigs returns a display channel layout as the monitors a
+// connection announces, at the sizes the display channel requests.
+// Their scale is not part of that announcement.
+func monitorConfigs(monitors []disp.MonitorLayout) []MonitorConfig {
+	configs := make([]MonitorConfig, len(monitors))
+	for i, m := range monitors {
+		w, h := disp.MonitorSize(int64(m.Width), int64(m.Height))
+		configs[i] = MonitorConfig{
+			X: int(m.Left), Y: int(m.Top), Width: int(w), Height: int(h),
+			Primary: m.Flags&disp.MonitorLayoutPrimary != 0,
+		}
+	}
+	return configs
 }
 
 // layoutSize gives monitors without their own DPI scale the session's

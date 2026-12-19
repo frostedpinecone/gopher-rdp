@@ -137,7 +137,7 @@ triggers neither `OnReconnected` nor `OnDisconnect`. Repeated calls to
 | Render strided graphics | `OnStridedBitmap` borrows surface memory until the callback returns. Respect the byte stride. Keep `OnBitmap` for other paths. |
 | Show the pointer | `OnPointer` reports hidden, default, shape or cached cursor updates. A new shape carries top-down RGBA pixels and a hotspot. |
 | Send input | Use `SendKeyboard`, `SendKeyboardExtended`, `SendUnicode`, `SendMouse` or `SendMouseWheel` and handle their errors. Mouse positions outside 0 to 65535 stop at the nearest edge. Each `SendUnicode` event carries one UTF-16 unit, so send a character outside the Basic Multilingual Plane, such as most emoji, as its two surrogates. `SendKeyboard` always clears the extended-key flag, so send arrows, navigation keys, right-hand Ctrl and Alt, numpad Enter and divide, Print Screen, the Windows keys and the context menu key with `SendKeyboardExtended`. |
-| Change display layout | `Resize` or `ResizeMulti` requests the change. The display channel requests an even width and sides of 200 to 8192 pixels, and `OnResize` reports the resulting size. Use `RefreshRect` to request a redraw. |
+| Change display layout | `Resize` or `ResizeMulti` requests the change. The display channel requests an even width and sides of 200 to 8192 pixels, and `OnResize` reports the resulting size. `ResizeMulti` also stores the layout in `Options.Monitors`, so a reconnect keeps it. Use `RefreshRect` to request a redraw. |
 | Play or capture sound | Handle `OnAudioData` and `OnAudioClose`. For input, use `OnAudioInputOpen`, `AudioInputFormat`, `SendAudioInput` and `OnAudioInputClose`. |
 | Handle a dynamic channel | Register `OnDynChannel` before connecting. |
 
