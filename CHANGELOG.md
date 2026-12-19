@@ -368,6 +368,11 @@
   server's final reason, instead of always `Disconnected (web viewer
   closed)`. Applications that call `web.NewAutoWebHandler` pass a
   function that sees the client before it connects, or nil.
+- The client's clipboard, audio input, camera, resize and EGFX surface
+  dump methods no longer race with a reconnect replacing the channel
+  handlers they use, or with the server opening the display or graphics
+  channel. The race detector found it when a browser monitor attached
+  during a reconnect.
 
 ## Inherited upstream history
 

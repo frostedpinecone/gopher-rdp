@@ -1,0 +1,122 @@
+[
+  {
+    "name": "Clear handlers without the lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHandlerAccessDuringReconnect$",
+    "old": "\tc.handlerMu.Lock()\n\tdefer c.handlerMu.Unlock()\n\tc.dvc = nil",
+    "new": "\tc.dvc = nil"
+  },
+  {
+    "name": "Read handlers without the lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHandlerAccessDuringReconnect$",
+    "old": "\tc.handlerMu.RLock()\n\tdefer c.handlerMu.RUnlock()\n\treturn *field",
+    "new": "\treturn *field"
+  },
+  {
+    "name": "Store handlers without the lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHandlerAccessDuringReconnect$",
+    "old": "\tc.handlerMu.Lock()\n\t*field = handler\n\tc.handlerMu.Unlock()",
+    "new": "\t*field = handler"
+  },
+  {
+    "name": "Read the handler in SendAudioInput without the lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHandlerAccessDuringReconnect$/^SendAudioInput$",
+    "old": "func (c *Client) SendAudioInput(pcm []byte) error {\n\tinput := loadHandler(c, &c.audinHandler)",
+    "new": "func (c *Client) SendAudioInput(pcm []byte) error {\n\tinput := c.audinHandler"
+  },
+  {
+    "name": "Read the handler in AudioInputFormat without the lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHandlerAccessDuringReconnect$/^AudioInputFormat$",
+    "old": "func (c *Client) AudioInputFormat() (audin.AudioFormat, bool) {\n\tinput := loadHandler(c, &c.audinHandler)",
+    "new": "func (c *Client) AudioInputFormat() (audin.AudioFormat, bool) {\n\tinput := c.audinHandler"
+  },
+  {
+    "name": "Read the handler in SendCameraSample without the lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHandlerAccessDuringReconnect$/^SendCameraSample$",
+    "old": "func (c *Client) SendCameraSample(nalData []byte) {\n\tcamera := loadHandler(c, &c.rdpecamHandler)",
+    "new": "func (c *Client) SendCameraSample(nalData []byte) {\n\tcamera := c.rdpecamHandler"
+  },
+  {
+    "name": "Read the handler in SetClipboardEnabled without the lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHandlerAccessDuringReconnect$/^SetClipboardEnabled$",
+    "old": "func (c *Client) SetClipboardEnabled(enabled bool) {\n\tclip := loadHandler(c, &c.clipHandler)",
+    "new": "func (c *Client) SetClipboardEnabled(enabled bool) {\n\tclip := c.clipHandler"
+  },
+  {
+    "name": "Read the handler in SetClipboard without the lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHandlerAccessDuringReconnect$/^SetClipboard$",
+    "old": "func (c *Client) SetClipboard(text string) error {\n\tclip := loadHandler(c, &c.clipHandler)",
+    "new": "func (c *Client) SetClipboard(text string) error {\n\tclip := c.clipHandler"
+  },
+  {
+    "name": "Read the handler in SetClipboardImage without the lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHandlerAccessDuringReconnect$/^SetClipboardImage$",
+    "old": "func (c *Client) SetClipboardImage(pngData []byte) error {\n\tclip := loadHandler(c, &c.clipHandler)",
+    "new": "func (c *Client) SetClipboardImage(pngData []byte) error {\n\tclip := c.clipHandler"
+  },
+  {
+    "name": "Read the handler in RequestClipboard without the lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHandlerAccessDuringReconnect$/^RequestClipboard$",
+    "old": "func (c *Client) RequestClipboard() error {\n\tclip := loadHandler(c, &c.clipHandler)",
+    "new": "func (c *Client) RequestClipboard() error {\n\tclip := c.clipHandler"
+  },
+  {
+    "name": "Read the handler in RequestClipboardImage without the lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHandlerAccessDuringReconnect$/^RequestClipboardImage$",
+    "old": "func (c *Client) RequestClipboardImage() error {\n\tclip := loadHandler(c, &c.clipHandler)",
+    "new": "func (c *Client) RequestClipboardImage() error {\n\tclip := c.clipHandler"
+  },
+  {
+    "name": "Read the handler in DumpEGFXSurfaces without the lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHandlerAccessDuringReconnect$/^DumpEGFXSurfaces$",
+    "old": "func (c *Client) DumpEGFXSurfaces() []string {\n\tgfx := loadHandler(c, &c.egfxHandler)",
+    "new": "func (c *Client) DumpEGFXSurfaces() []string {\n\tgfx := c.egfxHandler"
+  },
+  {
+    "name": "Read the handler in Resize without the lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHandlerAccessDuringReconnect$/^Resize$",
+    "old": "func (c *Client) Resize(width, height int) error {\n\tcontrol := loadHandler(c, &c.dispHandler)",
+    "new": "func (c *Client) Resize(width, height int) error {\n\tcontrol := c.dispHandler"
+  },
+  {
+    "name": "Read the handler in ResizeMulti without the lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHandlerAccessDuringReconnect$/^ResizeMulti$",
+    "old": "func (c *Client) ResizeMulti(monitors []disp.MonitorLayout) error {\n\tcontrol := loadHandler(c, &c.dispHandler)",
+    "new": "func (c *Client) ResizeMulti(monitors []disp.MonitorLayout) error {\n\tcontrol := c.dispHandler"
+  },
+  {
+    "name": "Read the camera handler without the lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHandlerAccessDuringReconnect$/^CameraHandler$",
+    "old": "\treturn loadHandler(c, &c.rdpecamHandler)",
+    "new": "\treturn c.rdpecamHandler"
+  }
+]

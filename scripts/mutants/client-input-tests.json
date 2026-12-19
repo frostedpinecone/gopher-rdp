@@ -76,8 +76,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
-    "old": "\tc.opts.Width, c.opts.Height = w, h\n\n\tif c.dispHandler == nil {",
-    "new": "\tc.opts.Width, c.opts.Height = clampUint16(width), h\n\n\tif c.dispHandler == nil {"
+    "old": "\tc.opts.Width, c.opts.Height = w, h\n\n\tif control == nil {",
+    "new": "\tc.opts.Width, c.opts.Height = clampUint16(width), h\n\n\tif control == nil {"
   },
   {
     "name": "Queue the size asked for before the channel opens",

@@ -102,7 +102,7 @@ func (c *Client) setupChannels() {
 		c.setupAudioInput()
 	}
 	if c.opts.Camera {
-		c.rdpecamHandler = rdpecam.NewHandler(c.opts.Logger.With("component", "RDPECAM"), "gopher-rdp Camera")
+		storeHandler(c, &c.rdpecamHandler, rdpecam.NewHandler(c.opts.Logger.With("component", "RDPECAM"), "gopher-rdp Camera"))
 	}
 	if c.redirectsDevices() {
 		c.setupDeviceRedirection()
@@ -151,9 +151,9 @@ func (c *Client) openDynamicChannel(name string, ch *dvc.DynChannel) {
 // openDisplayChannel handles MS-RDPEDISP. A resize queued before the
 // server's capabilities arrive is sent once they do.
 func (c *Client) openDisplayChannel(ch *dvc.DynChannel) {
-	c.dispHandler = disp.NewHandler(func(data []byte) error {
+	storeHandler(c, &c.dispHandler, disp.NewHandler(func(data []byte) error {
 		return c.dvc.SendData(ch.ID, data)
-	}, c.opts.Logger.With("component", "DISP"))
+	}, c.opts.Logger.With("component", "DISP")))
 	ch.SetHandler(func(data []byte) {
 		if c.dispHandler == nil {
 			return
@@ -201,9 +201,9 @@ func (c *Client) flushPendingResize() {
 // (MS-RDPEGFX). The client advertises its capabilities once the server
 // has the Create Response.
 func (c *Client) openGraphicsChannel(ch *dvc.DynChannel) {
-	c.egfxHandler = egfx.NewHandler(func(data []byte) error {
+	storeHandler(c, &c.egfxHandler, egfx.NewHandler(func(data []byte) error {
 		return c.dvc.SendData(ch.ID, data)
-	}, c.opts.Logger.With("component", "EGFX"))
+	}, c.opts.Logger.With("component", "EGFX")))
 	c.egfxHandler.SetClearCodecDecoder(clearcodec.New(c.opts.Logger.With("component", "CLEARCODEC")))
 	c.connectGraphicsOutput()
 	ch.SetHandler(func(data []byte) {
@@ -420,9 +420,9 @@ func (c *Client) openUSBChannel(ch *dvc.DynChannel) {
 
 // setupClipboard creates the cliprdr handler on its static channel.
 func (c *Client) setupClipboard() {
-	c.clipHandler = cliprdr.NewHandler(func(data []byte) error {
+	storeHandler(c, &c.clipHandler, cliprdr.NewHandler(func(data []byte) error {
 		return c.sendChannelData("cliprdr", data)
-	}, c.log.With("component", "CLIPRDR"))
+	}, c.log.With("component", "CLIPRDR")))
 	c.clipHandler.OnRemoteCopy(func(hasText, hasImage bool) {
 		if fn := loadCallback(c, &c.onClipboardUpdate); fn != nil {
 			fn(hasText, hasImage)
@@ -450,9 +450,9 @@ func (c *Client) setupClipboard() {
 // replaced when AUDIO_INPUT opens; until real samples flow, silence
 // keeps the channel alive.
 func (c *Client) setupAudioInput() {
-	c.audinHandler = audin.NewHandler(func([]byte) error {
+	storeHandler(c, &c.audinHandler, audin.NewHandler(func([]byte) error {
 		return nil // replaced by DVC send in openAudioInput
-	}, c.opts.Logger.With("component", "AUDIN"))
+	}, c.opts.Logger.With("component", "AUDIN")))
 	c.audinHandler.SetFormatFilter(audin.FormatFilter{
 		Stereo:  c.opts.AudioIn.Stereo,
 		MinRate: c.opts.AudioIn.MinRate,

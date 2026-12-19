@@ -185,6 +185,12 @@ type Client struct {
 	arcCookie    *sec.AutoReconnectCookie // set when server sends ARC_SC_PRIVATE_PACKET
 	clientRandom [32]byte                 // preserved for HMAC verifier on reconnect
 
+	// handlerMu guards the channel handlers that public methods read
+	// (clipboard, graphics, audio input, camera and display control)
+	// against the connection that creates them and the reconnect that
+	// clears them. See [loadHandler].
+	handlerMu sync.RWMutex
+
 	// Dynamic virtual channels (DRDYNVC)
 	dvc          *dvc.Handler
 	onDynChannel func(name string, ch *dvc.DynChannel)
@@ -1932,6 +1938,8 @@ func (c *Client) closeHandlers() {
 // clearHandlers drops every channel handler; the next connection
 // creates its own.
 func (c *Client) clearHandlers() {
+	c.handlerMu.Lock()
+	defer c.handlerMu.Unlock()
 	c.dvc = nil
 	c.egfxHandler = nil
 	c.clipHandler = nil
@@ -3482,6 +3490,22 @@ func loadCallback[T any](c *Client, field *T) T {
 	return *field
 }
 
+// loadHandler reads a channel handler for a public method, which can run
+// while the connection creates the handler or a reconnect clears it.
+func loadHandler[T any](c *Client, field *T) T {
+	c.handlerMu.RLock()
+	defer c.handlerMu.RUnlock()
+	return *field
+}
+
+// storeHandler sets a channel handler that public methods read with
+// [loadHandler].
+func storeHandler[T any](c *Client, field *T, handler T) {
+	c.handlerMu.Lock()
+	*field = handler
+	c.handlerMu.Unlock()
+}
+
 // OnBitmap sets the callback for bitmap updates
 func (c *Client) OnBitmap(fn func(*BitmapUpdate)) {
 	c.cbMu.Lock()
@@ -3696,13 +3720,14 @@ func (c *Client) OnAudioInputClose(fn func()) {
 // Stops the silence fill on first call with real data.
 // No-op if audio input is not active.
 func (c *Client) SendAudioInput(pcm []byte) error {
-	if c.audinHandler == nil || !c.audinHandler.Recording() {
+	input := loadHandler(c, &c.audinHandler)
+	if input == nil || !input.Recording() {
 		return nil
 	}
 	c.silenceMu.Lock()
 	c.stopSilenceFillLocked()
 	c.silenceMu.Unlock()
-	return c.audinHandler.SendAudioData(pcm)
+	return input.SendAudioData(pcm)
 }
 
 // stopSilenceFillLocked stops any active silence fill goroutine.
@@ -3722,25 +3747,27 @@ func (c *Client) stopSilenceFillLocked() {
 // recording is currently active. Used by display handlers to send the
 // format to a newly connected viewer.
 func (c *Client) AudioInputFormat() (audin.AudioFormat, bool) {
-	if c.audinHandler == nil {
+	input := loadHandler(c, &c.audinHandler)
+	if input == nil {
 		return audin.AudioFormat{}, false
 	}
-	if !c.audinHandler.Recording() {
+	if !input.Recording() {
 		return audin.AudioFormat{}, false
 	}
-	return c.audinHandler.ActiveFormat(), true
+	return input.ActiveFormat(), true
 }
 
 // CameraHandler returns the RDPECAM handler, or nil if camera is not enabled.
 func (c *Client) CameraHandler() *rdpecam.Handler {
-	return c.rdpecamHandler
+	return loadHandler(c, &c.rdpecamHandler)
 }
 
 // SendCameraSample delivers an H.264 NAL unit from the browser to the
 // RDPECAM handler.
 func (c *Client) SendCameraSample(nalData []byte) {
-	if c.rdpecamHandler != nil {
-		c.rdpecamHandler.SendSample(nalData)
+	camera := loadHandler(c, &c.rdpecamHandler)
+	if camera != nil {
+		camera.SendSample(nalData)
 	}
 }
 
@@ -3748,48 +3775,53 @@ func (c *Client) SendCameraSample(nalData []byte) {
 // the protocol channel stays alive but no data is exchanged. When re-enabled,
 // a fresh format list is sent to the server.
 func (c *Client) SetClipboardEnabled(enabled bool) {
-	if c.clipHandler == nil {
+	clip := loadHandler(c, &c.clipHandler)
+	if clip == nil {
 		return
 	}
-	c.clipHandler.SetEnabled(enabled)
+	clip.SetEnabled(enabled)
 }
 
 // SetClipboard updates the local clipboard content and notifies the server
 // that CF_UNICODETEXT is available. The server will request the data when
 // the user pastes.
 func (c *Client) SetClipboard(text string) error {
-	if c.clipHandler == nil {
+	clip := loadHandler(c, &c.clipHandler)
+	if clip == nil {
 		return ErrNotConnected
 	}
-	return c.clipHandler.SetLocalClipboard(text)
+	return clip.SetLocalClipboard(text)
 }
 
 // SetClipboardImage updates the local clipboard image (PNG-encoded) and
 // notifies the server. The server will request CF_DIB when the user pastes.
 func (c *Client) SetClipboardImage(pngData []byte) error {
-	if c.clipHandler == nil {
+	clip := loadHandler(c, &c.clipHandler)
+	if clip == nil {
 		return ErrNotConnected
 	}
-	return c.clipHandler.SetLocalImage(pngData)
+	return clip.SetLocalImage(pngData)
 }
 
 // RequestClipboard sends a request to the server for its clipboard text.
 // The result is delivered asynchronously via the OnClipboardText callback.
 func (c *Client) RequestClipboard() error {
-	if c.clipHandler == nil {
+	clip := loadHandler(c, &c.clipHandler)
+	if clip == nil {
 		return ErrNotConnected
 	}
-	return c.clipHandler.RequestRemoteText()
+	return clip.RequestRemoteText()
 }
 
 // RequestClipboardImage sends a request to the server for its clipboard
 // image. The result is delivered asynchronously via the OnClipboardImage
 // callback as PNG.
 func (c *Client) RequestClipboardImage() error {
-	if c.clipHandler == nil {
+	clip := loadHandler(c, &c.clipHandler)
+	if clip == nil {
 		return ErrNotConnected
 	}
-	return c.clipHandler.RequestRemoteImage()
+	return clip.RequestRemoteImage()
 }
 
 // Done returns a channel that closes when the current connection or
@@ -3926,6 +3958,7 @@ func (c *Client) SendMouseWheel(x, y int, delta int, horizontal bool) error {
 // display channel requests an even width and sides of 200 to 8192
 // pixels; the session's size follows that request.
 func (c *Client) Resize(width, height int) error {
+	control := loadHandler(c, &c.dispHandler)
 	if c.State() != StateConnected {
 		return ErrNotConnected
 	}
@@ -3934,7 +3967,7 @@ func (c *Client) Resize(width, height int) error {
 	w, h := disp.MonitorSize(int64(width), int64(height))
 	c.opts.Width, c.opts.Height = w, h
 
-	if c.dispHandler == nil {
+	if control == nil {
 		// Windows can open the DISP channel seconds after the session starts.
 		// A resize in that window waits for it instead of reconnecting, which
 		// would close Done() and end viewers that treat that as a disconnect.
@@ -3956,7 +3989,7 @@ func (c *Client) Resize(width, height int) error {
 		go c.resizeViaReconnect()
 		return nil
 	}
-	if !c.dispHandler.Ready() {
+	if !control.Ready() {
 		// DISP channel opened but caps not received yet — queue.
 		c.log.LogAttrs(context.Background(), slog.LevelDebug, "display channel not ready, queuing resize",
 			slog.Int("width", int(w)), slog.Int("height", int(h)))
@@ -3966,12 +3999,12 @@ func (c *Client) Resize(width, height int) error {
 		return nil
 	}
 	if c.opts.DesktopScaleFactor > 0 {
-		if err := c.dispHandler.ResizeWithDPI(uint32(w), uint32(h), c.opts.DesktopScaleFactor, c.opts.DeviceScaleFactor); err != nil {
+		if err := control.ResizeWithDPI(uint32(w), uint32(h), c.opts.DesktopScaleFactor, c.opts.DeviceScaleFactor); err != nil {
 			c.log.LogAttrs(context.Background(), slog.LevelError, "resize send error", slog.Any("err", err))
 			return err
 		}
 	} else {
-		if err := c.dispHandler.Resize(uint32(w), uint32(h)); err != nil {
+		if err := control.Resize(uint32(w), uint32(h)); err != nil {
 			c.log.LogAttrs(context.Background(), slog.LevelError, "resize send error", slog.Any("err", err))
 			return err
 		}
@@ -4015,6 +4048,7 @@ func (c *Client) resizeAfterGrace() {
 // If the display control channel isn't ready yet, the layout is queued and
 // sent automatically when the channel opens.
 func (c *Client) ResizeMulti(monitors []disp.MonitorLayout) error {
+	control := loadHandler(c, &c.dispHandler)
 	if c.State() != StateConnected {
 		return ErrNotConnected
 	}
@@ -4026,19 +4060,19 @@ func (c *Client) ResizeMulti(monitors []disp.MonitorLayout) error {
 	c.opts.Width, c.opts.Height = width, height
 	c.opts.Monitors = monitorConfigs(monitors)
 
-	if c.dispHandler == nil {
+	if control == nil {
 		// Server doesn't support DISP (pre-Win8): reconnect with new dimensions.
 		c.log.LogAttrs(context.Background(), slog.LevelInfo, "DISP not available, reconnect-based resize",
 			slog.Int("width", int(c.opts.Width)), slog.Int("height", int(c.opts.Height)))
 		go c.resizeViaReconnect()
 		return nil
 	}
-	if !c.dispHandler.Ready() {
+	if !control.Ready() {
 		c.log.LogAttrs(context.Background(), slog.LevelDebug, "display channel not ready, queuing multi-monitor resize", slog.Int("monitors", len(monitors)))
 		c.pendingMonitors = monitors
 		return nil
 	}
-	if err := c.dispHandler.ResizeMulti(monitors); err != nil {
+	if err := control.ResizeMulti(monitors); err != nil {
 		c.log.LogAttrs(context.Background(), slog.LevelError, "resize multi send error", slog.Any("err", err))
 		return err
 	}
@@ -4274,10 +4308,11 @@ func (c *Client) DumpFramebuffer() (string, error) {
 // DumpEGFXSurfaces writes all EGFX surfaces as PPM files for debugging.
 // Returns the list of filenames written.
 func (c *Client) DumpEGFXSurfaces() []string {
-	if c.egfxHandler == nil {
+	gfx := loadHandler(c, &c.egfxHandler)
+	if gfx == nil {
 		return nil
 	}
-	surfaces := c.egfxHandler.DumpSurfaces()
+	surfaces := gfx.DumpSurfaces()
 	var files []string
 	for id, surf := range surfaces {
 		fname := "surface_" + strconv.Itoa(int(id)) + "_" + strconv.Itoa(surf.Width) + "x" + strconv.Itoa(surf.Height) + ".ppm"

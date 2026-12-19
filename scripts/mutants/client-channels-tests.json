@@ -292,8 +292,8 @@
     "file": "channels.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
-    "old": "\tif c.opts.Camera {\n\t\tc.rdpecamHandler =",
-    "new": "\tif false && c.opts.Camera {\n\t\tc.rdpecamHandler ="
+    "old": "\tif c.opts.Camera {\n\t\tstoreHandler(c, &c.rdpecamHandler,",
+    "new": "\tif false && c.opts.Camera {\n\t\tstoreHandler(c, &c.rdpecamHandler,"
   },
   {
     "name": "Create no device redirector",
