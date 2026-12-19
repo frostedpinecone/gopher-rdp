@@ -102,8 +102,9 @@ const (
 
 // Keyboard flags
 const (
-	KbdFlagsExtended uint16 = 0x0100
-	KbdFlagsRelease  uint16 = 0x8000
+	KbdFlagsExtended  uint16 = 0x0100
+	KbdFlagsExtended1 uint16 = 0x0200 // the 0xE1 prefix, used only by Pause
+	KbdFlagsRelease   uint16 = 0x8000
 )
 
 // Mouse pointer flags (TS_POINTER_EVENT, InputMouse 0x8001)

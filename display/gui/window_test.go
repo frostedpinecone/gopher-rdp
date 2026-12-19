@@ -169,6 +169,7 @@ func checkKeyboard(c *windowChild) {
 		{"a", 0x1E, 0},
 		{"F12", 0x58, 0},
 		{"Right", 0x4D, 0x0100},
+		{"94", 0x56, 0}, // the key left of Z on ISO keyboards
 	} {
 		press := le16(k.scancode, k.flags)
 		c.run("keydown", k.key)
@@ -176,6 +177,11 @@ func checkKeyboard(c *windowChild) {
 		c.run("keyup", k.key)
 		c.expectRelease(k.key, press, le16(k.scancode, k.flags|0x8000))
 	}
+	// Pause (keycode 127) goes as Ctrl with EXTENDED1, once: its release
+	// sends nothing, so the next message is F4's.
+	c.run("keydown", "127")
+	c.expect(MsgKeyboard, le16(0x1D, 0x0200))
+	c.run("keyup", "127")
 	c.checkRemoteShortcuts(MsgKeyboard)
 }
 

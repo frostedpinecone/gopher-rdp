@@ -13,6 +13,7 @@ import (
 type inputClient interface {
 	SendKeyboardExtended(scancode uint16, pressed, extended bool) error
 	SendUnicode(codepoint uint16, pressed bool) error
+	SendPause() error
 	SendMouse(x, y int, buttons uint16) error
 	SendMouseWheel(x, y, delta int, horizontal bool) error
 	Resize(width, height int) error
@@ -79,6 +80,12 @@ func handleKey(client inputClient, payload []byte) error {
 	pressed := flags&pdu.KbdFlagsRelease == 0
 	if payload[0] == 0x06 {
 		return client.SendUnicode(key, pressed)
+	}
+	if flags&pdu.KbdFlagsExtended1 != 0 { // Pause, sent as the protocol sends it
+		if pressed {
+			return client.SendPause()
+		}
+		return nil
 	}
 	return client.SendKeyboardExtended(key, pressed, flags&pdu.KbdFlagsExtended != 0)
 }

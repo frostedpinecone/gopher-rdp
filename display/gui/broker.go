@@ -298,7 +298,12 @@ func forwardInput(sink inputSink, msgType byte, payload []byte, monX, monY int) 
 	case MsgKeyboard:
 		if len(payload) >= 4 {
 			scancode, flags := DecodeKeyboard(payload)
-			sink.key(scancode, flags&pdu.KbdFlagsRelease == 0, flags&pdu.KbdFlagsExtended != 0)
+			switch {
+			case flags&pdu.KbdFlagsExtended1 == 0:
+				sink.key(scancode, flags&pdu.KbdFlagsRelease == 0, flags&pdu.KbdFlagsExtended != 0)
+			case flags&pdu.KbdFlagsRelease == 0:
+				sink.pause()
+			}
 		}
 	case MsgUnicodeInput:
 		if len(payload) >= 4 {

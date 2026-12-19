@@ -87,6 +87,12 @@ func (s *stdoutSink) key(scancode uint16, pressed, extended bool) {
 	s.write(msgSessionKey, le16(scancode, flags))
 }
 
+// pause writes Pause as a msgSessionKey, as the protocol sends it: Ctrl
+// with EXTENDED1.
+func (s *stdoutSink) pause() {
+	s.write(msgSessionKey, le16(0x1D, 0x0200))
+}
+
 // unicode writes a MsgUnicodeInput.
 func (s *stdoutSink) unicode(unit uint16, pressed bool) {
 	var flags uint16
@@ -189,11 +195,16 @@ func TestSessionWindow(t *testing.T) {
 		{"105", 0x1D, 0x0100},
 		{"F12", 0x58, 0},
 		{"a", 0x1E, 0},
+		{"94", 0x56, 0}, // the key left of Z on ISO keyboards
 	} {
 		c.tapKey(k.key)
 		c.expect(msgSessionKey, le16(k.scancode, k.flags))
 		c.expect(msgSessionKey, le16(k.scancode, k.flags|0x8000))
 	}
+	// Pause (keycode 127) is sent once, with no release: the next key
+	// message is F4's.
+	c.tapKey("127")
+	c.expect(msgSessionKey, le16(0x1D, 0x0200))
 	c.checkRemoteShortcuts(msgSessionKey)
 	checkSessionMouse(c)
 	c.checkResizeRequests(msgSessionResize)

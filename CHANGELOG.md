@@ -404,6 +404,12 @@
   and keeps the pointer captured during a drag. A drag's moves no longer
   carry the button flag, which the protocol defines as the button's
   release. `just test-browser` runs the page in headless Chromium.
+- In scancode mode both viewers send the key left of Z on ISO keyboards,
+  which types `<`, `>` and `|` on Slovenian, German and other European
+  layouts, and the Pause key; the browser viewer also sends the extra
+  keys of Brazilian and Japanese keyboards. Before, those keys did
+  nothing. The new `SendPause` sends Pause as a keyboard does, Ctrl with
+  the 0xE1 prefix and Num Lock.
 
 ## Inherited upstream history
 

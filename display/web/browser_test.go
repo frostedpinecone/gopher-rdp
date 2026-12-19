@@ -237,11 +237,12 @@ func (v *viewerSocket) next(t *testing.T, kind byte) []byte {
 	}
 }
 
-// openViewer loads the viewer page at 320×240 and waits for its
-// WebSocket; it returns the canvas's rectangle in the page.
-func openViewer(t *testing.T, page *browserPage, v *viewerSocket) (left, top float64) {
+// openViewer loads the viewer page at 320×240 in a keyboard mode,
+// "scancode" or "unicode", and waits for its WebSocket; it returns the
+// canvas's rectangle in the page.
+func openViewer(t *testing.T, page *browserPage, v *viewerSocket, keyboard string) (left, top float64) {
 	t.Helper()
-	page.call("Page.navigate", map[string]any{"url": v.url + "/?w=320&h=240&kb=scancode&nodpr=1"})
+	page.call("Page.navigate", map[string]any{"url": v.url + "/?w=320&h=240&kb=" + keyboard + "&nodpr=1"})
 	v.next(t, 0x0D) // the renderer report the page sends on open
 	var rect struct{ Left, Top float64 }
 	page.eval("(function(r){return {left: r.left, top: r.top}})(document.querySelector('canvas').getBoundingClientRect())", &rect)
@@ -261,7 +262,7 @@ func pointerFlags(msg []byte) (x, y int, flags uint16) {
 func TestPageReleasesHeldInput(t *testing.T) {
 	page := openBrowser(t)
 	v := serveViewerPage(t)
-	left, top := openViewer(t, page, v)
+	left, top := openViewer(t, page, v, "scancode")
 
 	page.key("rawKeyDown", "ShiftLeft", "Shift", 16)
 	page.key("keyUp", "ShiftLeft", "Shift", 16)
@@ -297,7 +298,7 @@ func TestPageReleasesHeldInput(t *testing.T) {
 func TestPageReleaseOutsideCanvas(t *testing.T) {
 	page := openBrowser(t)
 	v := serveViewerPage(t)
-	left, top := openViewer(t, page, v)
+	left, top := openViewer(t, page, v, "scancode")
 
 	page.mouse("mousePressed", left+40, top+30, true)
 	v.next(t, 0x02)
@@ -322,5 +323,47 @@ func TestPageHarness(t *testing.T) {
 	page.eval("1 + 2", &sum)
 	if sum != 3 {
 		t.Fatalf("the page computed %d", sum)
+	}
+}
+
+// TestPageKeys presses and releases the ISO, Brazilian and Japanese keys
+// and Pause. Each extra key goes out with its scancode; Pause goes once,
+// as Ctrl with KBDFLAGS_EXTENDED1, and its release sends nothing, so the
+// next key message is the final A's.
+func TestPageKeys(t *testing.T) {
+	page := openBrowser(t)
+	v := serveViewerPage(t)
+	openViewer(t, page, v, "scancode")
+	for _, k := range []struct {
+		code, key  string
+		virtualKey int
+		scancode   byte
+	}{
+		{"IntlBackslash", "<", 226, 0x56},
+		{"IntlRo", "/", 193, 0x73},
+		{"IntlYen", "\\", 220, 0x7D},
+	} {
+		page.key("rawKeyDown", k.code, k.key, k.virtualKey)
+		page.key("keyUp", k.code, k.key, k.virtualKey)
+		if down, up := v.next(t, 0x01), v.next(t, 0x01); !slices.Equal(down, []byte{0x01, k.scancode, 0, 0, 0}) ||
+			!slices.Equal(up, []byte{0x01, k.scancode, 0, 0, 0x80}) {
+			t.Errorf("%s went out as %x and %x, want scancode %#x", k.code, down, up, k.scancode)
+		}
+	}
+	page.key("rawKeyDown", "Pause", "Pause", 19)
+	page.key("keyUp", "Pause", "Pause", 19)
+	page.key("rawKeyDown", "KeyA", "a", 65)
+	if got := v.next(t, 0x01); !slices.Equal(got, []byte{0x01, 0x1D, 0, 0x00, 0x02}) {
+		t.Errorf("Pause went out as %x, want Ctrl with EXTENDED1", got)
+	}
+	if got := v.next(t, 0x01); !slices.Equal(got, []byte{0x01, 0x1E, 0, 0, 0}) {
+		t.Errorf("after Pause the page sent %x, want the A press", got)
+	}
+
+	// In Unicode mode Pause is a control key, not a character.
+	openViewer(t, page, v, "unicode")
+	page.key("rawKeyDown", "Pause", "Pause", 19)
+	if got := v.next(t, 0x01); !slices.Equal(got, []byte{0x01, 0x1D, 0, 0x00, 0x02}) {
+		t.Errorf("Pause in Unicode mode went out as %x, want Ctrl with EXTENDED1", got)
 	}
 }

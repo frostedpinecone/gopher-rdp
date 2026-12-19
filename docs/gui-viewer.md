@@ -81,6 +81,11 @@ receives them. To disconnect with the mouse, close the viewer window
 or the last remaining monitor window. Check the
 [CLI status messages](cli.md#logging) to see how the session ended.
 
+In scancode mode the viewer also sends the key left of Z on ISO
+keyboards, which types `<` and `>` on many European layouts, and Pause.
+The extra keys of Brazilian and Japanese keyboards do not reach it:
+Ebitengine reports no key for them. The browser viewer sends them.
+
 The diagnostic shortcuts also send their keys to the remote in scancode
 mode. **Ctrl+Shift+D can save sensitive screen content.** It writes
 `framebuf_*.ppm`, `screen_*.ppm` and any available `surface_*.ppm`

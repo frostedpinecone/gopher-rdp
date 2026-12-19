@@ -54,5 +54,45 @@
     "run": "^TestPageReleaseOutsideCanvas$",
     "old": "    lastX = Math.min(Math.max(Math.round((e.clientX - rect.left) * (W / rect.width)), 0), W - 1);",
     "new": "    lastX = Math.round((e.clientX - rect.left) * (W / rect.width));"
+  },
+  {
+    "name": "Leave the ISO key unmapped in the page",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageKeys$",
+    "old": "    \"IntlBackslash\": 0x56, // left of Z on ISO keyboards: < > |\n",
+    "new": ""
+  },
+  {
+    "name": "Leave the Brazilian key unmapped in the page",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageKeys$",
+    "old": "    \"IntlRo\": 0x73, // Brazilian ABNT2 and Japanese: / ?\n",
+    "new": ""
+  },
+  {
+    "name": "Leave the Yen key unmapped in the page",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageKeys$",
+    "old": "    \"IntlYen\": 0x7D,\n",
+    "new": ""
+  },
+  {
+    "name": "Send Pause on its release too",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageKeys$",
+    "old": "      if (pressed) ws.send(new Uint8Array([0x01, 0x1D, 0x00, 0x00, 0x02]));",
+    "new": "      ws.send(new Uint8Array([0x01, 0x1D, 0x00, 0x00, 0x02]));"
+  },
+  {
+    "name": "Take Pause for a character in Unicode mode",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageKeys$",
+    "old": "\"PrintScreen\", \"Pause\", \"Insert\"",
+    "new": "\"PrintScreen\", \"Insert\""
   }
 ]

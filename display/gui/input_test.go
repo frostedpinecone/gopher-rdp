@@ -46,6 +46,9 @@ func (r *inputRecorder) key(scancode uint16, pressed, extended bool) {
 	r.addf("%s", ev)
 }
 
+// pause records the Pause key.
+func (r *inputRecorder) pause() { r.addf("pause") }
+
 // unicode records a Unicode event.
 func (r *inputRecorder) unicode(unit uint16, pressed bool) {
 	r.addf("unicode %04x %s", unit, map[bool]string{true: "down", false: "up"}[pressed])
@@ -116,6 +119,9 @@ func TestForwardInput(t *testing.T) {
 		{MsgMouse, le16(100, 50, 0x9000), "mouse 2020,50 9000"},
 		{MsgWheel, append(le16(0xFFFE, 5, 0xFFFD), 1), "wheel 1918,5 -3 horizontal=true"},
 		{MsgUnicodeInput, le16(0xD83D, 0x8000), "unicode d83d up"},
+		{MsgKeyboard, le16(0x56, 0x0000), "key 56 down"},
+		{MsgKeyboard, le16(0x1D, 0x0100), "key 1d down extended"},
+		{MsgKeyboard, le16(0x1D, 0x0200), "pause"},
 	} {
 		var r inputRecorder
 		if !forwardInput(&r, tt.kind, tt.payload, 1920, 0) {
@@ -126,6 +132,10 @@ func TestForwardInput(t *testing.T) {
 		}
 	}
 	var r inputRecorder
+	// Pause has no release of its own: the press sends its whole sequence.
+	if !forwardInput(&r, MsgKeyboard, le16(0x1D, 0x8200), 0, 0) {
+		t.Error("the Pause release was not taken as input")
+	}
 	for _, kind := range []byte{MsgKeyboard, MsgMouse, MsgWheel, MsgUnicodeInput} {
 		if !forwardInput(&r, kind, []byte{1, 2, 3}, 0, 0) {
 			t.Errorf("short message %d not taken as input", kind)

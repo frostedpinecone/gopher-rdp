@@ -1069,7 +1069,10 @@
     "NumpadAdd": 0x4E,
     "Numpad1": 0x4F, "Numpad2": 0x50, "Numpad3": 0x51,
     "Numpad0": 0x52, "NumpadDecimal": 0x53,
+    "IntlBackslash": 0x56, // left of Z on ISO keyboards: < > |
     "F12": 0x58, // F11 reserved for browser fullscreen toggle
+    "IntlRo": 0x73, // Brazilian ABNT2 and Japanese: / ?
+    "IntlYen": 0x7D,
     "NumpadEnter": 0x1C, // extended
     "ControlRight": 0x1D, // extended
     "NumpadDivide": 0x35, // extended
@@ -1105,7 +1108,7 @@
     "AltLeft", "AltRight", "MetaLeft", "MetaRight",
     "CapsLock", "NumLock", "ScrollLock",
     "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F12",
-    "PrintScreen", "Insert", "Delete", "Home", "End", "PageUp", "PageDown",
+    "PrintScreen", "Pause", "Insert", "Delete", "Home", "End", "PageUp", "PageDown",
     "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "ContextMenu"
   ]);
 
@@ -1114,6 +1117,12 @@
   var heldKeys = new Set();
 
   function sendKey(code, pressed) {
+    if (code === "Pause") {
+      // Pause has no scancode: it goes as the protocol sends it, Ctrl with
+      // KBDFLAGS_EXTENDED1, which the viewer turns into the whole sequence.
+      if (pressed) ws.send(new Uint8Array([0x01, 0x1D, 0x00, 0x00, 0x02]));
+      return;
+    }
     var sc = scancodeMap[code];
     if (sc === undefined) return;
     if (pressed) heldKeys.add(code); else heldKeys.delete(code);

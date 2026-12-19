@@ -342,5 +342,21 @@
     "run": "^TestClipboardImageOwnership$",
     "old": "case 0x09:\n\t\tif s.dispatcher == nil {",
     "new": "case 0x09:\n\t\tif true || s.dispatcher == nil {"
+  },
+  {
+    "name": "Take browser Pause for a key",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestViewerInput$",
+    "old": "\tif flags&pdu.KbdFlagsExtended1 != 0 { // Pause",
+    "new": "\tif false && flags&pdu.KbdFlagsExtended1 != 0 { // Pause"
+  },
+  {
+    "name": "Send browser Pause on release too",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestViewerInput$",
+    "old": "\t\tif pressed {\n\t\t\treturn client.SendPause()",
+    "new": "\t\tif true || pressed {\n\t\t\treturn client.SendPause()"
   }
 ]

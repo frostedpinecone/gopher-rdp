@@ -3906,6 +3906,24 @@ func (c *Client) SendUnicode(codepoint uint16, pressed bool) error {
 	return c.sendDataPDU(pdu.PDUType2Input, payload)
 }
 
+// SendPause presses and releases the Pause key, which has no scancode of
+// its own: a keyboard sends it as Ctrl with the 0xE1 prefix
+// (KBDFLAGS_EXTENDED1) followed by Num Lock, and so does this method, in
+// one Input PDU.
+func (c *Client) SendPause() error {
+	if c.State() != StateConnected {
+		return ErrNotConnected
+	}
+	const ctrl, numLock = 0x1D, 0x45
+	var buf [pdu.InputPDUHeaderSize + 4*pdu.ScancodeEventSize]byte
+	payload := pdu.AppendInputPDUHeader(buf[:0], 4)
+	payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsExtended1)
+	payload = pdu.AppendScancodeEvent(payload, numLock, 0)
+	payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsExtended1|pdu.KbdFlagsRelease)
+	payload = pdu.AppendScancodeEvent(payload, numLock, pdu.KbdFlagsRelease)
+	return c.sendDataPDU(pdu.PDUType2Input, payload)
+}
+
 // SendMouse sends a mouse event. Positions outside the 16-bit range of
 // the protocol stop at its nearest edge.
 func (c *Client) SendMouse(x, y int, buttons uint16) error {

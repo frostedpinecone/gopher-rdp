@@ -327,6 +327,12 @@ func (s brokerSink) key(scancode uint16, pressed, extended bool) {
 	s.g.sendMsg(MsgKeyboard, EncodeKeyboard(scancode, flags))
 }
 
+// pause sends a MsgKeyboard holding Pause as the protocol does: Ctrl with
+// the EXTENDED1 prefix, which the broker turns into the whole sequence.
+func (s brokerSink) pause() {
+	s.g.sendMsg(MsgKeyboard, EncodeKeyboard(0x1D, pdu.KbdFlagsExtended1))
+}
+
 // unicode sends a MsgUnicodeInput.
 func (s brokerSink) unicode(unit uint16, pressed bool) {
 	var flags uint16

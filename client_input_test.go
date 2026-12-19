@@ -2,6 +2,7 @@ package rdp
 
 import (
 	"encoding/binary"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -196,5 +197,30 @@ func TestResizeMultiBounds(t *testing.T) {
 	}
 	if err := c.ResizeMulti(nil); err == nil || c.opts.Width != 4480 || c.opts.Height != 1180 {
 		t.Fatalf("empty layout: err %v, desktop %dx%d", err, c.opts.Width, c.opts.Height)
+	}
+}
+
+// TestSendPause sends the Pause key as a keyboard does: Ctrl with the
+// 0xE1 prefix (KBDFLAGS_EXTENDED1, 0x0200) and Num Lock, pressed and then
+// released, in one Input PDU.
+func TestSendPause(t *testing.T) {
+	c, conn := connectedClient(t)
+	if err := c.SendPause(); err != nil {
+		t.Fatal(err)
+	}
+	// Each scancode event is eventTime (two words), messageType 4,
+	// keyboardFlags, keyCode and padding.
+	want := []uint16{
+		0, 0, 4, 0x0200, 0x1D, 0,
+		0, 0, 4, 0x0000, 0x45, 0,
+		0, 0, 4, 0x8200, 0x1D, 0,
+		0, 0, 4, 0x8000, 0x45, 0,
+	}
+	if got := lastWords(t, conn, len(want)+2); got[0] != 4 || !slices.Equal(got[2:], want) {
+		t.Errorf("Pause sent the event count %d and words %x, want 4 events %x", got[0], got[2:], want)
+	}
+	c.setState(StateDisconnected)
+	if err := c.SendPause(); !errors.Is(err, ErrNotConnected) {
+		t.Errorf("SendPause while disconnected returned %v", err)
 	}
 }

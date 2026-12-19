@@ -117,6 +117,7 @@ var keyMap = map[ebiten.Key]keyEntry{
 	ebiten.KeyNumpad0:        {0x52, false},
 	ebiten.KeyNumpadDecimal:  {0x53, false},
 	ebiten.KeyF12:            {0x58, false},
+	ebiten.KeyIntlBackslash:  {0x56, false}, // left of Z on ISO keyboards: < > |
 
 	// Extended keys
 	ebiten.KeyNumpadEnter:  {0x1C, true},

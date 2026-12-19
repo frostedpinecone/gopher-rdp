@@ -22,6 +22,7 @@ import (
 // during a drag.
 type inputSink interface {
 	key(scancode uint16, pressed, extended bool)
+	pause()
 	unicode(unit uint16, pressed bool)
 	mouse(x, y int, flags uint16)
 	wheel(x, y, steps int, horizontal bool)
@@ -60,6 +61,10 @@ type inputState struct {
 func (s *inputState) poll(sink inputSink, mode rdp.KeyboardMode) {
 	if mode == rdp.KeyboardUnicode {
 		sendChars(sink, ebiten.AppendInputChars(nil))
+	}
+	// Pause has no scancode and no release of its own; see [rdp.Client.SendPause].
+	if inpututil.IsKeyJustPressed(ebiten.KeyPause) {
+		sink.pause()
 	}
 	for key, entry := range keyMap {
 		if mode == rdp.KeyboardUnicode && !controlKeys[key] {
@@ -195,7 +200,12 @@ func (s clientSink) key(scancode uint16, pressed, extended bool) {
 	s.debug("SendKeyboard failed", s.client.SendKeyboardExtended(scancode, pressed, extended))
 }
 
-// unicode sends a Unicode keyboard event.
+// pause sends the Pause key's sequence.
+func (s clientSink) pause() {
+	s.debug("SendPause failed", s.client.SendPause())
+}
+
+// unicode sends a Unicode key event.
 func (s clientSink) unicode(unit uint16, pressed bool) {
 	s.debug("SendUnicode failed", s.client.SendUnicode(unit, pressed))
 }

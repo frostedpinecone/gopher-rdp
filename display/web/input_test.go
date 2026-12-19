@@ -27,6 +27,13 @@ type inputRecorder struct {
 	layouts     [][]disp.MonitorLayout
 	errResize   error
 	refreshes   []MonitorRect
+	pauses      int
+}
+
+// SendPause counts the Pause key's sequences.
+func (r *inputRecorder) SendPause() error {
+	r.pauses++
+	return nil
 }
 
 // SendKeyboardExtended records the scancode and both keyboard flags.
@@ -87,6 +94,16 @@ func TestViewerInput(t *testing.T) {
 		}
 		if r.key != 0x20 || r.pressed || r.extended {
 			t.Fatalf("release got code %x pressed %t extended %t", r.key, r.pressed, r.extended)
+		}
+		// Pause arrives as the protocol sends it, Ctrl with EXTENDED1; its
+		// release sends nothing.
+		for _, pause := range [][]byte{{1, 0x1d, 0, 0x00, 0x02}, {1, 0x1d, 0, 0x00, 0x82}} {
+			if err := s.handleInput(&r, pause); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if r.pauses != 1 || r.key != 0x20 {
+			t.Fatalf("Pause sent %d sequences and key %x, want one sequence and no key", r.pauses, r.key)
 		}
 		wheel := []byte{3, 5, 0, 10, 0, 0x88, 0xff, 1}
 		if err := s.handleInput(&r, wheel); err != nil {

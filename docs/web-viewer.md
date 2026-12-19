@@ -44,8 +44,10 @@ need those options.
   bilinear filtering. The renderer tries WebGL and falls back to Canvas 2D.
 - `-no-avc` turns off H.264 pass-through. This can help distinguish
   browser decoding problems from broader connection failures.
-- `-keyboard scancode` sends physical keys. If the local and remote
-  layouts differ, try `-keyboard unicode` for typed text.
+- `-keyboard scancode` sends physical keys, including the key left of Z
+  on ISO keyboards, the extra Brazilian and Japanese keys and Pause. If
+  the local and remote layouts differ, try `-keyboard unicode` for typed
+  text.
 - The browser keeps F11 for fullscreen. The page forwards F12 if the
   browser delivers it. The [desktop viewer's disconnect shortcut](gui-viewer.md#session-shortcuts)
   applies only to native windows.

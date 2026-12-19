@@ -222,5 +222,29 @@
     "old": "\t\t\tX: int(m.Left), Y: int(m.Top), Width: int(w), Height: int(h),",
     "new": "\t\t\tX: int(m.Top), Y: int(m.Left), Width: int(w), Height: int(h),",
     "run": "^TestReconnectKeepsMonitorLayout$"
+  },
+  {
+    "name": "Send Pause without its prefix",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSendPause$",
+    "old": "payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsExtended1)\n",
+    "new": "payload = pdu.AppendScancodeEvent(payload, ctrl, 0*pdu.KbdFlagsExtended1)\n"
+  },
+  {
+    "name": "Send Pause without Num Lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSendPause$",
+    "old": "payload = pdu.AppendScancodeEvent(payload, numLock, 0)\n",
+    "new": "payload = pdu.AppendScancodeEvent(payload, ctrl, 0)\n"
+  },
+  {
+    "name": "Leave Pause pressed",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSendPause$",
+    "old": "payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsExtended1|pdu.KbdFlagsRelease)\n",
+    "new": "payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsExtended1)\n"
   }
 ]

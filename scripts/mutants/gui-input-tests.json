@@ -182,5 +182,21 @@
     "run": "^TestPCMStream_MonoToStereo$",
     "old": "out = append(out, data[i], data[i+1], data[i], data[i+1])",
     "new": "out = append(out, data[i], data[i+1], 0, 0)"
+  },
+  {
+    "name": "Forward Pause as a key",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestForwardInput$",
+    "old": "\t\t\tcase flags&pdu.KbdFlagsExtended1 == 0:",
+    "new": "\t\t\tcase true || flags&pdu.KbdFlagsExtended1 == 0:"
+  },
+  {
+    "name": "Send Pause again on its release",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestForwardInput$",
+    "old": "\t\t\tcase flags&pdu.KbdFlagsRelease == 0:\n\t\t\t\tsink.pause()",
+    "new": "\t\t\tcase true || flags&pdu.KbdFlagsRelease == 0:\n\t\t\t\tsink.pause()"
   }
 ]

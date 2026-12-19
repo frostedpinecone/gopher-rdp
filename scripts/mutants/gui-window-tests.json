@@ -430,5 +430,29 @@
     "run": "^TestChildUnicodeWindow$",
     "old": "for _, unit := range utf16.Encode(chars) {",
     "new": "for _, r := range chars {\n\t\tunit := uint16(r&0xFFFF) + 0*uint16(len(utf16.Encode(nil)))"
+  },
+  {
+    "name": "Leave the ISO key unmapped",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "\tebiten.KeyIntlBackslash:  {0x56, false},",
+    "new": "\tebiten.KeyIntlBackslash:  {0x2B, false},"
+  },
+  {
+    "name": "Ignore the Pause key",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "\tif inpututil.IsKeyJustPressed(ebiten.KeyPause) {",
+    "new": "\tif false && inpututil.IsKeyJustPressed(ebiten.KeyPause) {"
+  },
+  {
+    "name": "Send Pause from a child as plain Ctrl",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "EncodeKeyboard(0x1D, pdu.KbdFlagsExtended1)",
+    "new": "EncodeKeyboard(0x1D, 0*pdu.KbdFlagsExtended1)"
   }
 ]
