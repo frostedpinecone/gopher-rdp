@@ -34,8 +34,8 @@ func TestClientCoreDataEncode(t *testing.T) {
 
 	// ColorDepth: offset 8, 2 bytes
 	colorDepth := binary.LittleEndian.Uint16(data[8:10])
-	if colorDepth != ColorDepthRNS_UD_COLOR_8BPP {
-		t.Errorf("colorDepth = 0x%04X, want 0x%04X", colorDepth, ColorDepthRNS_UD_COLOR_8BPP)
+	if colorDepth != ColorDepth8BPP {
+		t.Errorf("colorDepth = 0x%04X, want 0x%04X", colorDepth, ColorDepth8BPP)
 	}
 
 	// SASSequence: offset 10, 2 bytes
@@ -274,25 +274,26 @@ func TestDecodeServerDataMissingNetwork(t *testing.T) {
 	}
 }
 
-// TestMapColorDepth checks negotiated color depth fields.
+// TestMapColorDepth checks the three color depth fields of the client
+// core data against the values in MS-RDPBCGR 2.2.1.3.2, written out
+// rather than taken from the package's constants.
 func TestMapColorDepth(t *testing.T) {
 	tests := []struct {
-		depth    uint16
-		wantHigh uint16
-		wantPost uint16
+		depth                  uint16
+		wantHigh, wantPost     uint16
+		wantSupportedAllDepths uint16
 	}{
-		{15, HighColor15BPP, ColorDepthRNS_UD_COLOR_16BPP},
-		{16, HighColor16BPP, ColorDepthRNS_UD_COLOR_16BPP},
-		{24, HighColor24BPP, ColorDepthRNS_UD_COLOR_24BPP},
-		{32, HighColor24BPP, ColorDepthRNS_UD_COLOR_24BPP},
+		{8, 0x0008, 0xCA01, 0x000F},  // HIGH_COLOR_8BPP, RNS_UD_COLOR_8BPP
+		{15, 0x000F, 0xCA02, 0x000F}, // HIGH_COLOR_15BPP, RNS_UD_COLOR_16BPP_555
+		{16, 0x0010, 0xCA03, 0x000F}, // HIGH_COLOR_16BPP, RNS_UD_COLOR_16BPP_565
+		{24, 0x0018, 0xCA04, 0x000F}, // HIGH_COLOR_24BPP, RNS_UD_COLOR_24BPP
+		{32, 0x0018, 0xCA04, 0x000F}, // 32 bpp is announced as 24 plus a flag
 	}
 	for _, tt := range tests {
-		high, post, _ := mapColorDepth(tt.depth)
-		if high != tt.wantHigh {
-			t.Errorf("depth=%d: highColor = 0x%04X, want 0x%04X", tt.depth, high, tt.wantHigh)
-		}
-		if post != tt.wantPost {
-			t.Errorf("depth=%d: postBeta2 = 0x%04X, want 0x%04X", tt.depth, post, tt.wantPost)
+		high, post, supported := mapColorDepth(tt.depth)
+		if high != tt.wantHigh || post != tt.wantPost || supported != tt.wantSupportedAllDepths {
+			t.Errorf("depth=%d: highColor 0x%04X, postBeta2 0x%04X, supported 0x%04X; want 0x%04X, 0x%04X, 0x%04X",
+				tt.depth, high, post, supported, tt.wantHigh, tt.wantPost, tt.wantSupportedAllDepths)
 		}
 	}
 }

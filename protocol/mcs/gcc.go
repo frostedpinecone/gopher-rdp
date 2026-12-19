@@ -40,12 +40,18 @@ const (
 	VersionRDP61 uint32 = 0x00080006
 )
 
-// Color depth constants
+// Color depth constants (postBeta2ColorDepth in MS-RDPBCGR 2.2.1.3.2)
 const (
-	ColorDepthRNS_UD_COLOR_4BPP  uint16 = 0xCA00
-	ColorDepthRNS_UD_COLOR_8BPP  uint16 = 0xCA01
-	ColorDepthRNS_UD_COLOR_16BPP uint16 = 0xCA02
-	ColorDepthRNS_UD_COLOR_24BPP uint16 = 0xCA03
+	// ColorDepth4BPP is RNS_UD_COLOR_4BPP.
+	ColorDepth4BPP uint16 = 0xCA00
+	// ColorDepth8BPP is RNS_UD_COLOR_8BPP.
+	ColorDepth8BPP uint16 = 0xCA01
+	// ColorDepth15BPP is RNS_UD_COLOR_16BPP_555, 15 bits in 16.
+	ColorDepth15BPP uint16 = 0xCA02
+	// ColorDepth16BPP is RNS_UD_COLOR_16BPP_565.
+	ColorDepth16BPP uint16 = 0xCA03
+	// ColorDepth24BPP is RNS_UD_COLOR_24BPP.
+	ColorDepth24BPP uint16 = 0xCA04
 )
 
 // High color depth constants
@@ -512,7 +518,7 @@ func DefaultClientCoreData(width, height, depth uint16, selectedProtocol uint32)
 		Version:                VersionRDP5,
 		DesktopWidth:           width,
 		DesktopHeight:          height,
-		ColorDepth:             ColorDepthRNS_UD_COLOR_8BPP,
+		ColorDepth:             ColorDepth8BPP,
 		SASSequence:            SASSequenceRDP,
 		KeyboardLayout:         0x00000409, // US English
 		ClientBuild:            2600,
@@ -538,19 +544,19 @@ func mapColorDepth(depth uint16) (highColor, postBeta2 uint16, supported uint16)
 	switch depth {
 	case 8:
 		highColor = HighColor8BPP
-		postBeta2 = ColorDepthRNS_UD_COLOR_8BPP
+		postBeta2 = ColorDepth8BPP
 	case 15:
 		highColor = HighColor15BPP
-		postBeta2 = ColorDepthRNS_UD_COLOR_16BPP
+		postBeta2 = ColorDepth15BPP
 	case 16:
 		highColor = HighColor16BPP
-		postBeta2 = ColorDepthRNS_UD_COLOR_16BPP
+		postBeta2 = ColorDepth16BPP
 	case 32:
 		highColor = HighColor24BPP // 32bpp uses 24 in HighColorDepth + earlyCapFlag
-		postBeta2 = ColorDepthRNS_UD_COLOR_24BPP
+		postBeta2 = ColorDepth24BPP
 	default: // 24
 		highColor = HighColor24BPP
-		postBeta2 = ColorDepthRNS_UD_COLOR_24BPP
+		postBeta2 = ColorDepth24BPP
 	}
 	return
 }

@@ -350,5 +350,26 @@
     "run": "^TestRejectedSetup$",
     "old": "if data == nil {\n\t\treturn fmt.Errorf(\"%w: invalid user ID",
     "new": "if false && data == nil {\n\t\treturn fmt.Errorf(\"%w: invalid user ID"
+  },
+  {
+    "name": "Send 15 bits for 16",
+    "file": "protocol/mcs/gcc.go",
+    "package": "./protocol/mcs",
+    "old": "\tColorDepth16BPP uint16 = 0xCA03\n",
+    "new": "\tColorDepth16BPP uint16 = 0xCA02\n"
+  },
+  {
+    "name": "Send 16 bits for 24",
+    "file": "protocol/mcs/gcc.go",
+    "package": "./protocol/mcs",
+    "old": "\tColorDepth24BPP uint16 = 0xCA04\n",
+    "new": "\tColorDepth24BPP uint16 = 0xCA03\n"
+  },
+  {
+    "name": "Send 16 bits for 15",
+    "file": "protocol/mcs/gcc.go",
+    "package": "./protocol/mcs",
+    "old": "\t\tpostBeta2 = ColorDepth15BPP\n",
+    "new": "\t\tpostBeta2 = ColorDepth16BPP\n"
   }
 ]

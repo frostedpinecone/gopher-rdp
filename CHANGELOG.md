@@ -232,6 +232,12 @@
   ask for 17 GB. On 32-bit builds, large pointer mask lengths from 2^31
   up are refused instead of panicking. `pointer.PointerUpdate` is now
   `pointer.Update`.
+- The client core data's legacy `postBeta2ColorDepth` now holds the
+  MS-RDPBCGR values: 16 bits used to be sent as 15-bit (`0xCA02`) and 24
+  or 32 bits as 16-bit (`0xCA03`). Servers must ignore the field when
+  `highColorDepth` is present, as it always is, so sessions are not
+  expected to change. The `mcs.ColorDepthRNS_UD_COLOR_*` constants are
+  now `ColorDepth4BPP` to `ColorDepth24BPP`, with `ColorDepth15BPP` added.
 - Camera redirection keeps at most 32 sample requests waiting for a
   frame and drops further ones. Each waiting request holds a goroutine,
   so a server that kept asking while the browser sent no frames could

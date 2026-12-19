@@ -201,7 +201,8 @@ The repository includes targeted mutation cases.
   grabbed keys back, plus the child windows' init message. Run them like
   the window cases.
 - [MCS cases](../scripts/mutants/mcs-tests.json) check BER and GCC lengths,
-  UTF-16 fields, monitor coordinates, channel IDs and packet framing.
+  UTF-16 fields, monitor coordinates, channel IDs, packet framing and the
+  color depth fields of the client core data.
   An in-memory connection captures plain and encrypted writes.
 - [NLA cases](../scripts/mutants/nla-tests.json) check CredSSP version
   negotiation, pubKeyAuth in both directions and when the client sends
