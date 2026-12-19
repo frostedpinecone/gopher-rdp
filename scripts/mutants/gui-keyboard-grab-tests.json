@@ -3,7 +3,7 @@
     "name": "Read the whole first long as the event type",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestForwardKey$",
     "old": "func (e *xEvent) eventType() uint { return e[0] & 0xFFFFFFFF }",
     "new": "func (e *xEvent) eventType() uint { return e[0] }"
   },
@@ -11,7 +11,7 @@
     "name": "Read the window from the fourth long",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestForwardKey$",
     "old": "func (e *xEvent) window() uint { return e[4] }",
     "new": "func (e *xEvent) window() uint { return e[3] }"
   },
@@ -19,7 +19,7 @@
     "name": "Forward every event",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestForwardKey$",
     "old": "if t := event.eventType(); t != xKeyPress && t != xKeyRelease {",
     "new": "if t := event.eventType(); false && t != xKeyPress && t != xKeyRelease {"
   },
@@ -27,7 +27,7 @@
     "name": "Forward keys with no event mask",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestForwardKey$",
     "old": "x.sendEvent(display, event.window(), false, xKeyEventMask, event)",
     "new": "x.sendEvent(display, event.window(), false, 0, event)"
   },
@@ -35,7 +35,7 @@
     "name": "Propagate forwarded keys",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestForwardKey$",
     "old": "x.sendEvent(display, event.window(), false, xKeyEventMask, event)",
     "new": "x.sendEvent(display, event.window(), true, xKeyEventMask, event)"
   },
@@ -43,7 +43,7 @@
     "name": "Leave forwarded keys unflushed",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestForwardKey$",
     "old": "\tx.flush(display)\n\treturn true\n",
     "new": "\treturn true\n"
   },
@@ -51,7 +51,7 @@
     "name": "Grab with the option off",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestNewKeyboardGrab$",
     "old": "if !enabled {",
     "new": "if false && !enabled {"
   },
@@ -59,7 +59,7 @@
     "name": "Update a grab that already matches",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestKeyboardGrabUpdate$",
     "old": "if k == nil || k.broken || want == k.grabbed {",
     "new": "if k == nil || k.broken {"
   },
@@ -67,7 +67,7 @@
     "name": "Retry without waiting",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestKeyboardGrabUpdate$",
     "old": "if time.Now().Before(k.retryAt) {",
     "new": "if false && time.Now().Before(k.retryAt) {"
   },
@@ -75,7 +75,7 @@
     "name": "Keep trying a grab that cannot open",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestKeyboardGrabUnavailable$",
     "old": "k.broken = true",
     "new": "k.broken = false"
   },
@@ -83,7 +83,7 @@
     "name": "Retry at once after a refusal",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestKeyboardGrabUpdate$",
     "old": "k.retryAt = time.Now().Add(grabRetry)",
     "new": "k.retryAt = time.Now()"
   },
@@ -91,7 +91,7 @@
     "name": "Find the window on every grab",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestKeyboardGrabUpdate$",
     "old": "if k.window == 0 {",
     "new": "if true {"
   },
@@ -99,7 +99,7 @@
     "name": "Treat a refused grab as held",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestKeyboardGrabUpdate$",
     "old": "if status != xGrabSuccess {",
     "new": "if false && status != xGrabSuccess {"
   },
@@ -107,7 +107,7 @@
     "name": "Never ungrab",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestKeyboardGrabUpdate$",
     "old": "k.x.ungrabKeyboard(k.display, xCurrentTime)",
     "new": "_ = k.x.ungrabKeyboard"
   },
@@ -115,7 +115,7 @@
     "name": "Leave the release unflushed",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestKeyboardGrabUpdate$",
     "old": "\tk.x.ungrabKeyboard(k.display, xCurrentTime)\n\tk.x.flush(k.display)\n",
     "new": "\tk.x.ungrabKeyboard(k.display, xCurrentTime)\n"
   },
@@ -123,7 +123,7 @@
     "name": "Accept any window with a _NET_WM_PID",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestGrabWindowSearch$",
     "old": "if k.windowPID(w, pidAtom) == uint(pid) {",
     "new": "if k.windowPID(w, pidAtom) != 0 {"
   },
@@ -131,7 +131,7 @@
     "name": "Accept PointerRoot as a window",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestGrabWindowSearch$",
     "old": "if focus <= xPointerRoot {",
     "new": "if focus < xPointerRoot {"
   },
@@ -139,7 +139,7 @@
     "name": "Check only the focused window",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestGrabWindowSearch$",
     "old": "pending = append(pending, k.children(w)...)",
     "new": "_ = k.children"
   },
@@ -147,7 +147,7 @@
     "name": "Search depth first",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestGrabWindowSearch$",
     "old": "\t\tw := pending[0]\n\t\tpending = pending[1:]\n",
     "new": "\t\tw := pending[len(pending)-1]\n\t\tpending = pending[:len(pending)-1]\n"
   },
@@ -155,7 +155,7 @@
     "name": "Check one window past the limit",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestGrabWindowSearchLimit$",
     "old": "checked < maxFocusWindows",
     "new": "checked <= maxFocusWindows"
   },
@@ -163,7 +163,7 @@
     "name": "Read a _NET_WM_PID of bytes",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestGrabWindowSearch$",
     "old": "if format != xLongFormat || n < 1 {",
     "new": "if false && format != xLongFormat || n < 1 {"
   },
@@ -171,7 +171,7 @@
     "name": "Read an empty _NET_WM_PID",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestGrabWindowSearch$",
     "old": "if format != xLongFormat || n < 1 {",
     "new": "if format != xLongFormat || false && n < 1 {"
   },
@@ -179,7 +179,7 @@
     "name": "Keep the property buffer",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestGrabWindowSearch$",
     "old": "\tdefer k.x.freeLongs(data)\n",
     "new": "\t_ = k.x.freeLongs\n"
   },
@@ -187,7 +187,7 @@
     "name": "Keep the child list",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestGrabWindowSearch$",
     "old": "\tdefer k.x.freeWindows(list)\n",
     "new": "\t_ = k.x.freeWindows\n"
   },
@@ -195,7 +195,7 @@
     "name": "Read every child Xlib reports",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestGrabWindowSearchLimit$",
     "old": "list[:min(int(n), len(list))]",
     "new": "list[:n]"
   },
@@ -203,7 +203,7 @@
     "name": "Report held keys as release and press",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestConnect$",
     "old": "x.detectableAutoRepeat(display, true, &supported)",
     "new": "x.detectableAutoRepeat(display, false, &supported)"
   },
@@ -219,7 +219,7 @@
     "name": "Never forward grabbed keys",
     "file": "display/gui/keyboardgrab_linux.go",
     "package": "./display/gui",
-    "run": "^(TestForwardKey|TestNewKeyboardGrab|TestGrabWindowSearch|TestGrabWindowSearchLimit|TestKeyboardGrabUpdate|TestKeyboardGrabUnavailable|TestConnect|TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestKeyboardGrabWindow$",
     "old": "go x.forwardKeys(display)",
     "new": "_ = x.forwardKeys"
   },
@@ -227,7 +227,7 @@
     "name": "Never grab in the session viewer",
     "file": "display/gui/gui.go",
     "package": "./display/gui",
-    "run": "^(TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestKeyboardGrabWindow$",
     "old": "g.grab.update(ebiten.IsFocused() && !g.disconnected.Load())",
     "new": "g.grab.update(false)"
   },
@@ -235,7 +235,7 @@
     "name": "Grab the session viewer without focus",
     "file": "display/gui/gui.go",
     "package": "./display/gui",
-    "run": "^(TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestKeyboardGrabWindow$",
     "old": "g.grab.update(ebiten.IsFocused() && !g.disconnected.Load())",
     "new": "g.grab.update(true && !g.disconnected.Load())"
   },
@@ -243,7 +243,7 @@
     "name": "Keep the session viewer's grab after a disconnect",
     "file": "display/gui/gui.go",
     "package": "./display/gui",
-    "run": "^(TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestKeyboardGrabWindow$",
     "old": "g.grab.update(ebiten.IsFocused() && !g.disconnected.Load())",
     "new": "g.grab.update(ebiten.IsFocused())"
   },
@@ -251,7 +251,7 @@
     "name": "Never grab in a child window",
     "file": "display/gui/child.go",
     "package": "./display/gui",
-    "run": "^(TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestChildKeyboardGrabWindow$",
     "old": "g.grab.update(ebiten.IsFocused() && !g.disconnected.Load())",
     "new": "g.grab.update(false)"
   },
@@ -259,7 +259,7 @@
     "name": "Grab a child window without focus",
     "file": "display/gui/child.go",
     "package": "./display/gui",
-    "run": "^(TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestChildKeyboardGrabWindow$",
     "old": "g.grab.update(ebiten.IsFocused() && !g.disconnected.Load())",
     "new": "g.grab.update(true && !g.disconnected.Load())"
   },
@@ -267,7 +267,7 @@
     "name": "Keep a child window's grab after the pipe closes",
     "file": "display/gui/child.go",
     "package": "./display/gui",
-    "run": "^(TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestChildKeyboardGrabWindow$",
     "old": "g.grab.update(ebiten.IsFocused() && !g.disconnected.Load())",
     "new": "g.grab.update(ebiten.IsFocused())"
   },
@@ -275,7 +275,7 @@
     "name": "Ignore the option in the session viewer",
     "file": "display/gui/gui.go",
     "package": "./display/gui",
-    "run": "^(TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestKeyboardGrabWindow$",
     "old": "grab:         newKeyboardGrab(opts.GrabKeyboard, logger),",
     "new": "grab:         newKeyboardGrab(false, logger),"
   },
@@ -283,7 +283,7 @@
     "name": "Grab in the session viewer with the option off",
     "file": "display/gui/gui.go",
     "package": "./display/gui",
-    "run": "^(TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestNoKeyboardGrabWindow$",
     "old": "grab:         newKeyboardGrab(opts.GrabKeyboard, logger),",
     "new": "grab:         newKeyboardGrab(true, logger),"
   },
@@ -291,7 +291,7 @@
     "name": "Ignore the init message's grab byte",
     "file": "display/gui/child.go",
     "package": "./display/gui",
-    "run": "^(TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestChildKeyboardGrabWindow$",
     "old": "grab:         newKeyboardGrab(grabKeyboard, logger),",
     "new": "grab:         newKeyboardGrab(false && grabKeyboard, logger),"
   },
@@ -299,7 +299,7 @@
     "name": "Grab in a child window with the option off",
     "file": "display/gui/child.go",
     "package": "./display/gui",
-    "run": "^(TestKeyboardGrabWindow|TestChildKeyboardGrabWindow|TestNoKeyboardGrabWindow)$",
+    "run": "^TestNoKeyboardGrabWindow$",
     "old": "grab:         newKeyboardGrab(grabKeyboard, logger),",
     "new": "grab:         newKeyboardGrab(true || grabKeyboard, logger),"
   },
@@ -307,7 +307,7 @@
     "name": "Leave the init message's grab byte unset",
     "file": "display/gui/proto.go",
     "package": "./display/gui",
-    "run": "^(TestInitRoundTrip|TestInitGrabKeyboard)$",
+    "run": "^TestInitGrabKeyboard$",
     "old": "\tif grabKeyboard {\n\t\tbuf[15] = 1\n\t}\n",
     "new": "\tif false && grabKeyboard {\n\t\tbuf[15] = 1\n\t}\n"
   },
@@ -315,7 +315,7 @@
     "name": "Read the grab from the primary byte",
     "file": "display/gui/proto.go",
     "package": "./display/gui",
-    "run": "^(TestInitRoundTrip|TestInitGrabKeyboard)$",
+    "run": "^TestInitGrabKeyboard$",
     "old": "grabKeyboard = p[15] != 0",
     "new": "grabKeyboard = p[14] != 0"
   },
@@ -323,7 +323,7 @@
     "name": "Read the grab byte from a short init message",
     "file": "display/gui/proto.go",
     "package": "./display/gui",
-    "run": "^(TestInitRoundTrip|TestInitGrabKeyboard)$",
+    "run": "^TestInitGrabKeyboard$",
     "old": "\tif len(p) > 15 {\n",
     "new": "\tif len(p) > 14 {\n"
   },
