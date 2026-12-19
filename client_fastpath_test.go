@@ -34,7 +34,7 @@ func buildUpdate(frag byte, updateData []byte) []byte {
 // TestHandleFastPathPDU_SingleUpdate delivers an unfragmented update.
 func TestHandleFastPathPDU_SingleUpdate(t *testing.T) {
 	pixels := []byte{0xAA, 0xBB}
-	bmpPayload := rdptest.BitmapPayload(pixels)
+	bmpPayload := rdptest.BitmapPayload(0, 0, pixels)
 	data := buildUpdate(fastpath.FragSingle, bmpPayload)
 
 	var got []BitmapUpdate
@@ -59,7 +59,7 @@ func TestHandleFastPathPDU_SingleUpdate(t *testing.T) {
 // TestHandleFastPathPDU_FragFirstLast joins an update split in two.
 func TestHandleFastPathPDU_FragFirstLast(t *testing.T) {
 	pixels := []byte{0x01, 0x02, 0x03, 0x04}
-	bmpPayload := rdptest.BitmapPayload(pixels)
+	bmpPayload := rdptest.BitmapPayload(0, 0, pixels)
 	mid := len(bmpPayload) / 2
 
 	data := slices.Concat(buildUpdate(fastpath.FragFirst, bmpPayload[:mid]), buildUpdate(fastpath.FragLast, bmpPayload[mid:]))
@@ -87,7 +87,7 @@ func TestHandleFastPathPDU_FragFirstLast(t *testing.T) {
 // three.
 func TestHandleFastPathPDU_FragFirstNextLast(t *testing.T) {
 	pixels := []byte{0x10, 0x20, 0x30, 0x40, 0x50, 0x60}
-	bmpPayload := rdptest.BitmapPayload(pixels)
+	bmpPayload := rdptest.BitmapPayload(0, 0, pixels)
 	third := len(bmpPayload) / 3
 
 	data := slices.Concat(
@@ -117,7 +117,7 @@ func TestHandleFastPathPDU_FragFirstNextLast(t *testing.T) {
 // TestHandleFastPathPDU_OrphanFragments drops middle and last
 // fragments that arrive without a first fragment.
 func TestHandleFastPathPDU_OrphanFragments(t *testing.T) {
-	bmpPayload := rdptest.BitmapPayload([]byte{0xFF})
+	bmpPayload := rdptest.BitmapPayload(0, 0, []byte{0xFF})
 
 	tests := []struct {
 		name string
@@ -151,12 +151,12 @@ func TestHandleFastPathPDU_OrphanFragments(t *testing.T) {
 func TestHandleFastPathPDU_BufferReuse(t *testing.T) {
 	// First fragmented sequence
 	pixels1 := []byte{0xAA, 0xBB}
-	bmp1 := rdptest.BitmapPayload(pixels1)
+	bmp1 := rdptest.BitmapPayload(0, 0, pixels1)
 	mid1 := len(bmp1) / 2
 
 	// Second fragmented sequence
 	pixels2 := []byte{0xCC, 0xDD}
-	bmp2 := rdptest.BitmapPayload(pixels2)
+	bmp2 := rdptest.BitmapPayload(0, 0, pixels2)
 	mid2 := len(bmp2) / 2
 
 	// Callback copies data (as real consumers must — Data sub-slices the

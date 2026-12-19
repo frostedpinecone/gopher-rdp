@@ -67,7 +67,7 @@ func checkSessionSignals(t *testing.T, c *Client, final <-chan struct{}, lost, e
 // sendSessionFrame sends one uncompressed 16-bit pixel over the connection.
 func sendSessionFrame(t *testing.T, conn net.Conn, value byte) {
 	t.Helper()
-	if _, err := conn.Write(rdptest.Frame(value)); err != nil {
+	if _, err := conn.Write(rdptest.Frame(0, 0, value)); err != nil {
 		t.Fatal(err)
 	}
 	synctest.Wait()

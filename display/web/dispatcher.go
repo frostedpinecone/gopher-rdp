@@ -27,7 +27,8 @@ type MonitorRect struct {
 //
 // The Dispatcher manages the RDP client lifecycle: the first browser tab
 // to connect triggers the RDP connection. Subsequent tabs that resolve
-// auto-detect monitors trigger ResizeMulti to update the topology.
+// auto-detect monitors trigger ResizeMulti to update the topology. The
+// tabs stay attached while the client recovers a lost connection.
 type Dispatcher struct {
 	mu       sync.Mutex
 	monitors []MonitorRect
@@ -36,7 +37,8 @@ type Dispatcher struct {
 	opts     *rdp.Options
 	log      *slog.Logger
 	kbMode   rdp.KeyboardMode
-	done     chan struct{} // closed when RDP session ends
+	watch    func(*rdp.Client) // sees the client before it connects
+	done     chan struct{}     // closed when RDP session ends
 	closed   bool
 	once     sync.Once
 }
@@ -52,14 +54,17 @@ func (d *Dispatcher) audioInBufMs() int {
 // NewDispatcher creates a dispatcher for multi-monitor web viewing.
 // Monitors with Width=0 are auto-detect — their resolution is filled in
 // when a browser tab connects. The RDP connection is deferred until the
-// first browser tab connects.
-func NewDispatcher(opts *rdp.Options, monitors []MonitorRect, log *slog.Logger, kbMode rdp.KeyboardMode) *Dispatcher {
+// first browser tab connects. watch, if not nil, sees the client before
+// it connects, for example to set its session callbacks.
+func NewDispatcher(opts *rdp.Options, monitors []MonitorRect, log *slog.Logger, kbMode rdp.KeyboardMode,
+	watch func(*rdp.Client)) *Dispatcher {
 	return &Dispatcher{
 		monitors: monitors,
 		sessions: make([]*monitorSession, len(monitors)),
 		opts:     opts,
 		log:      log,
 		kbMode:   kbMode,
+		watch:    watch,
 		done:     make(chan struct{}),
 	}
 }
@@ -251,16 +256,19 @@ func (d *Dispatcher) prepareMonitor(index, w, h int) error {
 		return fmt.Errorf("create RDP client: %w", err)
 	}
 	d.client = client
+	if d.watch != nil {
+		d.watch(client)
+	}
 	d.registerCallbacks()
+	watchRecovery(client, d.notifyViewers, redrawDesktop(client, d.log))
 	if err := client.Connect(); err != nil {
 		d.client = nil
 		return fmt.Errorf("RDP connect: %w", err)
 	}
 	copy(d.monitors, layout.rects)
 	d.log.Info("RDP connected", "width", cfg.Width, "height", cfg.Height)
-	done := client.Done()
 	go func() {
-		<-done
+		<-client.SessionDone()
 		d.Close()
 	}()
 	return nil

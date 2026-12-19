@@ -3,7 +3,6 @@ package rdp
 import (
 	"context"
 	"crypto/tls"
-	"encoding/binary"
 	"io"
 	"net"
 	"slices"
@@ -15,37 +14,6 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
 	"github.com/frostedpinecone/gopher-rdp/protocol/x224"
 )
-
-// announcedMonitor is one monitor of a Client Monitor Data block.
-type announcedMonitor struct {
-	x, y, w, h int
-	primary    bool
-}
-
-// announcedMonitors reads the Client Monitor Data block (type 0xC005)
-// from a Connect Initial: a 12-byte header, then 20 bytes per monitor
-// holding inclusive left, top, right and bottom edges and flags.
-func announcedMonitors(t *testing.T, connectInitial []byte) []announcedMonitor {
-	t.Helper()
-	b := connectInitial
-	for i := 0; i+12 <= len(b); i++ {
-		size := int(binary.LittleEndian.Uint16(b[i+2:]))
-		count := int(binary.LittleEndian.Uint32(b[i+8:]))
-		if binary.LittleEndian.Uint16(b[i:]) != 0xC005 || count > 16 || size != 12+20*count || i+size > len(b) {
-			continue
-		}
-		monitors := make([]announcedMonitor, count)
-		for j := range monitors {
-			d := b[i+12+20*j:]
-			left, top := int(int32(binary.LittleEndian.Uint32(d))), int(int32(binary.LittleEndian.Uint32(d[4:])))
-			right, bottom := int(int32(binary.LittleEndian.Uint32(d[8:]))), int(int32(binary.LittleEndian.Uint32(d[12:])))
-			monitors[j] = announcedMonitor{left, top, right - left + 1, bottom - top + 1, binary.LittleEndian.Uint32(d[16:]) == 1}
-		}
-		return monitors
-	}
-	t.Fatal("Connect Initial has no monitor data")
-	return nil
-}
 
 // replacementConnectInitial answers a new connection's X.224 request
 // and TLS handshake on peer, and returns the Connect Initial it sends.
@@ -110,8 +78,10 @@ func TestReconnectKeepsMonitorLayout(t *testing.T) {
 					}
 					c.handleDisconnect(io.EOF)
 				}
-				got := announcedMonitors(t, replacementConnectInitial(t, peer))
-				want := []announcedMonitor{{0, 0, 1920, 1080, true}, {-1280, -100, 1280, 1024, false}}
+				got := rdptest.ClientMonitors(replacementConnectInitial(t, peer))
+				want := []rdptest.Monitor{
+					{Width: 1920, Height: 1080, Primary: true}, {X: -1280, Y: -100, Width: 1280, Height: 1024},
+				}
 				if !slices.Equal(got, want) {
 					t.Errorf("replacement announced %+v, want %+v", got, want)
 				}

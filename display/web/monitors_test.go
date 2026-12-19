@@ -1,0 +1,217 @@
+package web
+
+import (
+	"encoding/binary"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"testing"
+	"time"
+
+	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
+)
+
+// monitorViewer is a two-monitor web viewer of a fake server's desktop.
+type monitorViewer struct {
+	url        string
+	dispatcher *Dispatcher
+	control    net.Conn // the landing page's control connection
+	observer            // watches the client the dispatcher creates
+}
+
+// openMonitors starts a viewer whose two monitors take their size from
+// their tabs, and opens the landing page's control connection.
+func openMonitors(t *testing.T, srv *rdptest.Server) *monitorViewer {
+	t.Helper()
+	v := &monitorViewer{}
+	monitors := []MonitorRect{{Index: 0, Primary: true}, {Index: 1}}
+	v.dispatcher = NewDispatcher(recoveryOptions(srv), monitors, slog.New(slog.DiscardHandler),
+		rdp.KeyboardScancode, v.watch)
+	viewer := httptest.NewServer(NewMultiMonitorHandler(v.dispatcher))
+	t.Cleanup(viewer.Close)
+	v.url = viewer.URL
+	v.control = dialWebSocket(t, viewer.URL, "/ws/control")
+	t.Cleanup(func() { _ = v.control.Close() })
+	return v
+}
+
+// attach opens the tab of monitor index at a size of w×h.
+func (v *monitorViewer) attach(t *testing.T, index, w, h int) net.Conn {
+	t.Helper()
+	tab := dialWebSocket(t, v.url, fmt.Sprintf("/ws?monitor=%d&w=%d&h=%d", index, w, h))
+	t.Cleanup(func() { _ = tab.Close() })
+	return tab
+}
+
+// nextStatus returns the value of the tab's next status message.
+func nextStatus(t *testing.T, tab net.Conn) byte {
+	t.Helper()
+	return nextMessage(t, tab, wsMsgStatus)[1]
+}
+
+// waitConnected reads the tab's status messages until one says the
+// client is connected.
+func waitConnected(t *testing.T, tab net.Conn) {
+	t.Helper()
+	for {
+		if nextStatus(t, tab) == statusConnected {
+			return
+		}
+	}
+}
+
+// nextBitmapAt returns the position of the next bitmap the tab draws.
+func nextBitmapAt(t *testing.T, tab net.Conn) (int, int) {
+	t.Helper()
+	msg := nextMessage(t, tab, wsMsgBitmap)
+	return int(binary.LittleEndian.Uint16(msg[1:])), int(binary.LittleEndian.Uint16(msg[3:]))
+}
+
+// clientUntilMouse reads what the client sends on s until a mouse event
+// (type 0x8001) arrives, and returns its position.
+func clientUntilMouse(t *testing.T, s *rdptest.Session) (int, int) {
+	t.Helper()
+	if err := s.Raw.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		packet, err := rdptest.ReadTPKT(s.TLS)
+		if err != nil {
+			t.Fatalf("waiting for a mouse event: %v", err)
+		}
+		pduType2, body, ok := shareData(packet)
+		if !ok || pduType2 != 28 || len(body) < 16 {
+			continue
+		}
+		if event := body[4:]; binary.LittleEndian.Uint16(event[4:]) == 0x8001 {
+			return int(binary.LittleEndian.Uint16(event[8:])), int(binary.LittleEndian.Uint16(event[10:]))
+		}
+	}
+}
+
+// TestMonitorsSurviveRDPDrop attaches a second monitor after the first
+// connection, which, without a display channel, reconnects with the new
+// layout. It then drops the connection: both tabs hear the loss and the
+// recovery, the replacement announces the changed layout, each tab
+// draws its own part of the desktop, input lands at desktop coordinates,
+// and closing one tab leaves the other drawing.
+func TestMonitorsSurviveRDPDrop(t *testing.T) {
+	srv := rdptest.Listen(t)
+	v := openMonitors(t, srv)
+	tab0 := v.attach(t, 0, 320, 240)
+	tabReady(t, srv.Next(t, 10*time.Second))
+	tab1 := v.attach(t, 1, 400, 300)
+	resized := srv.Next(t, 10*time.Second)
+	layout := []rdptest.Monitor{{Width: 320, Height: 240, Primary: true}, {X: 320, Width: 400, Height: 300}}
+	if got := rdptest.ClientMonitors(resized.ConnectInitial); !slices.Equal(got, layout) {
+		t.Fatalf("after the second tab the client announced %+v, want %+v", got, layout)
+	}
+	tabReady(t, resized)
+	waitConnected(t, tab0)
+	waitConnected(t, tab1)
+
+	if err := resized.Raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for i, tab := range []net.Conn{tab0, tab1} {
+		if got := nextStatus(t, tab); got != statusReconnecting {
+			t.Fatalf("tab %d status at the loss %d, want reconnecting", i, got)
+		}
+	}
+	recovered := srv.Next(t, 10*time.Second)
+	if got := rdptest.ClientMonitors(recovered.ConnectInitial); !slices.Equal(got, layout) {
+		t.Errorf("after recovery the client announced %+v, want %+v", got, layout)
+	}
+	tabReady(t, recovered)
+	for i, tab := range []net.Conn{tab0, tab1} {
+		if got := nextStatus(t, tab); got != statusConnected {
+			t.Fatalf("tab %d status after recovery %d, want connected", i, got)
+		}
+	}
+
+	writeServer(t, recovered.TLS, rdptest.Frame(5, 7, 0xa1))
+	writeServer(t, recovered.TLS, rdptest.Frame(320+11, 13, 0xb2))
+	v.checkRecoveries(t, 2) // the reconnect for the second tab's layout, then the drop
+	if x, y := nextBitmapAt(t, tab0); x != 5 || y != 7 {
+		t.Errorf("tab 0 drew at (%d, %d), want (5, 7)", x, y)
+	}
+	if x, y := nextBitmapAt(t, tab1); x != 11 || y != 13 {
+		t.Errorf("tab 1 drew at (%d, %d), want (11, 13)", x, y)
+	}
+	move := binary.LittleEndian.AppendUint16([]byte{0x02, 10, 0, 20, 0}, 0x0800)
+	if err := sendClientFrame(tab1, move); err != nil {
+		t.Fatal(err)
+	}
+	if x, y := clientUntilMouse(t, recovered); x != 330 || y != 20 {
+		t.Errorf("a move to (10, 20) in tab 1 reached the server at (%d, %d), want (330, 20)", x, y)
+	}
+
+	if err := tab0.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeServer(t, recovered.TLS, rdptest.Frame(320+3, 4, 0xc3))
+	if x, y := nextBitmapAt(t, tab1); x != 3 || y != 4 {
+		t.Errorf("after tab 0 closed, tab 1 drew at (%d, %d), want (3, 4)", x, y)
+	}
+	select {
+	case <-v.dispatcher.Done():
+		t.Error("the session ended after recovery")
+	default:
+	}
+}
+
+// TestMonitorsEndDuringRetry ends a session while the client retries a
+// lost connection, from the landing page or its disconnect link. The
+// tab is told, the client is closed and the session ends.
+func TestMonitorsEndDuringRetry(t *testing.T) {
+	for _, how := range []string{"control tab", "disconnect"} {
+		t.Run(how, func(t *testing.T) {
+			srv := rdptest.Listen(t)
+			v := openMonitors(t, srv)
+			tab := v.attach(t, 0, 320, 240)
+			first := srv.Next(t, 10*time.Second)
+			if v.client.Load() == nil {
+				t.Fatal("the dispatcher never showed its client to the watcher")
+			}
+			tabReady(t, first)
+			if err := first.Raw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if got := nextStatus(t, tab); got != statusReconnecting {
+				t.Fatalf("status at the loss %d, want reconnecting", got)
+			}
+			if how == "control tab" {
+				if err := v.control.Close(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, v.url+"/disconnect", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := resp.Body.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			nextMessage(t, tab, wsMsgDisconnect)
+			select {
+			case <-v.dispatcher.Done():
+			case <-time.After(10 * time.Second):
+				t.Fatal("the session went on")
+			}
+			select {
+			case <-v.client.Load().SessionDone():
+			default:
+				t.Error("the client's session is still open")
+			}
+		})
+	}
+}

@@ -26,9 +26,12 @@ type Server struct {
 // Session is one connection whose handshake completed. Read TLS for
 // what the client sends after finalization, and close Raw to drop the
 // connection without a TLS close_notify, as a lost network does.
+// ConnectInitial holds the client's MCS Connect Initial, from which
+// [ClientMonitors] reads the monitors it announced.
 type Session struct {
-	TLS *tls.Conn
-	Raw net.Conn
+	TLS            *tls.Conn
+	Raw            net.Conn
+	ConnectInitial []byte
 }
 
 // result is the outcome of one connection's handshake.
@@ -93,7 +96,7 @@ func (s *Server) accept() {
 // serve completes one connection's handshake and finalization and
 // reports the outcome to [Server.Next].
 func (s *Server) serve(conn net.Conn) {
-	server, err := handshake(conn, s.cert)
+	server, connectInitial, err := handshake(conn, s.cert)
 	if err == nil {
 		_, err = server.Write(FontMap())
 	}
@@ -102,7 +105,7 @@ func (s *Server) serve(conn net.Conn) {
 	}
 	r := result{err: err}
 	if err == nil {
-		r.session = &Session{TLS: server, Raw: conn}
+		r.session = &Session{TLS: server, Raw: conn, ConnectInitial: connectInitial}
 	}
 	select {
 	case s.results <- r:

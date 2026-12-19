@@ -119,7 +119,7 @@ func TestSlowPathUnsupportedCompression(t *testing.T) {
 		var updates int
 		c := &Client{logPdu: discardLogger, logFp: discardLogger}
 		c.OnBitmap(func(*BitmapUpdate) { updates++ })
-		data := rdptest.SharePDU(pdu.PDUType2Update, compression, rdptest.BitmapPayload([]byte{0xaa, 0xbb}))
+		data := rdptest.SharePDU(pdu.PDUType2Update, compression, rdptest.BitmapPayload(0, 0, []byte{0xaa, 0xbb}))
 		if err := c.handleSlowPathPDU(data); err != nil {
 			t.Fatal(err)
 		}

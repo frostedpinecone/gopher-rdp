@@ -75,7 +75,7 @@ func TestMonitorWriteFailureReleasesReader(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer client.Close()
-		d := NewDispatcher(opts, []MonitorRect{{Width: 8, Height: 8}}, log, rdp.KeyboardScancode)
+		d := NewDispatcher(opts, []MonitorRect{{Width: 8, Height: 8}}, log, rdp.KeyboardScancode, nil)
 		d.client = client // Attach to an existing client without dialing.
 		server, peer := net.Pipe()
 		defer peer.Close()
@@ -121,7 +121,7 @@ func TestDispatcherCloseDeadline(t *testing.T) {
 		server, peer := net.Pipe()
 		defer peer.Close()
 		defer server.Close()
-		d := NewDispatcher(rdp.DefaultOptions(), []MonitorRect{{}}, log, rdp.KeyboardScancode)
+		d := NewDispatcher(rdp.DefaultOptions(), []MonitorRect{{}}, log, rdp.KeyboardScancode, nil)
 		conn := &wsConn{Conn: server, done: make(chan struct{})}
 		d.sessions[0] = &monitorSession{
 			browserControls: browserControls{conn: conn, log: log},

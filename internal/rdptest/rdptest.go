@@ -187,12 +187,12 @@ func ShareData(pduType2, compression byte, payload []byte) []byte {
 }
 
 // BitmapPayload builds an uncompressed bitmap update payload with one
-// 16-bit row of pixels at the desktop's origin.
-func BitmapPayload(pixels []byte) []byte {
+// 16-bit row of pixels whose left end is at x, y on the desktop.
+func BitmapPayload(x, y uint16, pixels []byte) []byte {
 	payload := binary.LittleEndian.AppendUint16(nil, 1) // UPDATETYPE_BITMAP
 	payload = binary.LittleEndian.AppendUint16(payload, 1)
 	w := max(u16(len(pixels)/2), 1)
-	for _, v := range []uint16{0, 0, w - 1, 0, w, 1, 16, 0, u16(len(pixels))} {
+	for _, v := range []uint16{x, y, x + w - 1, y, w, 1, 16, 0, u16(len(pixels))} {
 		// destLeft, destTop, destRight, destBottom, width, height,
 		// bitsPerPixel, flags and bitmapLength.
 		payload = binary.LittleEndian.AppendUint16(payload, v)
@@ -200,10 +200,10 @@ func BitmapPayload(pixels []byte) []byte {
 	return append(payload, pixels...)
 }
 
-// Frame builds a bitmap update that paints one pixel at the origin; the
-// first byte of the update's data is value.
-func Frame(value byte) []byte {
-	return ShareData(pdu.PDUType2Update, 0, BitmapPayload([]byte{value, 0x7f}))
+// Frame builds a bitmap update that paints one pixel at x, y; the first
+// byte of the update's data is value.
+func Frame(x, y uint16, value byte) []byte {
+	return ShareData(pdu.PDUType2Update, 0, BitmapPayload(x, y, []byte{value, 0x7f}))
 }
 
 // Synchronize builds the server's Synchronize PDU.
@@ -249,6 +249,41 @@ func requestedChannels(connectInitial []byte) (int, error) {
 	return 0, errors.New("rdptest: Connect Initial has no network data")
 }
 
+// Monitor is one monitor a client announced, with its right and bottom
+// edges exclusive.
+type Monitor struct {
+	X, Y, Width, Height int
+	Primary             bool
+}
+
+// ClientMonitors returns the monitors in a Connect Initial's Client
+// Monitor Data block (type 0xC005): a 12-byte header, then 20 bytes per
+// monitor holding inclusive left, top, right and bottom edges and flags.
+// It returns nil when there is no such block.
+func ClientMonitors(connectInitial []byte) []Monitor {
+	b := connectInitial
+	for i := 0; i+12 <= len(b); i++ {
+		size := int(binary.LittleEndian.Uint16(b[i+2:]))
+		count := int(binary.LittleEndian.Uint32(b[i+8:]))
+		if binary.LittleEndian.Uint16(b[i:]) != 0xC005 || count > 16 || size != 12+20*count || i+size > len(b) {
+			continue
+		}
+		monitors := make([]Monitor, count)
+		for j := range monitors {
+			d := b[i+12+20*j:]
+			left, top, right, bottom := signed32(d), signed32(d[4:]), signed32(d[8:]), signed32(d[12:])
+			monitors[j] = Monitor{left, top, right - left + 1, bottom - top + 1, binary.LittleEndian.Uint32(d[16:]) == 1}
+		}
+		return monitors
+	}
+	return nil
+}
+
+// signed32 reads a little-endian signed 32-bit value.
+func signed32(b []byte) int {
+	return int(int32(b[0]) | int32(b[1])<<8 | int32(b[2])<<16 | int32(b[3])<<24)
+}
+
 // Handshake answers a client's connection sequence on conn: an X.224
 // Connection Confirm that selects TLS, the TLS handshake, MCS with an ID
 // for each static channel the client asks for, licensing, the Demand
@@ -257,27 +292,29 @@ func requestedChannels(connectInitial []byte) (int, error) {
 // ends finalization, and leaves conn's 20-second deadline in place.
 func Handshake(tb testing.TB, conn net.Conn) *tls.Conn {
 	tb.Helper()
-	server, err := handshake(conn, Certificate(tb))
+	server, _, err := handshake(conn, Certificate(tb))
 	if err != nil {
 		tb.Fatal(err)
 	}
 	return server
 }
 
-// handshake runs [Handshake]'s sequence and returns its first error.
-func handshake(conn net.Conn, cert tls.Certificate) (*tls.Conn, error) {
+// handshake runs [Handshake]'s sequence and returns the TLS connection,
+// the client's Connect Initial and the first error.
+func handshake(conn net.Conn, cert tls.Certificate) (*tls.Conn, []byte, error) {
 	if err := conn.SetDeadline(time.Now().Add(handshakeTime)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if _, err := ReadTPKT(conn); err != nil {
-		return nil, fmt.Errorf("rdptest: X.224 request: %w", err)
+		return nil, nil, fmt.Errorf("rdptest: X.224 request: %w", err)
 	}
 	if _, err := conn.Write(Confirm(x224.ProtocolSSL, true)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	server := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
-	if err := connectMCS(server); err != nil {
-		return nil, err
+	connectInitial, err := connectMCS(server)
+	if err != nil {
+		return nil, nil, err
 	}
 	steps := []struct {
 		read  int // client messages to read first
@@ -289,45 +326,46 @@ func handshake(conn net.Conn, cert tls.Certificate) (*tls.Conn, error) {
 	}
 	for _, step := range steps {
 		if err := exchange(server, step.read, step.write...); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return server, nil
+	return server, connectInitial, nil
 }
 
 // connectMCS answers the Connect Initial, Erect Domain, Attach User and
-// every Channel Join Request. The user channel follows the static ones.
-func connectMCS(server *tls.Conn) error {
+// every Channel Join Request, and returns the Connect Initial. The user
+// channel follows the static ones.
+func connectMCS(server *tls.Conn) ([]byte, error) {
 	connectInitial, err := ReadTPKT(server)
 	if err != nil {
-		return fmt.Errorf("rdptest: Connect Initial: %w", err)
+		return nil, fmt.Errorf("rdptest: Connect Initial: %w", err)
 	}
 	n, err := requestedChannels(connectInitial)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	user := binary.BigEndian.AppendUint16([]byte{0x2e, 0}, u16(3+n)) // user ID 1004+n, as an offset from 1001
 	if err := exchange(server, 0, ConnectResponse(0, n)); err != nil {
-		return err
+		return nil, err
 	}
 	if err := exchange(server, 2, DataTPDU(user)); err != nil { // after Erect Domain and Attach User
-		return err
+		return nil, err
 	}
 	for range 2 + n { // the user channel, the I/O channel and each static channel
 		request, err := ReadTPKT(server)
 		if err != nil {
-			return fmt.Errorf("rdptest: Channel Join Request: %w", err)
+			return nil, fmt.Errorf("rdptest: Channel Join Request: %w", err)
 		}
 		if len(request) < 8 {
-			return fmt.Errorf("rdptest: Channel Join Request of %d bytes", len(request))
+			return nil, fmt.Errorf("rdptest: Channel Join Request of %d bytes", len(request))
 		}
 		channel := request[6:8]
 		joined := slices.Concat([]byte{0x3e, 0}, user[2:], channel, channel)
 		if _, err := server.Write(DataTPDU(joined)); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return connectInitial, nil
 }
 
 // exchange reads n client messages, then writes each message.

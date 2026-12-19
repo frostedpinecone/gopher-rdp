@@ -35,7 +35,7 @@ func TestBrowserControls(t *testing.T) {
 		t.Run(tt.op, func(t *testing.T) {
 			var logs bytes.Buffer
 			log := slog.New(slog.NewJSONHandler(&logs, nil))
-			d := NewDispatcher(rdp.DefaultOptions(), make([]MonitorRect, 4), log, rdp.KeyboardScancode)
+			d := NewDispatcher(rdp.DefaultOptions(), make([]MonitorRect, 4), log, rdp.KeyboardScancode, nil)
 			failed := &recordingConn{errWrite: io.ErrShortWrite}
 			healthy := &recordingConn{}
 			for i, c := range map[int]*recordingConn{1: failed, 3: healthy} {

@@ -51,7 +51,7 @@ func TestSessionToken(t *testing.T) {
 func TestViewerTokenRedirects(t *testing.T) {
 	opts := rdp.DefaultOptions()
 	auto, _ := NewAutoWebHandler(opts, nil)
-	d := NewDispatcher(opts, []MonitorRect{{Index: 0, Width: 640, Height: 480, Primary: true}}, slog.New(slog.DiscardHandler), rdp.KeyboardScancode)
+	d := NewDispatcher(opts, []MonitorRect{{Index: 0, Width: 640, Height: 480, Primary: true}}, slog.New(slog.DiscardHandler), rdp.KeyboardScancode, nil)
 	defer d.Close()
 	multi := NewMultiMonitorHandler(d)
 	for _, tc := range []struct {

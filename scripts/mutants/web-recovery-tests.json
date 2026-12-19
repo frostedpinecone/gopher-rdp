@@ -110,5 +110,61 @@
     "run": "^TestWebSessionLog$",
     "old": "\t\tif back != nil {\n\t\t\tback()",
     "new": "\t\tif false && back != nil {\n\t\t\tback()"
+  },
+  {
+    "name": "End the monitors' session at the first drop",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^(TestMonitorsSurviveRDPDrop|TestMonitorsEndDuringRetry)$",
+    "old": "\t\t<-client.SessionDone()\n\t\td.Close()",
+    "new": "\t\t<-client.Done()\n\t\td.Close()"
+  },
+  {
+    "name": "Keep recovery from the monitor tabs",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^(TestMonitorsSurviveRDPDrop|TestMonitorsEndDuringRetry)$",
+    "old": "\twatchRecovery(client, d.notifyViewers, redrawDesktop(client, d.log))\n",
+    "new": "\t_ = d.notifyViewers\n"
+  },
+  {
+    "name": "Skip the monitors' redraw after recovery",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^(TestMonitorsSurviveRDPDrop|TestMonitorsEndDuringRetry)$",
+    "old": "\twatchRecovery(client, d.notifyViewers, redrawDesktop(client, d.log))\n",
+    "new": "\twatchRecovery(client, d.notifyViewers, func() { _ = redrawDesktop })\n"
+  },
+  {
+    "name": "Hide the dispatcher's client from its watcher",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^(TestMonitorsSurviveRDPDrop|TestMonitorsEndDuringRetry)$",
+    "old": "\tif d.watch != nil {\n\t\td.watch(client)",
+    "new": "\tif false && d.watch != nil {\n\t\td.watch(client)"
+  },
+  {
+    "name": "Let the dispatcher's watcher replace its recovery callbacks",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^(TestMonitorsSurviveRDPDrop|TestMonitorsEndDuringRetry)$",
+    "old": "\tif d.watch != nil {\n\t\td.watch(client)\n\t}\n\td.registerCallbacks()\n\twatchRecovery(client, d.notifyViewers, redrawDesktop(client, d.log))\n",
+    "new": "\twatchRecovery(client, d.notifyViewers, redrawDesktop(client, d.log))\n\tif d.watch != nil {\n\t\td.watch(client)\n\t}\n\td.registerCallbacks()\n"
+  },
+  {
+    "name": "Let the single tab's watcher replace its recovery callbacks",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^(TestTabSurvivesRDPDrop|TestTabClosedDuringRecovery|TestTabLogoff)$",
+    "old": "\tif v.watch != nil {\n\t\tv.watch(client)\n\t}\n\twatchRecovery(client, v.tab.tabs, redrawDesktop(client, v.log))\n",
+    "new": "\twatchRecovery(client, v.tab.tabs, redrawDesktop(client, v.log))\n\tif v.watch != nil {\n\t\tv.watch(client)\n\t}\n"
+  },
+  {
+    "name": "Keep the CLI from watching the dispatcher",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestWebSessionLog$",
+    "old": "opts.KeyboardMode, session.watch)",
+    "new": "opts.KeyboardMode, nil)"
   }
 ]

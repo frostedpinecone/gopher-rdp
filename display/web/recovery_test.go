@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -66,7 +67,7 @@ func TestRDPRecovery(t *testing.T) {
 	defer client.Close()
 
 	first := srv.Next(t, 10*time.Second)
-	if _, err := first.TLS.Write(rdptest.Frame(0x31)); err != nil {
+	if _, err := first.TLS.Write(rdptest.Frame(0, 0, 0x31)); err != nil {
 		t.Fatal(err)
 	}
 	waitFrame(t, frames, 0x31)
@@ -79,18 +80,40 @@ func TestRDPRecovery(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("client did not report recovery")
 	}
-	if _, err := second.TLS.Write(rdptest.Frame(0x72)); err != nil {
+	if _, err := second.TLS.Write(rdptest.Frame(0, 0, 0x72)); err != nil {
 		t.Fatal(err)
 	}
 	waitFrame(t, frames, 0x72)
 }
 
-// openTab starts a single-tab viewer of srv's desktop and connects a tab
-// to it. It returns the tab and the channel that closes when the
-// session ends.
-func openTab(t *testing.T, srv *rdptest.Server) (net.Conn, <-chan struct{}) {
+// observer stands in for the CLI: it watches the viewer's client and
+// sets recovery callbacks of its own, which the viewer must keep.
+type observer struct {
+	client     atomic.Pointer[rdp.Client]
+	lost, back atomic.Int32 // calls of its recovery callbacks
+}
+
+// watch records the client and sets its recovery callbacks.
+func (o *observer) watch(c *rdp.Client) {
+	o.client.Store(c)
+	c.OnReconnecting(func() { o.lost.Add(1) })
+	c.OnReconnected(func() { o.back.Add(1) })
+}
+
+// checkRecoveries checks that the observer's callbacks ran n times.
+func (o *observer) checkRecoveries(t *testing.T, n int32) {
 	t.Helper()
-	handler, done := NewAutoWebHandler(recoveryOptions(srv), nil)
+	if lost, back := o.lost.Load(), o.back.Load(); lost != n || back != n {
+		t.Errorf("the observer saw %d losses and %d recoveries, want %d of each", lost, back, n)
+	}
+}
+
+// openTab starts a single-tab viewer of srv's desktop, watched by obs,
+// and connects a tab to it. It returns the tab and the channel that
+// closes when the session ends.
+func openTab(t *testing.T, srv *rdptest.Server, obs *observer) (net.Conn, <-chan struct{}) {
+	t.Helper()
+	handler, done := NewAutoWebHandler(recoveryOptions(srv), obs.watch)
 	viewer := httptest.NewServer(handler)
 	t.Cleanup(viewer.Close)
 	tab := dialWebSocket(t, viewer.URL, "/ws?w=320&h=240")
@@ -226,10 +249,11 @@ func writeServer(t *testing.T, conn *tls.Conn, message []byte) {
 // tab draws the next frame.
 func TestTabSurvivesRDPDrop(t *testing.T) {
 	srv := rdptest.Listen(t)
-	tab, done := openTab(t, srv)
+	var obs observer
+	tab, done := openTab(t, srv, &obs)
 	first := srv.Next(t, 10*time.Second)
 	tabReady(t, first)
-	writeServer(t, first.TLS, rdptest.Frame(0x31))
+	writeServer(t, first.TLS, rdptest.Frame(0, 0, 0x31))
 	nextMessage(t, tab, wsMsgBitmap)
 
 	if err := first.Raw.Close(); err != nil {
@@ -252,8 +276,9 @@ func TestTabSurvivesRDPDrop(t *testing.T) {
 		!slices.Equal(keys, []uint16{0x11}) {
 		t.Errorf("after recovery the client asked to redraw %#x and sent keys %#x, want %#x and only key 0x11", refreshes, keys, whole)
 	}
-	writeServer(t, second.TLS, rdptest.Frame(0x72))
+	writeServer(t, second.TLS, rdptest.Frame(0, 0, 0x72))
 	nextMessage(t, tab, wsMsgBitmap)
+	obs.checkRecoveries(t, 1)
 	select {
 	case <-done:
 		t.Error("the session ended after recovery")
@@ -265,7 +290,7 @@ func TestTabSurvivesRDPDrop(t *testing.T) {
 // The session must end, which stops the CLI's server.
 func TestTabClosedDuringRecovery(t *testing.T) {
 	srv := rdptest.Listen(t)
-	tab, done := openTab(t, srv)
+	tab, done := openTab(t, srv, &observer{})
 	first := srv.Next(t, 10*time.Second)
 	tabReady(t, first)
 	if err := first.Raw.Close(); err != nil {
@@ -286,7 +311,7 @@ func TestTabClosedDuringRecovery(t *testing.T) {
 // disconnected, without a reconnecting status, and the session ends.
 func TestTabLogoff(t *testing.T) {
 	srv := rdptest.Listen(t)
-	tab, done := openTab(t, srv)
+	tab, done := openTab(t, srv, &observer{})
 	first := srv.Next(t, 10*time.Second)
 	writeServer(t, first.TLS, rdptest.ShareData(pdu.PDUType2SetErrorInfo, 0, binary.LittleEndian.AppendUint32(nil, 0x0C)))
 	if err := first.Raw.Close(); err != nil {

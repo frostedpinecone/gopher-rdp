@@ -26,7 +26,7 @@ func TestMonitorAudioFrame(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer client.Close()
-		d := NewDispatcher(opts, make([]MonitorRect, 2), log, rdp.KeyboardScancode)
+		d := NewDispatcher(opts, make([]MonitorRect, 2), log, rdp.KeyboardScancode, nil)
 		var peers [2]net.Conn
 		for i := range peers {
 			server, peer := net.Pipe()

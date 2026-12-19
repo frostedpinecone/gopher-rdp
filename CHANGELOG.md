@@ -373,6 +373,13 @@
   handlers they use, or with the server opening the display or graphics
   channel. The race detector found it when a browser monitor attached
   during a reconnect.
+- Multi-display web viewer tabs stay attached when the RDP connection
+  drops. They show “Reconnecting...” while the client retries, then
+  redraw, and the reconnect keeps the layout the tabs set. Before, every
+  tab and the CLI's web server closed at the first drop. The CLI prints
+  the session's connection lines and final reason in this mode too.
+  Applications that call `web.NewDispatcher` pass a function that sees
+  the client before it connects, or nil.
 
 ## Inherited upstream history
 

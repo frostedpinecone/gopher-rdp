@@ -1166,8 +1166,7 @@ func serveWeb(addr string, opts *rdp.Options, monitors []rdp.MonitorConfig, logg
 }
 
 // webViewer returns the web viewer's handler and the channel that closes
-// when its session ends. With one monitor, session watches the client
-// the viewer creates.
+// when its session ends. session watches the client the viewer creates.
 func webViewer(opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Logger,
 	session *sessionLog) (http.Handler, <-chan struct{}) {
 	if len(monitors) <= 1 {
@@ -1180,7 +1179,7 @@ func webViewer(opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Log
 			Width: m.Width, Height: m.Height, Primary: m.Primary,
 		}
 	}
-	d := web.NewDispatcher(opts, monRects, logger, opts.KeyboardMode)
+	d := web.NewDispatcher(opts, monRects, logger, opts.KeyboardMode, session.watch)
 	return web.NewMultiMonitorHandler(d), d.Done()
 }
 
