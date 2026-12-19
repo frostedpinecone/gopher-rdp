@@ -242,6 +242,30 @@
   frame and drops further ones. Each waiting request holds a goroutine,
   so a server that kept asking while the browser sent no frames could
   add goroutines without limit until the session ended.
+- USB redirection now gives a device only the data of an OUT transfer.
+  Bulk, interrupt, control and isochronous writes used to start with the
+  request's 4-byte `OutputBufferSize`, which MS-RDPEUSB places between
+  the URB and the data. SET_DESCRIPTOR requests are now sent as
+  SET_DESCRIPTOR instead of GET_DESCRIPTOR. Both follow the
+  specification and its examples but have not been tried with a live
+  device.
+- Isochronous transfer results now always carry the packet count and
+  list each packet's offset, length and status in that order. On Linux,
+  where isochronous transfers are not supported, the failure result used
+  to leave the count out.
+- A server's USB requests can no longer make the client reserve
+  gigabytes or crash it. Control transfers are limited to 65,535 bytes,
+  and bulk and interrupt transfers to the 4 MiB the client advertises,
+  before any buffer is reserved; a request could ask for 4 GiB.
+  Configurations whose result would pass 65,535 bytes, interfaces with
+  more than 255 pipes and interface counts the message cannot hold are
+  refused before they reach the device; 2^32-1 interfaces used to end
+  the process. On 32-bit builds, URB lengths and pipe and packet counts
+  from 2^31 up are refused instead of panicking.
+- On Linux, a sysfs bus or device number outside 0 to 255 no longer
+  wraps to another device's address, such as bus 300 to bus 44. A device
+  that lists more endpoints than its interface descriptor counts no
+  longer makes the client write past the interface result.
 
 ## Inherited upstream history
 

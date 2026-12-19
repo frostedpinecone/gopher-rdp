@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log/slog"
+	"math"
+	"slices"
 	"time"
 )
 
@@ -90,940 +92,637 @@ const (
 	pipeReset  = 1
 )
 
-const urbControlTransferExternal = 0x1
+// Transfer limits and timeouts.
+const (
+	// maxControlTransfer is the most a control transfer can move: USB
+	// gives its length in the 16-bit wLength.
+	maxControlTransfer = math.MaxUint16
+	// maxBulkTransfer is the MaximumTransferSize the client advertises
+	// for every pipe.
+	maxBulkTransfer = 4 << 20
+	// isochResultHeader is the size of a TS_URB_ISOCH_TRANSFER_RESULT
+	// before its packet descriptors.
+	isochResultHeader = 20
+	// isoPacketSize is the size of a USBD_ISO_PACKET_DESCRIPTOR.
+	isoPacketSize = 12
+	// maxIsochPackets is the most packets whose result still fits the
+	// 16-bit size of a TS_URB_RESULT_HEADER.
+	maxIsochPackets = (math.MaxUint16 - isochResultHeader) / isoPacketSize
+	// controlTimeout is a control transfer's timeout, in milliseconds,
+	// when the request gives none.
+	controlTimeout = 2000
+	// bulkTimeout is the timeout of bulk and interrupt transfers.
+	bulkTimeout = 10000
+	// isochTimeout is the timeout of isochronous transfers.
+	isochTimeout = 5000
+)
 
-// handleTransferRequest dispatches TRANSFER_IN_REQUEST / TRANSFER_OUT_REQUEST.
-func (h *Handler) handleTransferRequest(channelID uint32, ds *deviceState, messageID uint32, body []byte, isIn bool) {
-	if len(body) < 8 {
-		return
+// urbRequest is the TS_URB of a TRANSFER_IN_REQUEST or
+// TRANSFER_OUT_REQUEST (MS-RDPEUSB 2.2.6.7 and 2.2.6.8) with what its
+// handler needs to answer it.
+type urbRequest struct {
+	channelID uint32
+	messageID uint32
+	requestID uint32
+	ds        *deviceState
+	noAck     bool   // the server wants no completion
+	in        bool   // a TRANSFER_IN_REQUEST
+	function  uint16 // the TS_URB function
+	// fields are the TS_URB after its 8-byte TS_URB_HEADER.
+	fields []byte
+	// outputSize is OutputBufferSize: the most bytes an IN request may
+	// return, or the size of an OUT request's data.
+	outputSize uint32
+	// output is an OUT request's OutputBuffer.
+	output []byte
+	// malformed marks a request without OutputBufferSize, or whose
+	// OutputBufferSize runs past its data.
+	malformed bool
+}
+
+// parseTransferRequest reads a transfer request after its shared
+// header: CbTsUrb, the TS_URB, OutputBufferSize and an OUT request's
+// OutputBuffer, which follows OutputBufferSize rather than including
+// it. It returns false when CbTsUrb does not describe the data.
+func parseTransferRequest(body []byte, in bool) (urbRequest, bool) {
+	r := urbRequest{in: in}
+	if len(body) < 4 {
+		return r, false
 	}
-
-	cbTsUrb := binary.LittleEndian.Uint32(body[0:4])
-
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "transfer parse",
-		slog.Int("bodyLen", len(body)),
-		slog.String("cbTsUrb", fmt.Sprintf("%d", cbTsUrb)))
-
-	if cbTsUrb < 8 || len(body) < 4+int(cbTsUrb) {
-		return
+	cb := binary.LittleEndian.Uint32(body)
+	// Compare in 64 bits: on 32-bit builds an int holds no CbTsUrb from
+	// 2^31 up.
+	if cb < 8 || int64(cb) > int64(len(body)-4) {
+		return r, false
 	}
-
-	// TS_URB starts at body[4], layout: CbSize(2) + URB_Function(2) + RequestId(4) + URB-specific
-	_ = binary.LittleEndian.Uint16(body[4:6]) // CbSize
-	urbFunction := binary.LittleEndian.Uint16(body[6:8])
-
-	if len(body) < 12 {
-		return
+	urb, rest := body[4:4+cb], body[4+cb:]
+	r.function = binary.LittleEndian.Uint16(urb[2:4])
+	requestField := binary.LittleEndian.Uint32(urb[4:8])
+	r.noAck, r.requestID = requestField&0x80000000 != 0, requestField&0x7FFFFFFF
+	r.fields = urb[8:]
+	if len(rest) < 4 {
+		r.malformed = true
+		return r, true
 	}
-	requestField := binary.LittleEndian.Uint32(body[8:12])
-	noAck := (requestField & 0x80000000) != 0
-	requestID := requestField & 0x7FFFFFFF
-
-	// Pass everything after the TS_URB header as urbBody. Handlers read
-	// their URB-specific fields followed by OutputBufferSize sequentially,
-	// crossing the TS_URB boundary — matching reference implementation
-	// behavior (data_transfer.c handlers read from a single stream).
-	// For OUT requests, transferData contains the output payload.
-	urbBody := body[12:]
-	transferData := body[4+cbTsUrb:]
-
-	transferDir := 1 // IN
-	if !isIn {
-		transferDir = 0 // OUT
-	}
-
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "URB transfer",
-		slog.String("function", fmt.Sprintf("%04x", urbFunction)),
-		slog.Int("requestId", int(requestID)),
-		slog.Bool("noAck", noAck),
-		slog.Int("dir", transferDir),
-		slog.Int("urbBodyLen", len(urbBody)),
-		slog.Int("transferDataLen", len(transferData)))
-
-	switch urbFunction {
-	case tsURBSelectConfiguration:
-		h.urbSelectConfiguration(channelID, ds, messageID, requestID, noAck, urbBody, transferDir)
-	case tsURBSelectInterface:
-		h.urbSelectInterface(channelID, ds, messageID, requestID, noAck, urbBody)
-	case tsURBPipeRequest:
-		h.urbPipeRequest(channelID, ds, messageID, requestID, noAck, urbBody, pipeCancel)
-	case tsURBGetCurrentFrameNumber:
-		h.urbGetCurrentFrameNumber(channelID, ds, messageID, requestID, noAck, urbBody)
-	case tsURBControlTransfer:
-		h.urbControlTransfer(channelID, ds, messageID, requestID, noAck, urbBody, transferData, false)
-	case tsURBControlTransferEX:
-		h.urbControlTransfer(channelID, ds, messageID, requestID, noAck, urbBody, transferData, true)
-	case tsURBBulkOrInterruptTransfer:
-		h.urbBulkOrInterruptTransfer(channelID, ds, messageID, requestID, noAck, urbBody, transferData)
-	case tsURBIsochTransfer:
-		h.urbIsochTransfer(channelID, ds, messageID, requestID, noAck, urbBody, transferData)
-	case tsURBGetDescriptorFromDevice, tsURBSetDescriptorToDevice:
-		h.urbControlDescriptorRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, 0x00, urbFunction)
-	case tsURBGetDescriptorFromEndpoint, tsURBSetDescriptorToEndpoint:
-		h.urbControlDescriptorRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, 0x02, urbFunction)
-	case tsURBGetDescriptorFromInterface, tsURBSetDescriptorToInterface:
-		h.urbControlDescriptorRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, 0x01, urbFunction)
-	case tsURBSetFeatureToDevice:
-		h.urbControlFeatureRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, 0x00, false)
-	case tsURBSetFeatureToInterface:
-		h.urbControlFeatureRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, 0x01, false)
-	case tsURBSetFeatureToEndpoint:
-		h.urbControlFeatureRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, 0x02, false)
-	case tsURBSetFeatureToOther:
-		h.urbControlFeatureRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, 0x03, false)
-	case tsURBClearFeatureToDevice:
-		h.urbControlFeatureRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, 0x00, true)
-	case tsURBClearFeatureToInterface:
-		h.urbControlFeatureRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, 0x01, true)
-	case tsURBClearFeatureToEndpoint:
-		h.urbControlFeatureRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, 0x02, true)
-	case tsURBClearFeatureToOther:
-		h.urbControlFeatureRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, 0x03, true)
-	case tsURBGetStatusFromDevice:
-		h.urbControlGetStatusRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, 0x00)
-	case tsURBGetStatusFromInterface:
-		h.urbControlGetStatusRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, 0x01)
-	case tsURBGetStatusFromEndpoint:
-		h.urbControlGetStatusRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, 0x02)
-	case tsURBGetStatusFromOther:
-		h.urbControlGetStatusRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, 0x03)
-	case tsURBVendorDevice:
-		h.urbControlVendorOrClassRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, true, 0x00)
-	case tsURBVendorInterface:
-		h.urbControlVendorOrClassRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, true, 0x01)
-	case tsURBVendorEndpoint:
-		h.urbControlVendorOrClassRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, true, 0x02)
-	case tsURBVendorOther:
-		h.urbControlVendorOrClassRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, true, 0x03)
-	case tsURBClassDevice:
-		h.urbControlVendorOrClassRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, false, 0x00)
-	case tsURBClassInterface:
-		h.urbControlVendorOrClassRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, false, 0x01)
-	case tsURBClassEndpoint:
-		h.urbControlVendorOrClassRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, false, 0x02)
-	case tsURBClassOther:
-		h.urbControlVendorOrClassRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData, false, 0x03)
-	case tsURBSyncResetPipeAndClearStall, tsURBSyncResetPipe, tsURBSyncClearStall:
-		h.urbPipeRequest(channelID, ds, messageID, requestID, noAck, urbBody, pipeReset)
-	case tsURBControlGetConfigurationRequest:
-		h.urbControlGetConfigurationRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData)
-	case tsURBControlGetInterfaceRequest:
-		h.urbControlGetInterfaceRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData)
-	case tsURBGetOSFeatureDescriptorRequest:
-		h.urbOSFeatureDescriptorRequest(channelID, ds, messageID, requestID, noAck, urbBody, transferData)
+	r.outputSize = binary.LittleEndian.Uint32(rest)
+	data := rest[4:]
+	switch {
+	case in: // An IN request carries no data.
+	case int64(r.outputSize) > int64(len(data)):
+		r.malformed = true
 	default:
-		h.log.LogAttrs(context.Background(), slog.LevelWarn, "unsupported URB function",
-			slog.String("function", fmt.Sprintf("%04x", urbFunction)))
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidURBFunc)
+		r.output = data[:r.outputSize]
 	}
+	return r, true
+}
+
+// urbHandlers answers each TS_URB function the client supports
+// (MS-RDPEUSB 2.2.9).
+var urbHandlers = map[uint16]func(*Handler, *urbRequest){
+	tsURBSelectConfiguration:            (*Handler).urbSelectConfiguration,
+	tsURBSelectInterface:                (*Handler).urbSelectInterface,
+	tsURBPipeRequest:                    pipeRequest(pipeCancel),
+	tsURBGetCurrentFrameNumber:          (*Handler).urbGetCurrentFrameNumber,
+	tsURBControlTransfer:                controlTransfer(false),
+	tsURBControlTransferEX:              controlTransfer(true),
+	tsURBBulkOrInterruptTransfer:        (*Handler).urbBulkOrInterruptTransfer,
+	tsURBIsochTransfer:                  (*Handler).urbIsochTransfer,
+	tsURBGetDescriptorFromDevice:        descriptorRequest(0x00, true),
+	tsURBSetDescriptorToDevice:          descriptorRequest(0x00, false),
+	tsURBGetDescriptorFromInterface:     descriptorRequest(0x01, true),
+	tsURBSetDescriptorToInterface:       descriptorRequest(0x01, false),
+	tsURBGetDescriptorFromEndpoint:      descriptorRequest(0x02, true),
+	tsURBSetDescriptorToEndpoint:        descriptorRequest(0x02, false),
+	tsURBSetFeatureToDevice:             featureRequest(0x00, false),
+	tsURBSetFeatureToInterface:          featureRequest(0x01, false),
+	tsURBSetFeatureToEndpoint:           featureRequest(0x02, false),
+	tsURBSetFeatureToOther:              featureRequest(0x03, false),
+	tsURBClearFeatureToDevice:           featureRequest(0x00, true),
+	tsURBClearFeatureToInterface:        featureRequest(0x01, true),
+	tsURBClearFeatureToEndpoint:         featureRequest(0x02, true),
+	tsURBClearFeatureToOther:            featureRequest(0x03, true),
+	tsURBGetStatusFromDevice:            statusRequest(0x00),
+	tsURBGetStatusFromInterface:         statusRequest(0x01),
+	tsURBGetStatusFromEndpoint:          statusRequest(0x02),
+	tsURBGetStatusFromOther:             statusRequest(0x03),
+	tsURBVendorDevice:                   vendorOrClassRequest(true, 0x00),
+	tsURBVendorInterface:                vendorOrClassRequest(true, 0x01),
+	tsURBVendorEndpoint:                 vendorOrClassRequest(true, 0x02),
+	tsURBVendorOther:                    vendorOrClassRequest(true, 0x03),
+	tsURBClassDevice:                    vendorOrClassRequest(false, 0x00),
+	tsURBClassInterface:                 vendorOrClassRequest(false, 0x01),
+	tsURBClassEndpoint:                  vendorOrClassRequest(false, 0x02),
+	tsURBClassOther:                     vendorOrClassRequest(false, 0x03),
+	tsURBSyncResetPipeAndClearStall:     pipeRequest(pipeReset),
+	tsURBSyncResetPipe:                  pipeRequest(pipeReset),
+	tsURBSyncClearStall:                 pipeRequest(pipeReset),
+	tsURBControlGetConfigurationRequest: (*Handler).urbControlGetConfigurationRequest,
+	tsURBControlGetInterfaceRequest:     (*Handler).urbControlGetInterfaceRequest,
+	tsURBGetOSFeatureDescriptorRequest:  (*Handler).urbOSFeatureDescriptorRequest,
+}
+
+// handleTransferRequest dispatches TRANSFER_IN_REQUEST /
+// TRANSFER_OUT_REQUEST.
+func (h *Handler) handleTransferRequest(channelID uint32, ds *deviceState, messageID uint32, body []byte, isIn bool) {
+	r, ok := parseTransferRequest(body, isIn)
+	if !ok {
+		h.log.LogAttrs(context.Background(), slog.LevelWarn, "malformed transfer request", slog.Int("bodyLen", len(body)))
+		return
+	}
+	r.channelID, r.ds, r.messageID = channelID, ds, messageID
+	h.log.LogAttrs(context.Background(), slog.LevelDebug, "URB transfer",
+		slog.String("function", fmt.Sprintf("%04x", r.function)),
+		slog.Int("requestId", int(r.requestID)),
+		slog.Bool("noAck", r.noAck),
+		slog.Bool("in", r.in),
+		slog.Int("fieldsLen", len(r.fields)),
+		slog.Int("outputLen", len(r.output)))
+	if r.malformed {
+		h.sendURBResult(&r, usbdStatusInvalidParameter, nil, nil)
+		return
+	}
+	handle, ok := urbHandlers[r.function]
+	if !ok {
+		h.log.LogAttrs(context.Background(), slog.LevelWarn, "unsupported URB function",
+			slog.String("function", fmt.Sprintf("%04x", r.function)))
+		h.sendURBResult(&r, usbdStatusInvalidURBFunc, nil, nil)
+		return
+	}
+	handle(h, &r)
 }
 
 // --- URB handlers ---
 
-func (h *Handler) urbSelectConfiguration(channelID uint32, ds *deviceState, messageID, requestID uint32, noAck bool, urbBody []byte, transferDir int) {
-	if transferDir == 0 {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
+// pipeRequest returns the handler of a pipe cancel or reset request.
+func pipeRequest(op int) func(*Handler, *urbRequest) {
+	return func(h *Handler, r *urbRequest) { h.urbPipeRequest(r, op) }
+}
+
+// controlTransfer returns the handler of TS_URB_CONTROL_TRANSFER, or
+// with ex of TS_URB_CONTROL_TRANSFER_EX.
+func controlTransfer(ex bool) func(*Handler, *urbRequest) {
+	return func(h *Handler, r *urbRequest) { h.urbControlTransfer(r, ex) }
+}
+
+// descriptorRequest returns the handler of a GET or SET descriptor
+// request to recipient.
+func descriptorRequest(recipient uint8, get bool) func(*Handler, *urbRequest) {
+	return func(h *Handler, r *urbRequest) { h.urbControlDescriptorRequest(r, recipient, get) }
+}
+
+// featureRequest returns the handler of a SET or CLEAR feature request
+// to recipient.
+func featureRequest(recipient uint8, isClear bool) func(*Handler, *urbRequest) {
+	return func(h *Handler, r *urbRequest) { h.urbControlFeatureRequest(r, recipient, isClear) }
+}
+
+// statusRequest returns the handler of a GET_STATUS request to
+// recipient.
+func statusRequest(recipient uint8) func(*Handler, *urbRequest) {
+	return func(h *Handler, r *urbRequest) { h.urbControlGetStatusRequest(r, recipient) }
+}
+
+// vendorOrClassRequest returns the handler of a vendor or class request
+// to recipient.
+func vendorOrClassRequest(vendor bool, recipient uint8) func(*Handler, *urbRequest) {
+	return func(h *Handler, r *urbRequest) { h.urbControlVendorOrClassRequest(r, vendor, recipient) }
+}
+
+// urbSelectConfiguration selects the configuration the server chose and
+// answers with its interfaces and pipes as the backend completes them.
+func (h *Handler) urbSelectConfiguration(r *urbRequest) {
+	if !r.in || len(r.fields) < 8 {
+		h.sendURBResult(r, usbdStatusInvalidParameter, nil, nil)
 		return
 	}
-	if len(urbBody) < 8 {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
-		return
-	}
-
-	configDescValid := urbBody[0]
-	// 3 bytes padding
-	numInterfaces := binary.LittleEndian.Uint32(urbBody[4:8])
-
-	var msConfig *MSUSBConfig
-	usbdStatus := usbdStatusSuccess
-
-	if configDescValid != 0 {
-		var n int
-		msConfig, n = ReadMSUSBConfig(urbBody[8:], numInterfaces)
-		if msConfig == nil {
-			h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
+	result := make([]byte, 8) // no configuration: zero handle and interfaces
+	status := usbdStatusSuccess
+	if r.fields[0] != 0 { // ConfigurationDescriptorIsValid
+		cfg, _ := ReadMSUSBConfig(r.fields[8:], binary.LittleEndian.Uint32(r.fields[4:8]))
+		// The result's 16-bit size must hold every interface.
+		if cfg == nil || !configFits(cfg) {
+			h.sendURBResult(r, usbdStatusInvalidParameter, nil, nil)
 			return
 		}
-		_ = n
-
-		if err := ds.dev.SelectConfiguration(msConfig.BConfigurationValue); err != nil {
+		if err := r.ds.dev.SelectConfiguration(cfg.BConfigurationValue); err != nil {
 			h.log.LogAttrs(context.Background(), slog.LevelError, "SelectConfiguration failed",
 				slog.Any("err", err))
-			usbdStatus = usbdStatusRequestFailed
+			status = usbdStatusRequestFailed
 		}
-
-		// Fill in backend-specific handles
-		msConfig = ds.dev.CompleteConfig(msConfig)
-
-		// Log the completed config for diagnostics
-		h.log.LogAttrs(context.Background(), slog.LevelDebug, "SELECT_CONFIGURATION result",
-			slog.String("configHandle", fmt.Sprintf("%08x", msConfig.ConfigurationHandle)),
-			slog.Int("numInterfaces", int(msConfig.NumInterfaces)),
-			slog.Int("bConfigValue", int(msConfig.BConfigurationValue)))
-		for i, ifc := range msConfig.Interfaces {
-			h.log.LogAttrs(context.Background(), slog.LevelDebug, "  interface",
-				slog.Int("idx", i),
-				slog.Int("ifNum", int(ifc.InterfaceNumber)),
-				slog.Int("alt", int(ifc.AlternateSetting)),
-				slog.String("class", fmt.Sprintf("%02x/%02x/%02x", ifc.BInterfaceClass, ifc.BInterfaceSubClass, ifc.BInterfaceProtocol)),
-				slog.String("ifHandle", fmt.Sprintf("%08x", ifc.InterfaceHandle)),
-				slog.Int("pipes", int(ifc.NumberOfPipes)))
-			for j, p := range ifc.Pipes {
-				h.log.LogAttrs(context.Background(), slog.LevelDebug, "    pipe",
-					slog.Int("idx", j),
-					slog.String("ep", fmt.Sprintf("%02x", p.BEndpointAddress)),
-					slog.Int("type", int(p.PipeType)),
-					slog.String("handle", fmt.Sprintf("%08x", p.PipeHandle)),
-					slog.Int("maxPkt", int(p.MaximumPacketSize)),
-					slog.Int("maxXfer", int(p.MaximumTransferSize)))
-			}
-		}
-	}
-
-	// Send TS_URB_SELECT_CONFIGURATION_RESULT
-	h.sendSelectConfigurationResult(channelID, ds, messageID, requestID, noAck, usbdStatus, msConfig)
-}
-
-func (h *Handler) sendSelectConfigurationResult(channelID uint32, ds *deviceState, messageID, requestID uint32, noAck bool, usbdStatus uint32, msConfig *MSUSBConfig) {
-	interfaceID := streamIDProxy | ds.reqCompletion
-
-	var configData []byte
-	if msConfig != nil {
-		configData = WriteMSUSBConfig(msConfig)
-	} else {
-		configData = make([]byte, 8) // ConfigurationHandle(4)=0 + NumInterfaces(4)=0
-	}
-
-	cbTsUrbResult := uint16(8 + len(configData))
-
-	// URB_COMPLETION_NO_DATA header (36 bytes) + config data
-	buf := make([]byte, 12+4+4+8+4+4+len(configData))
-	off := 0
-
-	binary.LittleEndian.PutUint32(buf[off:], interfaceID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], messageID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], urbCompletionNoDataFn)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], requestID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], uint32(cbTsUrbResult))
-	off += 4
-	// TS_URB_RESULT_HEADER
-	binary.LittleEndian.PutUint16(buf[off:], cbTsUrbResult)
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], 0) // Reserved
-	off += 2
-	binary.LittleEndian.PutUint32(buf[off:], usbdStatus)
-	off += 4
-	// Config data
-	copy(buf[off:], configData)
-	off += len(configData)
-	// HResult + OutputBufferSize
-	binary.LittleEndian.PutUint32(buf[off:], 0) // HResult
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], 0) // OutputBufferSize
-	off += 4
-
-	if !noAck {
-		if err := h.dvcSend(channelID, buf[:off]); err != nil {
-			h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send SELECT_CONFIGURATION result",
-				slog.Any("err", err))
-		}
-	}
-}
-
-func (h *Handler) urbSelectInterface(channelID uint32, ds *deviceState, messageID, requestID uint32, noAck bool, urbBody []byte) {
-	if len(urbBody) < 4 {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
-		return
-	}
-	// ConfigurationHandle
-	_ = binary.LittleEndian.Uint32(urbBody[0:4])
-
-	iface, _ := readMSUSBInterface(urbBody[4:])
-	if iface == nil {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
-		return
-	}
-
-	usbdStatus := usbdStatusSuccess
-	if err := ds.dev.SelectInterface(iface.InterfaceNumber, iface.AlternateSetting); err != nil {
-		h.log.LogAttrs(context.Background(), slog.LevelError, "SelectInterface failed",
-			slog.Any("err", err))
-		usbdStatus = usbdStatusRequestFailed
-	}
-
-	// Fill in backend-specific pipe info
-	activeCfg := ds.dev.GetActiveConfig()
-	if activeCfg != nil {
-		for _, ai := range activeCfg.Interfaces {
-			if ai.InterfaceNumber == iface.InterfaceNumber {
-				iface.InterfaceHandle = ai.InterfaceHandle
-				iface.BInterfaceClass = ai.BInterfaceClass
-				iface.BInterfaceSubClass = ai.BInterfaceSubClass
-				iface.BInterfaceProtocol = ai.BInterfaceProtocol
-				iface.Pipes = ai.Pipes
-				iface.NumberOfPipes = ai.NumberOfPipes
-				break
-			}
-		}
-	}
-
-	// Send TS_URB_SELECT_INTERFACE_RESULT
-	ifaceData := WriteMSUSBInterfaceResult(iface)
-	cbTsUrbResult := uint16(8 + len(ifaceData))
-
-	interfaceID := streamIDProxy | ds.reqCompletion
-	buf := make([]byte, 12+4+4+8+len(ifaceData)+8)
-	off := 0
-	binary.LittleEndian.PutUint32(buf[off:], interfaceID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], messageID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], urbCompletionNoDataFn)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], requestID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], uint32(cbTsUrbResult))
-	off += 4
-	binary.LittleEndian.PutUint16(buf[off:], cbTsUrbResult)
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], 0)
-	off += 2
-	binary.LittleEndian.PutUint32(buf[off:], usbdStatus)
-	off += 4
-	copy(buf[off:], ifaceData)
-	off += len(ifaceData)
-	binary.LittleEndian.PutUint32(buf[off:], 0) // HResult
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], 0) // OutputBufferSize
-	off += 4
-
-	if !noAck {
-		if err := h.dvcSend(channelID, buf[:off]); err != nil {
-			h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send SELECT_INTERFACE result",
-				slog.Any("err", err))
-		}
-	}
-}
-
-func (h *Handler) urbControlTransfer(channelID uint32, ds *deviceState, messageID, requestID uint32, noAck bool, urbBody, transferData []byte, external bool) {
-	if len(urbBody) < 16 {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
-		return
-	}
-
-	pipeHandle := binary.LittleEndian.Uint32(urbBody[0:4])
-	transferFlags := binary.LittleEndian.Uint32(urbBody[4:8])
-
-	off := 8
-	timeout := uint32(0)
-	if external {
-		if len(urbBody) < 20 {
-			h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
+		cfg = r.ds.dev.CompleteConfig(cfg)
+		if !configFits(cfg) {
+			h.sendURBResult(r, usbdStatusRequestFailed, nil, nil)
 			return
 		}
-		timeout = binary.LittleEndian.Uint32(urbBody[off : off+4])
-		off += 4
+		h.logConfig(cfg)
+		result = WriteMSUSBConfig(cfg)
 	}
+	h.sendURBResult(r, status, result, nil)
+}
 
-	if len(urbBody[off:]) < 8 {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
+// logConfig logs a completed configuration for diagnostics.
+func (h *Handler) logConfig(cfg *MSUSBConfig) {
+	ctx := context.Background()
+	if !h.log.Enabled(ctx, slog.LevelDebug) {
 		return
 	}
-
-	bmRequestType := urbBody[off]
-	bRequest := urbBody[off+1]
-	wValue := binary.LittleEndian.Uint16(urbBody[off+2 : off+4])
-	wIndex := binary.LittleEndian.Uint16(urbBody[off+4 : off+6])
-	// wLength at [off+6:off+8]
-	off += 8
-
-	if len(urbBody[off:]) < 4 {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
-		return
-	}
-	outputBufSize := binary.LittleEndian.Uint32(urbBody[off : off+4])
-
-	_ = pipeHandle
-	if timeout == 0 {
-		timeout = 2000 // 2 second default
-	}
-
-	isIn := (transferFlags & usbdTransferDirection) != 0
-
-	var dataBuf []byte
-	if isIn {
-		dataBuf = make([]byte, outputBufSize)
-	} else {
-		dataBuf = transferData
-	}
-
-	n, usbdStatus := ds.dev.ControlTransfer(bmRequestType, bRequest, wValue, wIndex, dataBuf, timeout)
-	if n < 0 {
-		n = 0
-	}
-
-	if isIn && n > 0 {
-		h.sendURBCompletion(channelID, ds, messageID, requestID, noAck, usbdStatus, dataBuf[:n])
-	} else {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatus)
+	h.log.LogAttrs(ctx, slog.LevelDebug, "SELECT_CONFIGURATION result",
+		slog.String("configHandle", fmt.Sprintf("%08x", cfg.ConfigurationHandle)),
+		slog.Int("numInterfaces", int(cfg.NumInterfaces)),
+		slog.Int("bConfigValue", int(cfg.BConfigurationValue)))
+	for i, ifc := range cfg.Interfaces {
+		h.log.LogAttrs(ctx, slog.LevelDebug, "  interface",
+			slog.Int("idx", i),
+			slog.Int("ifNum", int(ifc.InterfaceNumber)),
+			slog.Int("alt", int(ifc.AlternateSetting)),
+			slog.String("class", fmt.Sprintf("%02x/%02x/%02x", ifc.BInterfaceClass, ifc.BInterfaceSubClass, ifc.BInterfaceProtocol)),
+			slog.String("ifHandle", fmt.Sprintf("%08x", ifc.InterfaceHandle)),
+			slog.Int("pipes", len(ifc.Pipes)))
+		for j, p := range ifc.Pipes {
+			h.log.LogAttrs(ctx, slog.LevelDebug, "    pipe",
+				slog.Int("idx", j),
+				slog.String("ep", fmt.Sprintf("%02x", p.BEndpointAddress)),
+				slog.Int("type", int(p.PipeType)),
+				slog.String("handle", fmt.Sprintf("%08x", p.PipeHandle)),
+				slog.Int("maxPkt", int(p.MaximumPacketSize)),
+				slog.Int("maxXfer", int(p.MaximumTransferSize)))
+		}
 	}
 }
 
-func (h *Handler) urbBulkOrInterruptTransfer(channelID uint32, ds *deviceState, messageID, requestID uint32, noAck bool, urbBody, transferData []byte) {
-	if len(urbBody) < 12 {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
+// urbSelectInterface selects an alternate setting and answers with the
+// interface as the active configuration describes it.
+func (h *Handler) urbSelectInterface(r *urbRequest) {
+	if len(r.fields) < 4 {
+		h.sendURBResult(r, usbdStatusInvalidParameter, nil, nil)
 		return
 	}
-
-	pipeHandle := binary.LittleEndian.Uint32(urbBody[0:4])
-	transferFlags := binary.LittleEndian.Uint32(urbBody[4:8])
-	outputBufSize := binary.LittleEndian.Uint32(urbBody[8:12])
-
-	endpointAddr := uint8(pipeHandle & 0xFF)
-	isIn := (transferFlags & usbdTransferDirection) != 0
-
-	timeout := uint32(10000) // 10 seconds
-
-	var dataBuf []byte
-	if isIn {
-		dataBuf = make([]byte, outputBufSize)
-	} else {
-		// Copy transferData — the caller's buffer may be reused after return.
-		dataBuf = make([]byte, len(transferData))
-		copy(dataBuf, transferData)
+	// After the ConfigurationHandle.
+	iface, _ := readMSUSBInterface(r.fields[4:])
+	if iface == nil {
+		h.sendURBResult(r, usbdStatusInvalidParameter, nil, nil)
+		return
 	}
+	status := usbdStatusSuccess
+	if err := r.ds.dev.SelectInterface(iface.InterfaceNumber, iface.AlternateSetting); err != nil {
+		h.log.LogAttrs(context.Background(), slog.LevelError, "SelectInterface failed",
+			slog.Any("err", err))
+		status = usbdStatusRequestFailed
+	}
+	fillInterface(iface, r.ds.dev.GetActiveConfig())
+	if len(iface.Pipes) > maxPipes {
+		h.sendURBResult(r, usbdStatusRequestFailed, nil, nil)
+		return
+	}
+	h.sendURBResult(r, status, WriteMSUSBInterfaceResult(iface), nil)
+}
 
-	// Run in a goroutine to avoid blocking the receive loop.
-	// Mass storage SCSI commands can take hundreds of milliseconds.
-	// Acquire semaphore to bound concurrent transfer goroutines.
+// fillInterface copies the handle, class and pipes of iface from the
+// same interface in the active configuration.
+func fillInterface(iface *MSUSBInterface, active *MSUSBConfig) {
+	ai := findInterface(active, iface.InterfaceNumber)
+	if ai == nil {
+		return
+	}
+	iface.InterfaceHandle = ai.InterfaceHandle
+	iface.BInterfaceClass = ai.BInterfaceClass
+	iface.BInterfaceSubClass = ai.BInterfaceSubClass
+	iface.BInterfaceProtocol = ai.BInterfaceProtocol
+	iface.Pipes = ai.Pipes
+	iface.NumberOfPipes = ai.NumberOfPipes
+}
+
+// findInterface returns the first interface of cfg with the given
+// number, or nil when cfg is nil or has none.
+func findInterface(cfg *MSUSBConfig, number uint8) *MSUSBInterface {
+	if cfg == nil {
+		return nil
+	}
+	for _, iface := range cfg.Interfaces {
+		if iface.InterfaceNumber == number {
+			return iface
+		}
+	}
+	return nil
+}
+
+// urbControlTransfer runs a TS_URB_CONTROL_TRANSFER, or with ex a
+// TS_URB_CONTROL_TRANSFER_EX, which adds a timeout before the setup
+// packet.
+func (h *Handler) urbControlTransfer(r *urbRequest, ex bool) {
+	setupAt := 8 // after PipeHandle and TransferFlags
+	if ex {
+		setupAt = 12
+	}
+	if len(r.fields) < setupAt+8 {
+		h.sendURBResult(r, usbdStatusInvalidParameter, nil, nil)
+		return
+	}
+	timeout := uint32(0)
+	if ex {
+		timeout = binary.LittleEndian.Uint32(r.fields[8:12])
+	}
+	if timeout == 0 {
+		timeout = controlTimeout
+	}
+	setup := r.fields[setupAt : setupAt+8]
+	value, index := binary.LittleEndian.Uint16(setup[2:4]), binary.LittleEndian.Uint16(setup[4:6])
+	if binary.LittleEndian.Uint32(r.fields[4:8])&usbdTransferDirection != 0 {
+		h.controlIn(r, setup[0], setup[1], value, index, timeout)
+	} else {
+		h.controlOut(r, setup[0], setup[1], value, index, timeout)
+	}
+}
+
+// controlIn runs an IN control transfer of up to OutputBufferSize bytes,
+// at most the 65535 that wLength can ask for, and answers with what the
+// device returned.
+func (h *Handler) controlIn(r *urbRequest, bm, request uint8, value, index uint16, timeout uint32) {
+	if r.outputSize > maxControlTransfer {
+		h.sendURBResult(r, usbdStatusInvalidParameter, nil, nil)
+		return
+	}
+	buf := make([]byte, r.outputSize)
+	n, status := r.ds.dev.ControlTransfer(bm, request, value, index, buf, timeout)
+	h.sendURBResult(r, status, nil, buf[:min(max(n, 0), len(buf))])
+}
+
+// controlOut runs an OUT control transfer with the request's data and
+// answers without data.
+func (h *Handler) controlOut(r *urbRequest, bm, request uint8, value, index uint16, timeout uint32) {
+	if len(r.output) > maxControlTransfer {
+		h.sendURBResult(r, usbdStatusInvalidParameter, nil, nil)
+		return
+	}
+	_, status := r.ds.dev.ControlTransfer(bm, request, value, index, r.output, timeout)
+	h.sendURBResult(r, status, nil, nil)
+}
+
+// urbBulkOrInterruptTransfer runs a bulk or interrupt transfer of at
+// most the advertised MaximumTransferSize in a goroutine, so that slow
+// devices do not block the receive loop.
+func (h *Handler) urbBulkOrInterruptTransfer(r *urbRequest) {
+	if len(r.fields) < 8 {
+		h.sendURBResult(r, usbdStatusInvalidParameter, nil, nil)
+		return
+	}
+	endpoint := uint8(binary.LittleEndian.Uint32(r.fields[0:4]) & 0xFF)
+	in := binary.LittleEndian.Uint32(r.fields[4:8])&usbdTransferDirection != 0
+	var data []byte
+	switch {
+	case in && r.outputSize <= maxBulkTransfer:
+		data = make([]byte, r.outputSize)
+	case !in && len(r.output) <= maxBulkTransfer:
+		// Copy: the caller can reuse the message once this returns.
+		data = slices.Clone(r.output)
+	default:
+		h.sendURBResult(r, usbdStatusInvalidParameter, nil, nil)
+		return
+	}
+	// The semaphore bounds the transfers in flight.
 	select {
 	case h.transferSem <- struct{}{}:
 	default:
-		// Too many concurrent transfers — reject immediately.
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
+		h.sendURBResult(r, usbdStatusInvalidParameter, nil, nil)
 		return
 	}
 	go func() {
 		defer func() { <-h.transferSem }()
-		n, usbdStatus := ds.dev.BulkOrInterruptTransfer(endpointAddr, dataBuf, timeout)
-		if n < 0 {
-			n = 0
+		n, status := r.ds.dev.BulkOrInterruptTransfer(endpoint, data, bulkTimeout)
+		if !in {
+			n = 0 // an OUT transfer's completion carries no data
 		}
-
-		if isIn && n > 0 {
-			h.sendURBCompletion(channelID, ds, messageID, requestID, noAck, usbdStatus, dataBuf[:n])
-		} else {
-			h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatus)
-		}
+		h.sendURBResult(r, status, nil, data[:min(max(n, 0), len(data))])
 	}()
 }
 
-func (h *Handler) urbIsochTransfer(channelID uint32, ds *deviceState, messageID, requestID uint32, noAck bool, urbBody, transferData []byte) {
-	if len(urbBody) < 20 {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
+// urbIsochTransfer runs an isochronous transfer. Its packet count is
+// bounded by the descriptors present and by the result's 16-bit size
+// before anything is reserved for it.
+func (h *Handler) urbIsochTransfer(r *urbRequest) {
+	if len(r.fields) < 20 {
+		h.sendURBResult(r, usbdStatusInvalidParameter, nil, nil)
 		return
 	}
-
-	pipeHandle := binary.LittleEndian.Uint32(urbBody[0:4])
-	transferFlags := binary.LittleEndian.Uint32(urbBody[4:8])
-	startFrame := binary.LittleEndian.Uint32(urbBody[8:12])
-	numPackets := binary.LittleEndian.Uint32(urbBody[12:16])
-	errorCount := binary.LittleEndian.Uint32(urbBody[16:20])
-
-	_ = errorCount
-
-	// Read packet descriptors (12 bytes each)
-	pktDescOff := 20
-	if len(urbBody[pktDescOff:]) < int(numPackets)*12 {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
+	endpoint := uint8(binary.LittleEndian.Uint32(r.fields[0:4]) & 0xFF)
+	flags := binary.LittleEndian.Uint32(r.fields[4:8])
+	startFrame := binary.LittleEndian.Uint32(r.fields[8:12])
+	count := binary.LittleEndian.Uint32(r.fields[12:16])
+	// ErrorCount at [16:20] belongs to the result.
+	descriptors := r.fields[20:]
+	if count > maxIsochPackets || uint64(count)*isoPacketSize > uint64(len(descriptors)) {
+		h.sendURBResult(r, usbdStatusInvalidParameter, nil, nil)
 		return
 	}
-	packets := make([]IsochPacket, numPackets)
-	for i := range numPackets {
-		off := pktDescOff + int(i)*12
-		packets[i].Offset = binary.LittleEndian.Uint32(urbBody[off : off+4])
-		packets[i].Length = binary.LittleEndian.Uint32(urbBody[off+4 : off+8])
-		packets[i].Status = binary.LittleEndian.Uint32(urbBody[off+8 : off+12])
+	packets := make([]IsochPacket, count)
+	for i := range packets {
+		d := descriptors[i*isoPacketSize:]
+		packets[i] = IsochPacket{
+			Offset: binary.LittleEndian.Uint32(d[0:4]),
+			Length: binary.LittleEndian.Uint32(d[4:8]),
+			Status: binary.LittleEndian.Uint32(d[8:12]),
+		}
 	}
-
-	pktEnd := pktDescOff + int(numPackets)*12
-	if len(urbBody[pktEnd:]) < 4 {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
-		return
-	}
-	// outputBufSize
-	_ = binary.LittleEndian.Uint32(urbBody[pktEnd : pktEnd+4])
-
-	endpointAddr := uint8(pipeHandle & 0xFF)
-	timeout := uint32(5000)
-
-	results, outData, usbdStatus := ds.dev.IsochTransfer(endpointAddr, transferFlags, startFrame, packets, transferData, timeout)
-
-	// Build isoch completion
-	h.sendIsochCompletion(channelID, ds, messageID, requestID, noAck, usbdStatus, startFrame, results, outData)
+	results, outData, status := r.ds.dev.IsochTransfer(endpoint, flags, startFrame, packets, r.output, isochTimeout)
+	h.sendIsochResult(r, status, startFrame, results, outData)
 }
 
-func (h *Handler) urbPipeRequest(channelID uint32, ds *deviceState, messageID, requestID uint32, noAck bool, urbBody []byte, op int) {
-	if len(urbBody) < 4 {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
+// urbPipeRequest cancels the transfers on a pipe or resets it.
+func (h *Handler) urbPipeRequest(r *urbRequest, op int) {
+	if len(r.fields) < 4 {
+		h.sendURBResult(r, usbdStatusInvalidParameter, nil, nil)
 		return
 	}
-
-	pipeHandle := binary.LittleEndian.Uint32(urbBody[0:4])
-	endpointAddr := uint8(pipeHandle & 0xFF)
-
+	pipeHandle := binary.LittleEndian.Uint32(r.fields[0:4])
 	switch op {
 	case pipeCancel:
-		ds.dev.CancelTransfer(0) // cancel all on this pipe
+		r.ds.dev.CancelTransfer(0) // cancel all on this pipe
 	case pipeReset:
-		if err := ds.dev.ClearHalt(endpointAddr); err != nil {
+		if err := r.ds.dev.ClearHalt(uint8(pipeHandle & 0xFF)); err != nil {
 			h.log.LogAttrs(context.Background(), slog.LevelWarn, "ClearHalt failed",
 				slog.Any("err", err))
 		}
 	}
-
-	h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusSuccess)
+	h.sendURBResult(r, usbdStatusSuccess, nil, nil)
 }
 
-func (h *Handler) urbGetCurrentFrameNumber(channelID uint32, ds *deviceState, messageID, requestID uint32, noAck bool, urbBody []byte) {
-	if len(urbBody) < 4 {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
-		return
-	}
-
-	frameNumber := uint32(time.Now().UnixMilli())
-	interfaceID := streamIDProxy | ds.reqCompletion
-
-	// CbTsUrbResult = 12 (header 8 + FrameNumber 4)
-	buf := make([]byte, 12+4+4+12+8)
-	off := 0
-	binary.LittleEndian.PutUint32(buf[off:], interfaceID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], messageID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], urbCompletionNoDataFn)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], requestID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], 12) // CbTsUrbResult
-	off += 4
-	binary.LittleEndian.PutUint16(buf[off:], 12) // Size
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], 0) // Reserved
-	off += 2
-	binary.LittleEndian.PutUint32(buf[off:], usbdStatusSuccess)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], frameNumber)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], 0) // HResult
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], 0) // OutputBufferSize
-	off += 4
-
-	if !noAck {
-		if err := h.dvcSend(channelID, buf[:off]); err != nil {
-			h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send GET_CURRENT_FRAME_NUMBER",
-				slog.Any("err", err))
-		}
-	}
+// urbGetCurrentFrameNumber answers with the current frame number.
+func (h *Handler) urbGetCurrentFrameNumber(r *urbRequest) {
+	h.sendURBResult(r, usbdStatusSuccess, binary.LittleEndian.AppendUint32(nil, frameNumber()), nil)
 }
 
-func (h *Handler) urbControlDescriptorRequest(channelID uint32, ds *deviceState, messageID, requestID uint32, noAck bool, urbBody, transferData []byte, recipient uint8, urbFunc uint16) {
-	if len(urbBody) < 8 {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
-		return
-	}
-
-	descIndex := urbBody[0]
-	descType := urbBody[1]
-	langID := binary.LittleEndian.Uint16(urbBody[2:4])
-	outputBufSize := binary.LittleEndian.Uint32(urbBody[4:8])
-
-	// Determine if this is a GET or SET descriptor
-	isGet := (urbFunc == tsURBGetDescriptorFromDevice || urbFunc == tsURBGetDescriptorFromEndpoint || urbFunc == tsURBGetDescriptorFromInterface)
-
-	wValue := uint16(descType)<<8 | uint16(descIndex)
-	var bmRequestType uint8
-	if isGet {
-		bmRequestType = 0x80 | recipient // IN
-	} else {
-		bmRequestType = 0x00 | recipient // OUT
-	}
-
-	var dataBuf []byte
-	if isGet {
-		dataBuf = make([]byte, outputBufSize)
-	} else {
-		dataBuf = transferData
-	}
-
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "ControlTransfer descriptor",
-		slog.String("bmRequestType", fmt.Sprintf("%02x", bmRequestType)),
-		slog.String("wValue", fmt.Sprintf("%04x", wValue)),
-		slog.String("wIndex", fmt.Sprintf("%04x", langID)),
-		slog.Int("bufSize", len(dataBuf)),
-		slog.Bool("isGet", isGet))
-
-	n, usbdStatus := ds.dev.ControlTransfer(bmRequestType, usbRequestGetDescriptor, wValue, langID, dataBuf, 2000)
-
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "ControlTransfer descriptor result",
-		slog.Int("n", n),
-		slog.String("usbdStatus", fmt.Sprintf("%08x", usbdStatus)))
-
-	if n < 0 {
-		n = 0
-	}
-
-	if isGet && n > 0 {
-		h.sendURBCompletion(channelID, ds, messageID, requestID, noAck, usbdStatus, dataBuf[:n])
-	} else {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatus)
-	}
+// frameNumber returns the current time in milliseconds as a 32-bit
+// frame number, which wraps like a USB frame counter.
+func frameNumber() uint32 {
+	return uint32(time.Now().UnixMilli() & math.MaxUint32)
 }
 
-func (h *Handler) urbControlGetStatusRequest(channelID uint32, ds *deviceState, messageID, requestID uint32, noAck bool, urbBody, transferData []byte, recipient uint8) {
-	if len(urbBody) < 8 {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
+// urbControlDescriptorRequest gets a descriptor from recipient, or with
+// get false sets one.
+func (h *Handler) urbControlDescriptorRequest(r *urbRequest, recipient uint8, get bool) {
+	if len(r.fields) < 4 {
+		h.sendURBResult(r, usbdStatusInvalidParameter, nil, nil)
 		return
 	}
-
-	index := binary.LittleEndian.Uint16(urbBody[0:2])
-	// 2 bytes padding
-	outputBufSize := binary.LittleEndian.Uint32(urbBody[4:8])
-
-	bmRequestType := uint8(0x80) | recipient
-	dataBuf := make([]byte, outputBufSize)
-
-	n, usbdStatus := ds.dev.ControlTransfer(bmRequestType, usbRequestGetStatus, 0, index, dataBuf, 2000)
-	if n < 0 {
-		n = 0
+	value := uint16(r.fields[1])<<8 | uint16(r.fields[0]) // type and index
+	langID := binary.LittleEndian.Uint16(r.fields[2:4])
+	if get {
+		h.controlIn(r, 0x80|recipient, usbRequestGetDescriptor, value, langID, controlTimeout)
+		return
 	}
-
-	if n > 0 {
-		h.sendURBCompletion(channelID, ds, messageID, requestID, noAck, usbdStatus, dataBuf[:n])
-	} else {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatus)
-	}
+	h.controlOut(r, recipient, usbRequestSetDescriptor, value, langID, controlTimeout)
 }
 
-func (h *Handler) urbControlFeatureRequest(channelID uint32, ds *deviceState, messageID, requestID uint32, noAck bool, urbBody, transferData []byte, recipient uint8, isClear bool) {
-	if len(urbBody) < 8 {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
+// urbControlGetStatusRequest reads the status of recipient.
+func (h *Handler) urbControlGetStatusRequest(r *urbRequest, recipient uint8) {
+	if len(r.fields) < 4 {
+		h.sendURBResult(r, usbdStatusInvalidParameter, nil, nil)
 		return
 	}
+	index := binary.LittleEndian.Uint16(r.fields[0:2])
+	h.controlIn(r, 0x80|recipient, usbRequestGetStatus, 0, index, controlTimeout)
+}
 
-	featureSelector := binary.LittleEndian.Uint16(urbBody[0:2])
-	index := binary.LittleEndian.Uint16(urbBody[2:4])
-	// outputBufSize at [4:8]
-
-	var bRequest uint8
+// urbControlFeatureRequest sets or clears a feature of recipient.
+func (h *Handler) urbControlFeatureRequest(r *urbRequest, recipient uint8, isClear bool) {
+	if len(r.fields) < 4 {
+		h.sendURBResult(r, usbdStatusInvalidParameter, nil, nil)
+		return
+	}
+	selector := binary.LittleEndian.Uint16(r.fields[0:2])
+	index := binary.LittleEndian.Uint16(r.fields[2:4])
+	request := usbRequestSetFeature
 	if isClear {
-		bRequest = usbRequestClearFeature
-	} else {
-		bRequest = usbRequestSetFeature
+		request = usbRequestClearFeature
 	}
-
-	bmRequestType := recipient // OUT direction
-	dataBuf := transferData
-
-	_, usbdStatus := ds.dev.ControlTransfer(bmRequestType, bRequest, featureSelector, index, dataBuf, 2000)
-	h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatus)
+	h.controlOut(r, recipient, request, selector, index, controlTimeout)
 }
 
-func (h *Handler) urbControlVendorOrClassRequest(channelID uint32, ds *deviceState, messageID, requestID uint32, noAck bool, urbBody, transferData []byte, isVendor bool, recipient uint8) {
-	if len(urbBody) < 16 {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
+// urbControlVendorOrClassRequest runs a vendor or class request to
+// recipient in the direction its TransferFlags give.
+func (h *Handler) urbControlVendorOrClassRequest(r *urbRequest, vendor bool, recipient uint8) {
+	if len(r.fields) < 12 {
+		h.sendURBResult(r, usbdStatusInvalidParameter, nil, nil)
 		return
 	}
-
-	transferFlags := binary.LittleEndian.Uint32(urbBody[0:4])
-	_ = urbBody[4] // ReqTypeReservedBits
-	bRequest := urbBody[5]
-	wValue := binary.LittleEndian.Uint16(urbBody[6:8])
-	wIndex := binary.LittleEndian.Uint16(urbBody[8:10])
-	// 2 bytes padding at [10:12]
-	outputBufSize := binary.LittleEndian.Uint32(urbBody[12:16])
-
-	var reqType uint8
-	if isVendor {
-		reqType = 0x02 << 5 // Vendor
-	} else {
-		reqType = 0x01 << 5 // Class
+	// ReqTypeReservedBits at [4] and padding at [10:12] are ignored.
+	request := r.fields[5]
+	value := binary.LittleEndian.Uint16(r.fields[6:8])
+	index := binary.LittleEndian.Uint16(r.fields[8:10])
+	bm := uint8(0x01<<5) | recipient // Class
+	if vendor {
+		bm = uint8(0x02<<5) | recipient
 	}
-
-	bmRequestType := reqType | recipient
-	isIn := (transferFlags & usbdTransferDirection) != 0
-	if isIn {
-		bmRequestType |= 0x80
+	if binary.LittleEndian.Uint32(r.fields[0:4])&usbdTransferDirection != 0 {
+		h.controlIn(r, 0x80|bm, request, value, index, controlTimeout)
+		return
 	}
-
-	var dataBuf []byte
-	if isIn {
-		dataBuf = make([]byte, outputBufSize)
-	} else {
-		dataBuf = transferData
-	}
-
-	n, usbdStatus := ds.dev.ControlTransfer(bmRequestType, bRequest, wValue, wIndex, dataBuf, 2000)
-	if n < 0 {
-		n = 0
-	}
-
-	if isIn && n > 0 {
-		h.sendURBCompletion(channelID, ds, messageID, requestID, noAck, usbdStatus, dataBuf[:n])
-	} else {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatus)
-	}
+	h.controlOut(r, bm, request, value, index, controlTimeout)
 }
 
-func (h *Handler) urbControlGetConfigurationRequest(channelID uint32, ds *deviceState, messageID, requestID uint32, noAck bool, urbBody, transferData []byte) {
-	if len(urbBody) < 4 {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
-		return
-	}
-
-	outputBufSize := binary.LittleEndian.Uint32(urbBody[0:4])
-	dataBuf := make([]byte, outputBufSize)
-	bmRequestType := uint8(0x80) // IN, Standard, Device
-
-	n, usbdStatus := ds.dev.ControlTransfer(bmRequestType, usbRequestGetConfiguration, 0, 0, dataBuf, 2000)
-	if n < 0 {
-		n = 0
-	}
-
-	if n > 0 {
-		h.sendURBCompletion(channelID, ds, messageID, requestID, noAck, usbdStatus, dataBuf[:n])
-	} else {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatus)
-	}
+// urbControlGetConfigurationRequest reads the device's configuration.
+func (h *Handler) urbControlGetConfigurationRequest(r *urbRequest) {
+	h.controlIn(r, 0x80, usbRequestGetConfiguration, 0, 0, controlTimeout) // IN, Standard, Device
 }
 
-func (h *Handler) urbControlGetInterfaceRequest(channelID uint32, ds *deviceState, messageID, requestID uint32, noAck bool, urbBody, transferData []byte) {
-	if len(urbBody) < 8 {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
+// urbControlGetInterfaceRequest reads an interface's alternate setting.
+func (h *Handler) urbControlGetInterfaceRequest(r *urbRequest) {
+	if len(r.fields) < 4 {
+		h.sendURBResult(r, usbdStatusInvalidParameter, nil, nil)
 		return
 	}
-
-	interfaceNr := binary.LittleEndian.Uint16(urbBody[0:2])
-	// 2 bytes padding
-	outputBufSize := binary.LittleEndian.Uint32(urbBody[4:8])
-
-	dataBuf := make([]byte, outputBufSize)
-	bmRequestType := uint8(0x80 | 0x01) // IN, Standard, Interface
-
-	n, usbdStatus := ds.dev.ControlTransfer(bmRequestType, usbRequestGetInterface, 0, interfaceNr, dataBuf, 2000)
-	if n < 0 {
-		n = 0
-	}
-
-	if n > 0 {
-		h.sendURBCompletion(channelID, ds, messageID, requestID, noAck, usbdStatus, dataBuf[:n])
-	} else {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatus)
-	}
+	interfaceNr := binary.LittleEndian.Uint16(r.fields[0:2])
+	h.controlIn(r, 0x80|0x01, usbRequestGetInterface, 0, interfaceNr, controlTimeout) // IN, Standard, Interface
 }
 
-func (h *Handler) urbOSFeatureDescriptorRequest(channelID uint32, ds *deviceState, messageID, requestID uint32, noAck bool, urbBody, transferData []byte) {
-	if len(urbBody) < 12 {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatusInvalidParameter)
+// urbOSFeatureDescriptorRequest reads a Microsoft OS feature descriptor.
+// It sends bRequest 0x01 rather than the device's MS vendor code.
+func (h *Handler) urbOSFeatureDescriptorRequest(r *urbRequest) {
+	if len(r.fields) < 8 {
+		h.sendURBResult(r, usbdStatusInvalidParameter, nil, nil)
 		return
 	}
-
-	recipient := urbBody[0] & 0x1F
-	interfaceNumber := urbBody[1]
-	msPageIndex := urbBody[2]
-	msFeatureDescIndex := binary.LittleEndian.Uint16(urbBody[3:5])
-	// 3 bytes padding at [5:8]
-	outputBufSize := binary.LittleEndian.Uint32(urbBody[8:12])
-
-	_ = msPageIndex
-
-	// MS OS feature descriptor uses vendor request 0xee
-	bmRequestType := uint8(0x80) | (0x02 << 5) | recipient // IN, Vendor
-	wValue := uint16(interfaceNumber)<<8 | uint16(msPageIndex)
-
-	dataBuf := make([]byte, outputBufSize)
-	n, usbdStatus := ds.dev.ControlTransfer(bmRequestType, 0x01, wValue, msFeatureDescIndex, dataBuf, 2000)
-	if n < 0 {
-		n = 0
-	}
-
-	if n > 0 {
-		h.sendURBCompletion(channelID, ds, messageID, requestID, noAck, usbdStatus, dataBuf[:n])
-	} else {
-		h.sendURBCompletionNoData(channelID, ds, messageID, requestID, noAck, usbdStatus)
-	}
+	recipient := r.fields[0] & 0x1F
+	interfaceNumber, pageIndex := r.fields[1], r.fields[2]
+	featureIndex := binary.LittleEndian.Uint16(r.fields[3:5])
+	// Padding at [5:8].
+	bm := uint8(0x80) | (0x02 << 5) | recipient // IN, Vendor
+	h.controlIn(r, bm, 0x01, uint16(interfaceNumber)<<8|uint16(pageIndex), featureIndex, controlTimeout)
 }
 
 // --- Completion message builders ---
 
-// sendURBCompletion sends URB_COMPLETION (with output data).
-func (h *Handler) sendURBCompletion(channelID uint32, ds *deviceState, messageID, requestID uint32, noAck bool, usbdStatus uint32, outputData []byte) {
-	if noAck {
+// sendURBResult answers r with URB_COMPLETION carrying output, or with
+// URB_COMPLETION_NO_DATA when there is none (MS-RDPEUSB 2.2.7.2 and
+// 2.2.7.3). result is the TS_URB result after its TS_URB_RESULT_HEADER.
+func (h *Handler) sendURBResult(r *urbRequest, status uint32, result, output []byte) {
+	if r.noAck {
 		return
 	}
+	resultSize := uint64(8 + len(result))
+	outputSize := uint64(len(output))
+	if resultSize > math.MaxUint16 || outputSize > math.MaxUint32 {
+		// Callers bound both far below this.
+		h.log.LogAttrs(context.Background(), slog.LevelError, "URB result too large",
+			slog.Int("resultLen", len(result)), slog.Int("outputLen", len(output)))
+		h.sendURBResult(r, usbdStatusRequestFailed, nil, nil)
+		return
+	}
+	fn := urbCompletionFn
+	if len(output) == 0 {
+		fn = urbCompletionNoDataFn
+	}
+	buf := make([]byte, 0, 28+len(result)+8+len(output))
+	buf = binary.LittleEndian.AppendUint32(buf, streamIDProxy|r.ds.reqCompletion)
+	buf = binary.LittleEndian.AppendUint32(buf, r.messageID)
+	buf = binary.LittleEndian.AppendUint32(buf, fn)
+	buf = binary.LittleEndian.AppendUint32(buf, r.requestID)
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(resultSize)) // CbTsUrbResult
+	// TS_URB_RESULT_HEADER: Size, Padding, UsbdStatus.
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(resultSize))
+	buf = binary.LittleEndian.AppendUint16(buf, 0)
+	buf = binary.LittleEndian.AppendUint32(buf, status)
+	buf = append(buf, result...)
+	buf = binary.LittleEndian.AppendUint32(buf, 0) // HResult
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(outputSize))
+	buf = append(buf, output...)
 
-	interfaceID := streamIDProxy | ds.reqCompletion
-	outputSize := uint32(len(outputData))
-
-	buf := make([]byte, 36+outputSize)
-	off := 0
-	binary.LittleEndian.PutUint32(buf[off:], interfaceID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], messageID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], urbCompletionFn)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], requestID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], 8) // CbTsUrbResult
-	off += 4
-	// TS_URB_RESULT_HEADER
-	binary.LittleEndian.PutUint16(buf[off:], 8) // Size
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], 0) // Reserved
-	off += 2
-	binary.LittleEndian.PutUint32(buf[off:], usbdStatus)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], 0) // HResult
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], outputSize)
-	off += 4
-	copy(buf[off:], outputData)
-
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "sending URB_COMPLETION",
-		slog.Int("requestId", int(requestID)),
-		slog.String("usbdStatus", fmt.Sprintf("%08x", usbdStatus)),
-		slog.Int("outputLen", len(outputData)))
-
-	if err := h.dvcSend(channelID, buf); err != nil {
-		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send URB_COMPLETION",
+	h.log.LogAttrs(context.Background(), slog.LevelDebug, "sending URB completion",
+		slog.Int("requestId", int(r.requestID)),
+		slog.String("usbdStatus", fmt.Sprintf("%08x", status)),
+		slog.Int("resultLen", len(result)),
+		slog.Int("outputLen", len(output)))
+	if err := h.dvcSend(r.channelID, buf); err != nil {
+		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send URB completion",
 			slog.Any("err", err))
 	}
 }
 
-// sendURBCompletionNoData sends URB_COMPLETION_NO_DATA.
-func (h *Handler) sendURBCompletionNoData(channelID uint32, ds *deviceState, messageID, requestID uint32, noAck bool, usbdStatus uint32) {
-	if noAck {
+// sendIsochResult answers an isochronous transfer with a
+// TS_URB_ISOCH_TRANSFER_RESULT (MS-RDPEUSB 2.2.10.5): StartFrame,
+// NumberOfPackets and ErrorCount, then each packet's Offset, Length and
+// Status, whatever the status of the whole transfer.
+func (h *Handler) sendIsochResult(r *urbRequest, status, startFrame uint32, results []IsochPacketResult, outData []byte) {
+	count := uint64(len(results))
+	if count > maxIsochPackets {
+		// The backend answered more packets than the request had.
+		h.sendURBResult(r, usbdStatusRequestFailed, nil, nil)
 		return
 	}
-
-	interfaceID := streamIDProxy | ds.reqCompletion
-
-	buf := make([]byte, 36)
-	off := 0
-	binary.LittleEndian.PutUint32(buf[off:], interfaceID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], messageID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], urbCompletionNoDataFn)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], requestID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], 8) // CbTsUrbResult
-	off += 4
-	binary.LittleEndian.PutUint16(buf[off:], 8) // Size
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], 0) // Reserved
-	off += 2
-	binary.LittleEndian.PutUint32(buf[off:], usbdStatus)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], 0) // HResult
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], 0) // OutputBufferSize
-
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "sending URB_COMPLETION_NO_DATA",
-		slog.Int("requestId", int(requestID)),
-		slog.String("usbdStatus", fmt.Sprintf("%08x", usbdStatus)))
-
-	if err := h.dvcSend(channelID, buf); err != nil {
-		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send URB_COMPLETION_NO_DATA",
-			slog.Any("err", err))
-	}
-}
-
-// sendIsochCompletion sends an isochronous transfer completion.
-func (h *Handler) sendIsochCompletion(channelID uint32, ds *deviceState, messageID, requestID uint32, noAck bool, usbdStatus, startFrame uint32, results []IsochPacketResult, outputData []byte) {
-	if noAck {
-		return
-	}
-
-	interfaceID := streamIDProxy | ds.reqCompletion
-	numPackets := uint32(len(results))
 	errCount := uint32(0)
-	for _, r := range results {
-		if r.Status != 0 {
+	for _, res := range results {
+		if res.Status != usbdStatusSuccess {
 			errCount++
 		}
 	}
-
-	var pktDataSize uint32
-	if usbdStatus == usbdStatusSuccess {
-		pktDataSize = numPackets * 12
+	result := make([]byte, 0, 12+isoPacketSize*len(results))
+	result = binary.LittleEndian.AppendUint32(result, startFrame)
+	result = binary.LittleEndian.AppendUint32(result, uint32(count))
+	result = binary.LittleEndian.AppendUint32(result, errCount)
+	for _, res := range results {
+		result = binary.LittleEndian.AppendUint32(result, res.Offset)
+		result = binary.LittleEndian.AppendUint32(result, res.Length)
+		result = binary.LittleEndian.AppendUint32(result, res.Status)
 	}
-	cbTsUrbResult := uint32(20 + pktDataSize)
-	outputSize := uint32(len(outputData))
-
-	funcID := urbCompletionFn
-	if outputSize == 0 {
-		funcID = urbCompletionNoDataFn
-	}
-
-	buf := make([]byte, 12+4+4+cbTsUrbResult+8+outputSize)
-	off := 0
-	binary.LittleEndian.PutUint32(buf[off:], interfaceID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], messageID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], funcID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], requestID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], cbTsUrbResult)
-	off += 4
-	// TS_URB_RESULT_HEADER
-	binary.LittleEndian.PutUint16(buf[off:], uint16(cbTsUrbResult))
-	off += 2
-	binary.LittleEndian.PutUint16(buf[off:], 0)
-	off += 2
-	binary.LittleEndian.PutUint32(buf[off:], usbdStatus)
-	off += 4
-	// Isoch-specific fields
-	binary.LittleEndian.PutUint32(buf[off:], startFrame)
-	off += 4
-	if usbdStatus == usbdStatusSuccess {
-		binary.LittleEndian.PutUint32(buf[off:], numPackets)
-		off += 4
-	}
-	binary.LittleEndian.PutUint32(buf[off:], errCount)
-	off += 4
-
-	if usbdStatus == usbdStatusSuccess {
-		for _, r := range results {
-			binary.LittleEndian.PutUint32(buf[off:], r.Status)
-			off += 4
-			binary.LittleEndian.PutUint32(buf[off:], r.Length)
-			off += 4
-			binary.LittleEndian.PutUint32(buf[off:], 0) // Reserved
-			off += 4
-		}
-	}
-
-	binary.LittleEndian.PutUint32(buf[off:], 0) // HResult
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], outputSize)
-	off += 4
-	if outputSize > 0 {
-		copy(buf[off:], outputData)
-		off += int(outputSize)
-	}
-
-	if err := h.dvcSend(channelID, buf[:off]); err != nil {
-		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send ISOCH_COMPLETION",
-			slog.Any("err", err))
-	}
+	h.sendURBResult(r, status, result, outData)
 }

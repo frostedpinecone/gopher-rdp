@@ -13,6 +13,7 @@ import (
 // sysfsScanner scans /sys/bus/usb/devices/ for matching USB devices.
 type sysfsScanner struct{}
 
+// scanDevices lists the USB devices in sysfs that match a filter.
 func (sysfsScanner) scanDevices(filters []USBDeviceFilter) []usbDeviceIdentity {
 	entries, err := os.ReadDir("/sys/bus/usb/devices")
 	if err != nil {
@@ -56,6 +57,7 @@ func (sysfsScanner) scanDevices(filters []USBDeviceFilter) []usbDeviceIdentity {
 	return result
 }
 
+// readSysfsVIDPID reads a device's vendor and product IDs from sysfs.
 func readSysfsVIDPID(dir string) (uint16, uint16, bool) {
 	vidData, err := os.ReadFile(filepath.Join(dir, "idVendor"))
 	if err != nil {
@@ -76,6 +78,7 @@ func readSysfsVIDPID(dir string) (uint16, uint16, bool) {
 	return uint16(vid), uint16(pid), true
 }
 
+// readSysfsBusAddr reads a device's bus number and address from sysfs.
 func readSysfsBusAddr(dir string) (uint8, uint8, bool) {
 	busData, err := os.ReadFile(filepath.Join(dir, "busnum"))
 	if err != nil {
@@ -85,17 +88,20 @@ func readSysfsBusAddr(dir string) (uint8, uint8, bool) {
 	if err != nil {
 		return 0, 0, false
 	}
-	busNum, err := strconv.Atoi(strings.TrimSpace(string(busData)))
+	// Parse as 8 bits: a larger number must not wrap to another device.
+	busNum, err := strconv.ParseUint(strings.TrimSpace(string(busData)), 10, 8)
 	if err != nil {
 		return 0, 0, false
 	}
-	devNum, err := strconv.Atoi(strings.TrimSpace(string(devData)))
+	devNum, err := strconv.ParseUint(strings.TrimSpace(string(devData)), 10, 8)
 	if err != nil {
 		return 0, 0, false
 	}
 	return uint8(busNum), uint8(devNum), true
 }
 
+// readSysfsDeviceClass returns the device's class or, for a device
+// with a per-interface class, its first interface's; 0 if unreadable.
 func readSysfsDeviceClass(dir string) uint8 {
 	// Read device-level class first.
 	data, err := os.ReadFile(filepath.Join(dir, "bDeviceClass"))
@@ -119,6 +125,8 @@ func readSysfsDeviceClass(dir string) uint8 {
 	return uint8(v)
 }
 
+// matchesAnyFilter reports whether vid and pid match a filter; a zero
+// ID in a filter matches any.
 func matchesAnyFilter(vid, pid uint16, filters []USBDeviceFilter) bool {
 	for _, f := range filters {
 		if (f.VID == 0 || f.VID == vid) && (f.PID == 0 || f.PID == pid) {
@@ -149,6 +157,7 @@ func OpenUSBDevicesAuto(excludeClasses []uint8) ([]USBDevice, error) {
 	return devices, nil
 }
 
+// isClassInList reports whether class is in list.
 func isClassInList(class uint8, list []uint8) bool {
 	return slices.Contains(list, class)
 }

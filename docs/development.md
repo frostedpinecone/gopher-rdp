@@ -326,6 +326,15 @@ The repository includes targeted mutation cases.
   lengths, foreground masks, planar scanlines, chroma and buffer reuse.
 - [Linux USB cases](../scripts/mutants/usb-tests.json) check the ioctl
   arguments, interface selection and claim fallback with simulated devices.
+- [USB redirection cases](../scripts/mutants/urbdrc-tests.json) check how
+  [the URBDRC handler](../protocol/urbdrc/transfer_test.go) splits a
+  transfer request into its URB, `OutputBufferSize` and OUT data, the
+  control, bulk and isochronous size limits on both sides of each
+  boundary, the completion and isochronous result layouts, the
+  configuration and interface result limits, the sysfs address parsing
+  and the ADD_DEVICE strings. [FuzzTransferRequest](../protocol/urbdrc/transfer_fuzz_test.go)
+  checks the completions and device requests for arbitrary transfer
+  requests, and `FuzzReadMSUSBConfig` the configuration reader.
 - [Web cases](../scripts/mutants/web-tests.json) cover control messages and
   reporting of failed page writes.
 - [Viewer cases](../scripts/mutants/web-viewer-tests.json) check microphone

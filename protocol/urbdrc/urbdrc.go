@@ -14,6 +14,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -28,11 +29,6 @@ const (
 	streamIDNone  uint32 = 0x00000000
 	streamIDProxy uint32 = 0x40000000 // 1 << 30
 	streamIDStub  uint32 = 0x80000000 // 2 << 30
-)
-
-const (
-	streamIDMask    uint32 = 0xC0000000
-	interfaceIDMask uint32 = 0x3FFFFFFF
 )
 
 // Interface IDs (bits 29-0 of InterfaceId).
@@ -78,7 +74,8 @@ const (
 	deviceTextLocationInformation uint32 = 1
 )
 
-// Capability version.
+// rimCapabilityVersion01 is RIM_CAPABILITY_VERSION_01, the capability
+// version the client reports.
 const rimCapabilityVersion01 uint32 = 0x00000001
 
 // IOCTL codes (MS-RDPEUSB 2.2.12).
@@ -90,9 +87,6 @@ const (
 	ioctlInternalUSBSubmitIdleNotification uint32 = 0x00220027
 	ioctlTSUSBGDQueryBusTime               uint32 = 0x00224000
 )
-
-// Retract reasons (MS-RDPEUSB 2.2.9).
-const usbRetractReasonBlockedByPolicy uint32 = 0x00000001
 
 // Handler state.
 const (
@@ -106,7 +100,8 @@ type USBDeviceFilter struct {
 	PID uint16
 }
 
-// usbDeviceIdentity holds the identity of a USB device discovered via sysfs scan.
+// usbDeviceIdentity holds the identity of a USB device discovered via
+// sysfs scan.
 type usbDeviceIdentity struct {
 	BusNum      uint8
 	DevAddr     uint8
@@ -134,9 +129,9 @@ type deviceScanner interface {
 
 // Handler manages the MS-RDPEUSB protocol over URBDRC dynamic virtual channels.
 //
-// The server creates multiple DVC channels named "URBDRC": the first is the
-// control channel (caps exchange + device announcement), and subsequent channels
-// are per-device I/O channels.
+// The server creates multiple DVC channels named "URBDRC": the first is
+// the control channel (caps exchange + device announcement), and
+// subsequent channels are per-device I/O channels.
 type Handler struct {
 	dvcSend func(channelID uint32, data []byte) error
 	log     *slog.Logger
@@ -351,7 +346,7 @@ func (h *Handler) monitorLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			h.pollDevices()
+			h.pollDevices(ctx)
 		}
 	}
 }
@@ -360,63 +355,68 @@ func (h *Handler) monitorLoop(ctx context.Context) {
 // Inserts are announced via ADD_VIRTUAL_CHANNEL; removals close the channel.
 // Device opens happen OUTSIDE the lock to avoid blocking the handler when
 // the kernel driver detach takes time (e.g. mounted mass storage).
-func (h *Handler) pollDevices() {
+func (h *Handler) pollDevices(ctx context.Context) {
 	// Scan outside lock (read-only sysfs I/O, no shared state).
 	found := h.scanner.scanDevices(h.filters)
+	for _, id := range h.diffDevices(ctx, found) {
+		h.addHotplugDevice(ctx, id)
+	}
+}
 
+// diffDevices removes the known devices the scan no longer found and
+// returns the found devices to add, leaving out those only a wildcard
+// filter matched whose class is excluded.
+func (h *Handler) diffDevices(ctx context.Context, found []usbDeviceIdentity) []usbDeviceIdentity {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 
-	// Build set of found sysfs paths.
 	foundSet := make(map[string]usbDeviceIdentity, len(found))
 	for _, id := range found {
 		foundSet[id.SysPath] = id
 	}
-
-	// Removals: in knownDevices but not in scan.
 	for path, ds := range h.knownDevices {
 		if _, ok := foundSet[path]; !ok {
-			h.removeDeviceLocked(ds, path)
+			h.removeDeviceLocked(ctx, ds, path)
 		}
 	}
 
-	// Collect new devices to add (don't open yet).
 	var toAdd []usbDeviceIdentity
 	for _, id := range found {
-		if _, ok := h.knownDevices[id.SysPath]; !ok {
-			if h.isOnlyWildcardMatch(id) && h.isClassExcluded(id.DeviceClass) {
-				continue
-			}
-			toAdd = append(toAdd, id)
-		}
-	}
-
-	h.mu.Unlock()
-
-	// Open devices outside lock — may block for mass storage (kernel
-	// driver detach waits for pending I/O to drain).
-	for _, id := range toAdd {
-		open := h.openDevice
-		if open == nil {
-			open = OpenUSBDeviceByAddr
-		}
-		dev, err := open(id.BusNum, id.DevAddr)
-		if err != nil {
-			h.log.LogAttrs(context.Background(), slog.LevelError, "failed to open hotplug device",
-				slog.String("path", id.SysPath), slog.Any("err", err))
-			continue
-		}
-
-		h.mu.Lock()
-		// Re-check: device may have been added by a concurrent path
-		// or removed between unlock and re-lock.
 		if _, ok := h.knownDevices[id.SysPath]; ok {
-			h.mu.Unlock()
-			dev.Close()
 			continue
 		}
-		h.registerDeviceLocked(id, dev)
-		h.mu.Unlock()
+		if h.isOnlyWildcardMatch(id) && h.isClassExcluded(id.DeviceClass) {
+			continue
+		}
+		toAdd = append(toAdd, id)
 	}
+	return toAdd
+}
+
+// addHotplugDevice opens a new device outside the lock, since opening
+// can block for mass storage while the kernel driver drains its I/O,
+// and registers it unless another path added it meanwhile.
+func (h *Handler) addHotplugDevice(ctx context.Context, id usbDeviceIdentity) {
+	open := h.openDevice
+	if open == nil {
+		open = OpenUSBDeviceByAddr
+	}
+	dev, err := open(id.BusNum, id.DevAddr)
+	if err != nil {
+		h.log.LogAttrs(ctx, slog.LevelError, "failed to open hotplug device",
+			slog.String("path", id.SysPath), slog.Any("err", err))
+		return
+	}
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	// Re-check: device may have been added by a concurrent path
+	// or removed between unlock and re-lock.
+	if _, ok := h.knownDevices[id.SysPath]; ok {
+		dev.Close()
+		return
+	}
+	h.registerDeviceLocked(ctx, id, dev)
 }
 
 // isOnlyWildcardMatch returns true if the device only matched via wildcard
@@ -441,7 +441,7 @@ func (h *Handler) isClassExcluded(class uint8) bool {
 
 // registerDeviceLocked adds an already-opened device to all tracking maps
 // and sends ADD_VIRTUAL_CHANNEL. Must be called with h.mu held.
-func (h *Handler) registerDeviceLocked(id usbDeviceIdentity, dev USBDevice) {
+func (h *Handler) registerDeviceLocked(ctx context.Context, id usbDeviceIdentity, dev USBDevice) {
 	ds := &deviceState{
 		dev:         dev,
 		usbDeviceID: h.nextUsbDevice,
@@ -452,10 +452,10 @@ func (h *Handler) registerDeviceLocked(id usbDeviceIdentity, dev USBDevice) {
 	h.knownDevices[id.SysPath] = ds
 
 	h.pendingDevices = append(h.pendingDevices, ds)
-	h.sendAddVirtualChannel(ds)
+	h.sendAddVirtualChannel(ctx, ds)
 
 	desc := dev.Descriptor()
-	h.log.LogAttrs(context.Background(), slog.LevelInfo, "hotplug device added",
+	h.log.LogAttrs(ctx, slog.LevelInfo, "hotplug device added",
 		slog.String("path", id.SysPath),
 		slog.String("vid", fmt.Sprintf("%04x", desc.IDVendor)),
 		slog.String("pid", fmt.Sprintf("%04x", desc.IDProduct)))
@@ -465,7 +465,7 @@ func (h *Handler) registerDeviceLocked(id usbDeviceIdentity, dev USBDevice) {
 // closes the DVC channel if open. Must be called with h.mu held.
 // ds may be nil for devices that were seeded as "already present" at
 // monitor start (known but never opened).
-func (h *Handler) removeDeviceLocked(ds *deviceState, sysPath string) {
+func (h *Handler) removeDeviceLocked(ctx context.Context, ds *deviceState, sysPath string) {
 	delete(h.knownDevices, sysPath)
 
 	if ds == nil {
@@ -473,7 +473,7 @@ func (h *Handler) removeDeviceLocked(ds *deviceState, sysPath string) {
 		return
 	}
 
-	h.log.LogAttrs(context.Background(), slog.LevelInfo, "hotplug device removed",
+	h.log.LogAttrs(ctx, slog.LevelInfo, "hotplug device removed",
 		slog.String("path", sysPath),
 		slog.Int("usbDevice", int(ds.usbDeviceID)))
 
@@ -630,13 +630,13 @@ func (h *Handler) handleRIMCallRelease(channelID uint32) {
 func (h *Handler) announceDevicesLocked() {
 	for _, ds := range h.devices {
 		h.pendingDevices = append(h.pendingDevices, ds)
-		h.sendAddVirtualChannel(ds)
+		h.sendAddVirtualChannel(context.Background(), ds)
 	}
 }
 
 // sendAddVirtualChannel sends ADD_VIRTUAL_CHANNEL for a single device on
 // the control channel. Must be called with h.mu held.
-func (h *Handler) sendAddVirtualChannel(ds *deviceState) {
+func (h *Handler) sendAddVirtualChannel(ctx context.Context, ds *deviceState) {
 	interfaceID := streamIDProxy | clientDeviceSink
 	buf := make([]byte, 12)
 	binary.LittleEndian.PutUint32(buf[0:4], interfaceID)
@@ -644,129 +644,79 @@ func (h *Handler) sendAddVirtualChannel(ds *deviceState) {
 	binary.LittleEndian.PutUint32(buf[8:12], addVirtualChannelFn)
 
 	if err := h.dvcSend(h.controlChID, buf); err != nil {
-		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send ADD_VIRTUAL_CHANNEL",
+		h.log.LogAttrs(ctx, slog.LevelError, "failed to send ADD_VIRTUAL_CHANNEL",
 			slog.Any("err", err))
 	}
 }
 
-// sendAddDevice sends the ADD_DEVICE PDU on a per-device channel.
+// sendAddDevice sends the ADD_DEVICE PDU on a per-device channel: the
+// instance, hardware, compatibility and container IDs, then
+// USB_DEVICE_CAPABILITIES.
 func (h *Handler) sendAddDevice(channelID uint32, ds *deviceState) {
 	desc := ds.dev.Descriptor()
 	path := ds.dev.Path()
+	buf := binary.LittleEndian.AppendUint32(nil, streamIDProxy|clientDeviceSink)
+	buf = binary.LittleEndian.AppendUint32(buf, 0) // MessageId
+	buf = binary.LittleEndian.AppendUint32(buf, addDeviceFn)
+	buf = binary.LittleEndian.AppendUint32(buf, 1) // NumUsbDevice
+	buf = binary.LittleEndian.AppendUint32(buf, ds.usbDeviceID)
+	buf = appendCountedUTF16(buf, generateInstanceID(path))
+	buf = appendMultiSZ(buf, hardwareIDs(desc))
+	buf = appendMultiSZ(buf, compatibilityIDs(desc, ds.dev.IsComposite()))
+	buf = appendCountedUTF16(buf, generateContainerID(desc.IDVendor, desc.IDProduct, path))
+	buf = appendCapabilities(buf, desc)
+	if err := h.dvcSend(channelID, buf); err != nil {
+		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send ADD_DEVICE",
+			slog.Any("err", err))
+	}
+}
 
-	// Generate instance ID from device path.
-	instanceID := generateInstanceID(path)
-	// Generate container ID from VID/PID/path.
-	containerID := generateContainerID(desc.IDVendor, desc.IDProduct, path)
+// hardwareIDs returns the device's hardware IDs, the most specific
+// first: "USB\VID_xxxx&PID_yyyy&REV_zzzz" and "USB\VID_xxxx&PID_yyyy".
+func hardwareIDs(desc DeviceDescriptor) []string {
+	return []string{
+		fmt.Sprintf("USB\\VID_%04X&PID_%04X&REV_%04X", desc.IDVendor, desc.IDProduct, desc.BCDDevice),
+		fmt.Sprintf("USB\\VID_%04X&PID_%04X", desc.IDVendor, desc.IDProduct),
+	}
+}
 
-	// Hardware IDs: "USB\VID_xxxx&PID_yyyy&REV_zzzz", "USB\VID_xxxx&PID_yyyy"
-	hwID0 := fmt.Sprintf("USB\\VID_%04X&PID_%04X&REV_%04X", desc.IDVendor, desc.IDProduct, desc.BCDDevice)
-	hwID1 := fmt.Sprintf("USB\\VID_%04X&PID_%04X", desc.IDVendor, desc.IDProduct)
-
-	// Compatibility IDs based on device class
-	var compatIDs []string
-	if ds.dev.IsComposite() {
-		compatIDs = []string{
+// compatibilityIDs returns the device's compatibility IDs: from its
+// class, or the generic composite IDs for a composite device.
+func compatibilityIDs(desc DeviceDescriptor, composite bool) []string {
+	if composite {
+		return []string{
 			"USB\\DevClass_00&SubClass_00&Prot_00",
 			"USB\\DevClass_00&SubClass_00",
 			"USB\\DevClass_00",
 			"USB\\COMPOSITE",
 		}
-	} else {
-		compatIDs = []string{
-			fmt.Sprintf("USB\\Class_%02X&SubClass_%02X&Prot_%02X", desc.BDeviceClass, desc.BDeviceSubClass, desc.BDeviceProtocol),
-			fmt.Sprintf("USB\\Class_%02X&SubClass_%02X", desc.BDeviceClass, desc.BDeviceSubClass),
-			fmt.Sprintf("USB\\Class_%02X", desc.BDeviceClass),
-		}
 	}
-
-	// Build the PDU
-	interfaceID := streamIDProxy | clientDeviceSink
-
-	// Pre-calculate size
-	size := 12 // header
-	size += 8  // NumUsbDevice + UsbDevice
-
-	instanceUTF16 := utf16Encode(instanceID)
-	size += 4 + (len(instanceUTF16)+1)*2 // cchInstanceId + chars + null
-
-	hwIDs := []string{hwID0, hwID1}
-	hwUTF16 := make([][]uint16, len(hwIDs))
-	hwTotalChars := 0
-	for i, s := range hwIDs {
-		hwUTF16[i] = utf16Encode(s)
-		hwTotalChars += len(hwUTF16[i]) + 1 // +1 for null terminator per string
+	return []string{
+		fmt.Sprintf("USB\\Class_%02X&SubClass_%02X&Prot_%02X", desc.BDeviceClass, desc.BDeviceSubClass, desc.BDeviceProtocol),
+		fmt.Sprintf("USB\\Class_%02X&SubClass_%02X", desc.BDeviceClass, desc.BDeviceSubClass),
+		fmt.Sprintf("USB\\Class_%02X", desc.BDeviceClass),
 	}
-	hwTotalChars++ // multi-SZ final null
-	size += 4 + hwTotalChars*2
+}
 
-	compatUTF16 := make([][]uint16, len(compatIDs))
-	compatTotalChars := 0
-	for i, s := range compatIDs {
-		compatUTF16[i] = utf16Encode(s)
-		compatTotalChars += len(compatUTF16[i]) + 1
-	}
-	compatTotalChars++ // multi-SZ final null
-	size += 4 + compatTotalChars*2
-
-	containerUTF16 := utf16Encode(containerID)
-	size += 4 + (len(containerUTF16)+1)*2 // cchContainerId + chars + null
-
-	size += 28 // USB_DEVICE_CAPABILITIES
-
-	buf := make([]byte, size)
-	off := 0
-
-	// Shared header
-	binary.LittleEndian.PutUint32(buf[off:], interfaceID)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], 0) // MessageId
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], addDeviceFn)
-	off += 4
-
-	// NumUsbDevice + UsbDevice
-	binary.LittleEndian.PutUint32(buf[off:], 1)
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], ds.usbDeviceID)
-	off += 4
-
-	// Instance ID
-	off += writeStringBlock(buf[off:], instanceUTF16, false)
-
-	// Hardware IDs (multi-SZ)
-	off += writeMultiStringBlock(buf[off:], hwUTF16)
-
-	// Compatibility IDs (multi-SZ)
-	off += writeMultiStringBlock(buf[off:], compatUTF16)
-
-	// Container ID
-	off += writeStringBlock(buf[off:], containerUTF16, false)
-
-	// USB_DEVICE_CAPABILITIES (28 bytes)
-	binary.LittleEndian.PutUint32(buf[off:], 0x1c) // CbSize = 28
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], 2) // UsbBusInterfaceVersion
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], 0x600) // USBDI_Version
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], uint32(desc.BCDUSB)) // Supported_USB_Version
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], 0) // HcdCapabilities (must be 0)
-	off += 4
+// appendCapabilities appends the 28-byte USB_DEVICE_CAPABILITIES
+// (MS-RDPEUSB 2.2.11).
+func appendCapabilities(buf []byte, desc DeviceDescriptor) []byte {
 	highSpeed := uint32(0)
 	if desc.BCDUSB >= 0x200 {
 		highSpeed = 1
 	}
-	binary.LittleEndian.PutUint32(buf[off:], highSpeed) // DeviceIsHighSpeed
-	off += 4
-	binary.LittleEndian.PutUint32(buf[off:], 0x50) // NoAckIsochWriteJitterBufferSizeInMs
-	off += 4
-
-	if err := h.dvcSend(channelID, buf[:off]); err != nil {
-		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send ADD_DEVICE",
-			slog.Any("err", err))
+	for _, v := range []uint32{
+		0x1c,                // CbSize
+		2,                   // UsbBusInterfaceVersion
+		0x600,               // USBDI_Version
+		uint32(desc.BCDUSB), // Supported_USB_Version
+		0,                   // HcdCapabilities, which must be 0
+		highSpeed,           // DeviceIsHighSpeed
+		0x50,                // NoAckIsochWriteJitterBufferSizeInMs
+	} {
+		buf = binary.LittleEndian.AppendUint32(buf, v)
 	}
+	return buf
 }
 
 // handleDeviceData dispatches device-specific messages (transfers, IOCTL, etc).
@@ -798,7 +748,7 @@ func (h *Handler) handleDeviceData(channelID, interfaceID, messageID, functionID
 	case transferOutRequestFn:
 		h.handleTransferRequest(channelID, ds, messageID, body, false)
 	case retractDeviceFn:
-		h.handleRetractDevice(ds, body)
+		h.handleRetractDevice(body)
 	default:
 		h.log.LogAttrs(context.Background(), slog.LevelWarn, "unknown device function",
 			slog.String("function", fmt.Sprintf("%08x", functionID)))
@@ -830,8 +780,8 @@ func (h *Handler) handleCancelRequest(ds *deviceState, body []byte) {
 	ds.dev.CancelTransfer(cancelID)
 }
 
-// handleRetractDevice handles device retraction (blocked by policy).
-func (h *Handler) handleRetractDevice(ds *deviceState, body []byte) {
+// handleRetractDevice logs a device retraction (blocked by policy).
+func (h *Handler) handleRetractDevice(body []byte) {
 	if len(body) < 4 {
 		return
 	}
@@ -863,23 +813,12 @@ func (h *Handler) handleQueryDeviceText(channelID uint32, ds *deviceState, messa
 		text = ""
 	}
 
-	// Encode text as null-terminated UTF-16LE
-	textUTF16 := utf16Encode(text)
-	textUTF16 = append(textUTF16, 0) // null terminator
-	charLen := uint32(len(textUTF16))
-	byteLen := charLen * 2
-
-	interfaceID := streamIDStub | ds.usbDeviceID
-	buf := make([]byte, 12+byteLen+4)
-	binary.LittleEndian.PutUint32(buf[0:4], interfaceID)
-	binary.LittleEndian.PutUint32(buf[4:8], messageID)
-	binary.LittleEndian.PutUint32(buf[8:12], charLen) // FunctionId = charLen (character count)
-	off := 12
-	for _, ch := range textUTF16 {
-		binary.LittleEndian.PutUint16(buf[off:], ch)
-		off += 2
-	}
-	binary.LittleEndian.PutUint32(buf[off:], 0) // HRESULT = S_OK
+	// QUERY_DEVICE_TEXT_RSP: the header without a FunctionId, the text
+	// with its character count, and an HRESULT of S_OK.
+	buf := binary.LittleEndian.AppendUint32(nil, streamIDStub|ds.usbDeviceID)
+	buf = binary.LittleEndian.AppendUint32(buf, messageID)
+	buf = appendCountedUTF16(buf, text)
+	buf = binary.LittleEndian.AppendUint32(buf, 0)
 
 	if err := h.dvcSend(channelID, buf); err != nil {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send QUERY_DEVICE_TEXT response",
@@ -972,7 +911,7 @@ func (h *Handler) handleInternalIOControl(channelID uint32, ds *deviceState, mes
 	}
 
 	// Return tick count as frame number (MS-RDPEUSB 2.2.10.5)
-	frames := uint32(time.Now().UnixMilli())
+	frames := frameNumber()
 	outputSize := uint32(4)
 	interfaceID := streamIDProxy | ds.reqCompletion
 
@@ -994,56 +933,34 @@ func (h *Handler) handleInternalIOControl(channelID uint32, ds *deviceState, mes
 
 // --- Helpers ---
 
-// utf16Encode encodes a Go string as a slice of UTF-16 code units.
-func utf16Encode(s string) []uint16 {
-	return utf16.Encode([]rune(s))
+// appendCountedUTF16 appends s as a character count and null-terminated
+// UTF-16LE.
+func appendCountedUTF16(buf []byte, s string) []byte {
+	return appendUTF16Chars(buf, append(utf16.Encode([]rune(s)), 0))
 }
 
-// writeStringBlock writes a length-prefixed UTF-16LE string to buf.
-// Returns bytes written.
-func writeStringBlock(buf []byte, utf16Chars []uint16, multiSZ bool) int {
-	charLen := len(utf16Chars) + 1 // +1 for null terminator
-	if multiSZ {
-		charLen++ // final multi-SZ null
+// appendMultiSZ appends strs as a character count and a multi-SZ:
+// each string null-terminated, then a final null.
+func appendMultiSZ(buf []byte, strs []string) []byte {
+	var chars []uint16
+	for _, s := range strs {
+		chars = append(append(chars, utf16.Encode([]rune(s))...), 0)
 	}
-	off := 0
-	binary.LittleEndian.PutUint32(buf[off:], uint32(charLen))
-	off += 4
-	for _, ch := range utf16Chars {
-		binary.LittleEndian.PutUint16(buf[off:], ch)
-		off += 2
-	}
-	binary.LittleEndian.PutUint16(buf[off:], 0) // null terminator
-	off += 2
-	if multiSZ {
-		binary.LittleEndian.PutUint16(buf[off:], 0) // multi-SZ final null
-		off += 2
-	}
-	return off
+	return appendUTF16Chars(buf, append(chars, 0))
 }
 
-// writeMultiStringBlock writes a multi-SZ UTF-16LE string block.
-func writeMultiStringBlock(buf []byte, strings [][]uint16) int {
-	totalChars := 0
-	for _, s := range strings {
-		totalChars += len(s) + 1 // +1 for per-string null
+// appendUTF16Chars appends the number of chars and chars as UTF-16LE.
+func appendUTF16Chars(buf []byte, chars []uint16) []byte {
+	n := uint64(len(chars))
+	if n > math.MaxUint32 {
+		// Device strings and IDs are a few hundred characters.
+		panic(fmt.Sprintf("urbdrc: string of %d characters", n))
 	}
-	totalChars++ // multi-SZ final null
-
-	off := 0
-	binary.LittleEndian.PutUint32(buf[off:], uint32(totalChars))
-	off += 4
-	for _, s := range strings {
-		for _, ch := range s {
-			binary.LittleEndian.PutUint16(buf[off:], ch)
-			off += 2
-		}
-		binary.LittleEndian.PutUint16(buf[off:], 0) // null terminator
-		off += 2
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(n))
+	for _, c := range chars {
+		buf = binary.LittleEndian.AppendUint16(buf, c)
 	}
-	binary.LittleEndian.PutUint16(buf[off:], 0) // multi-SZ final null
-	off += 2
-	return off
+	return buf
 }
 
 // generateInstanceID generates a GUID-like instance ID from device path.

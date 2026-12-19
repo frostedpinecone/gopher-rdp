@@ -21,7 +21,7 @@
     "package": "./protocol/urbdrc",
     "run": "^TestUSBInterfaceNumbers$",
     "old": "if iface, ok := ifaces[number]; ok {",
-    "new": "if iface, ok := ifaces[number]; ok && int(number) < numIfaces {"
+    "new": "if iface, ok := ifaces[number]; ok && int(number) < int(d.configDesc[4]) {"
   },
   {
     "name": "Accept a short configuration read",

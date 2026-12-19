@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -309,5 +311,118 @@ func TestUSBClaimAfterReset(t *testing.T) {
 	err := dev.claimAllInterfaces(true)
 	if !errors.Is(err, syscall.ENODEV) || !slices.Equal(dev.claimed, []uint8{1, 3}) {
 		t.Fatalf("claim returned %v with %v, want device gone with [1 3]", err, dev.claimed)
+	}
+}
+
+// TestBuildMSUSBConfig checks the configuration built from the active
+// descriptor: interfaces in the claimed order at alternate setting 0,
+// endpoints of other settings and before any interface ignored, the
+// high-bandwidth packet size of an isochronous endpoint, and handles
+// that carry the bus and address.
+func TestBuildMSUSBConfig(t *testing.T) {
+	config := []byte{
+		9, 2, 0x40, 0, 2, 1, 0, 0x80, 50,
+		7, 5, 0x84, 2, 0, 2, 0, // an endpoint before any interface
+		9, 4, 0, 0, 2, 8, 6, 80, 0,
+		7, 5, 0x81, 2, 0, 2, 0,
+		7, 5, 0x02, 2, 0, 2, 0,
+		9, 4, 0, 1, 1, 8, 6, 98, 0,
+		7, 5, 0x85, 2, 0, 4, 0, // alternate setting 1
+		9, 4, 1, 0, 1, 1, 2, 0, 0,
+		7, 5, 0x83, 1, 0x80, 0x08, 4, // isochronous, two transactions of 128
+		1, // too short: ends the descriptors
+	}
+	dev := &LinuxUSBDevice{busNum: 3, devAddr: 9, configDesc: config, interfaces: []uint8{1, 0}}
+	handle := func(low uint32) uint32 { return low | 9<<16 | 3<<24 }
+	pipe := func(ep uint8, maxPacket uint16, pipeType, interval uint8) *MSUSBPipe {
+		return &MSUSBPipe{MaximumPacketSize: maxPacket, MaximumTransferSize: 0x400000, PipeHandle: handle(uint32(ep)),
+			BEndpointAddress: ep, BInterval: interval, PipeType: pipeType}
+	}
+	want := &MSUSBConfig{
+		WTotalLength: 0x40, BConfigurationValue: 1, ConfigurationHandle: handle(1), NumInterfaces: 2,
+		Interfaces: []*MSUSBInterface{
+			{Length: 36, NumberOfPipesExpected: 1, InterfaceNumber: 1, NumberOfPipes: 1, InterfaceHandle: handle(1),
+				BInterfaceClass: 1, BInterfaceSubClass: 2, Pipes: []*MSUSBPipe{pipe(0x83, 256, 1, 4)}},
+			{Length: 56, NumberOfPipesExpected: 2, NumberOfPipes: 2, InterfaceHandle: handle(0),
+				BInterfaceClass: 8, BInterfaceSubClass: 6, BInterfaceProtocol: 80,
+				Pipes: []*MSUSBPipe{pipe(0x81, 512, 2, 0), pipe(0x02, 512, 2, 0)}},
+		},
+	}
+	got := dev.buildMSUSBConfig()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %s\nwant %s", describeConfig(got), describeConfig(want))
+	}
+}
+
+// describeConfig formats a configuration with its interfaces and pipes.
+func describeConfig(cfg *MSUSBConfig) string {
+	if cfg == nil {
+		return "nil"
+	}
+	s := fmt.Sprintf("%+v", *cfg)
+	for _, iface := range cfg.Interfaces {
+		s += fmt.Sprintf("\n  %+v", *iface)
+		for _, p := range iface.Pipes {
+			s += fmt.Sprintf("\n    %+v", *p)
+		}
+	}
+	return s
+}
+
+// TestBuildMSUSBConfigPipeLimit checks that an interface keeps at most
+// 255 pipes, the most bNumEndpoints can count, however many endpoint
+// descriptors the device lists.
+func TestBuildMSUSBConfigPipeLimit(t *testing.T) {
+	config := make([]byte, 0, 18+300*7)
+	config = append(config, 9, 2, 0, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 255, 8, 6, 80, 0)
+	for i := range 300 {
+		config = append(config, 7, 5, byte(i), 2, 0, 2, 0)
+	}
+	dev := &LinuxUSBDevice{configDesc: config, interfaces: []uint8{0}}
+	cfg := dev.buildMSUSBConfig()
+	if cfg == nil || len(cfg.Interfaces) != 1 || len(cfg.Interfaces[0].Pipes) != 255 {
+		t.Fatalf("config %s", describeConfig(cfg))
+	}
+	if got := WriteMSUSBInterfaceResult(cfg.Interfaces[0]); len(got) != 16+255*20 {
+		t.Fatalf("interface result of %d bytes", len(got))
+	}
+}
+
+// TestCompleteConfig checks that the server's configuration gets the
+// active configuration's handle, and each known interface its handle,
+// class and pipe details for the pipes both have.
+func TestCompleteConfig(t *testing.T) {
+	config := []byte{
+		9, 2, 0x20, 0, 1, 1, 0, 0x80, 50,
+		9, 4, 0, 0, 2, 8, 6, 80, 0,
+		7, 5, 0x81, 2, 0, 2, 0,
+		7, 5, 0x02, 2, 0, 2, 0,
+	}
+	dev := &LinuxUSBDevice{busNum: 3, devAddr: 9, configDesc: config, interfaces: []uint8{0}}
+	pipes := func(n int) []*MSUSBPipe {
+		p := make([]*MSUSBPipe, n)
+		for i := range p {
+			p[i] = &MSUSBPipe{MaximumTransferSize: 0x1000, PipeFlags: 7}
+		}
+		return p
+	}
+	cfg := &MSUSBConfig{Interfaces: []*MSUSBInterface{
+		{InterfaceNumber: 0, Pipes: pipes(3)},
+		{InterfaceNumber: 7, InterfaceHandle: 0x77, Pipes: pipes(1)},
+	}}
+	got := dev.CompleteConfig(cfg)
+	known, unknown := got.Interfaces[0], got.Interfaces[1]
+	if got != cfg || got.ConfigurationHandle != 1|9<<16|3<<24 || known.InterfaceHandle != 9<<16|3<<24 ||
+		known.BInterfaceClass != 8 || known.BInterfaceSubClass != 6 || known.BInterfaceProtocol != 80 {
+		t.Fatalf("config %s", describeConfig(got))
+	}
+	first := MSUSBPipe{MaximumPacketSize: 512, MaximumTransferSize: 0x1000, PipeFlags: 7, PipeHandle: 0x81 | 9<<16 | 3<<24,
+		BEndpointAddress: 0x81, PipeType: 2}
+	if *known.Pipes[0] != first || known.Pipes[1].BEndpointAddress != 0x02 ||
+		*known.Pipes[2] != (MSUSBPipe{MaximumTransferSize: 0x1000, PipeFlags: 7}) {
+		t.Fatalf("pipes %s", describeConfig(got))
+	}
+	if unknown.InterfaceHandle != 0x77 || *unknown.Pipes[0] != (MSUSBPipe{MaximumTransferSize: 0x1000, PipeFlags: 7}) {
+		t.Fatalf("unknown interface changed: %s", describeConfig(got))
 	}
 }

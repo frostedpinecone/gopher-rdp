@@ -18,7 +18,8 @@ type DeviceDescriptor struct {
 	BNumConfigurations uint8
 }
 
-// USBDevice is the interface that platform-specific USB backends must implement.
+// USBDevice is the interface that platform-specific USB backends must
+// implement.
 type USBDevice interface {
 	// Descriptor returns the cached USB device descriptor.
 	Descriptor() DeviceDescriptor

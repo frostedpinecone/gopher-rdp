@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -116,8 +117,7 @@ func OpenLinuxUSBDevice(busNum, devAddr uint8) (*LinuxUSBDevice, error) {
 	// Read device descriptor (first 18 bytes of device node)
 	n, err := syscall.Pread(fd, dev.rawDesc[:], 0)
 	if err != nil || n < 18 {
-		syscall.Close(fd)
-		return nil, fmt.Errorf("read device descriptor: %w", err)
+		return nil, errors.Join(fmt.Errorf("read device descriptor: %w", err), syscall.Close(fd))
 	}
 	dev.parseDescriptor()
 	dev.sysfsDir = dev.findSysfsDir()
@@ -129,8 +129,7 @@ func OpenLinuxUSBDevice(busNum, devAddr uint8) (*LinuxUSBDevice, error) {
 	// UAS driver (USB 3.0 storage), detaching causes a device reset and
 	// re-enumeration with a new address. We detect this and reopen.
 	if err := dev.detachAndClaim(); err != nil {
-		syscall.Close(dev.fd)
-		return nil, fmt.Errorf("claim interfaces: %w", err)
+		return nil, errors.Join(fmt.Errorf("claim interfaces: %w", err), syscall.Close(dev.fd))
 	}
 
 	return dev, nil
@@ -161,8 +160,10 @@ func (d *LinuxUSBDevice) detachAndClaim() error {
 // with a new address, reopens the device node, and claims interfaces using
 // plain CLAIMINTERFACE first to avoid triggering another reset cycle.
 func (d *LinuxUSBDevice) reopenAfterReset() error {
-	d.releaseAllInterfaces()
-	syscall.Close(d.fd)
+	// The old node is gone with the device's address, so releasing its
+	// interfaces and closing it are expected to fail.
+	_ = d.releaseAllInterfaces()
+	_ = syscall.Close(d.fd)
 	d.fd = -1
 
 	// Wait for device to reappear with a new devnum (up to 5 seconds).
@@ -218,6 +219,8 @@ func readSysfsNumber(dir, name string) (uint8, error) {
 	return uint8(v), nil
 }
 
+// parseDescriptor decodes the 18-byte device descriptor read from the
+// device node.
 func (d *LinuxUSBDevice) parseDescriptor() {
 	b := d.rawDesc[:]
 	d.desc = DeviceDescriptor{
@@ -337,6 +340,8 @@ func (d *LinuxUSBDevice) parseConfiguration(config []byte) error {
 	return nil
 }
 
+// Descriptor returns the device descriptor read when the device was
+// opened.
 func (d *LinuxUSBDevice) Descriptor() DeviceDescriptor {
 	return d.desc
 }
@@ -346,10 +351,13 @@ func (d *LinuxUSBDevice) Path() string {
 	return filepath.Base(d.sysfsDir)
 }
 
+// BusAddr returns the USB bus number and device address.
 func (d *LinuxUSBDevice) BusAddr() (uint8, uint8) {
 	return d.busNum, d.devAddr
 }
 
+// IsComposite reports whether the device has several interfaces with
+// a per-interface class.
 func (d *LinuxUSBDevice) IsComposite() bool {
 	return d.composite
 }
@@ -454,15 +462,23 @@ func (d *LinuxUSBDevice) claimInterface(number uint8, afterReset bool) error {
 	return nil
 }
 
-func (d *LinuxUSBDevice) releaseAllInterfaces() {
+// releaseAllInterfaces releases every claimed interface and forgets the
+// claims, even those whose release failed.
+func (d *LinuxUSBDevice) releaseAllInterfaces() error {
+	var errs []error
 	for _, i := range d.claimed {
 		ifnum := uint32(i)
-		syscall.Syscall(syscall.SYS_IOCTL, uintptr(d.fd),
-			uintptr(usbdevfsRelease), uintptr(unsafe.Pointer(&ifnum)))
+		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(d.fd),
+			uintptr(usbdevfsRelease), uintptr(unsafe.Pointer(&ifnum))); errno != 0 {
+			errs = append(errs, fmt.Errorf("release interface %d: %w", i, errno))
+		}
 	}
 	d.claimed = d.claimed[:0]
+	return errors.Join(errs...)
 }
 
+// SelectConfiguration selects a configuration, or with 0 unconfigures
+// the device, and claims the new configuration's interfaces.
 func (d *LinuxUSBDevice) SelectConfiguration(bConfigurationValue uint8) error {
 	// If the requested config is already active, skip SETCONFIGURATION.
 	// The ioctl causes a port reset on USB 3.0 devices, which re-enumerates
@@ -475,7 +491,8 @@ func (d *LinuxUSBDevice) SelectConfiguration(bConfigurationValue uint8) error {
 		return nil
 	}
 
-	d.releaseAllInterfaces()
+	// A release that failed shows in SETCONFIGURATION's result below.
+	_ = d.releaseAllInterfaces()
 
 	val := int32(bConfigurationValue)
 	if bConfigurationValue == 0 {
@@ -496,6 +513,7 @@ func (d *LinuxUSBDevice) SelectConfiguration(bConfigurationValue uint8) error {
 	return d.claimAllInterfaces(false)
 }
 
+// SelectInterface selects an alternate setting of an interface.
 func (d *LinuxUSBDevice) SelectInterface(interfaceNumber, alternateSetting uint8) error {
 	req := usbdevfsSetInterfaceReq{
 		Interface:  uint32(interfaceNumber),
@@ -509,13 +527,19 @@ func (d *LinuxUSBDevice) SelectInterface(interfaceNumber, alternateSetting uint8
 	return nil
 }
 
+// ControlTransfer runs a synchronous control transfer of at most
+// 65535 bytes, the most wLength can give.
 func (d *LinuxUSBDevice) ControlTransfer(bmRequestType, bRequest uint8, wValue, wIndex uint16, data []byte, timeout uint32) (int, uint32) {
+	length := uint64(len(data))
+	if length > math.MaxUint16 {
+		return -1, usbdStatusInvalidParameter
+	}
 	ctrl := usbdevfsCtrlTransfer{
 		BRequestType: bmRequestType,
 		BRequest:     bRequest,
 		WValue:       wValue,
 		WIndex:       wIndex,
-		WLength:      uint16(len(data)),
+		WLength:      uint16(length),
 		Timeout:      timeout,
 	}
 	if len(data) > 0 {
@@ -530,10 +554,16 @@ func (d *LinuxUSBDevice) ControlTransfer(bmRequestType, bRequest uint8, wValue, 
 	return int(r), usbdStatusSuccess
 }
 
+// BulkOrInterruptTransfer runs a synchronous bulk or interrupt transfer
+// whose length fits the request's 32-bit field.
 func (d *LinuxUSBDevice) BulkOrInterruptTransfer(endpointAddr uint8, data []byte, timeout uint32) (int, uint32) {
+	length := uint64(len(data))
+	if length > math.MaxUint32 {
+		return -1, usbdStatusInvalidParameter
+	}
 	bulk := usbdevfsBulkTransfer{
 		Ep:      uint32(endpointAddr),
-		Len:     uint32(len(data)),
+		Len:     uint32(length),
 		Timeout: timeout,
 	}
 	if len(data) > 0 {
@@ -548,17 +578,17 @@ func (d *LinuxUSBDevice) BulkOrInterruptTransfer(endpointAddr uint8, data []byte
 	return int(r), usbdStatusSuccess
 }
 
-func (d *LinuxUSBDevice) IsochTransfer(endpointAddr uint8, transferFlags uint32, startFrame uint32,
-	packets []IsochPacket, data []byte, timeout uint32) ([]IsochPacketResult, []byte, uint32) {
-	// Isochronous transfers via usbdevfs require USBDEVFS_SUBMITURB + REAPURB.
-	// For now, return not-supported status.
+// IsochTransfer reports every packet as not supported: isochronous
+// transfers through usbdevfs would need USBDEVFS_SUBMITURB and REAPURB.
+func (d *LinuxUSBDevice) IsochTransfer(_ uint8, _, _ uint32, packets []IsochPacket, _ []byte, _ uint32) ([]IsochPacketResult, []byte, uint32) {
 	results := make([]IsochPacketResult, len(packets))
-	for i := range results {
-		results[i].Status = usbdStatusNotSupported
+	for i, p := range packets {
+		results[i] = IsochPacketResult{Offset: p.Offset, Status: usbdStatusNotSupported}
 	}
 	return results, nil, usbdStatusNotSupported
 }
 
+// ClearHalt clears a halt or stall on an endpoint.
 func (d *LinuxUSBDevice) ClearHalt(endpointAddr uint8) error {
 	ep := uint32(endpointAddr)
 	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(d.fd),
@@ -569,11 +599,12 @@ func (d *LinuxUSBDevice) ClearHalt(endpointAddr uint8) error {
 	return nil
 }
 
-func (d *LinuxUSBDevice) CancelTransfer(requestID uint32) {
-	// usbdevfs cancel requires USBDEVFS_DISCARDURB with pointer to submitted URB.
-	// For synchronous-only operation, this is a no-op.
-}
+// CancelTransfer does nothing: usbdevfs cancels with USBDEVFS_DISCARDURB
+// and a submitted URB, and every transfer here is synchronous.
+func (d *LinuxUSBDevice) CancelTransfer(uint32) {}
 
+// GetActiveConfig returns the active configuration in the MS USB
+// format, or nil when the device has none.
 func (d *LinuxUSBDevice) GetActiveConfig() *MSUSBConfig {
 	if len(d.configDesc) < 9 {
 		return nil
@@ -581,6 +612,8 @@ func (d *LinuxUSBDevice) GetActiveConfig() *MSUSBConfig {
 	return d.buildMSUSBConfig()
 }
 
+// CompleteConfig fills the server's configuration with the active
+// configuration's handles and pipe details, and returns it.
 func (d *LinuxUSBDevice) CompleteConfig(cfg *MSUSBConfig) *MSUSBConfig {
 	active := d.buildMSUSBConfig()
 	if active == nil {
@@ -588,36 +621,37 @@ func (d *LinuxUSBDevice) CompleteConfig(cfg *MSUSBConfig) *MSUSBConfig {
 	}
 
 	cfg.ConfigurationHandle = active.ConfigurationHandle
-
-	// Fill in pipe handles from active config
 	for _, mi := range cfg.Interfaces {
-		for _, ai := range active.Interfaces {
-			if ai.InterfaceNumber == mi.InterfaceNumber {
-				mi.InterfaceHandle = ai.InterfaceHandle
-				mi.BInterfaceClass = ai.BInterfaceClass
-				mi.BInterfaceSubClass = ai.BInterfaceSubClass
-				mi.BInterfaceProtocol = ai.BInterfaceProtocol
-				// Copy pipe info from active config
-				for j, p := range ai.Pipes {
-					if j < len(mi.Pipes) {
-						mi.Pipes[j].MaximumPacketSize = p.MaximumPacketSize
-						mi.Pipes[j].PipeHandle = p.PipeHandle
-						mi.Pipes[j].BEndpointAddress = p.BEndpointAddress
-						mi.Pipes[j].BInterval = p.BInterval
-						mi.Pipes[j].PipeType = p.PipeType
-					}
-				}
-				break
-			}
+		if ai := findInterface(active, mi.InterfaceNumber); ai != nil {
+			copyActiveInterface(mi, ai)
 		}
 	}
-
 	return cfg
 }
 
+// copyActiveInterface copies the handle and class of the active
+// interface ai into mi, and its pipe details into as many of mi's pipes
+// as both have. The server's transfer sizes and flags stay.
+func copyActiveInterface(mi, ai *MSUSBInterface) {
+	mi.InterfaceHandle = ai.InterfaceHandle
+	mi.BInterfaceClass = ai.BInterfaceClass
+	mi.BInterfaceSubClass = ai.BInterfaceSubClass
+	mi.BInterfaceProtocol = ai.BInterfaceProtocol
+	for j := range min(len(ai.Pipes), len(mi.Pipes)) {
+		p, active := mi.Pipes[j], ai.Pipes[j]
+		p.MaximumPacketSize = active.MaximumPacketSize
+		p.PipeHandle = active.PipeHandle
+		p.BEndpointAddress = active.BEndpointAddress
+		p.BInterval = active.BInterval
+		p.PipeType = active.PipeType
+	}
+}
+
+// Close releases the device's interfaces and closes its node. A device
+// already unplugged fails both, which leaves nothing more to do.
 func (d *LinuxUSBDevice) Close() {
-	d.releaseAllInterfaces()
-	syscall.Close(d.fd)
+	_ = d.releaseAllInterfaces()
+	_ = syscall.Close(d.fd)
 }
 
 // buildMSUSBConfig parses the raw config descriptor into MSUSBConfig format.
@@ -625,107 +659,115 @@ func (d *LinuxUSBDevice) buildMSUSBConfig() *MSUSBConfig {
 	if len(d.configDesc) < 9 {
 		return nil
 	}
-
 	bConfigValue := d.configDesc[5]
-	numIfaces := int(d.configDesc[4])
-
 	cfg := &MSUSBConfig{
 		WTotalLength:        le16(d.configDesc[2:4]),
 		BConfigurationValue: bConfigValue,
 		ConfigurationHandle: uint32(bConfigValue) | uint32(d.devAddr)<<16 | uint32(d.busNum)<<24,
-		NumInterfaces:       uint32(numIfaces),
 	}
+	ifaces := d.parseInterfaces()
+	cfg.Interfaces = make([]*MSUSBInterface, 0, len(d.interfaces))
+	for _, number := range d.interfaces {
+		if iface, ok := ifaces[number]; ok {
+			cfg.Interfaces = append(cfg.Interfaces, iface)
+			cfg.NumInterfaces++
+		}
+	}
+	return cfg
+}
 
-	// Parse interface and endpoint descriptors
+// parseInterfaces reads the interface and endpoint descriptors of the
+// active configuration. It keeps alternate setting 0 of each interface:
+// higher settings (e.g. UAS alt 1) would overwrite the BOT alt 0 that the
+// server actually uses. An interface keeps at most maxPipes pipes.
+func (d *LinuxUSBDevice) parseInterfaces() map[uint8]*MSUSBInterface {
 	ifaces := make(map[uint8]*MSUSBInterface)
-	var currentIface *MSUSBInterface
-
-	off := 0
-	for off+2 <= len(d.configDesc) {
+	var current *MSUSBInterface
+	for off := 0; off+2 <= len(d.configDesc); {
 		bLength := int(d.configDesc[off])
 		if bLength < 2 || off+bLength > len(d.configDesc) {
 			break
 		}
-		bDescType := d.configDesc[off+1]
-
-		switch bDescType {
-		case 0x04: // INTERFACE descriptor
-			if bLength < 9 {
-				break
-			}
-			ifNum := d.configDesc[off+2]
-			altSetting := d.configDesc[off+3]
-			numEndpoints := d.configDesc[off+4]
-			ifClass := d.configDesc[off+5]
-			ifSubClass := d.configDesc[off+6]
-			ifProtocol := d.configDesc[off+7]
-
-			iface := &MSUSBInterface{
-				InterfaceNumber:       ifNum,
-				AlternateSetting:      altSetting,
-				NumberOfPipesExpected: uint16(numEndpoints),
-				NumberOfPipes:         uint32(numEndpoints),
-				BInterfaceClass:       ifClass,
-				BInterfaceSubClass:    ifSubClass,
-				BInterfaceProtocol:    ifProtocol,
-				InterfaceHandle:       uint32(ifNum) | uint32(altSetting)<<8 | uint32(d.devAddr)<<16 | uint32(d.busNum)<<24,
-			}
-			// Only use alt setting 0 (default). The raw config descriptor
-			// contains all alt settings; higher ones (e.g. UAS alt 1) would
-			// overwrite the BOT alt 0 that the server actually uses.
-			if altSetting == 0 {
-				ifaces[ifNum] = iface
-			}
-			currentIface = iface
-
-		case 0x05: // ENDPOINT descriptor
-			if bLength < 7 || currentIface == nil {
-				break
-			}
-			epAddr := d.configDesc[off+2]
-			bmAttributes := d.configDesc[off+3]
-			wMaxPacketSize := le16(d.configDesc[off+4 : off+6])
-			bInterval := d.configDesc[off+6]
-
-			// Calculate actual max packet size for high-bandwidth endpoints
-			maxPktBase := wMaxPacketSize & 0x07FF
-			mult := uint16(1) + ((wMaxPacketSize >> 11) & 3)
-			pipeType := bmAttributes & 0x03
-			if pipeType == 0x01 || pipeType == 0x03 { // isochronous or interrupt
-				maxPktBase *= mult
-			}
-
-			pipe := &MSUSBPipe{
-				MaximumPacketSize:   maxPktBase,
-				MaximumTransferSize: 0x00400000, // 4MB default
-				PipeHandle:          uint32(epAddr) | uint32(d.devAddr)<<16 | uint32(d.busNum)<<24,
-				BEndpointAddress:    epAddr,
-				BInterval:           bInterval,
-				PipeType:            pipeType,
-			}
-			currentIface.Pipes = append(currentIface.Pipes, pipe)
-		}
-
+		current = d.addDescriptor(d.configDesc[off:off+bLength], current, ifaces)
 		off += bLength
 	}
-
-	// Build ordered interface list
-	cfg.Interfaces = make([]*MSUSBInterface, 0, numIfaces)
-	for _, number := range d.interfaces {
-		if iface, ok := ifaces[number]; ok {
-			iface.Length = uint16(msusbInterfaceWriteSize(iface))
-			cfg.Interfaces = append(cfg.Interfaces, iface)
-		}
+	for _, iface := range ifaces {
+		// At most maxPipes pipes, so the mask changes nothing; it only
+		// shows that the count fits 16 bits.
+		iface.Length = interfaceResultSize + pipeResultSize*uint16(len(iface.Pipes)&maxPipes)
 	}
-	cfg.NumInterfaces = uint32(len(cfg.Interfaces))
-
-	return cfg
+	return ifaces
 }
 
+// addDescriptor adds an INTERFACE descriptor to ifaces, or an ENDPOINT
+// descriptor to the current interface, and returns the interface that
+// later endpoints belong to.
+func (d *LinuxUSBDevice) addDescriptor(desc []byte, current *MSUSBInterface, ifaces map[uint8]*MSUSBInterface) *MSUSBInterface {
+	switch desc[1] {
+	case 0x04: // INTERFACE descriptor
+		iface := d.interfaceFrom(desc)
+		if iface == nil {
+			return current
+		}
+		if iface.AlternateSetting == 0 {
+			ifaces[iface.InterfaceNumber] = iface
+		}
+		return iface
+	case 0x05: // ENDPOINT descriptor
+		if len(desc) >= 7 && current != nil && len(current.Pipes) < maxPipes {
+			current.Pipes = append(current.Pipes, d.pipeFrom(desc))
+		}
+	}
+	return current
+}
+
+// interfaceFrom returns the interface an INTERFACE descriptor describes,
+// or nil for one shorter than 9 bytes.
+func (d *LinuxUSBDevice) interfaceFrom(desc []byte) *MSUSBInterface {
+	if len(desc) < 9 {
+		return nil
+	}
+	ifNum, altSetting, numEndpoints := desc[2], desc[3], desc[4]
+	return &MSUSBInterface{
+		InterfaceNumber:       ifNum,
+		AlternateSetting:      altSetting,
+		NumberOfPipesExpected: uint16(numEndpoints),
+		NumberOfPipes:         uint32(numEndpoints),
+		BInterfaceClass:       desc[5],
+		BInterfaceSubClass:    desc[6],
+		BInterfaceProtocol:    desc[7],
+		InterfaceHandle:       uint32(ifNum) | uint32(altSetting)<<8 | uint32(d.devAddr)<<16 | uint32(d.busNum)<<24,
+	}
+}
+
+// pipeFrom returns the pipe an ENDPOINT descriptor describes. For
+// isochronous and interrupt endpoints the packet size counts every
+// transaction of a high-bandwidth microframe.
+func (d *LinuxUSBDevice) pipeFrom(desc []byte) *MSUSBPipe {
+	epAddr, bmAttributes := desc[2], desc[3]
+	wMaxPacketSize := le16(desc[4:6])
+	maxPacket := wMaxPacketSize & 0x07FF
+	pipeType := bmAttributes & 0x03
+	if pipeType == 0x01 || pipeType == 0x03 { // isochronous or interrupt
+		maxPacket *= 1 + ((wMaxPacketSize >> 11) & 3)
+	}
+	return &MSUSBPipe{
+		MaximumPacketSize:   maxPacket,
+		MaximumTransferSize: maxBulkTransfer,
+		PipeHandle:          uint32(epAddr) | uint32(d.devAddr)<<16 | uint32(d.busNum)<<24,
+		BEndpointAddress:    epAddr,
+		BInterval:           desc[6],
+		PipeType:            pipeType,
+	}
+}
+
+// le16 reads a little-endian 16-bit value.
 func le16(b []byte) uint16 {
 	return uint16(b[0]) | uint16(b[1])<<8
 }
 
+// errnoToUSBDStatus maps a usbdevfs error to the closest USBD status:
+// a stall, a timeout, a device that is gone, or a failed request.
 func errnoToUSBDStatus(errno syscall.Errno) uint32 {
 	switch errno {
 	case syscall.EPIPE:
@@ -744,7 +786,8 @@ func OpenUSBDeviceByAddr(busNum, devAddr uint8) (USBDevice, error) {
 	return OpenLinuxUSBDevice(busNum, devAddr)
 }
 
-// OpenUSBDevicesByVIDPID returns all USB devices matching the given VID/PID filter.
+// OpenUSBDevicesByVIDPID returns all USB devices matching the given
+// VID/PID filter.
 func OpenUSBDevicesByVIDPID(vid, pid uint16) ([]USBDevice, error) {
 	devs, err := EnumerateUSBDevices(vid, pid)
 	if err != nil {
@@ -757,8 +800,8 @@ func OpenUSBDevicesByVIDPID(vid, pid uint16) ([]USBDevice, error) {
 	return result, nil
 }
 
-// EnumerateUSBDevices returns all USB devices matching the given VID/PID filter.
-// Pass vid=0 and pid=0 to match all devices.
+// EnumerateUSBDevices returns all USB devices matching the given VID/PID
+// filter. Pass vid=0 and pid=0 to match all devices.
 func EnumerateUSBDevices(vid, pid uint16) ([]*LinuxUSBDevice, error) {
 	entries, err := os.ReadDir("/sys/bus/usb/devices")
 	if err != nil {
@@ -768,57 +811,17 @@ func EnumerateUSBDevices(vid, pid uint16) ([]*LinuxUSBDevice, error) {
 	var devices []*LinuxUSBDevice
 	for _, e := range entries {
 		name := e.Name()
-		// Only match root devices (e.g. "1-2", "2-1.3"), skip ports and endpoints
-		if strings.Contains(name, ":") {
+		// Only match root devices (e.g. "1-2", "2-1.3"): they have a
+		// hyphen (bus-port format), ports and endpoints a colon.
+		if strings.Contains(name, ":") || !strings.Contains(name, "-") {
 			continue
 		}
-		// Must contain a hyphen (bus-port format)
-		if !strings.Contains(name, "-") {
-			continue
-		}
-
 		dir := filepath.Join("/sys/bus/usb/devices", name)
-
-		busNumStr, err := os.ReadFile(filepath.Join(dir, "busnum"))
-		if err != nil {
+		busNum, devNum, ok := readSysfsBusAddr(dir)
+		if !ok || !matchesVIDPID(dir, vid, pid) {
 			continue
 		}
-		devNumStr, err := os.ReadFile(filepath.Join(dir, "devnum"))
-		if err != nil {
-			continue
-		}
-
-		busNum, err := strconv.Atoi(strings.TrimSpace(string(busNumStr)))
-		if err != nil {
-			continue
-		}
-		devNum, err := strconv.Atoi(strings.TrimSpace(string(devNumStr)))
-		if err != nil {
-			continue
-		}
-
-		// Filter by VID/PID if specified
-		if vid != 0 || pid != 0 {
-			vidStr, err := os.ReadFile(filepath.Join(dir, "idVendor"))
-			if err != nil {
-				continue
-			}
-			pidStr, err := os.ReadFile(filepath.Join(dir, "idProduct"))
-			if err != nil {
-				continue
-			}
-			devVID, _ := strconv.ParseUint(strings.TrimSpace(string(vidStr)), 16, 16)
-			devPID, _ := strconv.ParseUint(strings.TrimSpace(string(pidStr)), 16, 16)
-
-			if vid != 0 && uint16(devVID) != vid {
-				continue
-			}
-			if pid != 0 && uint16(devPID) != pid {
-				continue
-			}
-		}
-
-		dev, err := OpenLinuxUSBDevice(uint8(busNum), uint8(devNum))
+		dev, err := OpenLinuxUSBDevice(busNum, devNum)
 		if err != nil {
 			continue
 		}
@@ -829,4 +832,14 @@ func EnumerateUSBDevices(vid, pid uint16) ([]*LinuxUSBDevice, error) {
 		return nil, errors.New("no matching USB devices found")
 	}
 	return devices, nil
+}
+
+// matchesVIDPID reports whether the device in dir has the vendor and
+// product IDs asked for; a zero ID matches any.
+func matchesVIDPID(dir string, vid, pid uint16) bool {
+	if vid == 0 && pid == 0 {
+		return true
+	}
+	devVID, devPID, ok := readSysfsVIDPID(dir)
+	return ok && (vid == 0 || devVID == vid) && (pid == 0 || devPID == pid)
 }

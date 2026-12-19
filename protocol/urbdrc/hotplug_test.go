@@ -15,6 +15,7 @@ type mockScanner struct {
 	devices []usbDeviceIdentity
 }
 
+// scanDevices returns a copy of the devices set.
 func (m *mockScanner) scanDevices([]USBDeviceFilter) []usbDeviceIdentity {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -23,6 +24,7 @@ func (m *mockScanner) scanDevices([]USBDeviceFilter) []usbDeviceIdentity {
 	return result
 }
 
+// set replaces the devices the scanner finds.
 func (m *mockScanner) set(devices []usbDeviceIdentity) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -38,31 +40,63 @@ type mockUSBDevice struct {
 	closed  bool
 }
 
-func (m *mockUSBDevice) Descriptor() DeviceDescriptor       { return m.desc }
-func (m *mockUSBDevice) Path() string                       { return m.path }
-func (m *mockUSBDevice) BusAddr() (uint8, uint8)            { return m.busNum, m.devAddr }
-func (m *mockUSBDevice) IsComposite() bool                  { return false }
-func (m *mockUSBDevice) DeviceText() string                 { return "" }
-func (m *mockUSBDevice) DetachKernelDriver() error          { return nil }
-func (m *mockUSBDevice) SelectConfiguration(uint8) error    { return nil }
+// Descriptor returns the configured descriptor.
+func (m *mockUSBDevice) Descriptor() DeviceDescriptor { return m.desc }
+
+// Path returns the configured path.
+func (m *mockUSBDevice) Path() string { return m.path }
+
+// BusAddr returns the configured bus and address.
+func (m *mockUSBDevice) BusAddr() (uint8, uint8) { return m.busNum, m.devAddr }
+
+// IsComposite reports false.
+func (m *mockUSBDevice) IsComposite() bool { return false }
+
+// DeviceText returns no text.
+func (m *mockUSBDevice) DeviceText() string { return "" }
+
+// DetachKernelDriver succeeds.
+func (m *mockUSBDevice) DetachKernelDriver() error { return nil }
+
+// SelectConfiguration succeeds.
+func (m *mockUSBDevice) SelectConfiguration(uint8) error { return nil }
+
+// SelectInterface succeeds.
 func (m *mockUSBDevice) SelectInterface(uint8, uint8) error { return nil }
+
+// ControlTransfer moves nothing and succeeds.
 func (m *mockUSBDevice) ControlTransfer(uint8, uint8, uint16, uint16, []byte, uint32) (int, uint32) {
 	return 0, 0
 }
+
+// BulkOrInterruptTransfer moves nothing and succeeds.
 func (m *mockUSBDevice) BulkOrInterruptTransfer(uint8, []byte, uint32) (int, uint32) {
 	return 0, 0
 }
+
+// IsochTransfer returns no packets and succeeds.
 func (m *mockUSBDevice) IsochTransfer(uint8, uint32, uint32, []IsochPacket, []byte, uint32) ([]IsochPacketResult, []byte, uint32) {
 	return nil, nil, 0
 }
-func (m *mockUSBDevice) ClearHalt(uint8) error                        { return nil }
-func (m *mockUSBDevice) CancelTransfer(uint32)                        {}
-func (m *mockUSBDevice) GetActiveConfig() *MSUSBConfig                { return nil }
-func (m *mockUSBDevice) CompleteConfig(cfg *MSUSBConfig) *MSUSBConfig { return cfg }
-func (m *mockUSBDevice) Close()                                       { m.closed = true }
 
-// newTestHandler creates a Handler wired up for testing with a mock dvcSend
-// that captures sent data. Returns the handler and a slice pointer for sent PDUs.
+// ClearHalt succeeds.
+func (m *mockUSBDevice) ClearHalt(uint8) error { return nil }
+
+// CancelTransfer does nothing.
+func (m *mockUSBDevice) CancelTransfer(uint32) {}
+
+// GetActiveConfig returns no configuration.
+func (m *mockUSBDevice) GetActiveConfig() *MSUSBConfig { return nil }
+
+// CompleteConfig returns cfg unchanged.
+func (m *mockUSBDevice) CompleteConfig(cfg *MSUSBConfig) *MSUSBConfig { return cfg }
+
+// Close records that the device was closed.
+func (m *mockUSBDevice) Close() { m.closed = true }
+
+// newTestHandler creates a Handler wired up for testing with a mock
+// dvcSend that captures sent data. Returns the handler and a slice
+// pointer for sent PDUs.
 func newTestHandler() (*Handler, *[]sentPDU) {
 	var sent []sentPDU
 	var mu sync.Mutex
@@ -77,11 +111,14 @@ func newTestHandler() (*Handler, *[]sentPDU) {
 	return h, &sent
 }
 
+// sentPDU is one message the handler sent, with its channel.
 type sentPDU struct {
 	channelID uint32
 	data      []byte
 }
 
+// TestPollDevices_Insert checks that a newly found device is opened and
+// announced with ADD_VIRTUAL_CHANNEL on the control channel.
 func TestPollDevices_Insert(t *testing.T) {
 	h, sent := newTestHandler()
 
@@ -98,7 +135,7 @@ func TestPollDevices_Insert(t *testing.T) {
 		busNum:  1,
 		devAddr: 7,
 	}
-	h.openDevice = func(bus, addr uint8) (USBDevice, error) {
+	h.openDevice = func(uint8, uint8) (USBDevice, error) {
 		return mockDev, nil
 	}
 
@@ -107,7 +144,7 @@ func TestPollDevices_Insert(t *testing.T) {
 		{BusNum: 1, DevAddr: 7, VID: 0x1234, PID: 0x5678, SysPath: "1-4"},
 	})
 
-	h.pollDevices()
+	h.pollDevices(t.Context())
 
 	// Verify ADD_VIRTUAL_CHANNEL was sent on the control channel.
 	if len(*sent) != 1 {
@@ -134,6 +171,8 @@ func TestPollDevices_Insert(t *testing.T) {
 	}
 }
 
+// TestPollDevices_Remove checks that a device the scan no longer finds
+// has its channel closed and is forgotten.
 func TestPollDevices_Remove(t *testing.T) {
 	h, _ := newTestHandler()
 
@@ -165,7 +204,7 @@ func TestPollDevices_Remove(t *testing.T) {
 	// Scanner returns empty — device was removed.
 	scanner.set(nil)
 
-	h.pollDevices()
+	h.pollDevices(t.Context())
 
 	// Verify dvcClose was called.
 	if len(closedChannels) != 1 || closedChannels[0] != 100 {
@@ -190,6 +229,8 @@ func TestPollDevices_Remove(t *testing.T) {
 	}
 }
 
+// TestPollDevices_NoChange checks that a device found again stays known
+// and nothing is sent.
 func TestPollDevices_NoChange(t *testing.T) {
 	h, sent := newTestHandler()
 
@@ -213,7 +254,7 @@ func TestPollDevices_NoChange(t *testing.T) {
 		{BusNum: 1, DevAddr: 7, VID: 0x1234, PID: 0x5678, SysPath: "1-4"},
 	})
 
-	h.pollDevices()
+	h.pollDevices(t.Context())
 
 	// Verify nothing was sent.
 	if len(*sent) != 0 {
@@ -225,6 +266,9 @@ func TestPollDevices_NoChange(t *testing.T) {
 	}
 }
 
+// TestHandleRIMCallRelease_PendingQueue checks that the first
+// RIMCALL_RELEASE makes the control channel and announces every
+// pending device.
 func TestHandleRIMCallRelease_PendingQueue(t *testing.T) {
 	h, sent := newTestHandler()
 
@@ -283,6 +327,8 @@ func TestHandleRIMCallRelease_PendingQueue(t *testing.T) {
 	}
 }
 
+// TestMonitorLifecycle checks that the control channel starts the
+// hotplug monitor and StopMonitor stops it.
 func TestMonitorLifecycle(t *testing.T) {
 	h, _ := newTestHandler()
 
@@ -317,6 +363,8 @@ func TestMonitorLifecycle(t *testing.T) {
 	}
 }
 
+// TestPollDevices_ClassExclusion checks that a wildcard filter skips
+// the excluded classes, HID and hubs, and adds the rest.
 func TestPollDevices_ClassExclusion(t *testing.T) {
 	h, sent := newTestHandler()
 
@@ -346,7 +394,7 @@ func TestPollDevices_ClassExclusion(t *testing.T) {
 		{BusNum: 1, DevAddr: 4, VID: 0xDDDD, PID: 0x0004, DeviceClass: 0x07, SysPath: "1-4"},
 	})
 
-	h.pollDevices()
+	h.pollDevices(t.Context())
 
 	// Only mass storage (0x08) and printer (0x07) should be added.
 	// HID (0x03) and hub (0x09) should be excluded.
@@ -364,6 +412,8 @@ func TestPollDevices_ClassExclusion(t *testing.T) {
 	}
 }
 
+// TestPollDevices_ExplicitVIDPIDBypassesClassExclusion checks that a
+// device an explicit VID:PID filter names is added despite its class.
 func TestPollDevices_ExplicitVIDPIDBypassesClassExclusion(t *testing.T) {
 	h, sent := newTestHandler()
 
@@ -391,7 +441,7 @@ func TestPollDevices_ExplicitVIDPIDBypassesClassExclusion(t *testing.T) {
 		{BusNum: 1, DevAddr: 2, VID: 0xBBBB, PID: 0x0002, DeviceClass: 0x03, SysPath: "1-2"},
 	})
 
-	h.pollDevices()
+	h.pollDevices(t.Context())
 
 	// Device should be added despite class 0x03, because explicit filter matches.
 	if len(*sent) != 1 {

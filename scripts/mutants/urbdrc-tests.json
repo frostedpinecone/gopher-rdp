@@ -1,0 +1,306 @@
+[
+  {
+    "name": "Accept a TS_URB that overlaps OutputBufferSize",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestTransferRequestLimits$",
+    "old": "if cb < 8 || int64(cb) > int64(len(body)-4) {",
+    "new": "if cb < 8 || int64(cb) > int64(len(body)) {"
+  },
+  {
+    "name": "Treat a missing OutputBufferSize as zero",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestTransferRequestLimits$",
+    "old": "if len(rest) < 4 {\n\t\tr.malformed = true",
+    "new": "if len(rest) < 4 {\n\t\tr.malformed = false"
+  },
+  {
+    "name": "Pass OutputBufferSize with the OUT data",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestTransferOutData$",
+    "old": "r.output = data[:r.outputSize]",
+    "new": "r.output = rest"
+  },
+  {
+    "name": "Accept OUT data shorter than OutputBufferSize",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestTransferOutSizes$",
+    "old": "case int64(r.outputSize) > int64(len(data)):\n\t\tr.malformed = true",
+    "new": "case int64(r.outputSize) > int64(len(data)):\n\t\tr.output = data"
+  },
+  {
+    "name": "Dispatch a malformed request",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestTransferOutSizes$",
+    "old": "if r.malformed {",
+    "new": "if false && r.malformed {"
+  },
+  {
+    "name": "Answer an unknown URB function with success",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestTransferInRequests$",
+    "old": "h.sendURBResult(&r, usbdStatusInvalidURBFunc, nil, nil)",
+    "new": "h.sendURBResult(&r, usbdStatusSuccess, nil, nil)"
+  },
+  {
+    "name": "Send SET_DESCRIPTOR as GET_DESCRIPTOR",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestTransferOutData$",
+    "old": "h.controlOut(r, recipient, usbRequestSetDescriptor, value, langID, controlTimeout)",
+    "new": "h.controlOut(r, recipient, usbRequestGetDescriptor, value, langID, controlTimeout)"
+  },
+  {
+    "name": "Allow a control IN buffer over 64 KiB",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestTransferBufferLimits$",
+    "old": "if r.outputSize > maxControlTransfer {",
+    "new": "if r.outputSize > maxControlTransfer+1 {"
+  },
+  {
+    "name": "Allow control OUT data over 64 KiB",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestTransferOutLimits$",
+    "old": "if len(r.output) > maxControlTransfer {",
+    "new": "if len(r.output) > maxControlTransfer+1 {"
+  },
+  {
+    "name": "Allow a bulk IN buffer over 4 MiB",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestTransferBufferLimits$",
+    "old": "case in && r.outputSize <= maxBulkTransfer:",
+    "new": "case in && r.outputSize <= maxBulkTransfer+1:"
+  },
+  {
+    "name": "Allow bulk OUT data over 4 MiB",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestTransferOutLimits$",
+    "old": "case !in && len(r.output) <= maxBulkTransfer:",
+    "new": "case !in && len(r.output) <= maxBulkTransfer+1:"
+  },
+  {
+    "name": "Share the bulk OUT data with the caller",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestBulkOutCopiesData$",
+    "old": "data = slices.Clone(r.output)",
+    "new": "data = slices.Clip(r.output)"
+  },
+  {
+    "name": "Send more isochronous packets than the result holds",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^(TestTransferRequestLimits|TestIsochPacketLimit)$",
+    "old": "if count > maxIsochPackets || uint64(count)*isoPacketSize",
+    "new": "if count > maxIsochPackets+1 || uint64(count)*isoPacketSize"
+  },
+  {
+    "name": "Omit NumberOfPackets from the isochronous result",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestIsochCompletion$",
+    "old": "result = binary.LittleEndian.AppendUint32(result, uint32(count))\n",
+    "new": ""
+  },
+  {
+    "name": "Count successful packets as errors",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestIsochCompletion$",
+    "old": "if res.Status != usbdStatusSuccess {",
+    "new": "if res.Status == usbdStatusSuccess {"
+  },
+  {
+    "name": "Write isochronous Length before Offset",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestIsochCompletion$",
+    "old": "result = binary.LittleEndian.AppendUint32(result, res.Offset)\n\t\tresult = binary.LittleEndian.AppendUint32(result, res.Length)",
+    "new": "result = binary.LittleEndian.AppendUint32(result, res.Length)\n\t\tresult = binary.LittleEndian.AppendUint32(result, res.Offset)"
+  },
+  {
+    "name": "Send URB_COMPLETION_NO_DATA with data",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^(TestTransferInRequests|TestIsochCompletion)$",
+    "old": "if len(output) == 0 {\n\t\tfn = urbCompletionNoDataFn",
+    "new": "if len(output) >= 0 {\n\t\tfn = urbCompletionNoDataFn"
+  },
+  {
+    "name": "Leave the header out of CbTsUrbResult",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestTransferInRequests$",
+    "old": "buf = binary.LittleEndian.AppendUint32(buf, uint32(resultSize)) // CbTsUrbResult",
+    "new": "buf = binary.LittleEndian.AppendUint32(buf, uint32(resultSize-8)) // CbTsUrbResult"
+  },
+  {
+    "name": "Answer a request that asked for no answer",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestTransferNoAck$",
+    "old": "if r.noAck {\n\t\treturn\n\t}",
+    "new": "if false && r.noAck {\n\t\treturn\n\t}"
+  },
+  {
+    "name": "Count frames in seconds",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestFrameNumber$",
+    "old": "return uint32(time.Now().UnixMilli() & math.MaxUint32)",
+    "new": "return uint32(time.Now().Unix() & math.MaxUint32)"
+  },
+  {
+    "name": "Select a configuration whose result cannot fit",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^(TestTransferRequestLimits|TestSelectConfigurationRefusals)$",
+    "old": "if cfg == nil || !configFits(cfg) {",
+    "new": "if cfg == nil {"
+  },
+  {
+    "name": "Skip the size check after CompleteConfig",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestSelectConfigurationRefusals$",
+    "old": "cfg = r.ds.dev.CompleteConfig(cfg)\n\t\tif !configFits(cfg) {",
+    "new": "cfg = r.ds.dev.CompleteConfig(cfg)\n\t\tif false && !configFits(cfg) {"
+  },
+  {
+    "name": "Answer an interface with 256 pipes",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestSelectInterfacePipeLimit$",
+    "old": "fillInterface(iface, r.ds.dev.GetActiveConfig())\n\tif len(iface.Pipes) > maxPipes {",
+    "new": "fillInterface(iface, r.ds.dev.GetActiveConfig())\n\tif len(iface.Pipes) > maxPipes+1 {"
+  },
+  {
+    "name": "Let a configuration interface have 256 pipes",
+    "file": "protocol/urbdrc/msusb.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestSelectConfigurationRefusals$",
+    "old": "\t\tif len(iface.Pipes) > maxPipes {\n\t\t\treturn false",
+    "new": "\t\tif len(iface.Pipes) > maxPipes+1 {\n\t\t\treturn false"
+  },
+  {
+    "name": "Let a configuration result pass 65535 bytes",
+    "file": "protocol/urbdrc/msusb.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestSelectConfigurationSize$",
+    "old": "return 8+configResultSize(cfg) <= math.MaxUint16",
+    "new": "return 8+configResultSize(cfg) <= math.MaxUint16+1"
+  },
+  {
+    "name": "Reserve interfaces the data cannot hold",
+    "file": "protocol/urbdrc/msusb.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestTransferRequestLimits$",
+    "old": "if uint64(numInterfaces) > uint64(len(data)/interfaceInfoSize) {",
+    "new": "if false && uint64(numInterfaces) > uint64(len(data)/interfaceInfoSize) {"
+  },
+  {
+    "name": "Read an interface with 256 pipes",
+    "file": "protocol/urbdrc/msusb.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestTransferRequestLimits$",
+    "old": "if iface.NumberOfPipes > maxPipes || int64(",
+    "new": "if iface.NumberOfPipes > maxPipes+1 || int64("
+  },
+  {
+    "name": "Write NumberOfPipes from the request",
+    "file": "protocol/urbdrc/msusb.go",
+    "package": "./protocol/urbdrc",
+    "run": "^(TestWriteInterfaceExtraPipes|TestSelectInterface|TestSelectConfiguration)$",
+    "old": "binary.LittleEndian.PutUint32(buf[off:], uint32(pipes))",
+    "new": "binary.LittleEndian.PutUint32(buf[off:], iface.NumberOfPipes)"
+  },
+  {
+    "name": "Wrap a bus number over 255",
+    "file": "protocol/urbdrc/hotplug_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestReadSysfsBusAddr$",
+    "old": "strconv.ParseUint(strings.TrimSpace(string(busData)), 10, 8)",
+    "new": "strconv.ParseUint(strings.TrimSpace(string(busData)), 10, 16)"
+  },
+  {
+    "name": "Wrap a negative device number",
+    "file": "protocol/urbdrc/hotplug_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestReadSysfsBusAddr$",
+    "old": "strconv.ParseUint(strings.TrimSpace(string(devData)), 10, 8)",
+    "new": "strconv.ParseInt(strings.TrimSpace(string(devData)), 10, 16)"
+  },
+  {
+    "name": "Keep more than 255 pipes from the device",
+    "file": "protocol/urbdrc/usbdevfs_linux.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestBuildMSUSBConfigPipeLimit$",
+    "old": "len(current.Pipes) < maxPipes",
+    "new": "len(current.Pipes) < maxPipes+1"
+  },
+  {
+    "name": "Count a multi-SZ without its final null",
+    "file": "protocol/urbdrc/urbdrc.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestAddDevice$",
+    "old": "return appendUTF16Chars(buf, append(chars, 0))",
+    "new": "return appendUTF16Chars(buf, chars)"
+  },
+  {
+    "name": "Leave the null off a counted string",
+    "file": "protocol/urbdrc/urbdrc.go",
+    "package": "./protocol/urbdrc",
+    "run": "^(TestAddDevice|TestQueryDeviceText)$",
+    "old": "return appendUTF16Chars(buf, append(utf16.Encode([]rune(s)), 0))",
+    "new": "return appendUTF16Chars(buf, utf16.Encode([]rune(s)))"
+  },
+  {
+    "name": "Report USB 2.0 devices as full speed",
+    "file": "protocol/urbdrc/urbdrc.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestAddDevice$",
+    "old": "if desc.BCDUSB >= 0x200 {",
+    "new": "if desc.BCDUSB > 0x200 {"
+  },
+  {
+    "name": "Give composite devices class IDs",
+    "file": "protocol/urbdrc/urbdrc.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestAddDevice$",
+    "old": "func compatibilityIDs(desc DeviceDescriptor, composite bool) []string {\n\tif composite {",
+    "new": "func compatibilityIDs(desc DeviceDescriptor, composite bool) []string {\n\tif false && composite {"
+  },
+  {
+    "name": "Leave the revision out of the first hardware ID",
+    "file": "protocol/urbdrc/urbdrc.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestAddDevice$",
+    "old": "\"USB\\\\VID_%04X&PID_%04X&REV_%04X\", desc.IDVendor, desc.IDProduct, desc.BCDDevice",
+    "new": "\"USB\\\\VID_%04X&PID_%04X&REV_%04X\", desc.IDVendor, desc.IDProduct, desc.BCDUSB"
+  },
+  {
+    "name": "Refuse the largest isochronous transfer",
+    "file": "protocol/urbdrc/transfer.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestIsochPacketLimit$",
+    "old": "if count > maxIsochPackets || uint64(count)*isoPacketSize",
+    "new": "if count > maxIsochPackets-1 || uint64(count)*isoPacketSize"
+  },
+  {
+    "name": "Refuse the largest configuration",
+    "file": "protocol/urbdrc/msusb.go",
+    "package": "./protocol/urbdrc",
+    "run": "^TestSelectConfigurationSize$",
+    "old": "return 8+configResultSize(cfg) <= math.MaxUint16",
+    "new": "return 8+configResultSize(cfg) <= math.MaxUint16-20"
+  }
+]
