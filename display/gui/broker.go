@@ -217,6 +217,19 @@ func sendToChild(child *childProc, msgType byte, payload []byte) {
 	}
 }
 
+// sendToPrimary sends a message to the primary monitor's child only, for
+// what must happen once, such as playing audio or writing the clipboard.
+func (s *brokerState) sendToPrimary(msgType byte, payload []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, m := range s.monitors {
+		if m.Primary {
+			sendToChild(s.children[i], msgType, payload)
+			return
+		}
+	}
+}
+
 // sendToAllChildren broadcasts a message to all children.
 func (s *brokerState) sendToAllChildren(msgType byte, payload []byte) {
 	for _, child := range s.children {
@@ -416,29 +429,17 @@ func (s *brokerState) registerBrokerCallbacks() {
 		}
 		s.sendToAllChildren(MsgCursor, payload)
 	})
+	// The windows share text only; one of them writes the local clipboard.
 	s.client.OnClipboardUpdate(func(hasText, hasImage bool) {
-		if hasText {
-			s.logError("RequestClipboard failed", s.client.RequestClipboard())
-		}
-		if hasImage {
-			s.logError("RequestClipboardImage failed", s.client.RequestClipboardImage())
-		}
+		s.logError("clipboard request failed", display.FetchRemoteClipboard(s.client, hasText, hasImage, false))
 	})
 	s.client.OnClipboardText(func(text string) {
-		s.sendToAllChildren(MsgClipboard, []byte(text))
+		s.sendToPrimary(MsgClipboard, []byte(text))
 	})
 	// Audio goes to the primary monitor's child only, to play once.
 	s.client.OnAudioData(func(sample *rdpsnd.AudioSample) {
-		payload := EncodeAudio(sample.Format.Channels, sample.Format.SamplesPerSec,
-			sample.Format.BitsPerSample, sample.Data)
-		s.mu.Lock()
-		for i, m := range s.monitors {
-			if m.Primary {
-				sendToChild(s.children[i], MsgAudio, payload)
-				break
-			}
-		}
-		s.mu.Unlock()
+		s.sendToPrimary(MsgAudio, EncodeAudio(sample.Format.Channels, sample.Format.SamplesPerSec,
+			sample.Format.BitsPerSample, sample.Data))
 	})
 	// The server confirmed a resize; its repaint takes several frames,
 	// so bitmaps reach every monitor again after two seconds.

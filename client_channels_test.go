@@ -387,3 +387,23 @@ func TestHandshakeChannels(t *testing.T) {
 		})
 	}
 }
+
+// TestClipboardSurvivesReconnect copies text and turns sharing off, then
+// clears the handlers and sets up the clipboard again, as a reconnect
+// does. The next connection's handler keeps both.
+func TestClipboardSurvivesReconnect(t *testing.T) {
+	c, _ := connectedClient(t)
+	c.setupClipboard()
+	if err := c.SetClipboard("kept"); err != nil {
+		t.Fatal(err)
+	}
+	c.SetClipboardEnabled(false)
+	c.clearHandlers()
+	if c.clipHandler != nil {
+		t.Fatal("clearHandlers kept the clipboard handler")
+	}
+	c.setupClipboard()
+	if s := c.clipHandler.State(); !s.Disabled || s.Text != "kept" {
+		t.Errorf("after a reconnect the clipboard state is %+v, want sharing off and the copied text", s)
+	}
+}

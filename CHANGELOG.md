@@ -380,6 +380,17 @@
   the session's connection lines and final reason in this mode too.
   Applications that call `web.NewDispatcher` pass a function that sees
   the client before it connects, or nil.
+- Clipboard sharing offers the remote session only what was copied
+  locally. Before, every announcement named text and an image, so a
+  paste could return an image or text copied earlier, and pasting right
+  after connecting failed. A new copy now replaces the previous one, the
+  announcement waits until the server's clipboard channel is ready, and
+  a reconnect keeps the copied data and `SetClipboardEnabled(false)`.
+  When the remote session copies text and an image, the desktop viewer
+  now puts the text on the local clipboard instead of replacing it with
+  the image. The browser and multi-monitor viewers no longer fetch
+  images they cannot use, and the multi-monitor viewer writes the local
+  clipboard once instead of once per window.
 
 ## Inherited upstream history
 

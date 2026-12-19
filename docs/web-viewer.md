@@ -50,7 +50,8 @@ need those options.
   browser delivers it. The [desktop viewer's disconnect shortcut](gui-viewer.md#session-shortcuts)
   applies only to native windows.
 - Ctrl+V pastes plain text. On macOS, the page translates Cmd+C and
-  Cmd+V to Ctrl+C and Ctrl+V for the remote desktop.
+  Cmd+V to Ctrl+C and Ctrl+V for the remote desktop. A remote copy
+  reaches the browser as text; images copied in the session stay there.
 - Clipboard access depends on browser permissions and user interaction.
   The example session profile disables clipboard sharing. Remove that
   setting only when you want to share clipboard contents.

@@ -11,15 +11,14 @@ import (
 // viewer uses the whole desktop and has no dispatcher.
 type monitorSession struct {
 	browserControls
-	dispatcher  *Dispatcher
-	index       int
-	bitmapCh    chan []bitmapMsg
-	cursorCh    chan rdp.PointerUpdate
-	clipCh      chan string
-	clipImageCh chan []byte
-	audioCh     chan []byte
-	h264Ch      chan []byte
-	dropped     int
+	dispatcher *Dispatcher
+	index      int
+	bitmapCh   chan []bitmapMsg
+	cursorCh   chan rdp.PointerUpdate
+	clipCh     chan string
+	audioCh    chan []byte
+	h264Ch     chan []byte
+	dropped    int
 }
 
 // newMonitorSession keeps slow viewers from blocking the RDP callbacks.
@@ -29,7 +28,6 @@ func newMonitorSession(conn *wsConn, log *slog.Logger, bufMs int) *monitorSessio
 		bitmapCh:        make(chan []bitmapMsg, 512),
 		cursorCh:        make(chan rdp.PointerUpdate, 64),
 		clipCh:          make(chan string, 4),
-		clipImageCh:     make(chan []byte, 4),
 		audioCh:         make(chan []byte, 32),
 	}
 }
@@ -45,19 +43,11 @@ func registerMedia(client *rdp.Client, log *slog.Logger, broadcast func(func(*mo
 		})
 	})
 
-	client.OnClipboardUpdate(requestClipboardFormats(client, log))
+	client.OnClipboardUpdate(requestClipboardText(client, log))
 	client.OnClipboardText(func(text string) {
 		broadcast(func(s *monitorSession) {
 			select {
 			case s.clipCh <- text:
-			default:
-			}
-		})
-	})
-	client.OnClipboardImage(func(pngData []byte) {
-		broadcast(func(s *monitorSession) {
-			select {
-			case s.clipImageCh <- pngData:
 			default:
 			}
 		})
@@ -148,9 +138,6 @@ func (s *monitorSession) sendUpdates() {
 		case text := <-s.clipCh:
 			operation = "clipboard"
 			err = writeWSFrame(s.conn, append([]byte{wsMsgClipboard}, text...))
-		case png := <-s.clipImageCh:
-			operation = "clipboard image"
-			err = writeWSFrame(s.conn, append([]byte{wsMsgClipboardImage}, png...))
 		case <-s.conn.done:
 			return
 		}

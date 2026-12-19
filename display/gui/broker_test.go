@@ -227,3 +227,20 @@ func TestChildCommand(t *testing.T) {
 		t.Errorf("without a log file, the child logs to %v", cmd.Stderr)
 	}
 }
+
+// TestSendToPrimary sends what must happen once, the remote clipboard's
+// text and audio, to the primary monitor's window only, here the second.
+func TestSendToPrimary(t *testing.T) {
+	children := []*childProc{{writeCh: make(chan []byte, 2)}, {writeCh: make(chan []byte, 2)}}
+	s := brokerState{monitors: []MonitorInfo{{}, {Primary: true}}, children: children}
+	s.sendToPrimary(MsgClipboard, []byte("copied"))
+	s.sendToPrimary(MsgAudio, []byte{1})
+	if len(children[0].writeCh) != 0 || len(children[1].writeCh) != 2 {
+		t.Fatalf("queued %d messages for the other window and %d for the primary, want 0 and 2",
+			len(children[0].writeCh), len(children[1].writeCh))
+	}
+	if kind, payload, err := ReadMsg(bytes.NewReader(<-children[1].writeCh), nil); err != nil ||
+		kind != MsgClipboard || string(payload) != "copied" {
+		t.Errorf("the primary window's first message is %d %q, %v, want the clipboard text", kind, payload, err)
+	}
+}

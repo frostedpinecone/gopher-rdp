@@ -214,9 +214,6 @@ type game struct {
 	cursor   cursor
 	resizing resizeWatch
 
-	// Clipboard bridging
-	lastClipText string
-
 	// Disconnect detection
 	disconnected atomic.Bool
 	terminated   atomic.Bool // server-initiated clean disconnect (logoff) — exit app
@@ -449,19 +446,11 @@ func (g *game) registerClipboard() {
 	g.client.OnClipboardUpdate(func(hasText, hasImage bool) {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "clipboard update from remote",
 			slog.Bool("hasText", hasText), slog.Bool("hasImage", hasImage))
-		if hasText {
-			g.logError("RequestClipboard failed", g.client.RequestClipboard())
-		}
-		if hasImage {
-			g.logError("RequestClipboardImage failed", g.client.RequestClipboardImage())
-		}
+		g.logError("clipboard request failed", display.FetchRemoteClipboard(g.client, hasText, hasImage, true))
 	})
 	g.client.OnClipboardText(func(text string) {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "clipboard text from remote", slog.Int("chars", len(text)))
 		g.logError("WriteClipboard failed", display.WriteClipboard(text))
-		g.mu.Lock()
-		g.lastClipText = text
-		g.mu.Unlock()
 	})
 	g.client.OnClipboardImage(func(pngData []byte) {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "clipboard image from remote", slog.Int("bytes", len(pngData)))

@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/png"
 	"log/slog"
+	"slices"
 	"testing"
 )
 
@@ -280,6 +281,11 @@ func TestHandlerHandshake_WithLongFormatNames(t *testing.T) {
 		return nil
 	}, testLog)
 
+	// Text copied before Monitor Ready waits for its reply.
+	if err := h.SetLocalClipboard("copied"); err != nil || len(sent) != 0 {
+		t.Fatalf("before Monitor Ready sent %d PDUs, %v", len(sent), err)
+	}
+
 	// Simulate server sending CB_CLIP_CAPS with long format names
 	capsPDU := encodeCapsPDU(CBUseLongFormatNames)
 	h.ProcessPDU(capsPDU)
@@ -313,7 +319,7 @@ func TestHandlerHandshake_WithLongFormatNames(t *testing.T) {
 		t.Errorf("sent[0] type = 0x%04X, want CBClipCaps", msgType)
 	}
 
-	// Second should be CB_FORMAT_LIST (long format) with 2 entries: CF_UNICODETEXT + CF_DIB
+	// Second should be CB_FORMAT_LIST (long format) naming CF_UNICODETEXT
 	msgType, _, payload, err := decodePDU(sent[1])
 	if err != nil {
 		t.Fatalf("decodePDU[1]: %v", err)
@@ -321,9 +327,9 @@ func TestHandlerHandshake_WithLongFormatNames(t *testing.T) {
 	if msgType != CBFormatList {
 		t.Errorf("sent[1] type = 0x%04X, want CBFormatList", msgType)
 	}
-	// Long format: 2 × (formatId(4) + null(2)) = 12 bytes
-	if len(payload) != 12 {
-		t.Errorf("format list payload = %d bytes, want 12 (long format, 2 entries)", len(payload))
+	// Long format: formatId(4) + null(2) = 6 bytes
+	if want := []byte{13, 0, 0, 0, 0, 0}; !bytes.Equal(payload, want) {
+		t.Errorf("format list payload = %x, want %x (long format, text only)", payload, want)
 	}
 }
 
@@ -336,6 +342,10 @@ func TestHandlerHandshake_WithoutLongFormatNames(t *testing.T) {
 		sent = append(sent, cp)
 		return nil
 	}, testLog)
+
+	if err := h.SetLocalClipboard("copied"); err != nil {
+		t.Fatal(err)
+	}
 
 	// Simulate server sending CB_CLIP_CAPS WITHOUT long format names
 	capsPDU := encodeCapsPDU(0)
@@ -366,7 +376,7 @@ func TestHandlerHandshake_WithoutLongFormatNames(t *testing.T) {
 		t.Errorf("sent[0] type = 0x%04X, want CBClipCaps", msgType)
 	}
 
-	// Second: CB_FORMAT_LIST (short format) with 2 entries: CF_UNICODETEXT + CF_DIB
+	// Second: CB_FORMAT_LIST (short format) naming CF_UNICODETEXT
 	msgType, _, payload, err := decodePDU(sent[1])
 	if err != nil {
 		t.Fatalf("decodePDU[1]: %v", err)
@@ -374,9 +384,9 @@ func TestHandlerHandshake_WithoutLongFormatNames(t *testing.T) {
 	if msgType != CBFormatList {
 		t.Errorf("sent[1] type = 0x%04X, want CBFormatList", msgType)
 	}
-	// Short format: 2 × (formatId(4) + formatName[32]) = 72 bytes
-	if len(payload) != shortFormatEntrySize*2 {
-		t.Errorf("format list payload = %d bytes, want %d (short format, 2 entries)", len(payload), shortFormatEntrySize*2)
+	// Short format: formatId(4) + formatName[32] = 36 bytes
+	if len(payload) != 36 || payload[0] != 13 {
+		t.Errorf("format list payload = %x, want 36 bytes naming format 13 (short format)", payload)
 	}
 }
 
@@ -389,6 +399,10 @@ func TestHandlerHandshake_NoCaps(t *testing.T) {
 		sent = append(sent, cp)
 		return nil
 	}, testLog)
+
+	if err := h.SetLocalClipboard("copied"); err != nil {
+		t.Fatal(err)
+	}
 
 	// Server sends only CB_MONITOR_READY (no CB_CLIP_CAPS at all)
 	monitorReadyPDU := encodePDU(CBMonitorReady, 0, nil)
@@ -421,9 +435,9 @@ func TestHandlerHandshake_NoCaps(t *testing.T) {
 	if msgType != CBFormatList {
 		t.Errorf("sent[1] type = 0x%04X, want CBFormatList", msgType)
 	}
-	// Short format: 2 entries
-	if len(payload) != shortFormatEntrySize*2 {
-		t.Errorf("format list payload = %d bytes, want %d (short format, 2 entries)", len(payload), shortFormatEntrySize*2)
+	// Short format: one entry naming CF_UNICODETEXT
+	if len(payload) != 36 || payload[0] != 13 {
+		t.Errorf("format list payload = %x, want 36 bytes naming format 13 (short format)", payload)
 	}
 }
 
@@ -574,41 +588,31 @@ func TestHandlerTextDataCallback(t *testing.T) {
 	}
 }
 
-// TestHandlerSetLocalClipboard advertises newly copied text.
+// TestHandlerSetLocalClipboard announces newly copied text after Monitor
+// Ready, naming only text, even when an image was copied before it.
 func TestHandlerSetLocalClipboard(t *testing.T) {
 	var sent [][]byte
 	h := NewHandler(func(data []byte) error {
-		cp := make([]byte, len(data))
-		copy(cp, data)
-		sent = append(sent, cp)
+		sent = append(sent, slices.Clone(data))
 		return nil
 	}, testLog)
-
+	h.ProcessPDU(encodePDU(CBMonitorReady, 0, nil))
+	if err := h.SetLocalImage(createTestPNG(t, 2, 2)); err != nil {
+		t.Fatal(err)
+	}
+	sent = nil
 	if err := h.SetLocalClipboard("test"); err != nil {
 		t.Fatalf("SetLocalClipboard: %v", err)
 	}
-
-	if h.localText != "test" {
-		t.Errorf("localText = %q, want %q", h.localText, "test")
+	if h.localText != "test" || h.localImage != nil {
+		t.Errorf("local clipboard = %q and %d image bytes, want only the text", h.localText, len(h.localImage))
 	}
-
-	// Should have sent CB_FORMAT_LIST (short format, no caps negotiated) with 2 entries
 	if len(sent) != 1 {
 		t.Fatalf("sent %d PDUs, want 1", len(sent))
 	}
 	msgType, _, payload, _ := decodePDU(sent[0])
-	if msgType != CBFormatList {
-		t.Errorf("type = 0x%04X, want CBFormatList", msgType)
-	}
-	formats := decodeFormatListShort(payload)
-	if len(formats) != 2 {
-		t.Fatalf("format list = %+v, want 2 entries", formats)
-	}
-	if formats[0].FormatID != CFUnicodeText {
-		t.Errorf("formats[0] = %d, want CF_UNICODETEXT", formats[0].FormatID)
-	}
-	if formats[1].FormatID != CFDIB {
-		t.Errorf("formats[1] = %d, want CF_DIB", formats[1].FormatID)
+	if formats := decodeFormatListShort(payload); msgType != CBFormatList || len(formats) != 1 || formats[0].FormatID != CFUnicodeText {
+		t.Errorf("sent type 0x%04X naming %+v, want a format list naming only CF_UNICODETEXT", msgType, formats)
 	}
 }
 

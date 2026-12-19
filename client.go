@@ -197,6 +197,7 @@ type Client struct {
 
 	// Clipboard (MS-RDPECLIP)
 	clipHandler *cliprdr.Handler
+	clipState   cliprdr.State // what a reconnect carries into the next handler
 
 	// RDPGFX graphics pipeline (MS-RDPEGFX)
 	egfxHandler *egfx.Handler
@@ -1940,6 +1941,9 @@ func (c *Client) closeHandlers() {
 func (c *Client) clearHandlers() {
 	c.handlerMu.Lock()
 	defer c.handlerMu.Unlock()
+	if c.clipHandler != nil {
+		c.clipState = c.clipHandler.State()
+	}
 	c.dvc = nil
 	c.egfxHandler = nil
 	c.clipHandler = nil
@@ -3773,7 +3777,8 @@ func (c *Client) SendCameraSample(nalData []byte) {
 
 // SetClipboardEnabled toggles clipboard forwarding at runtime. When disabled
 // the protocol channel stays alive but no data is exchanged. When re-enabled,
-// a fresh format list is sent to the server.
+// a fresh format list is sent to the server. The setting outlasts a
+// reconnect.
 func (c *Client) SetClipboardEnabled(enabled bool) {
 	clip := loadHandler(c, &c.clipHandler)
 	if clip == nil {
@@ -3782,9 +3787,11 @@ func (c *Client) SetClipboardEnabled(enabled bool) {
 	clip.SetEnabled(enabled)
 }
 
-// SetClipboard updates the local clipboard content and notifies the server
-// that CF_UNICODETEXT is available. The server will request the data when
-// the user pastes.
+// SetClipboard replaces the local clipboard the remote session pastes from
+// with text, and tells the server, once its clipboard channel is ready,
+// that CF_UNICODETEXT is available; an image set before is no longer
+// offered. The server requests the text when the user pastes. The text
+// is offered again after a reconnect, until the remote session copies.
 func (c *Client) SetClipboard(text string) error {
 	clip := loadHandler(c, &c.clipHandler)
 	if clip == nil {
@@ -3793,8 +3800,9 @@ func (c *Client) SetClipboard(text string) error {
 	return clip.SetLocalClipboard(text)
 }
 
-// SetClipboardImage updates the local clipboard image (PNG-encoded) and
-// notifies the server. The server will request CF_DIB when the user pastes.
+// SetClipboardImage replaces the local clipboard the remote session pastes
+// from with a PNG image, as SetClipboard does with text; text set before is
+// no longer offered. The server requests CF_DIB when the user pastes.
 func (c *Client) SetClipboardImage(pngData []byte) error {
 	clip := loadHandler(c, &c.clipHandler)
 	if clip == nil {

@@ -22,18 +22,17 @@ var indexHTML []byte
 
 // Server→browser message type prefixes.
 const (
-	wsMsgBitmap         byte = 0x01
-	wsMsgCursor         byte = 0x02
-	wsMsgDisconnect     byte = 0x03
-	wsMsgResize         byte = 0x04 // server confirms resize: [0x04][w:u16 LE][h:u16 LE]
-	wsMsgClipboard      byte = 0x05 // clipboard text: [0x05][utf8 text...]
-	wsMsgAudio          byte = 0x06 // audio PCM: [0x06][channels:u16 LE][rate:u32 LE][bps:u16 LE][pcm data...]
-	wsMsgAudioInput     byte = 0x07 // audio input: server→client format notification or client→server PCM
-	wsMsgClipboardImage byte = 0x09 // clipboard image: [0x09][png bytes...]
-	wsMsgH264           byte = 0x0A // H.264 frame: [0x0A][surfId:u16][mode:u8][destRect:8][regions...][nalData...]
-	wsMsgCameraCtrl     byte = 0x0B // server→browser: camera control [0x0B][subtype][params...]
-	wsMsgCameraData     byte = 0x0C // browser→server: camera H.264 [0x0C][nalData...]
-	wsMsgStatus         byte = 0x0E // session status: [0x0E][statusReconnecting or statusConnected]
+	wsMsgBitmap     byte = 0x01
+	wsMsgCursor     byte = 0x02
+	wsMsgDisconnect byte = 0x03
+	wsMsgResize     byte = 0x04 // server confirms resize: [0x04][w:u16 LE][h:u16 LE]
+	wsMsgClipboard  byte = 0x05 // clipboard text: [0x05][utf8 text...]
+	wsMsgAudio      byte = 0x06 // audio PCM: [0x06][channels:u16 LE][rate:u32 LE][bps:u16 LE][pcm data...]
+	wsMsgAudioInput byte = 0x07 // audio input: server→client format notification or client→server PCM
+	wsMsgH264       byte = 0x0A // H.264 frame: [0x0A][surfId:u16][mode:u8][destRect:8][regions...][nalData...]
+	wsMsgCameraCtrl byte = 0x0B // server→browser: camera control [0x0B][subtype][params...]
+	wsMsgCameraData byte = 0x0C // browser→server: camera H.264 [0x0C][nalData...]
+	wsMsgStatus     byte = 0x0E // session status: [0x0E][statusReconnecting or statusConnected]
 )
 
 // Cursor subtypes (second byte after wsMsgCursor).

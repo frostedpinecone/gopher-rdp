@@ -4,8 +4,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestHandlerAccessDuringReconnect$",
-    "old": "\tc.handlerMu.Lock()\n\tdefer c.handlerMu.Unlock()\n\tc.dvc = nil",
-    "new": "\tc.dvc = nil"
+    "old": "\tc.handlerMu.Lock()\n\tdefer c.handlerMu.Unlock()\n\tif c.clipHandler != nil {\n\t\tc.clipState",
+    "new": "\tif c.clipHandler != nil {\n\t\tc.clipState"
   },
   {
     "name": "Read handlers without the lock",

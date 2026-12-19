@@ -203,7 +203,10 @@ and run it again.
   cover profile flags, frame acknowledgements, camera samples and Unix baud rates.
 - [Clipboard cases](../scripts/mutants/cliprdr-tests.json) check request
   ordering, failed transfers, the sharing toggle and bitmap conversion
-  with an in-memory channel.
+  with an in-memory channel, and that a copy replaces the whole local
+  clipboard, lists name only what is held and go out in order after
+  Monitor Ready, a remote copy clears the local data, a reconnect keeps
+  the clipboard state, and the viewers request what they can place.
 - [Display cases](../scripts/mutants/display-tests.json) cover pixel conversion,
   monitor clipping and WebSocket frames. Clipboard tests on Linux and macOS
   use temporary helper programs and leave the system clipboard untouched.

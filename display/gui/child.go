@@ -45,9 +45,6 @@ type childGame struct {
 	resizing    resizeWatch
 	audio       childAudio
 
-	// Clipboard bridging
-	lastClipText string
-
 	// Pipe output
 	outMu  sync.Mutex
 	stdout io.Writer
@@ -274,9 +271,6 @@ func (g *childGame) handleResize(payload []byte) {
 
 // handleClipboard puts the remote clipboard's text on the local one.
 func (g *childGame) handleClipboard(text string) {
-	g.mu.Lock()
-	g.lastClipText = text
-	g.mu.Unlock()
 	if err := display.WriteClipboard(text); err != nil {
 		g.log.Debug("WriteClipboard failed", "error", err)
 	}

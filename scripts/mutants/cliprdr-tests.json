@@ -206,5 +206,157 @@
     "run": "^TestClipboardBitmapRows$",
     "old": "topDown: header.Height < 0",
     "new": "topDown: false"
+  },
+  {
+    "name": "Keep offering the text an image replaced",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^(TestLocalClipboardReplaced|TestRemoteCopyReplacesLocal|TestStateCarriesOver|TestFormatListOrder|TestHandlerHandshake_WithLongFormatNames|TestHandlerSetLocalClipboard)$",
+    "old": "\treturn h.setLocal(\"\", pngData)",
+    "new": "\treturn h.setLocal(h.State().Text, pngData)"
+  },
+  {
+    "name": "Keep offering the image text replaced",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^(TestLocalClipboardReplaced|TestRemoteCopyReplacesLocal|TestStateCarriesOver|TestFormatListOrder|TestHandlerHandshake_WithLongFormatNames|TestHandlerSetLocalClipboard)$",
+    "old": "\treturn h.setLocal(text, nil)",
+    "new": "\treturn h.setLocal(text, h.State().Image)"
+  },
+  {
+    "name": "Name text without holding any",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^(TestLocalClipboardReplaced|TestRemoteCopyReplacesLocal|TestStateCarriesOver|TestFormatListOrder|TestHandlerHandshake_WithLongFormatNames|TestHandlerSetLocalClipboard)$",
+    "old": "\tif h.enabled && h.localText != \"\" {",
+    "new": "\tif h.enabled {"
+  },
+  {
+    "name": "Name an image without holding one",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^(TestLocalClipboardReplaced|TestRemoteCopyReplacesLocal|TestStateCarriesOver|TestFormatListOrder|TestHandlerHandshake_WithLongFormatNames|TestHandlerSetLocalClipboard)$",
+    "old": "\tif h.enabled && len(h.localImage) > 0 {",
+    "new": "\tif h.enabled {"
+  },
+  {
+    "name": "Name held text while sharing is off",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^(TestLocalClipboardReplaced|TestRemoteCopyReplacesLocal|TestStateCarriesOver|TestFormatListOrder|TestHandlerHandshake_WithLongFormatNames|TestHandlerSetLocalClipboard)$",
+    "old": "\tif h.enabled && h.localText != \"\" {",
+    "new": "\tif h.localText != \"\" {"
+  },
+  {
+    "name": "Announce before Monitor Ready",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^(TestLocalClipboardReplaced|TestRemoteCopyReplacesLocal|TestStateCarriesOver|TestFormatListOrder|TestHandlerHandshake_WithLongFormatNames|TestHandlerSetLocalClipboard)$",
+    "old": "\tif !ready {\n\t\treturn nil\n\t}\n\treturn h.sendFn(list)",
+    "new": "\tif false && !ready {\n\t\treturn nil\n\t}\n\treturn h.sendFn(list)"
+  },
+  {
+    "name": "Let a copy's list overtake Monitor Ready's",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^(TestLocalClipboardReplaced|TestRemoteCopyReplacesLocal|TestStateCarriesOver|TestFormatListOrder|TestHandlerHandshake_WithLongFormatNames|TestHandlerSetLocalClipboard)$",
+    "old": "\th.listMu.Lock()\n\tdefer h.listMu.Unlock()\n\th.mu.Lock()\n\tcaps := h.serverCaps",
+    "new": "\th.mu.Lock()\n\tcaps := h.serverCaps"
+  },
+  {
+    "name": "Send copies' lists in any order",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^(TestLocalClipboardReplaced|TestRemoteCopyReplacesLocal|TestStateCarriesOver|TestFormatListOrder|TestHandlerHandshake_WithLongFormatNames|TestHandlerSetLocalClipboard)$",
+    "old": "func (h *Handler) announce() error {\n\th.listMu.Lock()\n\tdefer h.listMu.Unlock()\n",
+    "new": "func (h *Handler) announce() error {\n"
+  },
+  {
+    "name": "Keep offering local data after a remote copy",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^(TestLocalClipboardReplaced|TestRemoteCopyReplacesLocal|TestStateCarriesOver|TestFormatListOrder|TestHandlerHandshake_WithLongFormatNames|TestHandlerSetLocalClipboard)$",
+    "old": "\th.localText, h.localImage = \"\", nil\n",
+    "new": "\t_ = h.localImage\n"
+  },
+  {
+    "name": "Carry sharing as on",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^(TestLocalClipboardReplaced|TestRemoteCopyReplacesLocal|TestStateCarriesOver|TestFormatListOrder|TestHandlerHandshake_WithLongFormatNames|TestHandlerSetLocalClipboard)$",
+    "old": "Disabled: !h.enabled,",
+    "new": "Disabled: h.enabled && false,"
+  },
+  {
+    "name": "Turn sharing on in a new connection",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^(TestLocalClipboardReplaced|TestRemoteCopyReplacesLocal|TestStateCarriesOver|TestFormatListOrder|TestHandlerHandshake_WithLongFormatNames|TestHandlerSetLocalClipboard)$",
+    "old": "\th.enabled = !s.Disabled\n",
+    "new": "\th.enabled = true || s.Disabled\n"
+  },
+  {
+    "name": "Restore no local data",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^(TestLocalClipboardReplaced|TestRemoteCopyReplacesLocal|TestStateCarriesOver|TestFormatListOrder|TestHandlerHandshake_WithLongFormatNames|TestHandlerSetLocalClipboard)$",
+    "old": "\th.localText, h.localImage = s.Text, s.Image\n",
+    "new": "\t_, _ = s.Text, s.Image\n"
+  },
+  {
+    "name": "Forget the clipboard at a reconnect",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestClipboardSurvivesReconnect$",
+    "old": "\t\tc.clipState = c.clipHandler.State()\n",
+    "new": "\t\t_ = c.clipHandler.State()\n"
+  },
+  {
+    "name": "Start each connection's clipboard afresh",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestClipboardSurvivesReconnect$",
+    "old": "\tclip.Restore(c.clipState)\n",
+    "new": "\t_ = c.clipState\n"
+  },
+  {
+    "name": "Request an image only when there is no text",
+    "file": "display/remote_clipboard.go",
+    "package": "./display",
+    "run": "^TestFetchRemoteClipboard$",
+    "old": "\tcase hasText:\n",
+    "new": "\tcase hasText && hasImage:\n"
+  },
+  {
+    "name": "Request images for a viewer that cannot place them",
+    "file": "display/remote_clipboard.go",
+    "package": "./display",
+    "run": "^TestFetchRemoteClipboard$",
+    "old": "\tcase hasImage && images:\n",
+    "new": "\tcase hasImage:\n"
+  },
+  {
+    "name": "Request the image after the text",
+    "file": "display/remote_clipboard.go",
+    "package": "./display",
+    "run": "^TestFetchRemoteClipboard$",
+    "old": "\tcase hasText:\n\t\treturn r.RequestClipboard()\n",
+    "new": "\tcase hasText:\n\t\t_ = r.RequestClipboard()\n\t\tfallthrough\n"
+  },
+  {
+    "name": "Let the browser viewer request images",
+    "file": "display/web/controls.go",
+    "package": "./display/web",
+    "run": "^TestClipboardRequestErrors$",
+    "old": "display.FetchRemoteClipboard(client, hasText, hasImage, false)",
+    "new": "display.FetchRemoteClipboard(client, hasText, hasImage, true)"
+  },
+  {
+    "name": "Send to the first window, not the primary",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestSendToPrimary$",
+    "old": "\t\tif m.Primary {\n\t\t\tsendToChild(s.children[i], msgType, payload)",
+    "new": "\t\tif true || m.Primary {\n\t\t\tsendToChild(s.children[i], msgType, payload)"
   }
 ]

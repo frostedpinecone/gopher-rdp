@@ -107,15 +107,20 @@ func TestControlFieldBounds(t *testing.T) {
 	}
 }
 
-// TestClipboardRequestErrors checks that one failed request does not
-// prevent the other available format from being requested.
+// TestClipboardRequestErrors copies an image alone and then text and an
+// image remotely: the browser viewer requests nothing for the image and
+// only the text for the second copy, and logs that request's failure on a
+// client that is not connected.
 func TestClipboardRequestErrors(t *testing.T) {
 	var logs bytes.Buffer
-	request := requestClipboardFormats(&rdp.Client{}, slog.New(slog.NewTextHandler(&logs, nil)))
+	request := requestClipboardText(&rdp.Client{}, slog.New(slog.NewTextHandler(&logs, nil)))
+	request(false, true)
+	if logs.Len() != 0 {
+		t.Fatalf("an image-only copy made the browser viewer request something: %s", &logs)
+	}
 	request(true, true)
 	if !strings.Contains(logs.String(), "clipboard text request failed") ||
-		!strings.Contains(logs.String(), "clipboard image request failed") ||
-		strings.Count(logs.String(), rdp.ErrNotConnected.Error()) != 2 {
-		t.Fatalf("expected both clipboard request failures, got %s", &logs)
+		strings.Count(logs.String(), rdp.ErrNotConnected.Error()) != 1 {
+		t.Fatalf("expected one clipboard text request failure, got %s", &logs)
 	}
 }

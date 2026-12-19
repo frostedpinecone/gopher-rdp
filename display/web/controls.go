@@ -8,6 +8,7 @@ import (
 	"math"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/display"
 	"github.com/frostedpinecone/gopher-rdp/protocol/audin"
 )
 
@@ -87,18 +88,12 @@ func (b browserControls) resize(width, height int) {
 	b.send("resize", buf[:], "width", width, "height", height)
 }
 
-// requestClipboardFormats requests each available format independently.
-func requestClipboardFormats(client *rdp.Client, log *slog.Logger) func(bool, bool) {
+// requestClipboardText requests a remote copy's text; the page cannot
+// place images on the browser's clipboard.
+func requestClipboardText(client *rdp.Client, log *slog.Logger) func(bool, bool) {
 	return func(hasText, hasImage bool) {
-		if hasText {
-			if err := client.RequestClipboard(); err != nil {
-				log.Warn("clipboard text request failed", "error", err)
-			}
-		}
-		if hasImage {
-			if err := client.RequestClipboardImage(); err != nil {
-				log.Warn("clipboard image request failed", "error", err)
-			}
+		if err := display.FetchRemoteClipboard(client, hasText, hasImage, false); err != nil {
+			log.Warn("clipboard text request failed", "error", err)
 		}
 	}
 }

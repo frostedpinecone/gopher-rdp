@@ -219,10 +219,24 @@ func encodeFormatDataResponse(ok bool, data []byte) []byte {
 	return encodePDU(CBFormatDataResponse, flags, data)
 }
 
+// State is the part of a handler that outlasts its connection: whether
+// sharing is on and what the local clipboard holds. [Handler.State] and
+// [Handler.Restore] carry it into the handler of a new connection.
+type State struct {
+	Disabled bool
+	Text     string
+	Image    []byte // PNG
+}
+
 // Handler manages clipboard exchange over the static cliprdr channel.
 type Handler struct {
 	sendFn func([]byte) error
 	log    *slog.Logger
+
+	// listMu orders format lists: it is held while one is built and sent,
+	// so that the last list the server receives names what is held now,
+	// and none goes out between the Monitor Ready reply's two PDUs.
+	listMu sync.Mutex
 
 	// Viewer calls can overlap the channel reader. Release mu before
 	// sending a PDU, converting images or calling application code.
@@ -262,7 +276,7 @@ func (h *Handler) SetEnabled(enabled bool) {
 	}
 	h.mu.Unlock()
 	if announce {
-		h.sendFormatList()
+		h.logAnnounce(h.announce())
 	}
 }
 
@@ -341,12 +355,15 @@ func (h *Handler) handleCaps(payload []byte) {
 	h.log.LogAttrs(context.Background(), slog.LevelDebug, "server caps", slog.Int("version", int(version)), util.Hex8("flags", flags))
 }
 
-// handleMonitorReady negotiates format names and advertises local formats.
+// handleMonitorReady negotiates format names, sends the client's
+// capabilities and then the format list for the local clipboard. Lists
+// that the application announces before this wait for it.
 func (h *Handler) handleMonitorReady() {
+	h.listMu.Lock()
+	defer h.listMu.Unlock()
 	h.mu.Lock()
 	caps := h.serverCaps
 	h.useLongFormatNames = caps&CBUseLongFormatNames != 0
-	h.ready = true
 	h.mu.Unlock()
 	h.log.LogAttrs(context.Background(), slog.LevelInfo, "monitor ready", util.Hex8("serverCaps", caps))
 
@@ -357,31 +374,55 @@ func (h *Handler) handleMonitorReady() {
 	if err := h.sendFn(capsPDU); err != nil {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send caps", slog.Any("error", err))
 	}
-
-	// Send initial format list advertising both CF_UNICODETEXT and CF_DIB.
-	h.sendFormatList()
+	h.mu.Lock()
+	h.ready = true
+	h.mu.Unlock()
+	list, _ := h.formatList()
+	h.logAnnounce(h.sendFn(list))
 }
 
-// sendFormatList reports an initial or renewed format announcement.
-func (h *Handler) sendFormatList() {
-	if err := h.sendFn(h.formatList()); err != nil {
+// announce sends the format list for the local clipboard once the server
+// is ready; before that, Monitor Ready's reply carries it.
+func (h *Handler) announce() error {
+	h.listMu.Lock()
+	defer h.listMu.Unlock()
+	list, ready := h.formatList()
+	if !ready {
+		return nil
+	}
+	return h.sendFn(list)
+}
+
+// logAnnounce reports a format list that could not be sent.
+func (h *Handler) logAnnounce(err error) {
+	if err != nil {
 		h.log.Error("failed to send format list", "error", err)
 	}
 }
 
-// formatList advertises text and images using the negotiated encoding.
-func (h *Handler) formatList() []byte {
-	formats := []FormatListEntry{{FormatID: CFUnicodeText}, {FormatID: CFDIB}}
+// formatList names the formats the local clipboard holds, none while
+// sharing is off, in the negotiated encoding, and reports whether the
+// server is ready for it.
+func (h *Handler) formatList() ([]byte, bool) {
+	var formats []FormatListEntry
 	h.mu.Lock()
-	longNames := h.useLongFormatNames
+	if h.enabled && h.localText != "" {
+		formats = append(formats, FormatListEntry{FormatID: CFUnicodeText})
+	}
+	if h.enabled && len(h.localImage) > 0 {
+		formats = append(formats, FormatListEntry{FormatID: CFDIB})
+	}
+	longNames, ready := h.useLongFormatNames, h.ready
 	h.mu.Unlock()
 	if longNames {
-		return encodeFormatListLong(formats)
+		return encodeFormatListLong(formats), ready
 	}
-	return encodeFormatListShort(formats)
+	return encodeFormatListShort(formats), ready
 }
 
 // handleFormatList acknowledges the list and reports supported formats.
+// The remote copy replaces the shared clipboard, so the local data it
+// held is no longer offered, nor carried into a new connection.
 func (h *Handler) handleFormatList(payload []byte) {
 	// Always ACK the format list to keep the protocol valid.
 	if err := h.sendFn(encodePDU(CBFormatListResponse, CBResponseOK, nil)); err != nil {
@@ -390,6 +431,7 @@ func (h *Handler) handleFormatList(payload []byte) {
 	}
 
 	h.mu.Lock()
+	h.localText, h.localImage = "", nil
 	enabled, notify, longNames := h.enabled, h.onRemoteCopy, h.useLongFormatNames
 	h.mu.Unlock()
 	if !enabled || notify == nil {
@@ -489,29 +531,49 @@ func (h *Handler) handleFormatDataResponse(flags uint16, payload []byte) {
 	}
 }
 
-// SetLocalClipboard updates the local clipboard text and notifies the server.
+// SetLocalClipboard replaces the local clipboard with text and announces
+// it to the server; an image set before is no longer offered.
 func (h *Handler) SetLocalClipboard(text string) error {
-	h.mu.Lock()
-	if !h.enabled {
-		h.mu.Unlock()
-		return nil
-	}
-	h.localText = text
-	h.mu.Unlock()
-	return h.sendFn(h.formatList())
+	return h.setLocal(text, nil)
 }
 
-// SetLocalImage advertises a PNG for later conversion to CF_DIB.
-// The caller must keep the bytes unchanged while they are advertised.
+// SetLocalImage replaces the local clipboard with a PNG, converted to
+// CF_DIB when the server asks for it; text set before is no longer
+// offered. The caller must keep the bytes unchanged while they are
+// advertised.
 func (h *Handler) SetLocalImage(pngData []byte) error {
+	return h.setLocal("", pngData)
+}
+
+// setLocal replaces the local clipboard and announces it once the server
+// is ready.
+func (h *Handler) setLocal(text string, pngData []byte) error {
 	h.mu.Lock()
 	if !h.enabled {
 		h.mu.Unlock()
 		return nil
 	}
-	h.localImage = pngData
+	h.localText, h.localImage = text, pngData
 	h.mu.Unlock()
-	return h.sendFn(h.formatList())
+	return h.announce()
+}
+
+// State returns what the handler of a new connection needs to continue
+// this one.
+func (h *Handler) State() State {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return State{Disabled: !h.enabled, Text: h.localText, Image: h.localImage}
+}
+
+// Restore takes over the sharing setting and local clipboard of a
+// previous connection's handler. Call it before the server's Monitor
+// Ready, whose reply then announces the restored data.
+func (h *Handler) Restore(s State) {
+	h.mu.Lock()
+	h.enabled = !s.Disabled
+	h.localText, h.localImage = s.Text, s.Image
+	h.mu.Unlock()
 }
 
 // RequestRemoteText requests Unicode text for the OnTextData callback.
