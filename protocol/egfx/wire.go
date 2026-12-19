@@ -42,9 +42,9 @@ func (h *Handler) handleWireToSurface1(data []byte) {
 	if !surf.contains(rect) {
 		return
 	}
-	h.log.Debug("WireToSurface1", "surfaceId", surfID, sloghex.Hex4("codecId", codecID),
-		"left", rect.Min.X, "top", rect.Min.Y, "right", rect.Max.X, "bottom", rect.Max.Y,
-		"width", rect.Dx(), "height", rect.Dy(), "bitmapLen", len(payload))
+	h.log.Debug("WireToSurface1", slog.Int("surfaceId", int(surfID)), sloghex.Hex4("codecId", codecID),
+		slog.Int("left", rect.Min.X), slog.Int("top", rect.Min.Y), slog.Int("right", rect.Max.X), slog.Int("bottom", rect.Max.Y),
+		slog.Int("width", rect.Dx()), slog.Int("height", rect.Dy()), slog.Int("bitmapLen", len(payload)))
 
 	switch codecID {
 	case CodecAVC420, CodecAVC444, CodecAVC444v2:
@@ -117,7 +117,7 @@ func (h *Handler) handleWireToSurface2(data []byte) {
 	ctxID := binary.LittleEndian.Uint32(data[4:8])
 	if codecID != CodecProgressive {
 		h.log.Warn("WireToSurface2 unsupported codec", sloghex.Hex4("codecId", codecID),
-			"surfaceId", surfID, "ctxId", ctxID)
+			slog.Int("surfaceId", int(surfID)), slog.Uint64("ctxId", uint64(ctxID)))
 		return
 	}
 	payload, ok := bitmapPayload(data[9:])

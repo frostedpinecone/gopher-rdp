@@ -245,19 +245,19 @@ type lengthDevice struct{ urbDevice }
 
 // ControlTransfer records the size of the data sent.
 func (d *lengthDevice) ControlTransfer(bm, req uint8, _, _ uint16, data []byte, _ uint32) (int, uint32) {
-	d.record("control %02x %02x out %d", bm, req, len(data))
+	d.recordf("control %02x %02x out %d", bm, req, len(data))
 	return len(data), 0
 }
 
 // BulkOrInterruptTransfer records the size of the data sent.
 func (d *lengthDevice) BulkOrInterruptTransfer(ep uint8, data []byte, _ uint32) (int, uint32) {
-	d.record("bulk %02x out %d", ep, len(data))
+	d.recordf("bulk %02x out %d", ep, len(data))
 	return len(data), 0
 }
 
 // IsochTransfer records the number of packets and answers none.
 func (d *lengthDevice) IsochTransfer(ep uint8, _, _ uint32, packets []IsochPacket, _ []byte, _ uint32) ([]IsochPacketResult, []byte, uint32) {
-	d.record("isoch %02x %d packets", ep, len(packets))
+	d.recordf("isoch %02x %d packets", ep, len(packets))
 	return nil, nil, 0
 }
 

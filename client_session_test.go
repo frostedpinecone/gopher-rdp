@@ -22,6 +22,10 @@ type sessionLogger struct {
 	pause   func()
 }
 
+// Enabled reports every level, so that Handle sees the selected event
+// whatever its level.
+func (sessionLogger) Enabled(context.Context, slog.Level) bool { return true }
+
 // Handle waits at the selected event.
 func (l sessionLogger) Handle(_ context.Context, r slog.Record) error {
 	if r.Message == l.message {
@@ -108,7 +112,7 @@ func TestSessionSecondDrop(t *testing.T) {
 					}
 				}
 				if where == "handoff" {
-					c.log = slog.New(sessionLogger{slog.NewTextHandler(io.Discard, nil), "connection established", pause})
+					c.log = slog.New(sessionLogger{slog.DiscardHandler, "connection established", pause})
 				}
 				var events []string
 				var frames []byte
@@ -377,7 +381,7 @@ func TestSessionHeartbeat(t *testing.T) {
 		defer peer.Close()
 		c.conn, c.tpktConn = conn, tpkt.NewConn(conn, discardLogger)
 		paused, release := make(chan struct{}), make(chan struct{})
-		c.log = slog.New(sessionLogger{slog.NewTextHandler(io.Discard, nil), "heartbeat timeout", func() {
+		c.log = slog.New(sessionLogger{slog.DiscardHandler, "heartbeat timeout", func() {
 			close(paused)
 			<-release
 		}})

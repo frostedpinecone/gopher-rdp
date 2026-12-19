@@ -39,7 +39,7 @@ func ExampleNewClient() {
 // ExampleClient_Connect waits for final shutdown across up to three
 // reconnect attempts per connection loss.
 // Supply a trusted host and a certificate verifier before real use.
-func ExampleClient_Connect() {
+func ExampleClient_Connect() { //nolint:testableexamples // connecting needs a server, so the example is compiled but not run
 	opts := rdp.DefaultOptions()
 	opts.Host = "desktop.example.org"
 	opts.Clipboard = false

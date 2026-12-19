@@ -21,8 +21,8 @@ type sessionLog struct {
 // watch keeps temporary connection loss separate from final shutdown.
 func (s *sessionLog) watch(client *rdp.Client) {
 	client.OnDisconnect(func(err error) { s.end(err, "Disconnected") })
-	client.OnReconnecting(func() { cliLog("Connection lost, reconnecting...") })
-	client.OnReconnected(func() { cliLog("Reconnected") })
+	client.OnReconnecting(func() { cliLogf("Connection lost, reconnecting...") })
+	client.OnReconnected(func() { cliLogf("Reconnected") })
 }
 
 // finishGUI handles both the connection form and a preconnected viewer.
@@ -32,7 +32,7 @@ func (s *sessionLog) finishGUI(client *rdp.Client, viewerErr error) int {
 		closeClient(client)
 	}
 	if viewerErr != nil {
-		cliLog("GUI error: %v", viewerErr)
+		cliLogf("GUI error: %v", viewerErr)
 		return 1
 	}
 	if client != nil {
@@ -44,7 +44,7 @@ func (s *sessionLog) finishGUI(client *rdp.Client, viewerErr error) int {
 // end writes the final message before waking the terminal session.
 func (s *sessionLog) end(cause error, fallback string) {
 	s.once.Do(func() {
-		cliLog("%s", s.message(cause, fallback))
+		cliLogf("%s", s.message(cause, fallback))
 		close(s.done)
 	})
 }

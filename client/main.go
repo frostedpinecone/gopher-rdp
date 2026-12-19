@@ -742,7 +742,7 @@ func run() int {
 	}
 	logger, closeLog, err := newLogger(f)
 	if err != nil {
-		cliLog("Failed to create %s: %v", logFileName(f), err)
+		cliLogf("Failed to create %s: %v", logFileName(f), err)
 		return 1
 	}
 	defer closeLog()
@@ -954,12 +954,12 @@ func newLogger(f *cliFlags) (*slog.Logger, func(), error) {
 		out = file
 		closeLog = func() {
 			if err := file.Close(); err != nil {
-				cliLog("Failed to close %s: %v", name, err)
+				cliLogf("Failed to close %s: %v", name, err)
 			}
 		}
 		// GUI child processes write to the same file.
 		if err := os.Setenv("GOPHER_RDP_LOG_FILE", name); err != nil {
-			cliLog("Failed to pass the log file to GUI windows: %v", err)
+			cliLogf("Failed to pass the log file to GUI windows: %v", err)
 		}
 	}
 	comps := f.log.val // "" means all, "RDP,EGFX" means filter
@@ -976,12 +976,12 @@ func runClient(f *cliFlags, logger *slog.Logger) int {
 	useForm := f.gui.set && !f.web.set && (!f.displays.set || f.displays.count <= 1) &&
 		(f.host == "" || f.pass == "")
 	if f.host == "" && !useForm {
-		cliLog("Error: -host is required (set in config file or pass -host)")
+		cliLogf("Error: -host is required (set in config file or pass -host)")
 		return 1
 	}
 	opts, monitors, err := buildOptions(f, logger)
 	if err != nil {
-		cliLog("Error: %v", err)
+		cliLogf("Error: %v", err)
 		return 1
 	}
 	webAddr := f.web.val
@@ -989,7 +989,7 @@ func runClient(f *cliFlags, logger *slog.Logger) int {
 		webAddr = "8080"
 	}
 	if err := checkModes(f, webAddr); err != nil {
-		cliLog("Error: %v", err)
+		cliLogf("Error: %v", err)
 		return 1
 	}
 	if webAddr != "" {
@@ -997,7 +997,7 @@ func runClient(f *cliFlags, logger *slog.Logger) int {
 	}
 	if f.gui.set {
 		if err := applyGUISize(f, opts, monitors); err != nil {
-			cliLog("Error: %v", err)
+			cliLogf("Error: %v", err)
 			return 1
 		}
 	}
@@ -1154,23 +1154,23 @@ func serveWeb(addr string, opts *rdp.Options, monitors []rdp.MonitorConfig, logg
 		}
 		d := web.NewDispatcher(opts, monRects, logger, opts.KeyboardMode)
 		handler, done = web.NewMultiMonitorHandler(d), d.Done()
-		cliLog("Web viewer at http://%s/?token=%s (%d displays)", addr, token, len(monitors))
+		cliLogf("Web viewer at http://%s/?token=%s (%d displays)", addr, token, len(monitors))
 	} else {
 		handler, done = web.NewAutoWebHandler(opts)
-		cliLog("Web viewer at http://%s/?token=%s", addr, token)
+		cliLogf("Web viewer at http://%s/?token=%s", addr, token)
 	}
 	srv := &http.Server{Addr: addr, Handler: web.WithSessionToken(handler, token), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-done
 		if err := srv.Close(); err != nil {
-			cliLog("Web server close failed: %v", err)
+			cliLogf("Web server close failed: %v", err)
 		}
 	}()
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-		cliLog("Web server error: %v", err)
+		cliLogf("Web server error: %v", err)
 		return 1
 	}
-	cliLog("Disconnected (web viewer closed)")
+	cliLogf("Disconnected (web viewer closed)")
 	return 0
 }
 
@@ -1256,7 +1256,7 @@ func runSession(f *cliFlags, opts *rdp.Options, monitors []rdp.MonitorConfig, lo
 	}
 	if f.gui.set {
 		if len(monitors) > 1 {
-			cliLog("Multi-display GUI: %d monitors", len(monitors))
+			cliLogf("Multi-display GUI: %d monitors", len(monitors))
 		}
 		err := runGUI(client, opts, monitors, int(opts.Width), int(opts.Height))
 		return session.finishGUI(client, err)
@@ -1277,12 +1277,12 @@ func runSession(f *cliFlags, opts *rdp.Options, monitors []rdp.MonitorConfig, lo
 // closeClient closes the client and reports a failure.
 func closeClient(client *rdp.Client) {
 	if err := client.Close(); err != nil {
-		cliLog("Close failed: %v", err)
+		cliLogf("Close failed: %v", err)
 	}
 }
 
-// cliLog prints a timestamped CLI message to stderr.
-func cliLog(format string, args ...any) {
+// cliLogf prints a timestamped CLI message to stderr.
+func cliLogf(format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	fmt.Fprintf(os.Stderr, "%s [GOPHER-RDP CLI] %s\n", time.Now().Format("2006-01-02 15:04:05"), msg)
 }
@@ -1296,7 +1296,7 @@ func connectClient(opts *rdp.Options, logger *slog.Logger, logBitmaps bool, sess
 	user, pass := opts.Username, opts.Password
 	client, err := rdp.NewClient(opts)
 	if err != nil {
-		cliLog("Failed to create client: %v", err)
+		cliLogf("Failed to create client: %v", err)
 		return nil, err
 	}
 
@@ -1315,15 +1315,15 @@ func connectClient(opts *rdp.Options, logger *slog.Logger, logBitmaps bool, sess
 
 	session.watch(client)
 
-	cliLog("Connecting to %s:%d as %s...", opts.Host, opts.Port, user)
+	cliLogf("Connecting to %s:%d as %s...", opts.Host, opts.Port, user)
 	if err := client.Connect(); err != nil {
-		cliLog("Connection failed: %v", err)
+		cliLogf("Connection failed: %v", err)
 		if (user == "" || pass == "") && strings.Contains(strings.ToLower(err.Error()), "credssp") {
-			cliLog("Hint: server requires NLA (CredSSP) — provide -user and -pass, or disable NLA on the server")
+			cliLogf("Hint: server requires NLA (CredSSP) — provide -user and -pass, or disable NLA on the server")
 			return nil, fmt.Errorf("%w; the server requires a user name and password", err)
 		}
 		return nil, err
 	}
-	cliLog("Connected")
+	cliLogf("Connected")
 	return client, nil
 }

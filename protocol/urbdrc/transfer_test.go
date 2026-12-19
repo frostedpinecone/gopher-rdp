@@ -33,8 +33,8 @@ type urbDevice struct {
 	isochData []byte
 }
 
-// record notes one request the device received.
-func (d *urbDevice) record(format string, args ...any) {
+// recordf notes one request the device received.
+func (d *urbDevice) recordf(format string, args ...any) {
 	d.mu.Lock()
 	d.calls = append(d.calls, fmt.Sprintf(format, args...))
 	d.mu.Unlock()
@@ -51,10 +51,10 @@ func (d *urbDevice) recorded() []string {
 // size of the buffer to fill.
 func (d *urbDevice) ControlTransfer(bm, req uint8, value, index uint16, data []byte, timeout uint32) (int, uint32) {
 	if bm&0x80 != 0 {
-		d.record("control %02x %02x %04x %04x in %d %d", bm, req, value, index, len(data), timeout)
+		d.recordf("control %02x %02x %04x %04x in %d %d", bm, req, value, index, len(data), timeout)
 		return copy(data, d.reply), d.status
 	}
-	d.record("control %02x %02x %04x %04x out %x %d", bm, req, value, index, data, timeout)
+	d.recordf("control %02x %02x %04x %04x out %x %d", bm, req, value, index, data, timeout)
 	return len(data), d.status
 }
 
@@ -62,34 +62,34 @@ func (d *urbDevice) ControlTransfer(bm, req uint8, value, index uint16, data []b
 // size of the buffer to fill.
 func (d *urbDevice) BulkOrInterruptTransfer(ep uint8, data []byte, timeout uint32) (int, uint32) {
 	if ep&0x80 != 0 {
-		d.record("bulk %02x in %d %d", ep, len(data), timeout)
+		d.recordf("bulk %02x in %d %d", ep, len(data), timeout)
 		return copy(data, d.reply), d.status
 	}
-	d.record("bulk %02x out %x %d", ep, data, timeout)
+	d.recordf("bulk %02x out %x %d", ep, data, timeout)
 	return len(data), d.status
 }
 
 // IsochTransfer records the request and returns the programmed results.
 func (d *urbDevice) IsochTransfer(ep uint8, flags, start uint32, packets []IsochPacket, data []byte, timeout uint32) ([]IsochPacketResult, []byte, uint32) {
-	d.record("isoch %02x %x %d %v out %x %d", ep, flags, start, packets, data, timeout)
+	d.recordf("isoch %02x %x %d %v out %x %d", ep, flags, start, packets, data, timeout)
 	return d.isoch, d.isochData, d.status
 }
 
 // ClearHalt records the endpoint.
-func (d *urbDevice) ClearHalt(ep uint8) error { d.record("clear halt %02x", ep); return nil }
+func (d *urbDevice) ClearHalt(ep uint8) error { d.recordf("clear halt %02x", ep); return nil }
 
 // CancelTransfer records the request ID.
-func (d *urbDevice) CancelTransfer(id uint32) { d.record("cancel %d", id) }
+func (d *urbDevice) CancelTransfer(id uint32) { d.recordf("cancel %d", id) }
 
 // SelectConfiguration records the configuration value.
 func (d *urbDevice) SelectConfiguration(v uint8) error {
-	d.record("select configuration %d", v)
+	d.recordf("select configuration %d", v)
 	return nil
 }
 
 // SelectInterface records the interface and alternate setting.
 func (d *urbDevice) SelectInterface(n, alt uint8) error {
-	d.record("select interface %d %d", n, alt)
+	d.recordf("select interface %d %d", n, alt)
 	return nil
 }
 

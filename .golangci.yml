@@ -11,6 +11,7 @@ linters:
   default: standard
 
   enable:
+    - asasalint # []any passed as one value to a variadic ...any
     - asciicheck # non-ASCII identifiers
     - bidichk # bidirectional Unicode control characters (Trojan Source)
     - bodyclose
@@ -28,10 +29,14 @@ linters:
     - forcetypeassert # unchecked type assertions panic on unexpected values
     - funlen
     - gocheckcompilerdirectives
+    - gochecksumtype # exhaustive switches over //sumtype interfaces
     - gocognit
     - gocritic
     - godoclint
+    - goprintffuncname # printf-like functions end in f
     - gosec
+    - iface # duplicate or unused interfaces
+    - inamedparam # named parameters in interface methods
     - intrange # for i := range n
     - iotamixing
     - loggercheck
@@ -47,11 +52,14 @@ linters:
     - nilnil
     - noctx
     - nolintlint
+    - nosprintfhostport # host:port built with Sprintf, which breaks IPv6
     - prealloc
     - predeclared
     - reassign
     - recvcheck # mixed value and pointer receivers
     - revive
+    - sloglint # consistent log/slog arguments
+    - testableexamples # examples have output, so go test checks them
     - thelper
     - unconvert # conversions to the type a value already has
     - unparam
