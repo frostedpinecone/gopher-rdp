@@ -76,9 +76,11 @@ func TestMain(m *testing.M) {
 	}
 	switch os.Getenv(windowSessionEnv) {
 	case "1":
-		os.Exit(runSessionChild(false))
+		os.Exit(runSessionChild(false, rdp.KeyboardScancode))
 	case "grab":
-		os.Exit(runSessionChild(true))
+		os.Exit(runSessionChild(true, rdp.KeyboardScancode))
+	case "unicode":
+		os.Exit(runSessionChild(false, rdp.KeyboardUnicode))
 	}
 	m.Run()
 }
@@ -89,7 +91,7 @@ func TestMain(m *testing.M) {
 // private Xvfb display.
 func TestChildWindow(t *testing.T) {
 	requireWindowTest(t)
-	c := startWindowChild(t, false)
+	c := startWindowChild(t, false, rdp.KeyboardScancode)
 	checkBitmaps(c)
 	checkKeyboard(c)
 	checkMouse(c)
@@ -134,7 +136,7 @@ func checkBitmaps(c *windowChild) {
 	})
 }
 
-// checkKeyboard presses and releases a plain and an extended key and
+// checkKeyboard presses and releases plain, function and extended keys and
 // checks the scancodes and flags the child reports.
 func checkKeyboard(c *windowChild) {
 	c.t.Helper()
@@ -146,6 +148,7 @@ func checkKeyboard(c *windowChild) {
 		flags    uint16
 	}{
 		{"a", 0x1E, 0},
+		{"F12", 0x58, 0},
 		{"Right", 0x4D, 0x0100},
 	} {
 		press := le16(k.scancode, k.flags)
@@ -153,6 +156,62 @@ func checkKeyboard(c *windowChild) {
 		c.expect(MsgKeyboard, press)
 		c.run("keyup", k.key)
 		c.expectRelease(k.key, press, le16(k.scancode, k.flags|0x8000))
+	}
+	c.checkRemoteShortcuts(MsgKeyboard)
+}
+
+// checkRemoteShortcuts verifies plain F4, Left Ctrl+F4 and modified
+// Right Ctrl chords reach the remote without ending the session.
+func (c *windowChild) checkRemoteShortcuts(kind byte) {
+	c.t.Helper()
+	key := func(action, name string, code, flags uint16) {
+		c.t.Helper()
+		c.run(action, name)
+		c.expect(kind, le16(code, flags))
+	}
+	f4 := func() {
+		c.t.Helper()
+		key("keydown", "F4", 0x3E, 0)
+		key("keyup", "F4", 0x3E, 0x8000)
+	}
+	f4()
+	key("keydown", "Control_L", 0x1D, 0)
+	f4()
+	key("keyup", "Control_L", 0x1D, 0x8000)
+	for _, mod := range []struct {
+		name        string
+		code, flags uint16
+	}{
+		{"Control_L", 0x1D, 0},
+		{"Shift_L", 0x2A, 0},
+		{"108", 0x38, 0x0100}, // Right Alt.
+		{"Super_L", 0x5B, 0x0100},
+	} {
+		// Keycode 105 presses just Right Ctrl on Xvfb. Release it
+		// between chords so the viewer doesn't start repeating it.
+		c.t.Logf("checking Right Ctrl+%s+F4", mod.name)
+		key("keydown", "105", 0x1D, 0x0100)
+		key("keydown", mod.name, mod.code, mod.flags)
+		f4()
+		key("keyup", mod.name, mod.code, mod.flags|0x8000)
+		key("keyup", "105", 0x1D, 0x8100)
+	}
+}
+
+// disconnect presses Right Ctrl+F4, releasing both keys even if the
+// viewer has already exited. A connected child must ask the broker
+// to shut down the shared session before it exits.
+func (c *windowChild) disconnect(expectRequest bool) {
+	c.t.Helper()
+	c.run("keydown", "105")
+	time.Sleep(inputHold)
+	c.tapKey("F4")
+	c.run("keyup", "105")
+	if expectRequest {
+		c.expect(MsgChildDisconnect, nil)
+	}
+	if err := c.wait(); err != nil {
+		c.t.Fatalf("after Right Ctrl+F4: %v", err)
 	}
 }
 
@@ -246,11 +305,11 @@ type windowChild struct {
 // startWindowChild starts this test binary as a child viewer, which
 // grabs the keyboard while focused when grabKeyboard is true, and waits
 // for its window.
-func startWindowChild(t *testing.T, grabKeyboard bool) *windowChild {
+func startWindowChild(t *testing.T, grabKeyboard bool, mode rdp.KeyboardMode) *windowChild {
 	t.Helper()
 	c := startTestProcess(t, windowChildEnv+"=1")
 	c.send(MsgInit, EncodeInit(0, 0, 0, windowW, windowH,
-		uint8(rdp.KeyboardScancode), true, grabKeyboard))
+		uint8(mode), true, grabKeyboard))
 	c.window = c.findWindow(windowTitle)
 	return c
 }
@@ -376,6 +435,9 @@ func (c *windowChild) poll(kind byte) ([]byte, error) {
 			}
 			if m.kind == kind {
 				return m.payload, nil
+			}
+			if m.kind == MsgChildDisconnect {
+				return nil, fmt.Errorf("child requested a disconnect while waiting for message %d", kind)
 			}
 			c.t.Logf("skipped message %d: %x", m.kind, m.payload)
 		case <-timer.C:

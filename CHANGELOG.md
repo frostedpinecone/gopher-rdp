@@ -102,6 +102,9 @@
   so the Windows key, Alt+Tab and other desktop shortcuts reach the remote
   instead of acting locally, such as opening KDE Plasma's launcher.
   `-grab-keyboard=false` keeps them local.
+- Changed the desktop viewer's disconnect shortcut from F12 to
+  Right Ctrl+F4. F12 now reaches the remote desktop when the viewer
+  receives it. See [session shortcuts](docs/gui-viewer.md#session-shortcuts).
 - NLA sign-in now checks the mechListMIC that the server sends with its
   final SPNEGO token and stops when it does not verify. A server that
   sends none is still accepted.

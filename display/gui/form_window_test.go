@@ -127,8 +127,8 @@ func TestConnectFormWindow(t *testing.T) {
 
 // TestConnectFormSuccessWindow submits the connection form to a stand-in
 // that succeeds. It checks that the form shows the connection for the
-// session delay before the session replaces it, and that F12 then closes
-// the session. It runs only through scripts/gui-window-test.sh.
+// session delay before the session replaces it, then uses Right Ctrl+F4.
+// It runs only through scripts/gui-window-test.sh.
 func TestConnectFormSuccessWindow(t *testing.T) {
 	requireWindowTest(t)
 	c := startTestProcess(t, windowFormEnv+"=succeed")
@@ -171,10 +171,7 @@ func TestConnectFormSuccessWindow(t *testing.T) {
 	mid := center(l.panel)
 	c.waitPixels(size, []pixelWant{{mid.X, mid.Y, black}})
 
-	c.tapKey("F12")
-	if err := c.wait(); err != nil {
-		c.t.Fatalf("after F12: %v", err)
-	}
+	c.disconnect(false)
 }
 
 // expectSubmission checks the options of the form's next submission.

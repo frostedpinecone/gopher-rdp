@@ -92,8 +92,9 @@ just test-gui
 The window tests open a child viewer window, a session viewer and the
 connection form on a private Xvfb display, draw into them and send key,
 mouse and resize events with xdotool. A plain `go test` skips them. They
-need Xvfb, xdotool and ImageMagick. Extra arguments such as `-v` go to
-`go test`.
+need Xvfb, setxkbmap, xdotool and ImageMagick. The script disables virtual
+terminal switching on the private display so the viewer receives
+Ctrl+Alt+F4. Extra arguments such as `-v` go to `go test`.
 
 ```bash
 just test-window
@@ -187,8 +188,9 @@ The repository includes targeted mutation cases.
   placement and clipping, key and mouse flags, resize requests and
   disconnects in a child viewer window, and typing over selections,
   clicks and double clicks, Ctrl+A, Shift+Tab, retries, the success
-  notice and Escape in the connection form, and the extended-key flag
-  both desktop viewers send. Run `just test-window -race` in place of
+  notice and Escape in the connection form. They also check extended
+  keys, F12 forwarding and the Right Ctrl+F4 disconnect shortcut in
+  both desktop viewers. Run `just test-window -race` in place of
   `go test` for these.
 - [GUI keyboard grab cases](../scripts/mutants/gui-keyboard-grab-tests.json)
   check how the desktop viewers find their window, grab and release the

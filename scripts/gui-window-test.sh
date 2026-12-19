@@ -2,7 +2,7 @@
 # File:          gui-window-test.sh
 # Repository:    gopher-rdp
 # Path:          scripts/gui-window-test.sh
-# Last changed:  2026-12-18
+# Last changed:  2026-12-19
 # Summary:       Run the desktop viewer's window tests on a private Xvfb display.
 #
 # Description:
@@ -12,7 +12,7 @@
 #   The form test's connection attempts go to a stand-in that never opens a network
 #   connection. The desktop's DISPLAY, WAYLAND_DISPLAY and session bus are removed from
 #   the environment, so no window or input reaches the desktop. Needs Go, xvfb-run (with
-#   Xvfb and xauth), xdotool and ImageMagick's import.
+#   Xvfb and xauth), setxkbmap, xdotool and ImageMagick's import.
 #   Run it from any directory; it changes to the repository root.
 #
 # Usage:         scripts/gui-window-test.sh [go test flags...]
@@ -28,7 +28,7 @@ Run the desktop viewer's window tests (the Test...Window tests in
 ./display/gui) on a private Xvfb display. Extra flags, such as -v or
 -race, go to go test.
 
-Requires: go, xvfb-run (Xvfb, xauth), xdotool, import (ImageMagick).
+Requires: go, xvfb-run (Xvfb, xauth), setxkbmap, xdotool, import (ImageMagick).
 EOF
 }
 
@@ -40,7 +40,7 @@ case "${1:-}" in
 esac
 
 missing=()
-for tool in go xvfb-run xdotool import; do
+for tool in go xvfb-run setxkbmap xdotool import; do
 	if ! command -v "$tool" >/dev/null 2>&1; then
 		missing+=("$tool")
 	fi
@@ -58,8 +58,11 @@ fi
 
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
+# Let the viewer receive Ctrl+Alt+F4 on the private display. Keep the
+# keymap when setxkbmap disconnects before the first test window opens.
 exec env -u DISPLAY -u WAYLAND_DISPLAY \
 	GOPHER_RDP_WINDOW_TEST=1 \
 	DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null \
-	xvfb-run --auto-display --server-args='-screen 0 1280x800x24' \
+	xvfb-run --auto-display --server-args='-screen 0 1280x800x24 -noreset' \
+	sh -c 'setxkbmap -option srvrkeys:none && exec "$@"' sh \
 	go test -count=1 -tags gui -run '^Test[A-Za-z]*Window$' "$@" ./display/gui

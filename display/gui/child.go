@@ -368,14 +368,17 @@ func (g *childGame) Update() error {
 		return ebiten.Termination
 	}
 	g.grab.update(ebiten.IsFocused() && !g.disconnected.Load())
-	if g.disconnected.Load() {
-		if inpututil.IsKeyJustPressed(ebiten.KeyF12) {
-			return ebiten.Termination
+	if disconnectPressed() {
+		if !g.disconnected.Load() {
+			g.log.Info("hotkey: disconnect")
+			g.sendMsg(MsgChildDisconnect, nil)
 		}
+		return ebiten.Termination
+	}
+	if g.disconnected.Load() {
 		return nil
 	}
 
-	// Hotkeys (intercepted, not forwarded to remote)
 	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
 		if ebiten.IsFullscreen() {
 			// Exit fullscreen → restore initial RDP resolution.
@@ -403,11 +406,6 @@ func (g *childGame) Update() error {
 		g.lastOutW = 0
 		g.lastOutH = 0
 	}
-	if inpututil.IsKeyJustPressed(ebiten.KeyF12) {
-		g.log.Info("hotkey: disconnect")
-		g.sendMsg(MsgChildDisconnect, nil)
-		return ebiten.Termination
-	}
 
 	// Ctrl+V: read local clipboard and send to broker.
 	if inpututil.IsKeyJustPressed(ebiten.KeyV) &&
@@ -430,9 +428,6 @@ func (g *childGame) Update() error {
 	const repeatDelay = 30
 	const repeatInterval = 2
 	for key, entry := range keyMap {
-		if hotkeySet[key] {
-			continue
-		}
 		if g.keyboardMode == rdp.KeyboardUnicode && !controlKeys[key] {
 			continue
 		}

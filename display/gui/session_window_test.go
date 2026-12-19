@@ -16,7 +16,7 @@ import (
 const (
 	// windowSessionEnv makes the test binary run a single-window session
 	// viewer whose key events go to stdout: "1" without the keyboard
-	// grab, "grab" with it.
+	// grab, "grab" with it, "unicode" without the grab in Unicode mode.
 	windowSessionEnv = "GOPHER_RDP_WINDOW_TEST_SESSION"
 	// sessionTestW is the session window's width in pixels.
 	sessionTestW = 640
@@ -105,9 +105,9 @@ func (r *readyGame) Update() error {
 // TestSessionWindow and returns the exit status. Its client never
 // connects; key events go to stdout instead of a server. Closing its
 // stdin marks the session disconnected, as a failed connection does.
-func runSessionChild(grabKeyboard bool) int {
+func runSessionChild(grabKeyboard bool, mode rdp.KeyboardMode) int {
 	opts := &rdp.Options{Host: "session.test", Width: sessionTestW, Height: sessionTestH,
-		NoDPR: true, GrabKeyboard: grabKeyboard}
+		NoDPR: true, GrabKeyboard: grabKeyboard, KeyboardMode: mode}
 	client, err := rdp.NewClient(opts)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "session viewer:", err)
@@ -123,13 +123,20 @@ func runSessionChild(grabKeyboard bool) int {
 		fmt.Fprintln(os.Stderr, "session viewer:", err)
 		return 1
 	}
-	return 0
+	select {
+	case <-client.SessionDone():
+		return 0
+	default:
+		fmt.Fprintln(os.Stderr, "viewer exited without closing the session")
+		return 1
+	}
 }
 
 // TestSessionWindow presses keys in a single-window session viewer and
 // checks the scancodes and flags it sends, including the extended flag
-// of the Windows key, an arrow and the right Ctrl key. F12 then ends the
-// session. It runs only through scripts/gui-window-test.sh, which
+// of the Windows key, an arrow and the right Ctrl key. F12 must reach
+// the server and leave the viewer running for the next key.
+// It runs only through scripts/gui-window-test.sh, which
 // provides a private Xvfb display.
 func TestSessionWindow(t *testing.T) {
 	requireWindowTest(t)
@@ -149,14 +156,13 @@ func TestSessionWindow(t *testing.T) {
 		// Keycode 105 is Right Ctrl: `xdotool keydown Control_R` also
 		// presses Left Ctrl (keycode 37) on Xvfb, which a keyboard does not.
 		{"105", 0x1D, 0x0100},
+		{"F12", 0x58, 0},
 		{"a", 0x1E, 0},
 	} {
 		c.tapKey(k.key)
 		c.expect(msgSessionKey, le16(k.scancode, k.flags))
 		c.expect(msgSessionKey, le16(k.scancode, k.flags|0x8000))
 	}
-	c.tapKey("F12")
-	if err := c.wait(); err != nil {
-		c.t.Fatalf("after F12: %v", err)
-	}
+	c.checkRemoteShortcuts(msgSessionKey)
+	c.disconnect(false)
 }

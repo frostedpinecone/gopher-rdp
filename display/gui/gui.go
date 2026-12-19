@@ -36,7 +36,7 @@ type keyboardSender interface {
 	SendKeyboardExtended(scancode uint16, pressed, extended bool) error
 }
 
-// Ebiten key → RDP scancode mapping
+// keyMap maps viewer keys to RDP scancodes. F11 is reserved for fullscreen.
 var keyMap = map[ebiten.Key]keyEntry{
 	ebiten.KeyEscape:         {0x01, false},
 	ebiten.KeyDigit1:         {0x02, false},
@@ -121,7 +121,6 @@ var keyMap = map[ebiten.Key]keyEntry{
 	ebiten.KeyNumpad3:        {0x51, false},
 	ebiten.KeyNumpad0:        {0x52, false},
 	ebiten.KeyNumpadDecimal:  {0x53, false},
-	ebiten.KeyF11:            {0x57, false},
 	ebiten.KeyF12:            {0x58, false},
 
 	// Extended keys
@@ -173,7 +172,6 @@ var controlKeys = map[ebiten.Key]bool{
 	ebiten.KeyF8:           true,
 	ebiten.KeyF9:           true,
 	ebiten.KeyF10:          true,
-	ebiten.KeyF11:          true,
 	ebiten.KeyF12:          true,
 	ebiten.KeyPrintScreen:  true,
 	ebiten.KeyInsert:       true,
@@ -553,10 +551,15 @@ func setWindow(width, height int, noDPR bool) {
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
 }
 
-// hotkeySet contains keys intercepted as local hotkeys (not forwarded to remote).
-var hotkeySet = map[ebiten.Key]bool{
-	ebiten.KeyF11: true,
-	ebiten.KeyF12: true,
+// disconnectPressed reserves only Right Ctrl+F4 for the local viewer.
+// Left Ctrl+F4 and other combinations remain available to remote apps.
+func disconnectPressed() bool {
+	return inpututil.IsKeyJustPressed(ebiten.KeyF4) &&
+		ebiten.IsKeyPressed(ebiten.KeyControlRight) &&
+		!ebiten.IsKeyPressed(ebiten.KeyControlLeft) &&
+		!ebiten.IsKeyPressed(ebiten.KeyShift) &&
+		!ebiten.IsKeyPressed(ebiten.KeyAlt) &&
+		!ebiten.IsKeyPressed(ebiten.KeyMeta)
 }
 
 func (g *game) Update() error {
@@ -564,15 +567,15 @@ func (g *game) Update() error {
 		return ebiten.Termination
 	}
 	g.grab.update(ebiten.IsFocused() && !g.disconnected.Load())
+	if disconnectPressed() {
+		g.log.LogAttrs(context.Background(), slog.LevelInfo, "hotkey: disconnect")
+		_ = g.client.Close() // Close logs transport errors and always returns nil.
+		return ebiten.Termination
+	}
 	if g.disconnected.Load() {
-		// Show disconnect overlay; F12 or window close exits.
-		if inpututil.IsKeyJustPressed(ebiten.KeyF12) {
-			return ebiten.Termination
-		}
 		return nil
 	}
 
-	// Hotkeys (intercepted, not forwarded to remote)
 	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
 		scale := ebiten.Monitor().DeviceScaleFactor()
 		if g.noDPR {
@@ -608,11 +611,6 @@ func (g *game) Update() error {
 		}
 		g.lastOutW = 0
 		g.lastOutH = 0
-	}
-	if inpututil.IsKeyJustPressed(ebiten.KeyF12) {
-		g.log.LogAttrs(context.Background(), slog.LevelInfo, "hotkey: disconnect")
-		g.client.Close()
-		return ebiten.Termination
 	}
 
 	// Ctrl+Shift+D: dump framebuffer + ebiten screen to PPM files
@@ -678,9 +676,6 @@ func (g *game) Update() error {
 	const repeatDelay = 30
 	const repeatInterval = 2
 	for key, entry := range keyMap {
-		if hotkeySet[key] {
-			continue
-		}
 		if g.keyboardMode == rdp.KeyboardUnicode && !controlKeys[key] {
 			continue
 		}

@@ -38,6 +38,11 @@ need those options.
   browser decoding problems from broader connection failures.
 - `-keyboard scancode` sends physical keys. If the local and remote
   layouts differ, try `-keyboard unicode` for typed text.
+- The browser keeps F11 for fullscreen. The page forwards F12 if the
+  browser delivers it. The [desktop viewer's disconnect shortcut](gui-viewer.md#session-shortcuts)
+  applies only to native windows.
+- Ctrl+V pastes plain text. On macOS, the page translates Cmd+C and
+  Cmd+V to Ctrl+C and Ctrl+V for the remote desktop.
 - Clipboard access depends on browser permissions and user interaction.
   The example session profile disables clipboard sharing. Remove that
   setting only when you want to share clipboard contents.

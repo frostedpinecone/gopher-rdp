@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ebitengine/purego"
+	rdp "github.com/frostedpinecone/gopher-rdp"
 )
 
 // xAlreadyGrabbed is the status of a grab another client holds.
@@ -116,6 +117,7 @@ func TestKeyboardGrabWindow(t *testing.T) {
 		flags    uint16
 	}{
 		{"Super_L", 0x5B, 0x0100},
+		{"F12", 0x58, 0},
 		{"a", 0x1E, 0},
 	} {
 		c.tapKey(k.key)
@@ -130,10 +132,7 @@ func TestKeyboardGrabWindow(t *testing.T) {
 		c.t.Fatal(err)
 	}
 	d.waitGrab(false, "session disconnected")
-	c.tapKey("F12")
-	if err := c.wait(); err != nil {
-		c.t.Fatalf("after F12: %v", err)
-	}
+	c.checkDisconnectedWindow()
 }
 
 // TestChildKeyboardGrabWindow starts a child viewer window whose init
@@ -143,7 +142,7 @@ func TestKeyboardGrabWindow(t *testing.T) {
 // It runs only through scripts/gui-window-test.sh.
 func TestChildKeyboardGrabWindow(t *testing.T) {
 	requireWindowTest(t)
-	c := startWindowChild(t, true)
+	c := startWindowChild(t, true, rdp.KeyboardScancode)
 	d := openTestDisplay(t)
 	c.focus()
 	d.waitGrab(true, "child focused")
@@ -152,6 +151,9 @@ func TestChildKeyboardGrabWindow(t *testing.T) {
 	c.expect(MsgKeyboard, press)
 	c.run("keyup", "a")
 	c.expectRelease("a", press, le16(0x1E, 0x8000))
+	c.tapKey("F12")
+	c.expect(MsgKeyboard, le16(0x58, 0))
+	c.expect(MsgKeyboard, le16(0x58, 0x8000))
 	c.run("windowfocus", "--sync", d.otherWindow())
 	d.waitGrab(false, "another window focused")
 	c.focus()
@@ -160,20 +162,26 @@ func TestChildKeyboardGrabWindow(t *testing.T) {
 		c.t.Fatal(err)
 	}
 	d.waitGrab(false, "broker's pipe closed")
-	c.tapKey("F12")
-	if err := c.wait(); err != nil {
-		c.t.Fatalf("after F12: %v", err)
-	}
+	c.checkDisconnectedWindow()
 }
 
-// TestNoKeyboardGrabWindow runs a session viewer and a child viewer
-// window with the keyboard grab off, and checks that neither holds the
-// keyboard while focused once a key has reached it. The key is the
-// Windows key because a fresh viewer loses the press of a letter typed
-// first. It runs only through scripts/gui-window-test.sh.
+// checkDisconnectedWindow verifies a plain F12 leaves the overlay open.
+func (c *windowChild) checkDisconnectedWindow() {
+	c.t.Helper()
+	title := c.run("getwindowname", c.window)
+	c.tapKey("F12")
+	if got, err := c.xdotool("getwindowname", c.window); err != nil || got != title {
+		c.t.Fatalf("F12 closed the disconnected window %q: %v", title, err)
+	}
+	c.disconnect(false)
+}
+
+// TestNoKeyboardGrabWindow checks that neither viewer grabs the keyboard
+// with the grab off. In Unicode mode F12 still sends a scancode when the
+// desktop leaves the key to the viewer. Run via scripts/gui-window-test.sh.
 func TestNoKeyboardGrabWindow(t *testing.T) {
 	requireWindowTest(t)
-	s := startTestProcess(t, windowSessionEnv+"=1")
+	s := startTestProcess(t, windowSessionEnv+"=unicode")
 	s.window = s.findWindow(`^gopher-rdp$`)
 	if _, err := s.poll(msgSessionReady); err != nil {
 		s.t.Fatal(err)
@@ -187,11 +195,11 @@ func TestNoKeyboardGrabWindow(t *testing.T) {
 		t.Fatal("the session viewer grabbed the keyboard with the grab off")
 	}
 	s.tapKey("F12")
-	if err := s.wait(); err != nil {
-		s.t.Fatalf("after F12: %v", err)
-	}
+	s.expect(msgSessionKey, le16(0x58, 0))
+	s.expect(msgSessionKey, le16(0x58, 0x8000))
+	s.disconnect(false)
 
-	c := startWindowChild(t, false)
+	c := startWindowChild(t, false, rdp.KeyboardUnicode)
 	c.focus()
 	c.tapKey("Super_L")
 	c.expect(MsgKeyboard, le16(0x5B, 0x0100))
@@ -199,4 +207,8 @@ func TestNoKeyboardGrabWindow(t *testing.T) {
 	if d.grabHeld() {
 		t.Fatal("the child window grabbed the keyboard with the grab off")
 	}
+	c.tapKey("F12")
+	c.expect(MsgKeyboard, le16(0x58, 0))
+	c.expect(MsgKeyboard, le16(0x58, 0x8000))
+	c.disconnect(true)
 }

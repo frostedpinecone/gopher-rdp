@@ -286,5 +286,117 @@
     "run": "^TestConnectFormWindow$",
     "old": "return ebiten.RunGameWithOptions(g, windowOptions())",
     "new": "return ebiten.RunGame(g)"
+  },
+  {
+    "name": "Disconnect on a plain F12",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionWindow$",
+    "old": "return inpututil.IsKeyJustPressed(ebiten.KeyF4) &&",
+    "new": "return inpututil.IsKeyJustPressed(ebiten.KeyF12) || inpututil.IsKeyJustPressed(ebiten.KeyF4) &&"
+  },
+  {
+    "name": "Skip the F12 scancode in Unicode mode",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestNoKeyboardGrabWindow$",
+    "old": "ebiten.KeyF12:          true,",
+    "new": "ebiten.KeyF12:          false,"
+  },
+  {
+    "name": "Close a child on F12",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "if disconnectPressed() {",
+    "new": "if disconnectPressed() || inpututil.IsKeyJustPressed(ebiten.KeyF12) {"
+  },
+  {
+    "name": "Let plain F4 disconnect",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionWindow$",
+    "old": "ebiten.IsKeyPressed(ebiten.KeyControlRight) &&",
+    "new": "true &&"
+  },
+  {
+    "name": "Disconnect with either Ctrl key",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "ebiten.IsKeyPressed(ebiten.KeyControlRight) &&\n\t\t!ebiten.IsKeyPressed(ebiten.KeyControlLeft) &&",
+    "new": "ebiten.IsKeyPressed(ebiten.KeyControl) &&"
+  },
+  {
+    "name": "Disconnect with an extra ControlLeft key",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionWindow$",
+    "old": "!ebiten.IsKeyPressed(ebiten.KeyControlLeft)",
+    "new": "true"
+  },
+  {
+    "name": "Disconnect with an extra Shift key",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionWindow$",
+    "old": "!ebiten.IsKeyPressed(ebiten.KeyShift)",
+    "new": "true"
+  },
+  {
+    "name": "Disconnect with an extra Alt key",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionWindow$",
+    "old": "!ebiten.IsKeyPressed(ebiten.KeyAlt)",
+    "new": "true"
+  },
+  {
+    "name": "Disconnect with an extra Meta key",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionWindow$",
+    "old": "!ebiten.IsKeyPressed(ebiten.KeyMeta)",
+    "new": "true"
+  },
+  {
+    "name": "Exit the session window without closing the client",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionWindow$",
+    "old": "_ = g.client.Close() // Close logs transport errors and always returns nil.",
+    "new": ""
+  },
+  {
+    "name": "Close a monitor without notifying the broker",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestNoKeyboardGrabWindow$",
+    "old": "g.sendMsg(MsgChildDisconnect, nil)",
+    "new": ""
+  },
+  {
+    "name": "Ignore the disconnect shortcut while the overlay is visible",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestKeyboardGrabWindow$",
+    "old": "if disconnectPressed() {",
+    "new": "if !g.disconnected.Load() && disconnectPressed() {"
+  },
+  {
+    "name": "Exit on plain F12 while the child overlay is visible",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildKeyboardGrabWindow$",
+    "old": "if disconnectPressed() {",
+    "new": "if disconnectPressed() || (g.disconnected.Load() && inpututil.IsKeyJustPressed(ebiten.KeyF12)) {"
+  },
+  {
+    "name": "Ignore the disconnect shortcut after connecting through the form",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestConnectFormSuccessWindow$",
+    "old": "if disconnectPressed() {",
+    "new": "if false && disconnectPressed() {"
   }
 ]

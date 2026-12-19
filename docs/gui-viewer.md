@@ -26,13 +26,16 @@ form, so you can correct it and try again. Once connected, the form
 says so for two seconds, and then the session fills the same window at
 the window's current size.
 
-Tab and Shift+Tab move between fields and select the text of the field
-they reach, so typing replaces it. Ctrl+A selects a field's text, Shift
-with the arrow keys, Home or End extends a selection, and Ctrl+V pastes.
-A click places the cursor, and a double click selects the field's text.
-Escape or **Quit** closes the window. The form only asks for the
-connection itself; scaling, redirection and other settings still come
-from flags or the profile. Nothing typed into the form is saved.
+Tab and Shift+Tab move between controls and select the text in each
+field they reach. Click to place the cursor. Ctrl+A or a double click
+selects the whole field. Shift with Left, Right, Home or End extends a
+selection. Ctrl+V pastes the first line. Enter in a field connects.
+On a button, Enter or Space activates it. Escape or **Quit** closes
+the form.
+
+The form only asks for the connection itself. Scaling, redirection and
+other settings come from flags or the profile. Nothing typed into the
+form is saved.
 
 You can leave the password empty to sign in on the remote screen, if
 the server allows it. Most servers require Network Level Authentication
@@ -62,6 +65,26 @@ index `P` must be less than the monitor count `N`. The client arranges
 the monitors left to right and shifts the primary to the origin. A
 broker shares the remote session with the viewer processes.
 
+## Session shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| Right Ctrl+F4 | Disconnect the session. In a multi-monitor session this closes all viewer windows. It also exits the disconnected screen. |
+| F11 | Toggle fullscreen for the focused window. Leaving fullscreen restores the initial resolution. |
+| Ctrl+V | With clipboard sharing enabled, offer the local clipboard to the remote desktop. A single window tries an image first, then text. Multiple windows share text. |
+| Ctrl+Shift+R | Redraw the single viewer window from its local framebuffer. |
+| Ctrl+Shift+D | Save diagnostic images in the current working directory in single-window mode. |
+
+Use the **right** Ctrl key and no other modifier to disconnect. Left
+Ctrl+F4, plain F4 and F12 go to the remote desktop when the viewer
+receives them. To disconnect with the mouse, close the viewer window
+or the last remaining monitor window.
+
+The diagnostic shortcuts also send their keys to the remote in scancode
+mode. **Ctrl+Shift+D can save sensitive screen content.** It writes
+`framebuf_*.ppm`, `screen_*.ppm` and any available `surface_*.ppm`
+files. Repeating it can overwrite images with the same names.
+
 ## Input and audio
 
 Use `-keyboard unicode` when the local layout should determine typed
@@ -73,9 +96,12 @@ focus and the session is connected. The desktop's shortcuts, such as the
 Windows key opening KDE Plasma's application launcher, or Alt+Tab, then
 go to the remote desktop. Click another window to use them locally
 again. Use `-grab-keyboard=false`, or `grab-keyboard false` in a
-profile, to leave them to the local desktop. KWin passes them through
-for an X11 window that grabs the keyboard; other desktops have not been
-tried. The viewer does not grab the keyboard on Windows or macOS.
+profile, to leave them to the local desktop. For example, this lets
+KWin use F12 for a drop-down terminal. If the desktop also handles
+Ctrl+F4, use the window controls to disconnect. KWin passes shortcuts
+through for an X11 window that grabs the keyboard. Other Linux desktops
+have not been tested. The viewer does not grab the keyboard on Windows
+or macOS.
 
 The viewer's windows have the X11 window class `gopher-rdp`. With the
 grab off, KDE Plasma can still leave its global shortcuts to the viewer:
