@@ -101,8 +101,8 @@ func encodeCapsPDU(flags uint32) []byte {
 	var payload [16]byte
 	binary.LittleEndian.PutUint16(payload[0:2], 1) // cCapabilitiesSets
 	// payload[2:4] = pad (zero)
-	binary.LittleEndian.PutUint16(payload[4:6], uint16(CBCapsGeneral)) // capType
-	binary.LittleEndian.PutUint16(payload[6:8], 12)                    // length (capType+length+version+flags)
+	binary.LittleEndian.PutUint16(payload[4:6], CBCapsGeneral) // capType
+	binary.LittleEndian.PutUint16(payload[6:8], 12)            // length (capType+length+version+flags)
 	binary.LittleEndian.PutUint32(payload[8:12], CBCapsVersion2)
 	binary.LittleEndian.PutUint32(payload[12:16], flags)
 	return encodePDU(CBClipCaps, 0, payload[:])

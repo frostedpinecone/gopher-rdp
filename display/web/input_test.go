@@ -133,7 +133,7 @@ func TestMicrophonePackets(t *testing.T) {
 	if err := s.handleInput(r, packet); err != nil || len(r.packets) != 1 || !bytes.Equal(r.packets[0], packet[7:]) {
 		t.Fatalf("matching packet got %x, err %v", r.packets, err)
 	}
-	for i := range len(packet) {
+	for i := range packet {
 		if err := s.handleInput(r, packet[:i]); err != nil || len(r.packets) != 1 {
 			t.Fatalf("truncated at %d bytes, got %x, err %v", i, r.packets, err)
 		}

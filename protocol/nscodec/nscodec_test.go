@@ -360,7 +360,7 @@ func TestPlaneLengths(t *testing.T) {
 		t.Errorf("empty bitmap: %v", err)
 	}
 	header[0], header[4] = 1, 1
-	pixels, planesBuf, err := Decompress(dst, scratch, 3, 3, append(header, 42), nil)
+	pixels, planesBuf, err := Decompress(dst, scratch, 3, 3, slices.Concat(header, []byte{42}), nil)
 	if !errors.Is(err, errTruncatedPayload) || len(pixels) != 1 || len(planesBuf) != 1 ||
 		&pixels[0] != &dst[0] || &planesBuf[0] != &scratch[0] || dst[0] != 77 || scratch[0] != 66 {
 		t.Errorf("short payload: %v, pixels %x, planes %x", err, pixels, planesBuf)

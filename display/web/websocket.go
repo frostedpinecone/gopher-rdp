@@ -2,7 +2,7 @@ package web
 
 import (
 	"bufio"
-	"crypto/sha1"
+	"crypto/sha1" //nolint:gosec // G505: RFC 6455 derives Sec-WebSocket-Accept with SHA-1
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -90,7 +90,7 @@ func upgradeWebSocket(w http.ResponseWriter, r *http.Request) (*wsConn, error) {
 	}
 
 	// Compute accept key: SHA1(key + magic GUID) → base64
-	h := sha1.New()
+	h := sha1.New() //nolint:gosec // G401: RFC 6455 derives Sec-WebSocket-Accept with SHA-1
 	h.Write([]byte(key))
 	h.Write([]byte(wsMagicGUID))
 	acceptKey := base64.StdEncoding.EncodeToString(h.Sum(nil))

@@ -456,7 +456,7 @@ func BenchmarkEncodeIMAADPCM(b *testing.B) {
 	}
 	dst := make([]byte, 4+(spb-1+1)/2)
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for range b.N {
 		EncodeIMAADPCM(samples, 1, spb, dst, nil)
 	}
 }
@@ -472,7 +472,7 @@ func BenchmarkEncodeIMAADPCM_Stereo(b *testing.B) {
 	chunks := (spb - 1 + 7) / 8
 	dst := make([]byte, 8+chunks*4*2)
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for range b.N {
 		EncodeIMAADPCM(samples, 2, spb, dst, nil)
 	}
 }
@@ -487,7 +487,7 @@ func BenchmarkEncodeMSADPCM(b *testing.B) {
 	}
 	dst := make([]byte, blockAlign)
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for range b.N {
 		encodeMSADPCM(samples, 1, spb, blockAlign, dst)
 	}
 }
@@ -503,7 +503,7 @@ func BenchmarkEncodeMSADPCM_Stereo(b *testing.B) {
 	}
 	dst := make([]byte, blockAlign)
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for range b.N {
 		encodeMSADPCM(samples, 2, spb, blockAlign, dst)
 	}
 }

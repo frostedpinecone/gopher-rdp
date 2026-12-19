@@ -212,7 +212,11 @@ func TestDibToPNG_32bit(t *testing.T) {
 	// NRGBA pixel: R=0, G=255, B=0, A=128.
 	// img.At().RGBA() returns premultiplied values scaled to 0..65535,
 	// so verify via the underlying NRGBA model directly.
-	nrgba := img.(*image.NRGBA).NRGBAAt(0, 0)
+	decoded, ok := img.(*image.NRGBA)
+	if !ok {
+		t.Fatalf("decoded a %T, want *image.NRGBA", img)
+	}
+	nrgba := decoded.NRGBAAt(0, 0)
 	if nrgba.G != 0xFF || nrgba.A != 0x80 {
 		t.Errorf("pixel = NRGBA(%d,%d,%d,%d), want G=255,A=128", nrgba.R, nrgba.G, nrgba.B, nrgba.A)
 	}

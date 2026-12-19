@@ -196,7 +196,8 @@ func pngToDIB(pngData []byte) ([]byte, error) {
 	for y := range h {
 		dst := dib[bihSize+(h-1-y)*w*4:]
 		for x := range w {
-			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+			// NRGBAModel always converts to color.NRGBA.
+			c, _ := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
 			dst[4*x], dst[4*x+1], dst[4*x+2], dst[4*x+3] = c.B, c.G, c.R, c.A
 		}
 	}

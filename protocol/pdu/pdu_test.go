@@ -115,7 +115,7 @@ func TestDecodeDemandActiveTruncated(t *testing.T) {
 		t.Fatalf("empty capability list without session ID = %+v, %v", da, err)
 	}
 
-	for n := range len(payload) {
+	for n := range payload {
 		if _, err := DecodeDemandActive(slog.Default(), payload[:n]); err == nil {
 			t.Errorf("accepted a %d-byte payload", n)
 		}

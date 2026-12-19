@@ -115,7 +115,7 @@ func inverseDWT1D(out []int16, low, high []int16, n int) {
 
 	// Reconstruct odd samples (predict step inverse).
 	// Middle iterations: eRight = out[2*i+2].
-	for i := 0; i < n-1; i++ {
+	for i := range n - 1 {
 		out[2*i+1] = (high[i] << 1) + ((out[2*i] + out[2*i+2]) >> 1)
 	}
 	// Peel last iteration: eRight = eLeft (symmetric extension).

@@ -118,7 +118,7 @@ func idwtHoriz(low []int16, lowStep int, high []int16, highStep int,
 		x2 := x0
 		xi := 0
 
-		for j := 0; j < nHigh-1; j++ {
+		for range nHigh - 1 {
 			h1 := int32(pH[hi])
 			hi++
 			l0 = int32(pL[li])
@@ -194,7 +194,7 @@ func idwtVertCol4(low []int16, lowStep int, high []int16, highStep int,
 	x0c, x0d := clampi16(l0c-h0c), clampi16(l0d-h0d)
 	x2a, x2b, x2c, x2d := x0a, x0b, x0c, x0d
 
-	for j := 0; j < nHigh-1; j++ {
+	for range nHigh - 1 {
 		h1a, h1b := int32(high[hOff]), int32(high[hOff+1])
 		h1c, h1d := int32(high[hOff+2]), int32(high[hOff+3])
 		hOff += highStep
@@ -330,7 +330,7 @@ func idwtVertCol1(low []int16, lowStep int, high []int16, highStep int,
 	x0 := clampi16(l0 - h0)
 	x2 := x0
 
-	for j := 0; j < nHigh-1; j++ {
+	for range nHigh - 1 {
 		h1 := int32(high[hOff])
 		hOff += highStep
 		l0 = int32(low[lOff])

@@ -240,7 +240,7 @@ func BenchmarkDecodeIMAADPCM(b *testing.B) {
 	src := buildIMAMonoBlock(0, 20, nibbleBytes)
 	dst := make([]int16, spb)
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for range b.N {
 		decodeBlocks(WaveFormatIMAADPCM, src, 1, spb, len(src), dst)
 	}
 }
@@ -256,7 +256,7 @@ func BenchmarkDecodeIMAADPCM_Stereo(b *testing.B) {
 	src := buildIMAStereoBlock(0, 0, 20, 20, nibbleBytes)
 	dst := make([]int16, spb*2)
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for range b.N {
 		decodeBlocks(WaveFormatIMAADPCM, src, 2, spb, len(src), dst)
 	}
 }
@@ -275,7 +275,7 @@ func BenchmarkDecodeMSADPCM(b *testing.B) {
 	}
 	dst := make([]int16, spb)
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for range b.N {
 		decodeBlocks(WaveFormatADPCM, blk, 1, spb, blockAlign, dst)
 	}
 }

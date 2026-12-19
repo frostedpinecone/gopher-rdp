@@ -188,7 +188,7 @@ func BenchmarkDecodeOrders(b *testing.B) {
 
 	b.ResetTimer()
 	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
+	for range b.N {
 		state.LastOrderType = 0
 		DecodeOrders(&state, data, 10, noop)
 	}
@@ -220,7 +220,7 @@ func BenchmarkRenderGlyphIndex(b *testing.B) {
 
 	b.ResetTimer()
 	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
+	for range b.N {
 		_, _, _, _, _, buf = RenderGlyphIndex(buf, s, &cache, 24, nil)
 	}
 }

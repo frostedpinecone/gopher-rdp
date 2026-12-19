@@ -333,7 +333,7 @@ func (h *Handler) handleServerFormats(body []byte) {
 	h.serverFormats = h.serverFormats[:0]
 	h.clientFormats = h.clientFormats[:0]
 	off := formatsHeaderSize
-	for i := 0; i < int(numFormats); i++ {
+	for i := range int(numFormats) {
 		f, consumed, err := decodeAudioFormat(body, off)
 		if err != nil {
 			h.log.LogAttrs(context.Background(), slog.LevelWarn, "audio format decode error", slog.Any("err", err))

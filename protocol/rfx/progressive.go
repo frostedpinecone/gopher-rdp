@@ -16,7 +16,14 @@ var tilePixelPool = sync.Pool{
 }
 
 // GetTileBuffer returns a 64x64 RGBA pixel buffer from the pool.
-func GetTileBuffer() []byte { return *tilePixelPool.Get().(*[]byte) }
+func GetTileBuffer() []byte {
+	b, ok := tilePixelPool.Get().(*[]byte)
+	if !ok {
+		// The pool only holds tile buffers; New makes one when it is empty.
+		return make([]byte, tileSize*tileSize*4)
+	}
+	return *b
+}
 
 // ReleaseTileBuffer returns a tile pixel buffer to the pool.
 func ReleaseTileBuffer(b []byte) {

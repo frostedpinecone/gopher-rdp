@@ -68,7 +68,7 @@ func TestBresenhamDiagonal(t *testing.T) {
 	DrawLineTo(fb, w, h, s, 24, nil)
 	stride := w * 4
 	// Diagonal: each (i,i) from 0..4 should be set
-	for i := 0; i <= 4; i++ {
+	for i := range 5 {
 		off := (h-1-i)*stride + i*4
 		if fb[off] != 0xFF || fb[off+1] != 0xFF || fb[off+2] != 0xFF {
 			t.Errorf("pixel(%d,%d) not white", i, i)
