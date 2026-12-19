@@ -92,9 +92,12 @@ just test-gui
 The window tests open a child viewer window, a session viewer and the
 connection form on a private Xvfb display, draw into them and send key,
 mouse and resize events with xdotool. A plain `go test` skips them. They
-need Xvfb, setxkbmap, xdotool and ImageMagick. The script disables virtual
-terminal switching on the private display so the viewer receives
-Ctrl+Alt+F4. Extra arguments such as `-v` go to `go test`.
+need `xvfb-run` with `--auto-display`, Xvfb, xauth, timeout, setxkbmap,
+xdotool and ImageMagick. The [launcher](../scripts/gui-window-test.sh)
+uses `--wait=0` when available. It gives setxkbmap up to three seconds
+to configure the private display so the viewer receives Ctrl+Alt+F4.
+If setup fails, the tests never start. Extra arguments such as `-v`
+go to `go test`.
 
 ```bash
 just test-window
@@ -190,8 +193,8 @@ The repository includes targeted mutation cases.
   clicks and double clicks, Ctrl+A, Shift+Tab, retries, the success
   notice and Escape in the connection form. They also check extended
   keys, F12 forwarding and the Right Ctrl+F4 disconnect shortcut in
-  both desktop viewers. Run `just test-window -race` in place of
-  `go test` for these.
+  both desktop viewers. Use the [GUI mutation command](#run-a-gui-mutation-case)
+  below for individual cases.
 - [GUI keyboard grab cases](../scripts/mutants/gui-keyboard-grab-tests.json)
   check how the desktop viewers find their window, grab and release the
   keyboard as focus, the session and `-grab-keyboard` require, and hand
@@ -317,6 +320,24 @@ In a disposable copy, run the named package with the case's `run` filter.
 Confirm the test passes first. Replace `old` with `new` once in `file`,
 then repeat the test. Confirm it fails on the intended assertion. A build
 error leaves the case unverified. Start each case from an unchanged copy.
+
+### Run a GUI mutation case
+
+From the root of a disposable copy, run the case's exact `package` and
+`run` filter before and after the edit. For example, check the broker's
+disconnect message on a fresh private display.
+
+```bash
+go test -count=1 -race -tags gui \
+  -exec "'$PWD/scripts/gui-window-test.sh' --exec" \
+  -run '^TestBrokerDisconnect$' ./display/gui
+```
+
+The `--exec` mode runs the test binary in its package directory and
+preserves its arguments and exit status. Use the same launcher for both
+the window and keyboard grab lists. The regular `just test-window` recipe
+selects only tests whose names end in `Window`, so it skips cases such
+as `TestBrokerDisconnect`.
 
 ## Resources
 

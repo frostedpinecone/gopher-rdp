@@ -12,23 +12,26 @@
 #   The form test's connection attempts go to a stand-in that never opens a network
 #   connection. The desktop's DISPLAY, WAYLAND_DISPLAY and session bus are removed from
 #   the environment, so no window or input reaches the desktop. Needs Go, xvfb-run (with
-#   Xvfb and xauth), setxkbmap, xdotool and ImageMagick's import.
-#   Run it from any directory; it changes to the repository root.
+#   Xvfb and xauth), timeout, setxkbmap, xdotool and ImageMagick's import.
+#   The default mode runs go test from the repository root. With --exec, run a
+#   test binary in its package directory, as required by go test -exec.
 #
 # Usage:         scripts/gui-window-test.sh [go test flags...]
-#                Extra flags such as -v or -race go to go test.
+#                scripts/gui-window-test.sh --exec TEST_BINARY [arguments...]
 
 set -euo pipefail
 
 usage() {
 	cat <<'EOF'
 Usage: scripts/gui-window-test.sh [go test flags...]
+       scripts/gui-window-test.sh --exec TEST_BINARY [arguments...]
 
 Run the desktop viewer's window tests (the Test...Window tests in
 ./display/gui) on a private Xvfb display. Extra flags, such as -v or
--race, go to go test.
+-race, go to go test. With --exec, run the supplied test binary in
+the current directory on the same kind of private display.
 
-Requires: go, xvfb-run (Xvfb, xauth), setxkbmap, xdotool, import (ImageMagick).
+Requires: go, xvfb-run (Xvfb, xauth), timeout, setxkbmap, xdotool, import (ImageMagick).
 EOF
 }
 
@@ -37,10 +40,21 @@ case "${1:-}" in
 	usage
 	exit 0
 	;;
+--exec)
+	shift
+	if (($# == 0)); then
+		usage >&2
+		exit 2
+	fi
+	;;
+*)
+	cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
+	set -- go test -count=1 -tags gui -run '^Test[A-Za-z]*Window$' "$@" ./display/gui
+	;;
 esac
 
 missing=()
-for tool in go xvfb-run setxkbmap xdotool import; do
+for tool in go xvfb-run Xvfb xauth timeout setxkbmap xdotool import; do
 	if ! command -v "$tool" >/dev/null 2>&1; then
 		missing+=("$tool")
 	fi
@@ -56,13 +70,25 @@ if ! xvfb_help=$(xvfb-run --help 2>&1) || ! grep -q -- '--auto-display' <<<"$xvf
 	exit 1
 fi
 
-cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
+# Some xvfb-run versions still sleep after Xvfb reports its display number.
+xvfb_args=(--auto-display --server-args='-screen 0 1280x800x24 -noreset')
+if grep -Eq -- '--wait(=|[[:space:]]|$)' <<<"$xvfb_help"; then
+	xvfb_args+=(--wait=0)
+fi
 
-# Let the viewer receive Ctrl+Alt+F4 on the private display. Keep the
-# keymap when setxkbmap disconnects before the first test window opens.
-exec env -u DISPLAY -u WAYLAND_DISPLAY \
+# A successful keymap change confirms that the private X server is ready
+# and lets the viewer receive Ctrl+Alt+F4. Keep it across client exits.
+exec env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET \
 	GOPHER_RDP_WINDOW_TEST=1 \
 	DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null \
-	xvfb-run --auto-display --server-args='-screen 0 1280x800x24 -noreset' \
-	sh -c 'setxkbmap -option srvrkeys:none && exec "$@"' sh \
-	go test -count=1 -tags gui -run '^Test[A-Za-z]*Window$' "$@" ./display/gui
+	xvfb-run "${xvfb_args[@]}" bash -c '
+		if [[ ! ${DISPLAY:-} =~ ^:[0-9]+$ ]]; then
+			echo "gui-window-test.sh: Xvfb did not provide a local display" >&2
+			exit 1
+		fi
+		if ! timeout 3s setxkbmap -option srvrkeys:none; then
+			echo "gui-window-test.sh: cannot configure Xvfb on $DISPLAY" >&2
+			exit 1
+		fi
+		exec "$@"
+	' bash "$@"
