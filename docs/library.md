@@ -67,6 +67,14 @@ It illustrates the lifecycle with a placeholder host and no credentials.
    reconnect enabled, track `OnReconnecting`, `OnReconnected` and
    `OnDisconnect`. A server-initiated disconnect ends the session.
 
+Call `Close()` to stop automatic recovery, including from
+`OnReconnecting`. It cancels the retry delay or pending dial and closes
+the socket if setup is already in progress. This also applies when a
+resize requires a new connection. The worker finishes cleanup in the
+background after any active callback returns. A canceled reconnect
+triggers neither `OnReconnected` nor `OnDisconnect`. Repeated calls to
+`Close()` are safe. Create a new client to connect again after closing.
+
 ## Work with a connected client
 
 | Task | API and ownership |

@@ -153,10 +153,11 @@ type Client struct {
 	stateMu sync.RWMutex
 
 	// Network
-	conn     net.Conn
-	tpktConn *tpkt.Conn
-	tlsConn  *tls.Conn
-	writeMu  sync.Mutex // serializes all outgoing writes
+	dialContext func(context.Context, string, string) (net.Conn, error)
+	conn        net.Conn // replace under closeMu so Close can interrupt a reconnect
+	tpktConn    *tpkt.Conn
+	tlsConn     *tls.Conn
+	writeMu     sync.Mutex // serializes all outgoing writes
 
 	// Negotiated parameters
 	selectedProtocol uint32
@@ -297,6 +298,8 @@ type Client struct {
 	lastReceived atomic.Int64
 
 	// Control
+	lifetime        context.Context // canceled by Close, survives individual connections
+	cancel          context.CancelFunc
 	done            chan struct{}
 	receiveLoopDone chan struct{} // closed when receiveLoop exits
 	closeMu         sync.Mutex
@@ -316,8 +319,12 @@ func NewClient(opts *Options) (*Client, error) {
 		return nil, err
 	}
 
+	lifetime, cancel := context.WithCancel(context.Background())
 	return &Client{
 		opts:         opts,
+		lifetime:     lifetime,
+		cancel:       cancel,
+		dialContext:  (&net.Dialer{}).DialContext,
 		setupTimeout: defaultSetupTimeout,
 		log:          opts.Logger.With("component", "RDP"),
 		logTpkt:      opts.Logger.With("component", "TPKT"),
@@ -339,7 +346,13 @@ func NewClient(opts *Options) (*Client, error) {
 // Connect dials the server and blocks through session negotiation.
 // On success the client receives updates in the background.
 func (c *Client) Connect() error {
+	c.closeMu.Lock()
+	if c.closed {
+		c.closeMu.Unlock()
+		return net.ErrClosed
+	}
 	c.setState(StateConnecting)
+	c.closeMu.Unlock()
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "connecting",
 		slog.String("addr", net.JoinHostPort(c.opts.Host, strconv.Itoa(c.opts.Port))))
 	if err := c.redial(); err != nil {
@@ -353,7 +366,10 @@ func (c *Client) Connect() error {
 		c.abortConnect()
 		return err
 	}
-	c.startSession()
+	if err := c.startSession(); err != nil {
+		return err
+	}
+	c.log.LogAttrs(context.Background(), slog.LevelInfo, "connection established", slog.String("state", c.State().String()))
 	return nil
 }
 
@@ -374,11 +390,21 @@ func (c *Client) redial() error {
 	if c.conn != nil {
 		c.logCloseError(c.conn.Close())
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), c.setupTimeout)
+	ctx, cancel := context.WithTimeout(c.lifetime, c.setupTimeout)
 	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(c.opts.Host, strconv.Itoa(c.opts.Port)))
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	conn, err := c.dialContext(ctx, "tcp", net.JoinHostPort(c.opts.Host, strconv.Itoa(c.opts.Port)))
 	if err != nil {
 		return err
+	}
+	// Close may have canceled a dial just as it succeeded.
+	c.closeMu.Lock()
+	defer c.closeMu.Unlock()
+	if c.closed {
+		c.logCloseError(conn.Close())
+		return net.ErrClosed
 	}
 	c.conn, c.tlsConn = conn, nil
 	c.tpktConn = tpkt.NewConn(conn, c.logTpkt)
@@ -543,12 +569,16 @@ func (c *Client) joinSession() error {
 
 // startSession prepares the drawing state and starts the receive loop
 // and, when enabled, the heartbeat.
-func (c *Client) startSession() {
+func (c *Client) startSession() error {
 	c.framebuf = NewFramebuffer(int(c.opts.Width), int(c.opts.Height))
 	c.bitmapCache.Init([orders.NumBitmapCaches]int{600, 600, 2048, 4096, 2048})
 	c.desktopSaveBuf = new(orders.DesktopSaveCache)
 
-	c.log.LogAttrs(context.Background(), slog.LevelInfo, "connection established", slog.String("state", c.State().String()))
+	c.closeMu.Lock()
+	defer c.closeMu.Unlock()
+	if c.closed {
+		return net.ErrClosed
+	}
 	c.connectedAt = time.Now()
 	c.setState(StateConnected)
 
@@ -559,6 +589,7 @@ func (c *Client) startSession() {
 		go c.keepAliveLoop()
 		go c.heartbeatLoop()
 	}
+	return nil
 }
 
 // negotiateX224WithFallback tries progressively weaker security protocols:
@@ -692,7 +723,7 @@ func (c *Client) upgradeTLS() error {
 	}
 
 	tlsConn := tls.Client(c.conn, tlsConfig)
-	ctx, cancel := context.WithTimeout(context.Background(), c.setupTimeout)
+	ctx, cancel := context.WithTimeout(c.lifetime, c.setupTimeout)
 	defer cancel()
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		return fmt.Errorf("%w: %w", ErrTLSFailed, err)
@@ -1745,6 +1776,14 @@ func (c *Client) heartbeatLoop() {
 	}
 }
 
+// waitForReceiver lets the old reader finish dispatching before the
+// reconnect worker resets or closes the handlers. Close the socket first.
+func (c *Client) waitForReceiver() {
+	if c.receiveLoopDone != nil {
+		<-c.receiveLoopDone
+	}
+}
+
 // resetForReconnect closes network connections and resets negotiated state,
 // preparing the client for a fresh Connect() call. Callbacks, the
 // auto-reconnect cookie and reusable buffers are preserved.
@@ -1752,6 +1791,7 @@ func (c *Client) resetForReconnect() {
 	// Mark disconnected first so new Send* calls return ErrNotConnected.
 	c.setState(StateDisconnected)
 	c.closeTransport()
+	c.waitForReceiver()
 	c.clearConnection()
 	c.closeHandlers()
 	c.clearHandlers()
@@ -1759,19 +1799,23 @@ func (c *Client) resetForReconnect() {
 
 	c.receiveLoopDone = nil
 	c.closeMu.Lock()
-	c.closed = false
-	c.done = make(chan struct{})
+	if !c.closed {
+		c.done = make(chan struct{})
+	}
 	c.closeMu.Unlock()
 }
 
 // clearConnection forgets the connection and what was negotiated on it:
 // the security protocol, channels, server data and the share.
 func (c *Client) clearConnection() {
+	c.closeMu.Lock()
+	c.conn = nil
+	c.closeMu.Unlock()
+
 	// Take writeMu to wait for any in-flight sendDataPDU/sendChannelData
 	// to finish, then zero the fields they read.
 	c.writeMu.Lock()
 	c.tlsConn = nil
-	c.conn = nil
 	c.tpktConn = nil
 	c.crypto = nil
 	c.userChannelID = 0
@@ -1846,36 +1890,57 @@ func (c *Client) clearDrawing() {
 
 // reconnectLoop attempts to re-establish the connection with retries.
 func (c *Client) reconnectLoop() {
-	defer func() {
-		c.closeMu.Lock()
-		c.reconnecting = false
-		c.closeMu.Unlock()
-	}()
-
 	limit := c.opts.MaxReconnectAttempts
-
 	const reconnectDelay = 3 * time.Second
 
 	for attempt := 1; limit == 0 || attempt <= limit; attempt++ {
 		c.log.LogAttrs(context.Background(), slog.LevelWarn, "reconnecting", slog.Int("attempt", attempt), slog.Duration("delay", reconnectDelay))
-		time.Sleep(reconnectDelay)
+		select {
+		case <-c.lifetime.Done():
+			c.finishReconnect(context.Canceled)
+			return
+		case <-time.After(reconnectDelay):
+		}
 		c.resetForReconnect()
 		if err := c.Connect(); err != nil {
+			if c.lifetime.Err() != nil {
+				c.finishReconnect(err)
+				return
+			}
 			c.log.LogAttrs(context.Background(), slog.LevelError, "reconnect attempt failed", slog.Int("attempt", attempt), slog.Any("err", err))
 			continue
 		}
-		c.log.LogAttrs(context.Background(), slog.LevelInfo, "reconnected successfully")
-		if fn := loadCallback(c, &c.onReconnected); fn != nil {
-			fn()
+		c.finishReconnect(nil)
+		return
+	}
+	c.finishReconnect(fmt.Errorf("%w: %d attempts exhausted", ErrReconnectFailed, limit))
+}
+
+// finishReconnect hands the client back to the caller. During a reconnect
+// Close interrupts the transport, but only the worker can safely clean up
+// handlers created during negotiation. Never publish a canceled attempt.
+func (c *Client) finishReconnect(err error) {
+	c.closeMu.Lock()
+	c.reconnecting = false
+	if c.closed {
+		c.closeMu.Unlock()
+		c.setState(StateDisconnected)
+		c.waitForReceiver()
+		c.closeHandlers()
+		return
+	}
+	if err != nil {
+		c.closed = true
+	}
+	c.closeMu.Unlock()
+	if err != nil {
+		if fn := loadCallback(c, &c.onDisconnect); fn != nil {
+			fn(err)
 		}
 		return
 	}
-
-	c.closeMu.Lock()
-	c.closed = true
-	c.closeMu.Unlock()
-	if fn := loadCallback(c, &c.onDisconnect); fn != nil {
-		fn(fmt.Errorf("%w: %d attempts exhausted", ErrReconnectFailed, limit))
+	if fn := loadCallback(c, &c.onReconnected); fn != nil {
+		fn()
 	}
 }
 
@@ -1890,40 +1955,17 @@ func (c *Client) resizeViaReconnect() {
 	}
 	c.reconnecting = true
 	close(c.done)
-	// Close connection to unblock any goroutines stuck in reads/writes.
-	c.closeTransport()
-	recvDone := c.receiveLoopDone
 	c.closeMu.Unlock()
-
-	// Wait for receiveLoop to finish dispatching before resetting state.
-	if recvDone != nil {
-		<-recvDone
-	}
+	// Stop dispatching updates before notifying the viewer.
+	c.closeTransport()
+	c.waitForReceiver()
 
 	if fn := loadCallback(c, &c.onReconnecting); fn != nil {
 		fn()
 	}
 
 	c.resetForReconnect()
-	if err := c.Connect(); err != nil {
-		c.log.LogAttrs(context.Background(), slog.LevelError, "resize reconnect failed", slog.Any("err", err))
-		c.closeMu.Lock()
-		c.reconnecting = false
-		c.closed = true
-		c.closeMu.Unlock()
-		if fn := loadCallback(c, &c.onDisconnect); fn != nil {
-			fn(err)
-		}
-		return
-	}
-	c.log.LogAttrs(context.Background(), slog.LevelInfo, "resize reconnect successful",
-		slog.Int("width", int(c.opts.Width)), slog.Int("height", int(c.opts.Height)))
-	c.closeMu.Lock()
-	c.reconnecting = false
-	c.closeMu.Unlock()
-	if fn := loadCallback(c, &c.onReconnected); fn != nil {
-		fn()
-	}
+	c.finishReconnect(c.Connect())
 }
 
 // handleDisconnect is called when the connection is lost.
@@ -3915,17 +3957,33 @@ func (c *Client) RefreshRect(x, y, width, height int) error {
 		pdu.EncodeRefreshRect(clampUint16(x), clampUint16(y), clampUint16(x+width-1), clampUint16(y+height-1)))
 }
 
-// Close closes the RDP connection. It returns nil; failures to close the
-// network connection are logged at debug level.
+// Close stops the client, including any pending or in-progress reconnect.
+// It is safe to call repeatedly and from [Client.OnReconnecting].
+// The reconnect worker finishes cleanup asynchronously. Close returns
+// nil and logs network close errors at debug level.
 func (c *Client) Close() error {
 	c.closeMu.Lock()
 	defer c.closeMu.Unlock()
 
-	if c.closed || c.reconnecting {
+	if c.closed {
 		return nil
 	}
 	c.closed = true
-	close(c.done)
+	c.cancel()
+	select {
+	case <-c.done: // The previous connection has already ended.
+	default:
+		close(c.done)
+	}
+	if c.reconnecting {
+		// Interrupt blocked setup reads and writes without touching the
+		// TLS and channel handlers that the worker is still setting up.
+		c.setState(StateDisconnected)
+		if c.conn != nil {
+			c.logCloseError(c.conn.Close())
+		}
+		return nil
+	}
 
 	c.setState(StateDisconnected)
 	c.closeTransport()

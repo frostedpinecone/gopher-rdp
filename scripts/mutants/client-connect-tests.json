@@ -156,8 +156,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
-    "old": "tlsConn := tls.Client(c.conn, tlsConfig)\n\tctx, cancel := context.WithTimeout(context.Background(), c.setupTimeout)",
-    "new": "tlsConn := tls.Client(c.conn, tlsConfig)\n\tctx, cancel := context.WithCancel(context.Background())"
+    "old": "tlsConn := tls.Client(c.conn, tlsConfig)\n\tctx, cancel := context.WithTimeout(c.lifetime, c.setupTimeout)",
+    "new": "tlsConn := tls.Client(c.conn, tlsConfig)\n\tctx, cancel := context.WithCancel(c.lifetime)"
   },
   {
     "name": "Close only the TCP connection in Close",

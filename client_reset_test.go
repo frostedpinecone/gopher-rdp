@@ -127,7 +127,7 @@ func newLiveSession(t *testing.T) *liveSession {
 	c.pointerCache[5] = &PointerUpdate{}
 	c.framebuf, c.scrBltBuf = NewFramebuffer(4, 4), make([]byte, 16)
 	c.receiveLoopDone = make(chan struct{})
-	c.closed = true
+	close(c.receiveLoopDone)
 	c.setState(StateConnected)
 	if n := openFiles(t, s.drive); n == 0 {
 		t.Fatal("the redirected drive is not open")
@@ -198,7 +198,6 @@ func TestResetForReconnect(t *testing.T) {
 func TestCloseStopsHandlers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newLiveSession(t)
-		s.c.closed = false
 		if err := s.c.Close(); err != nil {
 			t.Fatal(err)
 		}

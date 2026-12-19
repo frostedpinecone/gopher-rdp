@@ -233,6 +233,11 @@ The repository includes targeted mutation cases.
   refused credentials, certificate checks, the TLS time limit and that
   every failed attempt closes its connection. The
   [fake server](../client_connect_test.go) runs on a loopback port.
+- [Reconnect cases](../scripts/mutants/client-reconnect-tests.json) check
+  cancellation during the retry delay, dialing and setup, including
+  resize. The [tests](../client_reconnect_test.go) use in-memory sockets
+  and a simulated clock to close the client on either side of the final
+  handshake and check which callbacks run.
 - [Receive path cases](../scripts/mutants/client-receive-tests.json)
   check static virtual channel reassembly and its limits, bulk
   compression, fast-path fragments and the receive loop's dispatch.

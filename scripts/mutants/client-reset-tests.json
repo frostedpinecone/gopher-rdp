@@ -56,19 +56,19 @@
     "new": ""
   },
   {
-    "name": "resetForReconnect: drop c.closed = false",
+    "name": "resetForReconnect: replace Done after Close",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
-    "old": "\tc.closed = false\n",
-    "new": ""
+    "run": "^TestCloseBeforeReconnectDial$/^resize_callback$",
+    "old": "\tif !c.closed {\n\t\tc.done = make(chan struct{})",
+    "new": "\tif true {\n\t\tc.done = make(chan struct{})"
   },
   {
     "name": "resetForReconnect: drop c.done = make(chan struct{})",
     "file": "client.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
-    "old": "\tc.done = make(chan struct{})\n",
+    "old": "\t\tc.done = make(chan struct{})\n",
     "new": ""
   },
   {

@@ -1,0 +1,122 @@
+[
+  {
+    "name": "Ignore Close during a reconnect",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCloseDuringReconnectSetup$/^partial$",
+    "old": "if c.closed {\n\t\treturn nil\n\t}\n\tc.closed = true",
+    "new": "if c.closed || c.reconnecting {\n\t\treturn nil\n\t}\n\tc.closed = true"
+  },
+  {
+    "name": "Wait out the retry delay despite cancellation",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCloseBeforeReconnectDial$",
+    "old": "case <-c.lifetime.Done():",
+    "new": "case <-time.After(time.Hour):"
+  },
+  {
+    "name": "Detach the dial timeout from the client lifetime",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCloseDuringReconnectDial$",
+    "old": "ctx, cancel := context.WithTimeout(c.lifetime, c.setupTimeout)\n\tdefer cancel()\n\tif err := ctx.Err()",
+    "new": "ctx, cancel := context.WithTimeout(context.Background(), c.setupTimeout)\n\tdefer cancel()\n\tif err := ctx.Err()"
+  },
+  {
+    "name": "Leave a late dial result open",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCloseDuringReconnectDial$",
+    "old": "\t\tc.logCloseError(conn.Close())\n\t\treturn net.ErrClosed",
+    "new": "\t\treturn net.ErrClosed"
+  },
+  {
+    "name": "Leave the current Done channel open",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCloseDuringReconnectSetup$",
+    "old": "default:\n\t\tclose(c.done)\n\t}\n\tif c.reconnecting",
+    "new": "default:\n\t}\n\tif c.reconnecting"
+  },
+  {
+    "name": "Keep the stalled setup socket open",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCloseDuringReconnectSetup$",
+    "old": "\t\tif c.conn != nil {\n\t\t\tc.logCloseError(c.conn.Close())",
+    "new": "\t\tif false && c.conn != nil {\n\t\t\tc.logCloseError(c.conn.Close())"
+  },
+  {
+    "name": "Dial another TLS version after cancellation",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCloseDuringReconnectSetup$/^TLS$",
+    "old": "if err := ctx.Err(); err != nil {\n\t\treturn err\n\t}\n\tconn, err := c.dialContext",
+    "new": "if err := ctx.Err(); false && err != nil {\n\t\treturn err\n\t}\n\tconn, err := c.dialContext"
+  },
+  {
+    "name": "Report a canceled attempt as a failure",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCloseDuringReconnectSetup$/^partial$",
+    "old": "c.reconnecting = false\n\tif c.closed {",
+    "new": "c.reconnecting = false\n\tif false && c.closed {"
+  },
+  {
+    "name": "Release devices before the reader finishes",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCloseDuringReconnectCleanup$",
+    "old": "\t\tc.waitForReceiver()\n\t\tc.closeHandlers()",
+    "new": "\t\tc.closeHandlers()"
+  },
+  {
+    "name": "Leak devices on cancellation",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCloseDuringReconnectCleanup$",
+    "old": "\t\tc.waitForReceiver()\n\t\tc.closeHandlers()",
+    "new": "\t\tc.waitForReceiver()"
+  },
+  {
+    "name": "Start a receiver after the last handshake read was canceled",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCloseAtReconnectSuccess$/^before$",
+    "old": "if c.closed {\n\t\treturn net.ErrClosed\n\t}\n\tc.connectedAt",
+    "new": "if false && c.closed {\n\t\treturn net.ErrClosed\n\t}\n\tc.connectedAt"
+  },
+  {
+    "name": "Lose the success callback after a retry",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCloseAtReconnectSuccess$/^after$",
+    "old": "if fn := loadCallback(c, &c.onReconnected); fn != nil {",
+    "new": "if fn := loadCallback(c, &c.onReconnected); false && fn != nil {"
+  },
+  {
+    "name": "Reset handlers before the reader finishes",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCloseDuringReconnectCleanup$/^reset$",
+    "old": "\tc.waitForReceiver()\n\tc.clearConnection()",
+    "new": "\tc.clearConnection()"
+  },
+  {
+    "name": "Let Connect start another attempt on a closed client",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCloseBeforeReconnectDial$",
+    "old": "if c.closed {\n\t\tc.closeMu.Unlock()\n\t\treturn net.ErrClosed",
+    "new": "if false && c.closed {\n\t\tc.closeMu.Unlock()\n\t\treturn net.ErrClosed"
+  },
+  {
+    "name": "Skip reconnect cleanup on resize",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCloseDuringReconnectSetup$/^resize$",
+    "old": "c.finishReconnect(c.Connect())",
+    "new": "_ = c.Connect()"
+  }
+]

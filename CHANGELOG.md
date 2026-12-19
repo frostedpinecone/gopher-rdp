@@ -188,6 +188,9 @@
 - A license request now gives the client's own name, `gopher-rdp`, as
   its machine name, the same name the client gives at connection, instead
   of the first 15 bytes of the server's host name.
+- `Client.Close` now cancels automatic reconnects and reconnects for
+  resize, including during the retry delay, dialing and session setup.
+  Previously the client could connect again after the application closed it.
 
 ## Inherited upstream history
 
