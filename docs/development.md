@@ -234,14 +234,19 @@ and run it again.
   Add `-tags gui` to `go test`.
 - [GUI input cases](../scripts/mutants/gui-input-tests.json) check the
   viewers' shared [input handling](../display/gui/input_test.go): key
-  repeat, wheel steps, UTF-16 units for typed characters and the resize
-  debounce, and the broker's signed pointer positions, the window
-  protocol's field limits and message lengths, the child windows' log
-  file and log groups, and audio conversion. Add `-tags gui` to `go test`.
+  repeat, wheel steps, UTF-16 units for typed characters, the resize
+  debounce, when the lock keys go to the session and which modifiers
+  make keys shortcuts in Unicode mode, and the broker's signed pointer
+  positions, Pause and lock key forwarding, its request for the lock
+  keys after a reconnect, the window protocol's field limits and message
+  lengths, the child windows' log file and log groups, and audio
+  conversion. Add `-tags gui` to `go test`.
 - [GUI window cases](../scripts/mutants/gui-window-tests.json) check bitmap
   placement and clipping, key and mouse flags, drags past the window's
-  edge, surrogate pairs in Unicode mode, resize requests and
-  disconnects in a child viewer window, and typing over selections,
+  edge, surrogate pairs and shortcuts in Unicode mode, the ISO key and
+  Pause, the lock keys after focus changes and reconnects with held keys
+  and buttons pressed again, resize requests and disconnects in a child
+  viewer window, and typing over selections,
   clicks and double clicks, Ctrl+A, Shift+Tab, retries, the success
   notice and Escape in the connection form. They also check extended
   keys, F12 forwarding, the pointer, the debounced resize requests and
@@ -285,9 +290,10 @@ and run it again.
   changes nothing outside its destination.
 - [Input and resize cases](../scripts/mutants/client-input-tests.json)
   check how mouse, wheel and refresh positions are clamped, the desktop
-  size a resize stores, the box a multi-monitor layout spans and the
+  size a resize stores, the box a multi-monitor layout spans, the
   layout a [replacement connection](../client_layout_test.go) announces
-  after a multi-monitor resize.
+  after a multi-monitor resize, and the Pause sequence and lock keys'
+  Synchronize event the client sends.
 - [Connection cases](../scripts/mutants/client-connect-tests.json) check
   the order of TLS and CredSSP retries, the TLS-only and legacy fallbacks,
   refused credentials, certificate checks, the TLS time limit and that
@@ -313,8 +319,10 @@ and run it again.
   against [rdptest](../internal/rdptest/rdptest.go)'s loopback server.
 - [Browser page cases](../scripts/mutants/web-browser-tests.json) check
   that the page releases held keys and buttons when it loses focus,
-  sends drag moves without button flags and keeps a captured pointer's
-  release on the desktop. Run the list with `GOPHER_RDP_BROWSER` set to
+  sends drag moves without button flags, keeps a captured pointer's
+  release on the desktop, sends the ISO, Brazilian and Japanese keys and
+  Pause, and sends the lock keys when it should, pressing held keys and
+  buttons again after them. Run the list with `GOPHER_RDP_BROWSER` set to
   a Chromium binary; without it the tests skip.
 - [Session cases](../scripts/mutants/client-session-tests.json) check
   the two completion channels, callback order and cleanup after failed
@@ -338,7 +346,8 @@ and run it again.
 - [Finalization cases](../scripts/mutants/client-finalization-tests.json)
   check the order in which [the client](../client_finalization_test.go)
   sends its finalization PDUs and reads the server's, the limit on PDUs
-  read per step, channel data and Set Error Info during finalization.
+  read per step, channel data, Set Error Info during finalization and
+  the lock keys, all off, that the client sends then.
 - [CLI cases](../scripts/mutants/client-cli-tests.json) check how the
   [command line](../client/main_test.go) becomes arguments and options,
   the profiles, the log file, the profiling server's Host check and the
@@ -447,8 +456,8 @@ and run it again.
 - [Web cases](../scripts/mutants/web-tests.json) cover control messages and
   reporting of failed page writes.
 - [Viewer cases](../scripts/mutants/web-viewer-tests.json) check microphone
-  conversion, clipboard image ownership, keyboard and wheel events,
-  display sizes and frame encoding.
+  conversion, clipboard image ownership, keyboard, Pause, lock key and
+  wheel events, display sizes and frame encoding.
 
 In a disposable copy, run the named package with the case's `run` filter.
 Confirm the test passes first. Replace `old` with `new` once in `file`,
