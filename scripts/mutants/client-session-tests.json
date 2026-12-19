@@ -100,8 +100,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestSessionSecondDrop$/^cancel$",
-    "old": "fn != nil && c.lifetime.Err() == nil",
-    "new": "fn != nil"
+    "old": "&c.onReconnecting); fn != nil && c.lifetime.Err() == nil",
+    "new": "&c.onReconnecting); fn != nil"
   },
   {
     "name": "Keep a failed attempt's completion channel open",

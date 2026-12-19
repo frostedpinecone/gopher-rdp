@@ -238,8 +238,10 @@ func TestSessionShutdown(t *testing.T) {
 					}
 					reported = append(reported, err)
 				})
+				attempts := 0
+				c.OnReconnectAttempt(func(ReconnectAttempt) { attempts++ })
 				var want error
-				wantDials := 0
+				wantDials, wantAttempts := 0, 0
 				switch reason {
 				case "initial":
 					c.setState(StateDisconnected)
@@ -260,7 +262,7 @@ func TestSessionShutdown(t *testing.T) {
 					want = ErrDisconnected
 					c.handleDisconnect(want)
 				case "exhausted":
-					want, wantDials = ErrReconnectFailed, 2
+					want, wantDials, wantAttempts = ErrReconnectFailed, 2, 2
 					c.handleDisconnect(io.EOF)
 				case "resize":
 					want, wantDials = io.EOF, 1
@@ -283,6 +285,9 @@ func TestSessionShutdown(t *testing.T) {
 				c.Close()
 				if got := c.DisconnectCause(); !errors.Is(got, want) {
 					t.Errorf("disconnect cause after cleanup = %v, want %v", got, want)
+				}
+				if attempts != wantAttempts {
+					t.Errorf("announced %d reconnect attempts, want %d", attempts, wantAttempts)
 				}
 				if dials != wantDials || (want == nil && len(reported) != 0) ||
 					(want != nil && (len(reported) != 1 || !errors.Is(reported[0], want))) {

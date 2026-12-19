@@ -92,7 +92,7 @@ type Options struct {
 
 	// Auto-reconnect
 	AutoReconnect        bool // Retry unexpected connection loss. See [Client.OnDisconnect].
-	MaxReconnectAttempts int  // Max reconnect attempts (0 = unlimited)
+	MaxReconnectAttempts int  // Attempts per lost connection (0 = unlimited). See [Client.OnReconnectAttempt].
 
 	// Multi-monitor
 	// When set, defines the pre-connect monitor topology sent via TS_UD_CS_MONITOR.

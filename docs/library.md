@@ -39,7 +39,7 @@ supplied options. Finish configuring them before use.
 | Wallpaper, full window dragging, menu animation, composition | Off | On |
 | Theming, cursor effects and font smoothing | On | On |
 | Heartbeat | 10 seconds | 10 seconds |
-| Automatic reconnect | Off | On, unlimited retries unless bounded |
+| Automatic reconnect | Off | On, 10 attempts per lost connection |
 | Desktop viewer keyboard grab (`GrabKeyboard`, Linux) | Off | On |
 
 See [Options and validation](../options.go) for all settings, including
@@ -111,10 +111,18 @@ During recovery `OnDisconnect` receives the error once. Use `errors.Is` for the
 [error values](../errors.go) and `errors.As` for the redirect details
 or the numeric `Reason` in a `*MCSDisconnectError`.
 If transient failures exhaust a finite retry limit, the callback
-receives `ErrReconnectFailed`.
+receives `ErrReconnectFailed` together with the last attempt's error.
+
+Each attempt waits before it dials: up to a second for the first, and
+up to twice as long for each later one, at most 30 seconds. A random
+part of each wait spreads out clients that lost the same server.
+`OnReconnectAttempt` reports each attempt's number, the limit, the wait
+and the error that led to it, before the wait starts. A
+`MaxReconnectAttempts` of 0 retries without limit. Each recovery counts
+its attempts from 1 again.
 
 Call `Close()` to stop automatic recovery, including from
-`OnReconnecting`. It cancels the retry delay or pending dial and closes
+`OnReconnecting` and `OnReconnectAttempt`. It cancels the retry delay or pending dial and closes
 the socket if setup is already in progress. This also applies when a
 resize requires a new connection. The worker finishes cleanup in the
 background after any active callback returns. A canceled reconnect

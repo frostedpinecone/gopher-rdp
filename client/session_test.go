@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
 	"github.com/frostedpinecone/gopher-rdp/display"
@@ -59,7 +60,8 @@ func TestSessionLog(t *testing.T) {
 		{"unknown", &rdp.MCSDisconnectError{Reason: 7}, "Disconnected by server: MCS Disconnect Provider Ultimatum (reason=7)"},
 		{"logoff", fmt.Errorf("%w: server error info: 0x00000002 (ERRINFO_RPC_INITIATED_LOGOFF)", rdp.ErrDisconnected),
 			"Disconnected by server: server error info: 0x00000002 (ERRINFO_RPC_INITIATED_LOGOFF)"},
-		{"exhausted", fmt.Errorf("%w: 4 attempts exhausted", rdp.ErrReconnectFailed), "Reconnect attempts exhausted (limit 4)"},
+		{"exhausted", fmt.Errorf("%w after 4 attempts: %w", rdp.ErrReconnectFailed, io.ErrUnexpectedEOF),
+			"Disconnected: reconnect failed after 4 attempts: unexpected EOF"},
 		{"transport", io.ErrUnexpectedEOF, "Disconnected: unexpected EOF"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -67,7 +69,7 @@ func TestSessionLog(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s := &sessionLog{done: make(chan struct{}), attempts: 4}
+			s := &sessionLog{done: make(chan struct{})}
 			s.watch(c)
 			got := sessionMessages(t, func() {
 				notify := c.GetOnDisconnect()
@@ -120,6 +122,8 @@ func TestSessionRecovery(t *testing.T) {
 			t.Fatalf("canceled form exited with %d", code)
 		}
 		c.GetOnReconnecting()()
+		c.GetOnReconnectAttempt()(rdp.ReconnectAttempt{Number: 2, Limit: 10, Delay: 1449 * time.Millisecond, Err: io.EOF})
+		c.GetOnReconnectAttempt()(rdp.ReconnectAttempt{Number: 11, Delay: 30 * time.Second, Err: io.ErrUnexpectedEOF})
 		c.GetOnReconnected()()
 		select {
 		case <-s.done:
@@ -128,7 +132,13 @@ func TestSessionRecovery(t *testing.T) {
 		}
 		s.finishGUI(c, nil)
 	})
-	want := []string{"Connection lost, reconnecting...", "Reconnected", "Disconnected by user (window closed)"}
+	want := []string{
+		"Connection lost, reconnecting...",
+		"Reconnect attempt 2 of 10 in 1.4s (last error: EOF)",
+		"Reconnect attempt 11 in 30s (last error: unexpected EOF)",
+		"Reconnected",
+		"Disconnected by user (window closed)",
+	}
 	if !slices.Equal(got, want) {
 		t.Errorf("CLI messages = %q, want %q", got, want)
 	}

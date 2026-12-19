@@ -207,8 +207,13 @@ func TestBuildOptions(t *testing.T) {
 	opts, _, err = buildOptions(parseFlags(t, "-host", "h", "-disable-visuals", "-wallpaper", "-smartcard=/run/s"), nil)
 	if err != nil || opts.Wallpaper || opts.FullWindowDrag || opts.MenuAnimations || opts.Theming || opts.CursorShadow ||
 		opts.CursorSettings || opts.FontSmoothing || opts.DesktopComposition || opts.Smartcard.SocketPath != "/run/s" ||
-		!opts.Clipboard || !opts.GFX || !opts.GrabKeyboard || !opts.AutoReconnect || opts.KeyboardMode != rdp.KeyboardScancode {
+		!opts.Clipboard || !opts.GFX || !opts.GrabKeyboard || !opts.AutoReconnect || opts.KeyboardMode != rdp.KeyboardScancode ||
+		opts.MaxReconnectAttempts != 10 {
 		t.Fatalf("disable-visuals gave %+v, %v", opts, err)
+	}
+	opts, _, err = buildOptions(parseFlags(t, "-host", "h", "-reconnect-attempts", "0"), nil)
+	if err != nil || opts.MaxReconnectAttempts != 0 || !opts.AutoReconnect {
+		t.Fatalf("unlimited reconnects gave %d attempts, %t, %v", opts.MaxReconnectAttempts, opts.AutoReconnect, err)
 	}
 
 	for _, args := range [][]string{

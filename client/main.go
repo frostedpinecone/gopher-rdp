@@ -649,7 +649,7 @@ func (f *cliFlags) defineConnection(fs *flag.FlagSet) {
 	fs.BoolVar(&f.admin, "admin", false, "Connect to the console (admin) session")
 	fs.IntVar(&f.heartbeat, "heartbeat", 10, "Heartbeat timeout in seconds, 0 to disable (default 10)")
 	fs.BoolVar(&f.autoReconnect, "auto-reconnect", true, "Enable automatic reconnection (default true)")
-	fs.IntVar(&f.reconnectAttempts, "reconnect-attempts", 0, "Max reconnect attempts (0 = unlimited)")
+	fs.IntVar(&f.reconnectAttempts, "reconnect-attempts", 10, "Reconnect attempts per lost connection (0 = unlimited)")
 }
 
 // defineDisplay registers the display, viewer and keyboard flags.
@@ -1241,7 +1241,7 @@ func shiftToPrimary(monitors []rdp.MonitorConfig) []rdp.MonitorConfig {
 // or, without -gui, a terminal session that ends on an interrupt or a
 // disconnect.
 func runSession(f *cliFlags, opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Logger, useForm bool) int {
-	session := &sessionLog{done: make(chan struct{}), attempts: opts.MaxReconnectAttempts}
+	session := &sessionLog{done: make(chan struct{})}
 	if useForm {
 		// The window opens first and connects when the user submits
 		// the form.

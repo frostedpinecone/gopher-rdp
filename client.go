@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	mathrand "math/rand/v2"
 	"net"
 	"slices"
 	"strconv"
@@ -280,6 +281,7 @@ type Client struct {
 	onResize          func(width, height int)
 	onDisconnect      func(error)
 	onReconnecting    func()
+	onReconnectTry    func(ReconnectAttempt)
 	onReconnected     func()
 	onClipboardUpdate func(hasText, hasImage bool)
 	onClipboardText   func(text string)
@@ -1962,18 +1964,42 @@ func (c *Client) mayReconnect(err error) bool {
 	return !errors.Is(err, ErrDisconnected) && !errors.Is(err, ErrServerRedirect) && c.mayRetryAuth(err)
 }
 
-// reconnectLoop attempts to re-establish the connection with retries.
-func (c *Client) reconnectLoop() {
-	limit := c.opts.MaxReconnectAttempts
-	const reconnectDelay = 3 * time.Second
+// Reconnect backoff: an attempt waits a random time in the second half
+// of a window that doubles from the first to the last, so that clients
+// that lost the same server spread out.
+const (
+	reconnectFirstWindow = time.Second      // window before attempt 1
+	reconnectLastWindow  = 30 * time.Second // largest window
+)
 
+// reconnectDelay returns the wait before an attempt, counted from 1.
+// random returns a value in [0, n), as [mathrand.Int64N] does.
+func reconnectDelay(attempt int, random func(n int64) int64) time.Duration {
+	window := reconnectFirstWindow
+	for i := 1; i < attempt && window < reconnectLastWindow; i++ {
+		window *= 2
+	}
+	half := min(window, reconnectLastWindow) / 2
+	return half + time.Duration(random(int64(half)+1))
+}
+
+// reconnectLoop retries a lost connection until an attempt succeeds, a
+// refusal or Close ends recovery, or the attempts run out. cause is
+// why the connection was lost.
+func (c *Client) reconnectLoop(cause error) {
+	limit := c.opts.MaxReconnectAttempts
 	for attempt := 1; limit == 0 || attempt <= limit; attempt++ {
-		c.log.LogAttrs(context.Background(), slog.LevelWarn, "reconnecting", slog.Int("attempt", attempt), slog.Duration("delay", reconnectDelay))
+		delay := reconnectDelay(attempt, mathrand.Int64N)
+		c.log.LogAttrs(context.Background(), slog.LevelWarn, "reconnecting", slog.Int("attempt", attempt),
+			slog.Int("limit", limit), slog.Duration("delay", delay))
+		if fn := loadCallback(c, &c.onReconnectTry); fn != nil && c.lifetime.Err() == nil {
+			fn(ReconnectAttempt{Number: attempt, Limit: limit, Delay: delay, Err: cause})
+		}
 		select {
 		case <-c.lifetime.Done():
 			c.failReconnect(context.Canceled)
 			return
-		case <-time.After(reconnectDelay):
+		case <-time.After(delay):
 		}
 		c.resetForReconnect()
 		err := c.Connect()
@@ -1993,8 +2019,9 @@ func (c *Client) reconnectLoop() {
 		c.closeHandlers()
 		c.clearHandlers()
 		c.log.LogAttrs(context.Background(), slog.LevelError, "reconnect attempt failed", slog.Int("attempt", attempt), slog.Any("err", err))
+		cause = err
 	}
-	c.failReconnect(fmt.Errorf("%w: %d attempts exhausted", ErrReconnectFailed, limit))
+	c.failReconnect(fmt.Errorf("%w after %d attempts: %w", ErrReconnectFailed, limit, cause))
 }
 
 // failReconnect ends recovery. If Close interrupted a pending reconnect,
@@ -2069,7 +2096,7 @@ func (c *Client) handleDisconnect(err error) {
 		close(c.done)
 		c.closeMu.Unlock()
 		c.notifyReconnecting()
-		go c.reconnectLoop()
+		go c.reconnectLoop(err)
 		return
 	}
 
@@ -3564,6 +3591,25 @@ func (c *Client) OnReconnecting(fn func()) {
 	c.cbMu.Unlock()
 }
 
+// ReconnectAttempt describes an attempt of automatic recovery that is
+// about to wait. A reconnect-based resize makes no such attempts.
+type ReconnectAttempt struct {
+	Number int           // counts from 1 in each recovery
+	Limit  int           // [Options.MaxReconnectAttempts], 0 for no limit
+	Delay  time.Duration // wait before dialing, from when the callback returns
+	Err    error         // the loss, or the previous attempt's failure
+}
+
+// OnReconnectAttempt sets the callback fired before each attempt of a
+// recovery waits, after [Client.OnReconnecting]. The first wait is up to
+// a second, and each later one up to twice as long, at most 30 seconds.
+// Return promptly: the wait starts when the callback returns.
+func (c *Client) OnReconnectAttempt(fn func(ReconnectAttempt)) {
+	c.cbMu.Lock()
+	c.onReconnectTry = fn
+	c.cbMu.Unlock()
+}
+
 // OnReconnected sets the callback fired when a replacement is ready.
 // The reader is already running. A loss before the announcement can
 // skip this callback. The next OnReconnecting or OnDisconnect waits
@@ -3579,6 +3625,11 @@ func (c *Client) GetOnDisconnect() func(error) { return loadCallback(c, &c.onDis
 
 // GetOnReconnecting returns the current reconnecting callback.
 func (c *Client) GetOnReconnecting() func() { return loadCallback(c, &c.onReconnecting) }
+
+// GetOnReconnectAttempt returns the current reconnect attempt callback.
+func (c *Client) GetOnReconnectAttempt() func(ReconnectAttempt) {
+	return loadCallback(c, &c.onReconnectTry)
+}
 
 // GetOnReconnected returns the current reconnected callback.
 func (c *Client) GetOnReconnected() func() { return loadCallback(c, &c.onReconnected) }
@@ -4064,7 +4115,8 @@ func (c *Client) endSession(cause error) {
 }
 
 // Close stops the client, including any pending or in-progress reconnect.
-// It is safe to call repeatedly and from [Client.OnReconnecting].
+// It is safe to call repeatedly, from [Client.OnReconnecting] and from
+// [Client.OnReconnectAttempt].
 // A pending reconnect or receive callback finishes cleanup asynchronously.
 // Close returns nil and logs network close errors at debug level.
 func (c *Client) Close() error {

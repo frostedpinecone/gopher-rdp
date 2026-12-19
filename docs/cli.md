@@ -48,11 +48,13 @@ for full commands.
 | `-admin` | false | Connect to console (admin) session |
 | `-heartbeat` | 10 | Heartbeat timeout in seconds (0 = disable) |
 | `-auto-reconnect` | on | Toggle automatic reconnection |
-| `-reconnect-attempts` | 0 | Max reconnect attempts (0 = unlimited) |
+| `-reconnect-attempts` | 10 | Attempts per lost connection (0 = unlimited) |
 
-The retry limit applies to unexpected connection loss. Even with
-unlimited retries, rejected credentials, a server disconnect or a
-redirect stop automatic retries to that host.
+The retry limit applies to unexpected connection loss. The first
+attempt waits up to a second and each later one up to twice as long, at
+most 30 seconds, so ten attempts wait one and a half to three minutes
+in all. Even with unlimited retries, rejected credentials, a server
+disconnect or a redirect stop automatic retries to that host.
 
 ## Visual effects
 
@@ -105,7 +107,11 @@ example, `provider-initiated, reason=1` identifies who initiated the
 disconnect but cannot tell you whether the server shut down.
 
 During automatic recovery, `Connection lost, reconnecting...` means
-the session is still open. Watch for `Reconnected` or the final reason.
+the session is still open. A line such as
+`Reconnect attempt 2 of 10 in 1.4s (last error: ...)` follows before
+each attempt. Watch for `Reconnected` or the final reason. When the
+attempts run out, the final reason names their number and the last
+attempt's error.
 Closing a disconnected viewer leaves that final message intact.
 
 | Flag | Default | Description |

@@ -344,6 +344,15 @@
   far side of the desktop, and the windows' lines in a `-log-file` are no
   longer overwritten by the CLI's. Applications that call
   `gui.RunMulti` pass it the file the windows log to, or nil for stderr.
+- Automatic reconnection waits longer between attempts: up to a second
+  before the first and up to twice as long before each later one, at most
+  30 seconds, instead of three seconds before every attempt. The CLI now
+  stops after 10 attempts by default; `-reconnect-attempts 0` keeps
+  retrying without limit. It prints a line before each attempt with its
+  number, the limit, the wait and the last error. Applications get the
+  same details from the new `OnReconnectAttempt` callback, and the error
+  that ends an exhausted recovery now wraps the last attempt's error
+  besides `ErrReconnectFailed`.
 
 ## Inherited upstream history
 

@@ -268,6 +268,11 @@ and run it again.
   resize. The [tests](../client_reconnect_test.go) use in-memory sockets
   and a simulated clock to close the client on either side of the final
   handshake and check which callbacks run.
+- [Backoff cases](../scripts/mutants/reconnect-backoff-tests.json) check
+  each attempt's wait, number, limit and cause, the last cause on
+  exhaustion and the CLI's attempt lines and default limit. The
+  [tests](../client_backoff_test.go) compare each announced wait with the
+  simulated time until the next dial.
 - [Session cases](../scripts/mutants/client-session-tests.json) check
   the two completion channels, callback order and cleanup after failed
   attempts. The [local peer](../client_session_test.go) sends a distinct

@@ -41,7 +41,7 @@ Session:
   -admin                   Connect to the console (admin) session
   -heartbeat int           Heartbeat timeout in seconds, 0 to disable (default 10)
   -auto-reconnect          Enable automatic reconnection (default true)
-  -reconnect-attempts int  Max reconnect attempts, 0 = unlimited (default 0)
+  -reconnect-attempts int  Attempts per lost connection, 0 = unlimited (default 10)
 
 Visuals (all enabled by default; use -flag=false to disable):
   -wallpaper               Desktop wallpaper

@@ -1,0 +1,154 @@
+[
+  {
+    "name": "Wait the same before every attempt",
+    "file": "client.go",
+    "package": "./",
+    "run": "^(TestReconnectDelay|TestReconnectAttempts|TestReconnectAttemptsReset|TestSessionShutdown)$",
+    "old": "\tfor i := 1; i < attempt && window < reconnectLastWindow; i++ {",
+    "new": "\tfor i := 1; false && i < attempt && window < reconnectLastWindow; i++ {"
+  },
+  {
+    "name": "Keep doubling past the largest window",
+    "file": "client.go",
+    "package": "./",
+    "run": "^(TestReconnectDelay|TestReconnectAttempts|TestReconnectAttemptsReset|TestSessionShutdown)$",
+    "old": "\tfor i := 1; i < attempt && window < reconnectLastWindow; i++ {",
+    "new": "\tfor i := 1; i < attempt && window > 0; i++ {"
+  },
+  {
+    "name": "Leave the window uncapped",
+    "file": "client.go",
+    "package": "./",
+    "run": "^(TestReconnectDelay|TestReconnectAttempts|TestReconnectAttemptsReset|TestSessionShutdown)$",
+    "old": "\thalf := min(window, reconnectLastWindow) / 2",
+    "new": "\thalf := window / 2"
+  },
+  {
+    "name": "Wait the whole window",
+    "file": "client.go",
+    "package": "./",
+    "run": "^(TestReconnectDelay|TestReconnectAttempts|TestReconnectAttemptsReset|TestSessionShutdown)$",
+    "old": "\treturn half + time.Duration(random(int64(half)+1))",
+    "new": "\treturn 2*half + 0*time.Duration(random(int64(half)+1))"
+  },
+  {
+    "name": "Never wait the window's full length",
+    "file": "client.go",
+    "package": "./",
+    "run": "^(TestReconnectDelay|TestReconnectAttempts|TestReconnectAttemptsReset|TestSessionShutdown)$",
+    "old": "\treturn half + time.Duration(random(int64(half)+1))",
+    "new": "\treturn half + time.Duration(random(int64(half)))"
+  },
+  {
+    "name": "Dial without waiting",
+    "file": "client.go",
+    "package": "./",
+    "run": "^(TestReconnectDelay|TestReconnectAttempts|TestReconnectAttemptsReset|TestSessionShutdown)$",
+    "old": "\t\tcase <-time.After(delay):",
+    "new": "\t\tcase <-time.After(0 * delay):"
+  },
+  {
+    "name": "Count attempts from zero",
+    "file": "client.go",
+    "package": "./",
+    "run": "^(TestReconnectDelay|TestReconnectAttempts|TestReconnectAttemptsReset|TestSessionShutdown)$",
+    "old": "\tfor attempt := 1; limit == 0 || attempt <= limit; attempt++ {\n\t\tdelay :=",
+    "new": "\tfor attempt := 0; limit == 0 || attempt <= limit; attempt++ {\n\t\tdelay :="
+  },
+  {
+    "name": "Treat zero attempts as none",
+    "file": "client.go",
+    "package": "./",
+    "run": "^(TestReconnectDelay|TestReconnectAttempts|TestReconnectAttemptsReset|TestSessionShutdown)$",
+    "old": "\tfor attempt := 1; limit == 0 || attempt <= limit; attempt++ {\n\t\tdelay :=",
+    "new": "\tfor attempt := 1; attempt <= limit; attempt++ {\n\t\tdelay :="
+  },
+  {
+    "name": "Announce attempts after Close",
+    "file": "client.go",
+    "package": "./",
+    "run": "^(TestReconnectDelay|TestReconnectAttempts|TestReconnectAttemptsReset|TestSessionShutdown)$",
+    "old": "\t\tif fn := loadCallback(c, &c.onReconnectTry); fn != nil && c.lifetime.Err() == nil {",
+    "new": "\t\tif fn := loadCallback(c, &c.onReconnectTry); fn != nil {"
+  },
+  {
+    "name": "Announce no limit",
+    "file": "client.go",
+    "package": "./",
+    "run": "^(TestReconnectDelay|TestReconnectAttempts|TestReconnectAttemptsReset|TestSessionShutdown)$",
+    "old": "fn(ReconnectAttempt{Number: attempt, Limit: limit, Delay: delay, Err: cause})",
+    "new": "fn(ReconnectAttempt{Number: attempt, Limit: 0 * limit, Delay: delay, Err: cause})"
+  },
+  {
+    "name": "Announce the loss for every attempt",
+    "file": "client.go",
+    "package": "./",
+    "run": "^(TestReconnectDelay|TestReconnectAttempts|TestReconnectAttemptsReset|TestSessionShutdown)$",
+    "old": "\t\tcause = err\n\t}\n\tc.failReconnect(fmt.Errorf(",
+    "new": "\t\t_ = err\n\t}\n\tc.failReconnect(fmt.Errorf("
+  },
+  {
+    "name": "Drop the last cause from exhaustion",
+    "file": "client.go",
+    "package": "./",
+    "run": "^(TestReconnectDelay|TestReconnectAttempts|TestReconnectAttemptsReset|TestSessionShutdown)$",
+    "old": "fmt.Errorf(\"%w after %d attempts: %w\", ErrReconnectFailed, limit, cause)",
+    "new": "fmt.Errorf(\"%w after %d attempts: %v\", ErrReconnectFailed, limit, cause)"
+  },
+  {
+    "name": "Report the wrong attempt count",
+    "file": "client.go",
+    "package": "./",
+    "run": "^(TestReconnectDelay|TestReconnectAttempts|TestReconnectAttemptsReset|TestSessionShutdown)$",
+    "old": "ErrReconnectFailed, limit, cause)",
+    "new": "ErrReconnectFailed, limit+1, cause)"
+  },
+  {
+    "name": "Start recovery without the loss",
+    "file": "client.go",
+    "package": "./",
+    "run": "^(TestReconnectDelay|TestReconnectAttempts|TestReconnectAttemptsReset|TestSessionShutdown)$",
+    "old": "\t\tgo c.reconnectLoop(err)",
+    "new": "\t\tgo c.reconnectLoop(nil)"
+  },
+  {
+    "name": "Leave the limit out of the attempt line",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^(TestSessionRecovery|TestSessionLog|TestBuildOptions)$",
+    "old": "\tif a.Limit > 0 {",
+    "new": "\tif false && a.Limit > 0 {"
+  },
+  {
+    "name": "Print a limit of zero",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^(TestSessionRecovery|TestSessionLog|TestBuildOptions)$",
+    "old": "\tif a.Limit > 0 {",
+    "new": "\tif a.Limit >= 0 {"
+  },
+  {
+    "name": "Print the delay unrounded",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^(TestSessionRecovery|TestSessionLog|TestBuildOptions)$",
+    "old": "a.Delay.Round(100*time.Millisecond)",
+    "new": "a.Delay.Round(time.Nanosecond)"
+  },
+  {
+    "name": "Keep reconnect attempts off the terminal",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^(TestSessionRecovery|TestSessionLog|TestBuildOptions)$",
+    "old": "client.OnReconnectAttempt(func(a rdp.ReconnectAttempt) { cliLogf(\"%s\", attemptMessage(a)) })",
+    "new": "client.OnReconnectAttempt(func(a rdp.ReconnectAttempt) { _ = attemptMessage(a) })"
+  },
+  {
+    "name": "Default to unlimited reconnects",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^(TestSessionRecovery|TestSessionLog|TestBuildOptions)$",
+    "old": "\"reconnect-attempts\", 10,",
+    "new": "\"reconnect-attempts\", 0,"
+  }
+]
