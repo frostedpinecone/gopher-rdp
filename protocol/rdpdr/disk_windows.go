@@ -7,7 +7,8 @@ import (
 	"syscall"
 )
 
-// isHidden reports whether the file should be marked with FILE_ATTRIBUTE_HIDDEN.
+// isHidden reports whether the file should be marked with
+// FILE_ATTRIBUTE_HIDDEN.
 // On Windows, this checks the native hidden attribute via GetFileAttributes.
 func isHidden(name string, fi fs.FileInfo) bool {
 	sys := fi.Sys()

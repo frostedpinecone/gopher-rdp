@@ -3,121 +3,128 @@ package rdpdr
 import (
 	"context"
 	"encoding/binary"
-	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 )
 
-// handleCreate processes IRP_MJ_CREATE.
-func (d *DiskDevice) handleCreate(h *Handler, req *IORequest) {
-	// DR_CREATE_RSP always requires FileId(4) + Information(1) even on error
-	var createOut [5]byte
+// maxOpenFiles caps the file handles a server can hold open, so that a
+// buggy or hostile server cannot exhaust the client's file descriptors.
+const maxOpenFiles = 4096
 
-	// MS-RDPEFS 2.2.1.4.1: DR_CREATE_REQ
-	// desiredAccess(4) + allocationSize(8) + fileAttributes(4) + sharedAccess(4) +
-	// createDisposition(4) + createOptions(4) + pathLength(4) + path(variable)
-	if len(req.Payload) < 32 {
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusInvalidParameter, createOut[:])
-		return
-	}
-
-	desiredAccess := binary.LittleEndian.Uint32(req.Payload[0:4])
-	// allocationSize at [4:12]
-	// fileAttributes at [12:16]
-	// sharedAccess at [16:20]
-	createDisposition := binary.LittleEndian.Uint32(req.Payload[20:24])
-	createOptions := binary.LittleEndian.Uint32(req.Payload[24:28])
-	pathLen := binary.LittleEndian.Uint32(req.Payload[28:32])
-
-	if uint64(pathLen) > uint64(len(req.Payload)-32) {
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusInvalidParameter, createOut[:])
-		return
-	}
-
-	rdpPath := decodeUTF16LE(req.Payload[32 : 32+pathLen])
-
-	d.log.LogAttrs(context.Background(), slog.LevelDebug, "Create",
-		slog.String("path", rdpPath),
-		slog.String("desiredAccess", fmt.Sprintf("0x%X", desiredAccess)),
-		slog.String("disposition", fmt.Sprintf("0x%X", createDisposition)),
-		slog.String("options", fmt.Sprintf("0x%X", createOptions)),
-		slog.Bool("deleteOnClose", createOptions&FileDeleteOnClose != 0))
-
-	// Resolve path safely
-	localPath, ok := d.resolvePath(rdpPath)
-	if !ok {
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusAccessDenied, createOut[:])
-		return
-	}
-
-	isDir := createOptions&FileDirectoryFile != 0
-	deleteOnClose := createOptions&FileDeleteOnClose != 0
-	if deleteOnClose && (d.readOnly || localPath == ".") {
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusAccessDenied, createOut[:])
-		return
-	}
-
-	// When neither FILE_DIRECTORY_FILE nor FILE_NON_DIRECTORY_FILE is set,
-	// detect the actual type from the filesystem (MS-FSCC behavior).
-	if !isDir && createOptions&FileNonDirectoryFile == 0 {
-		if fi, serr := d.root.Stat(localPath); serr == nil && fi.IsDir() {
-			isDir = true
-		}
-	}
-
-	// FILE_NON_DIRECTORY_FILE on a directory must fail with STATUS_FILE_IS_A_DIRECTORY.
-	if createOptions&FileNonDirectoryFile != 0 {
-		if fi, serr := d.root.Stat(localPath); serr == nil && fi.IsDir() {
-			h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusFileIsADirectory, createOut[:])
-			return
-		}
-	}
-
-	var f *os.File
-	var info uint8
-	var err error
-
-	if isDir {
-		info, err = d.createDirectory(localPath, createDisposition)
-		if err == nil {
-			f, err = d.root.Open(localPath)
-		}
-	} else {
-		f, info, err = d.createFile(localPath, createDisposition)
-	}
-
-	if err != nil {
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, osErrToNTStatus(err), createOut[:])
-		return
-	}
-
-	d.mu.Lock()
-	// Cap open file handles to prevent fd exhaustion from a buggy/malicious server.
-	const maxOpenFiles = 4096
-	if len(d.files) >= maxOpenFiles {
-		d.mu.Unlock()
-		f.Close()
-		d.log.LogAttrs(context.Background(), slog.LevelWarn, "open file limit reached", slog.Int("limit", maxOpenFiles))
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusTooManyOpenedFiles, createOut[:])
-		return
-	}
-	fileID := d.allocFileID()
-	d.files[fileID] = &openFile{
-		f:             f,
-		path:          localPath,
-		isDir:         isDir,
-		deleteOnClose: deleteOnClose,
-	}
-	d.mu.Unlock()
-
-	// Response: fileID(4) + information(1)
-	binary.LittleEndian.PutUint32(createOut[0:4], fileID)
-	createOut[4] = info
-	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, createOut[:])
+// createRequest holds the fields of a DR_CREATE_REQ (MS-RDPEFS 2.2.1.4.1)
+// that the drive uses.
+type createRequest struct {
+	desiredAccess, disposition, options uint32
+	path                                string
 }
 
-// createDirectory handles directory creation for IRP_MJ_CREATE.
+// parseCreate reads a DR_CREATE_REQ after its DeviceIoRequest header:
+// DesiredAccess(4), AllocationSize(8), FileAttributes(4), SharedAccess(4),
+// CreateDisposition(4), CreateOptions(4), PathLength(4) and Path.
+func parseCreate(p []byte) (createRequest, bool) {
+	if len(p) < 32 {
+		return createRequest{}, false
+	}
+	pathLen := binary.LittleEndian.Uint32(p[28:32])
+	if int64(pathLen) > int64(len(p)-32) {
+		return createRequest{}, false
+	}
+	return createRequest{
+		desiredAccess: binary.LittleEndian.Uint32(p[0:4]),
+		disposition:   binary.LittleEndian.Uint32(p[20:24]),
+		options:       binary.LittleEndian.Uint32(p[24:28]),
+		path:          decodeUTF16LE(p[32 : 32+pathLen]),
+	}, true
+}
+
+// handleCreate processes IRP_MJ_CREATE. DR_CREATE_RSP carries FileId(4)
+// and Information(1) even when the create fails.
+func (d *DiskDevice) handleCreate(h *Handler, req *IORequest) {
+	cr, ok := parseCreate(req.Payload)
+	if !ok {
+		replyZeroed(h, req, StatusInvalidParameter, lengthAndPadding)
+		return
+	}
+	deleteOnClose := cr.options&FileDeleteOnClose != 0
+	d.log.LogAttrs(context.Background(), slog.LevelDebug, "Create",
+		slog.String("path", cr.path),
+		slog.String("desiredAccess", fmt.Sprintf("0x%X", cr.desiredAccess)),
+		slog.String("disposition", fmt.Sprintf("0x%X", cr.disposition)),
+		slog.String("options", fmt.Sprintf("0x%X", cr.options)),
+		slog.Bool("deleteOnClose", deleteOnClose))
+
+	localPath, ok := d.resolvePath(cr.path)
+	if !ok || (deleteOnClose && (d.readOnly || localPath == ".")) {
+		replyZeroed(h, req, StatusAccessDenied, lengthAndPadding)
+		return
+	}
+	isDir, status := d.openType(localPath, cr.options)
+	if status != StatusSuccess {
+		replyZeroed(h, req, status, lengthAndPadding)
+		return
+	}
+	f, info, err := d.open(localPath, isDir, cr.disposition)
+	if err != nil {
+		replyZeroed(h, req, osErrToNTStatus(err), lengthAndPadding)
+		return
+	}
+	of := &openFile{f: f, path: localPath, deleteOnClose: deleteOnClose}
+	fileID, ok := d.register(of)
+	if !ok {
+		d.closeFile(of)
+		d.log.LogAttrs(context.Background(), slog.LevelWarn, "open file limit reached", slog.Int("limit", maxOpenFiles))
+		replyZeroed(h, req, StatusTooManyOpenedFiles, lengthAndPadding)
+		return
+	}
+	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess,
+		append(binary.LittleEndian.AppendUint32(nil, fileID), info))
+}
+
+// openType reports whether a create opens a directory: when its options
+// say so, or when they say neither and the share holds a directory there
+// (MS-FSCC). A directory opened with FILE_NON_DIRECTORY_FILE fails with
+// STATUS_FILE_IS_A_DIRECTORY.
+func (d *DiskDevice) openType(path string, options uint32) (isDir bool, status uint32) {
+	fi, err := d.root.Stat(path)
+	existingDir := err == nil && fi.IsDir()
+	nonDir := options&FileNonDirectoryFile != 0
+	if nonDir && existingDir {
+		return false, StatusFileIsADirectory
+	}
+	return options&FileDirectoryFile != 0 || (!nonDir && existingDir), StatusSuccess
+}
+
+// open opens or creates path as a directory or a file, as disposition
+// asks, and returns the Information value for the reply.
+func (d *DiskDevice) open(path string, isDir bool, disposition uint32) (*os.File, uint8, error) {
+	if !isDir {
+		return d.createFile(path, disposition)
+	}
+	info, err := d.createDirectory(path, disposition)
+	if err != nil {
+		return nil, 0, err
+	}
+	f, err := d.root.Open(path)
+	return f, info, err
+}
+
+// register stores an open file under a new file ID, unless maxOpenFiles
+// files are open already.
+func (d *DiskDevice) register(of *openFile) (uint32, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.files) >= maxOpenFiles {
+		return 0, false
+	}
+	id := d.allocFileID()
+	d.files[id] = of
+	return id, true
+}
+
+// createDirectory handles a directory open for IRP_MJ_CREATE. Any
+// disposition other than open, create and open-if opens the directory.
 func (d *DiskDevice) createDirectory(path string, disposition uint32) (uint8, error) {
 	switch disposition {
 	case FileOpen:
@@ -126,119 +133,103 @@ func (d *DiskDevice) createDirectory(path string, disposition uint32) (uint8, er
 			return 0, err
 		}
 		if !fi.IsDir() {
-			return 0, &os.PathError{Op: "open", Path: path, Err: errors.New("not a directory")}
+			return 0, &os.PathError{Op: "open", Path: path, Err: errNotDirectory}
 		}
 		return FileOpened, nil
 	case FileCreate:
-		if d.readOnly {
-			return 0, os.ErrPermission
-		}
-		if err := d.root.Mkdir(path, 0755); err != nil {
-			return 0, err
-		}
-		return FileCreated, nil
+		return d.makeDirectory(path, d.root.Mkdir)
 	case FileOpenIf:
-		fi, err := d.root.Stat(path)
-		if err == nil && fi.IsDir() {
+		if fi, err := d.root.Stat(path); err == nil && fi.IsDir() {
 			return FileOpened, nil
 		}
-		if d.readOnly {
-			return 0, os.ErrPermission
-		}
-		if err := d.root.MkdirAll(path, 0755); err != nil {
-			return 0, err
-		}
-		return FileCreated, nil
+		return d.makeDirectory(path, d.root.MkdirAll)
 	default:
 		return FileOpened, nil
 	}
 }
 
-// createFile handles file creation for IRP_MJ_CREATE.
+// makeDirectory creates a directory with mkdir unless the drive is
+// read-only.
+func (d *DiskDevice) makeDirectory(path string, mkdir func(string, fs.FileMode) error) (uint8, error) {
+	if d.readOnly {
+		return 0, os.ErrPermission
+	}
+	if err := mkdir(path, 0o755); err != nil {
+		return 0, err
+	}
+	return FileCreated, nil
+}
+
+// createFile handles a file open for IRP_MJ_CREATE, with each
+// disposition's MS-SMB2 meaning. FILE_OPEN and any unknown disposition
+// open an existing file.
 func (d *DiskDevice) createFile(path string, disposition uint32) (*os.File, uint8, error) {
+	_, statErr := d.root.Stat(path)
+	exists := statErr == nil
 	switch disposition {
-	case FileOpen:
-		f, err := d.root.OpenFile(path, os.O_RDWR, 0)
-		if err != nil {
-			// Try read-only
-			f, err = d.root.Open(path)
-			if err != nil {
-				return nil, 0, err
-			}
-		}
-		return f, FileOpened, nil
 	case FileCreate:
-		if d.readOnly {
-			return nil, 0, os.ErrPermission
-		}
-		f, err := d.root.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0644)
-		if err != nil {
-			return nil, 0, err
-		}
-		return f, FileCreated, nil
+		return d.openWritable(path, os.O_CREATE|os.O_EXCL, FileCreated)
 	case FileOpenIf:
-		if d.readOnly {
-			f, err := d.root.Open(path)
-			if err != nil {
-				return nil, 0, os.ErrPermission
-			}
-			return f, FileOpened, nil
+		if exists {
+			return d.openExisting(path)
 		}
-		_, err := d.root.Stat(path)
-		if err == nil {
-			f, err := d.root.OpenFile(path, os.O_RDWR, 0)
-			if err != nil {
-				return nil, 0, err
-			}
-			return f, FileOpened, nil
+		return d.openWritable(path, os.O_CREATE, FileCreated)
+	case FileOverwrite:
+		return d.openWritable(path, os.O_TRUNC, FileOverwritten)
+	case FileOverwriteIf:
+		if exists {
+			return d.openWritable(path, os.O_TRUNC, FileOverwritten)
 		}
-		f, err := d.root.OpenFile(path, os.O_RDWR|os.O_CREATE, 0644)
-		if err != nil {
-			return nil, 0, err
-		}
-		return f, FileCreated, nil
-	case FileOverwrite, FileOverwriteIf:
-		if d.readOnly {
-			return nil, 0, os.ErrPermission
-		}
-		f, err := d.root.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0644)
-		if err != nil {
-			return nil, 0, err
-		}
-		return f, FileOverwritten, nil
+		return d.openWritable(path, os.O_CREATE, FileCreated)
 	case FileSupersede:
-		if d.readOnly {
-			return nil, 0, os.ErrPermission
+		if exists {
+			return d.openWritable(path, os.O_CREATE|os.O_TRUNC, FileSuperseded)
 		}
-		_ = d.root.Remove(path)
-		f, err := d.root.OpenFile(path, os.O_RDWR|os.O_CREATE, 0644)
-		if err != nil {
-			return nil, 0, err
-		}
-		return f, FileSuperseded, nil
+		return d.openWritable(path, os.O_CREATE, FileCreated)
 	default:
-		f, err := d.root.OpenFile(path, os.O_RDWR, 0)
-		if err != nil {
-			f, err = d.root.Open(path)
-			if err != nil {
-				return nil, 0, err
-			}
-		}
-		return f, FileOpened, nil
+		return d.openExisting(path)
 	}
 }
 
-// handleClose processes IRP_MJ_CLOSE.
+// openExisting opens an existing file for reading and writing or, on a
+// read-only drive or when the file cannot be written, for reading.
+func (d *DiskDevice) openExisting(path string) (*os.File, uint8, error) {
+	if !d.readOnly {
+		if f, err := d.root.OpenFile(path, os.O_RDWR, 0); err == nil {
+			return f, FileOpened, nil
+		}
+	}
+	f, err := d.root.Open(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	return f, FileOpened, nil
+}
+
+// openWritable opens path for reading and writing with the extra flags
+// and returns info as the Information value, unless the drive is
+// read-only.
+func (d *DiskDevice) openWritable(path string, flags int, info uint8) (*os.File, uint8, error) {
+	if d.readOnly {
+		return nil, 0, os.ErrPermission
+	}
+	f, err := d.root.OpenFile(path, os.O_RDWR|flags, 0o644)
+	if err != nil {
+		return nil, 0, err
+	}
+	return f, info, nil
+}
+
+// handleClose processes IRP_MJ_CLOSE, deleting a file marked for
+// deletion. DR_CLOSE_RSP carries 5 bytes of padding.
 func (d *DiskDevice) handleClose(h *Handler, req *IORequest) {
 	d.mu.Lock()
 	of, ok := d.files[req.FileID]
-	if ok {
-		delete(d.files, req.FileID)
-	}
+	delete(d.files, req.FileID)
 	d.mu.Unlock()
 
 	if ok && of.f != nil {
-		of.f.Close()
+		d.closeFile(of)
 		d.log.LogAttrs(context.Background(), slog.LevelDebug, "Close",
 			slog.String("path", of.path),
 			slog.Bool("deleteOnClose", of.deleteOnClose),
@@ -253,8 +244,5 @@ func (d *DiskDevice) handleClose(h *Handler, req *IORequest) {
 			}
 		}
 	}
-
-	// Response: padding(5)
-	var pad [5]byte
-	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, pad[:])
+	replyZeroed(h, req, StatusSuccess, lengthAndPadding)
 }

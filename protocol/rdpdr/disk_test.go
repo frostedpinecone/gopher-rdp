@@ -5,9 +5,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
+// TestDeleteOnClose checks FILE_DELETE_ON_CLOSE on files, directories and
+// the share's root, writable and read-only.
 func TestDeleteOnClose(t *testing.T) {
 	for _, tc := range []struct {
 		name, path string
@@ -44,7 +47,7 @@ func TestDeleteOnClose(t *testing.T) {
 			binary.LittleEndian.PutUint32(p[20:24], FileOpen)
 			binary.LittleEndian.PutUint32(p[24:28], FileDeleteOnClose)
 			binary.LittleEndian.PutUint32(p[28:32], uint32(len(name)))
-			d.HandleIRP(h, &IORequest{DeviceID: 1, MajorFn: IrpCreate, Payload: append(p, name...)})
+			d.HandleIRP(h, &IORequest{DeviceID: 1, MajorFn: IrpCreate, Payload: slices.Concat(p, name)})
 			if len(response) < 21 {
 				t.Fatalf("short response: %x", response)
 			}
@@ -65,6 +68,8 @@ func TestDeleteOnClose(t *testing.T) {
 	}
 }
 
+// TestDriveRootContainment checks that paths which leave the share,
+// directly or through a symbolic link, are refused.
 func TestDriveRootContainment(t *testing.T) {
 	base := t.TempDir()
 	root, outside := filepath.Join(base, "share"), filepath.Join(base, "share-secret")
@@ -122,17 +127,22 @@ func TestDriveRootContainment(t *testing.T) {
 	}
 }
 
+// TestDrivePathLengthOverflow checks path lengths that run past their
+// request or wrap around 32 bits in create, directory and rename requests.
 func TestDrivePathLengthOverflow(t *testing.T) {
 	var response []byte
 	h := NewHandler(func(p []byte) error { response = p; return nil }, slog.New(slog.DiscardHandler), "PC")
 	h.AddDrive(1, "share", t.TempDir(), false)
 	defer h.Close()
-	d := h.devices[1].(*DiskDevice)
+	d, ok := h.devices[1].(*DiskDevice)
+	if !ok {
+		t.Fatal("the drive is not a DiskDevice")
+	}
 	f, err := d.root.Open(".")
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.files[1] = &openFile{f: f, path: ".", isDir: true}
+	d.files[1] = &openFile{f: f, path: "."}
 	for _, tc := range []struct {
 		name         string
 		major, minor uint32
@@ -159,6 +169,8 @@ func TestDrivePathLengthOverflow(t *testing.T) {
 	}
 }
 
+// TestDriveReadSizeLimit checks that reads over 16 MiB are refused before
+// a buffer is reserved, and that a normal read still works.
 func TestDriveReadSizeLimit(t *testing.T) {
 	var response []byte
 	root := t.TempDir()
@@ -168,7 +180,10 @@ func TestDriveReadSizeLimit(t *testing.T) {
 	h := NewHandler(func(p []byte) error { response = p; return nil }, slog.New(slog.DiscardHandler), "PC")
 	h.AddDrive(1, "share", root, true)
 	defer h.Close()
-	d := h.devices[1].(*DiskDevice)
+	d, ok := h.devices[1].(*DiskDevice)
+	if !ok {
+		t.Fatal("the drive is not a DiskDevice")
+	}
 	f, err := d.root.Open("file")
 	if err != nil {
 		t.Fatal(err)

@@ -10,191 +10,167 @@ import (
 	"strings"
 )
 
-// handleQueryDirectory processes IRP_MJ_DIRECTORY_CONTROL / IRP_MN_QUERY_DIRECTORY.
-// Returns one entry per call (MS-RDPEFS 2.2.3.4.10). The server sends repeated
-// requests with InitialQuery=0 until we return STATUS_NO_MORE_FILES.
+// handleQueryDirectory processes IRP_MJ_DIRECTORY_CONTROL with
+// IRP_MN_QUERY_DIRECTORY: DR_DRIVE_QUERY_DIRECTORY_REQ's
+// FsInformationClass(4), InitialQuery(1), PathLength(4), 23 bytes of
+// padding and Path (MS-RDPEFS 2.2.3.3.10). It returns one entry per
+// request; the server repeats the request without InitialQuery until it
+// gets STATUS_NO_MORE_FILES.
 func (d *DiskDevice) handleQueryDirectory(h *Handler, req *IORequest) {
-	// MS-RDPEFS 2.2.3.3.10: FsInformationClass(4) + InitialQuery(1) + PathLength(4) + Padding(23) + Path(variable)
-	if len(req.Payload) < 32 {
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusInvalidParameter, nil)
+	p := req.Payload
+	if len(p) < 32 {
+		replyZeroed(h, req, StatusInvalidParameter, lengthAndPadding)
 		return
 	}
-
-	infoClass := binary.LittleEndian.Uint32(req.Payload[0:4])
-	initialQuery := req.Payload[4] != 0
-	pathLen := binary.LittleEndian.Uint32(req.Payload[5:9])
-	// padding at [9:32]
-	if uint64(pathLen) > uint64(len(req.Payload)-32) {
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusInvalidParameter, nil)
+	infoClass := binary.LittleEndian.Uint32(p[0:4])
+	initialQuery := p[4] != 0
+	pathLen := binary.LittleEndian.Uint32(p[5:9])
+	if int64(pathLen) > int64(len(p)-32) {
+		replyZeroed(h, req, StatusInvalidParameter, lengthAndPadding)
 		return
 	}
-
 	d.log.LogAttrs(context.Background(), slog.LevelDebug, "QueryDirectory",
 		slog.String("infoClass", fmt.Sprintf("0x%X", infoClass)),
 		slog.Bool("initial", initialQuery),
 		slog.Int("fileID", int(req.FileID)),
 		slog.Int("pathLen", int(pathLen)))
 
-	d.mu.Lock()
-	of, ok := d.files[req.FileID]
-	d.mu.Unlock()
-
+	of, ok := d.file(req.FileID)
 	if !ok {
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusNoSuchFile, nil)
+		replyZeroed(h, req, StatusNoSuchFile, lengthAndPadding)
 		return
 	}
-
 	if initialQuery {
-		var pattern string
-		if pathLen > 0 {
-			pattern = decodeUTF16LE(req.Payload[32 : 32+pathLen])
-			// Extract just the filename part for matching
-			if idx := strings.LastIndexAny(pattern, "\\/"); idx >= 0 {
-				pattern = pattern[idx+1:]
-			}
-		}
-
-		d.log.LogAttrs(context.Background(), slog.LevelDebug, "QueryDirectory pattern",
-			slog.String("pattern", pattern),
-			slog.Int("fileID", int(req.FileID)))
-
-		entries, err := fs.ReadDir(d.root.FS(), filepath.ToSlash(of.path))
-		if err != nil {
-			h.sendIOCompletion(req.DeviceID, req.CompletionID, osErrToNTStatus(err), nil)
+		if err := d.startListing(of, decodeUTF16LE(p[32:32+pathLen])); err != nil {
+			replyZeroed(h, req, osErrToNTStatus(err), lengthAndPadding)
 			return
 		}
-
-		d.mu.Lock()
-		of.dirEntries = entries
-		of.dirIndex = 0
-		of.dirPattern = pattern
-		of.dirStarted = true
-		d.mu.Unlock()
 	}
+	name, info, ok := d.nextEntry(of)
+	if !ok {
+		replyZeroed(h, req, StatusNoMoreFiles, lengthAndPadding)
+		return
+	}
+	out := withLength(buildDirInfo(infoClass, name, info))
+	d.log.LogAttrs(context.Background(), slog.LevelDebug, "QueryDirectory entry",
+		slog.String("name", name), slog.Int("outLen", len(out)))
+	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out)
+}
 
-	// Determine whether "." and ".." should be included.
-	// Only include them for wildcard patterns that match everything.
+// startListing reads the entries of an open directory and keeps the file
+// name part of the search path as the pattern for the requests that
+// follow.
+func (d *DiskDevice) startListing(of *openFile, path string) error {
+	pattern := path
+	if i := strings.LastIndexAny(path, `\/`); i >= 0 {
+		pattern = path[i+1:]
+	}
+	d.log.LogAttrs(context.Background(), slog.LevelDebug, "QueryDirectory pattern",
+		slog.String("pattern", pattern), slog.String("path", of.path))
+	entries, err := fs.ReadDir(d.root.FS(), filepath.ToSlash(of.path))
+	if err != nil {
+		return err
+	}
 	d.mu.Lock()
-	pattern := of.dirPattern
-	includeMetaDirs := pattern == "" || pattern == "*" || pattern == "*.*"
-	totalEntries := len(of.dirEntries) + 2 // +2 for "." and ".."
+	defer d.mu.Unlock()
+	of.dirEntries, of.dirIndex, of.dirPattern, of.dirStarted = entries, 0, pattern, true
+	return nil
+}
+
+// nextEntry returns the next entry of a directory listing that matches
+// its pattern, and false at the end of the listing. Entries that cannot
+// be read within the share, such as broken symbolic links, are skipped.
+func (d *DiskDevice) nextEntry(of *openFile) (string, fs.FileInfo, bool) {
 	for {
-		idx := of.dirIndex
-		if !of.dirStarted || idx >= totalEntries {
+		d.mu.Lock()
+		idx, pattern := of.dirIndex, of.dirPattern
+		if !of.dirStarted || idx >= len(of.dirEntries)+2 {
 			d.mu.Unlock()
-			// Length(4)=0 + Padding(1)=0 per MS-RDPEFS 2.2.3.4.10
-			var noMore [5]byte
-			h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusNoMoreFiles, noMore[:])
-			return
+			return "", nil, false
 		}
 		of.dirIndex++
 		d.mu.Unlock()
-
-		var name string
-		var info fs.FileInfo
-		var err error
-
-		switch idx {
-		case 0: // "."
-			if !includeMetaDirs {
-				d.mu.Lock()
-				continue
-			}
-			name = "."
-			info, err = d.root.Stat(of.path)
-		case 1: // ".."
-			if !includeMetaDirs {
-				d.mu.Lock()
-				continue
-			}
-			name = ".."
-			parent := filepath.Dir(of.path)
-			info, err = d.root.Stat(parent)
-		default:
-			entry := of.dirEntries[idx-2]
-			name = entry.Name()
-			if !includeMetaDirs && !matchPattern(pattern, name) {
-				d.mu.Lock()
-				continue
-			}
-			// Resolve entry attributes within the share, including symlink targets.
-			info, err = d.root.Stat(filepath.Join(of.path, name))
-		}
-		if err != nil {
-			// Skip this entry (broken symlink, etc.) and try the next one.
-			d.mu.Lock()
+		name, path, ok := listingEntry(of, idx, pattern)
+		if !ok {
 			continue
 		}
-
-		out := buildDirInfo(infoClass, name, info)
-		d.log.LogAttrs(context.Background(), slog.LevelDebug, "QueryDirectory entry",
-			slog.String("name", name),
-			slog.String("pattern", pattern),
-			slog.Int("outLen", len(out)))
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out)
-		return
+		if info, err := d.root.Stat(path); err == nil {
+			return name, info, true
+		}
 	}
 }
 
-// buildDirInfo builds a directory information entry with a Length(4) prefix
-// for use in DR_DRIVE_QUERY_DIRECTORY_RSP. Supports FileDirectoryInformation (1),
-// FileFullDirectoryInformation (2), FileBothDirectoryInformation (3), and
-// FileNamesInformation (12).
+// listingEntry returns the name and share path of entry idx of a
+// directory listing, and whether the pattern selects it: "." and ".."
+// come first, listed only for a pattern that matches everything.
+func listingEntry(of *openFile, idx int, pattern string) (name, path string, ok bool) {
+	all := pattern == "" || pattern == "*" || pattern == "*.*"
+	switch idx {
+	case 0:
+		return ".", of.path, all
+	case 1:
+		return "..", filepath.Dir(of.path), all
+	default:
+		name := of.dirEntries[idx-2].Name()
+		return name, filepath.Join(of.path, name), all || matchPattern(pattern, name)
+	}
+}
+
+// buildDirInfo builds a directory entry (MS-FSCC 2.4) in
+// FileDirectoryInformation (1), FileFullDirectoryInformation (2),
+// FileBothDirectoryInformation (3) or FileNamesInformation (12); any other
+// class gets the FileDirectoryInformation layout. NextEntryOffset and
+// FileIndex are 0: each reply holds one entry.
 func buildDirInfo(infoClass uint32, name string, info fs.FileInfo) []byte {
+	le := binary.LittleEndian
 	nameUTF16 := encodeUTF16LE(name)
-	ft := timeToFiletime(info.ModTime())
-	var fileSize uint64
-	if !info.IsDir() {
-		fileSize = uint64(info.Size())
-	}
-	attrs := fileInfoToAttributes(info)
-	allocSize := (fileSize + 4095) &^ 4095
-
-	// FileNamesInformation (class 12): NextEntryOffset(4) + FileIndex(4) + FileNameLength(4) + FileName
+	buf := le.AppendUint32(le.AppendUint32(make([]byte, 0, 104+len(nameUTF16)), 0), 0)
 	if infoClass == FileNamesInformation {
-		const fixed = 12
-		out := make([]byte, 4+fixed+len(nameUTF16))
-		binary.LittleEndian.PutUint32(out[0:4], uint32(fixed+len(nameUTF16)))
-		binary.LittleEndian.PutUint32(out[12:16], uint32(len(nameUTF16)))
-		copy(out[4+fixed:], nameUTF16)
-		return out
+		return append(le.AppendUint32(buf, length32(nameUTF16)), nameUTF16...)
 	}
-
-	// Common base for classes 1, 2, 3: NextEntryOffset(4) + FileIndex(4) +
-	// CreationTime(8) + LastAccessTime(8) + LastWriteTime(8) + ChangeTime(8) +
-	// EndOfFile(8) + AllocationSize(8) + FileAttributes(4) + FileNameLength(4) = 64
-	const baseFixed = 64
-	var fixedLen int
+	ft := timeToFiletime(info.ModTime())
+	for range 4 { // CreationTime, LastAccessTime, LastWriteTime, ChangeTime
+		buf = le.AppendUint64(buf, ft)
+	}
+	size := fileSize(info)
+	buf = le.AppendUint64(le.AppendUint64(buf, size), allocationSize(size))
+	buf = le.AppendUint32(le.AppendUint32(buf, fileInfoToAttributes(info)), length32(nameUTF16))
 	switch infoClass {
 	case FileFullDirectoryInformation:
-		fixedLen = baseFixed + 4 // + EaSize(4) = 68
+		buf = le.AppendUint32(buf, 0) // EaSize
 	case FileBothDirectoryInformation:
-		fixedLen = baseFixed + 4 + 25 // + EaSize(4) + ShortNameLength(1) + ShortName(24) = 93
-	default: // FileDirectoryInformation or unknown — use base
-		fixedLen = baseFixed
+		// EaSize, ShortNameLength and ShortName; MS-RDPEFS 2.2.3.3.10
+		// leaves out the Reserved byte.
+		buf = append(le.AppendUint32(buf, 0), make([]byte, 25)...)
 	}
-
-	out := make([]byte, 4+fixedLen+len(nameUTF16))
-	binary.LittleEndian.PutUint32(out[0:4], uint32(fixedLen+len(nameUTF16)))
-	// out[4:8] = NextEntryOffset = 0 (single entry)
-	// out[8:12] = FileIndex = 0
-	binary.LittleEndian.PutUint64(out[12:20], ft)                     // CreationTime
-	binary.LittleEndian.PutUint64(out[20:28], ft)                     // LastAccessTime
-	binary.LittleEndian.PutUint64(out[28:36], ft)                     // LastWriteTime
-	binary.LittleEndian.PutUint64(out[36:44], ft)                     // ChangeTime
-	binary.LittleEndian.PutUint64(out[44:52], fileSize)               // EndOfFile
-	binary.LittleEndian.PutUint64(out[52:60], allocSize)              // AllocationSize
-	binary.LittleEndian.PutUint32(out[60:64], attrs)                  // FileAttributes
-	binary.LittleEndian.PutUint32(out[64:68], uint32(len(nameUTF16))) // FileNameLength
-	// EaSize, ShortNameLength, ShortName left as zero
-	copy(out[4+fixedLen:], nameUTF16)
-	return out
+	return append(buf, nameUTF16...)
 }
 
-// matchPattern performs Windows-style case-insensitive filename matching.
-// Supports * (match zero or more characters) and ? (match exactly one character).
+// matchPattern reports whether name matches a Windows search pattern,
+// without regard to case: * matches any run of characters and ? any one
+// character. Every other character matches itself, so a name holding
+// brackets is found by its own name.
 func matchPattern(pattern, name string) bool {
-	// Case-insensitive: compare in lower case
-	matched, _ := filepath.Match(strings.ToLower(pattern), strings.ToLower(name))
-	return matched
+	p, n := []rune(strings.ToLower(pattern)), []rune(strings.ToLower(name))
+	pi, ni := 0, 0
+	star, resume := -1, 0 // the last * seen and where its match ends
+	for ni < len(n) {
+		switch {
+		case pi < len(p) && p[pi] == '*':
+			star, resume = pi, ni
+			pi++
+		case pi < len(p) && (p[pi] == '?' || p[pi] == n[ni]):
+			pi++
+			ni++
+		case star >= 0:
+			resume++
+			pi, ni = star+1, resume
+		default:
+			return false
+		}
+	}
+	for pi < len(p) && p[pi] == '*' {
+		pi++
+	}
+	return pi == len(p)
 }

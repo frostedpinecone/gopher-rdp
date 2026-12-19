@@ -5,43 +5,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
-	"time"
 )
 
-func TestFiletimeRoundTrip(t *testing.T) {
-	tests := []struct {
-		name string
-		t    time.Time
-	}{
-		{"unix epoch", time.Unix(0, 0).UTC()},
-		{"2024-01-15", time.Date(2024, 1, 15, 12, 30, 0, 0, time.UTC)},
-		{"2000-01-01", time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)},
-		{"zero", time.Time{}},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			ft := timeToFiletime(tc.t)
-			got := filetimeToTime(ft)
-
-			if tc.t.IsZero() {
-				if !got.IsZero() {
-					t.Errorf("expected zero time, got %v", got)
-				}
-				return
-			}
-
-			// Truncate to 100ns precision for comparison
-			want := tc.t.Truncate(100 * time.Nanosecond)
-			got = got.Truncate(100 * time.Nanosecond)
-			if !got.Equal(want) {
-				t.Errorf("round-trip mismatch: want %v, got %v", want, got)
-			}
-		})
-	}
-}
-
+// TestPathTraversal checks which RDP paths resolvePath accepts.
 func TestPathTraversal(t *testing.T) {
 	root := t.TempDir()
 	dev := NewDiskDevice(1, "test", root, false, slog.New(slog.DiscardHandler))
@@ -71,6 +39,8 @@ func TestPathTraversal(t *testing.T) {
 	}
 }
 
+// TestSymlinkEscape checks that a symbolic link pointing out of the
+// share is refused.
 func TestSymlinkEscape(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
@@ -97,6 +67,8 @@ func TestSymlinkEscape(t *testing.T) {
 	}
 }
 
+// TestSymlinkWithinRoot checks that a symbolic link that stays in the
+// share is allowed.
 func TestSymlinkWithinRoot(t *testing.T) {
 	root := t.TempDir()
 
@@ -118,6 +90,8 @@ func TestSymlinkWithinRoot(t *testing.T) {
 	}
 }
 
+// TestFileInfoToAttributes checks the NT attributes of directories and
+// read-only, hidden and ordinary files.
 func TestFileInfoToAttributes(t *testing.T) {
 	root := t.TempDir()
 
@@ -160,6 +134,7 @@ func TestFileInfoToAttributes(t *testing.T) {
 	}
 }
 
+// TestSharedHeaderEncoding checks the RDPDR_HEADER bytes.
 func TestSharedHeaderEncoding(t *testing.T) {
 	buf := EncodeSharedHeader(ComponentRDPDR, PakIDClientIDConfirm)
 	if len(buf) != 4 {
@@ -175,6 +150,8 @@ func TestSharedHeaderEncoding(t *testing.T) {
 	}
 }
 
+// TestInitSequence checks the initialization sequence: announce, name,
+// capabilities, and the device list before and after the user logs on.
 func TestInitSequence(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {
@@ -292,6 +269,7 @@ func TestInitSequence(t *testing.T) {
 	}
 }
 
+// TestDeviceListWireFormat checks a drive's DEVICE_ANNOUNCE bytes.
 func TestDeviceListWireFormat(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {
@@ -350,6 +328,7 @@ func TestDeviceListWireFormat(t *testing.T) {
 	}
 }
 
+// TestReadOnlyRejectsWrite checks that a read-only drive refuses writes.
 func TestReadOnlyRejectsWrite(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {
@@ -394,10 +373,8 @@ func TestReadOnlyRejectsWrite(t *testing.T) {
 	fileID := binary.LittleEndian.Uint32(createResp[16:20])
 
 	// Now try to write
-	writePayload := make([]byte, 36)
-	binary.LittleEndian.PutUint32(writePayload[0:4], 5) // length
-	// offset = 0
-	writePayload = append(writePayload, []byte("world")...)
+	// Length 5, offset 0, 20 bytes of padding and the data.
+	writePayload := slices.Concat(binary.LittleEndian.AppendUint32(nil, 5), make([]byte, 32), []byte("world"))
 
 	sent = sent[:0]
 	dev.HandleIRP(h, &IORequest{
@@ -418,6 +395,8 @@ func TestReadOnlyRejectsWrite(t *testing.T) {
 	}
 }
 
+// TestUTF16Roundtrip checks that strings survive UTF-16LE encoding and
+// decoding.
 func TestUTF16Roundtrip(t *testing.T) {
 	tests := []string{
 		"hello",

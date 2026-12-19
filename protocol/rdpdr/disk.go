@@ -11,11 +11,29 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 )
 
-// Windows FILETIME epoch: January 1, 1601 UTC
-// Difference between Unix epoch (1970-01-01) and Windows epoch (1601-01-01) in 100ns intervals.
-const windowsEpochDiff = 116444736000000000
+// Sizes of the fixed fields that follow the DR_DEVICE_IOCOMPLETION
+// header of a drive response (MS-RDPEFS 2.2.3.4). A failed request's
+// reply still carries them, zeroed.
+const (
+	// lengthField is a 4-byte Length: read, query information and query
+	// volume information responses.
+	lengthField = 4
+	// lengthAndPadding is a Length and a byte of padding: write and query
+	// directory responses. Create, close and lock responses also carry
+	// five bytes.
+	lengthAndPadding = 5
+)
+
+// fsctlGetReparsePoint is FSCTL_GET_REPARSE_POINT, which the drive answers
+// with STATUS_NOT_A_REPARSE_POINT.
+const fsctlGetReparsePoint = 0x900A8
+
+// errNotDirectory reports a directory open of something that is not a
+// directory.
+var errNotDirectory = errors.New("not a directory")
 
 // DiskDevice represents a redirected local directory.
 type DiskDevice struct {
@@ -35,7 +53,6 @@ type DiskDevice struct {
 type openFile struct {
 	f             *os.File
 	path          string
-	isDir         bool
 	deleteOnClose bool
 
 	// Directory enumeration state
@@ -76,31 +93,36 @@ func (d *DiskDevice) HandleIRP(h *Handler, req *IORequest) {
 		case IrpMnQueryDir:
 			d.handleQueryDirectory(h, req)
 		case IrpMnNotifyDir:
-			var notifyOut [4]byte
-			h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusNotSupported, notifyOut[:])
+			replyZeroed(h, req, StatusNotSupported, lengthField)
 		default:
 			h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusNotSupported, nil)
 		}
 	case IrpLockControl:
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, nil)
+		// DR_DRIVE_LOCK_RSP: 5 bytes of padding (MS-RDPEFS 2.2.3.4.12).
+		replyZeroed(h, req, StatusSuccess, lengthAndPadding)
 	case IrpDeviceControl:
-		var ioCtl uint32
-		if len(req.Payload) >= 12 {
-			ioCtl = binary.LittleEndian.Uint32(req.Payload[8:12])
-			d.log.LogAttrs(context.Background(), slog.LevelDebug, "DeviceControl",
-				slog.String("ioctl", fmt.Sprintf("0x%X", ioCtl)),
-				slog.Int("fileID", int(req.FileID)))
-		}
-		var ctlOut [4]byte // OutputBufferLength = 0
-		switch ioCtl {
-		case 0x900A8: // FSCTL_GET_REPARSE_POINT — not a reparse point
-			h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusNotAReparsePoint, ctlOut[:])
-		default:
-			h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, ctlOut[:])
-		}
+		d.handleDeviceControl(h, req)
 	default:
 		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusNotSupported, nil)
 	}
+}
+
+// handleDeviceControl answers IRP_MJ_DEVICE_CONTROL with no output:
+// STATUS_NOT_A_REPARSE_POINT for FSCTL_GET_REPARSE_POINT and success for
+// any other control code.
+func (d *DiskDevice) handleDeviceControl(h *Handler, req *IORequest) {
+	var ioCtl uint32
+	if len(req.Payload) >= 12 {
+		ioCtl = binary.LittleEndian.Uint32(req.Payload[8:12])
+		d.log.LogAttrs(context.Background(), slog.LevelDebug, "DeviceControl",
+			slog.String("ioctl", fmt.Sprintf("0x%X", ioCtl)),
+			slog.Int("fileID", int(req.FileID)))
+	}
+	status := StatusSuccess
+	if ioCtl == fsctlGetReparsePoint {
+		status = StatusNotAReparsePoint
+	}
+	replyZeroed(h, req, status, lengthField) // OutputBufferLength = 0
 }
 
 // NewDiskDevice creates a new disk device.
@@ -120,21 +142,47 @@ func NewDiskDevice(id uint32, name, localPath string, readOnly bool, log *slog.L
 	}
 }
 
-// Close releases the root and any outstanding file handles.
+// Close releases the root and any outstanding file handles, logging the
+// handles that fail to close.
 func (d *DiskDevice) Close() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for id, of := range d.files {
-		of.f.Close()
+		d.closeFile(of)
 		delete(d.files, id)
 	}
 	if d.root != nil {
-		d.root.Close()
+		if err := d.root.Close(); err != nil {
+			d.log.LogAttrs(context.Background(), slog.LevelWarn, "close drive root failed", slog.Any("err", err))
+		}
 	}
 }
 
+// closeFile closes an open file's handle and logs a failure: the server
+// has no reply waiting for it.
+func (d *DiskDevice) closeFile(of *openFile) {
+	if err := of.f.Close(); err != nil {
+		d.log.LogAttrs(context.Background(), slog.LevelWarn, "close file failed",
+			slog.String("path", of.path), slog.Any("err", err))
+	}
+}
+
+// file returns the open file with the given ID.
+func (d *DiskDevice) file(id uint32) (*openFile, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	of, ok := d.files[id]
+	return of, ok && of.f != nil
+}
+
+// replyZeroed answers req with status and size zero bytes: the fixed
+// fields of its response, which a failed request still carries.
+func replyZeroed(h *Handler, req *IORequest, status uint32, size int) {
+	h.sendIOCompletion(req.DeviceID, req.CompletionID, status, make([]byte, size))
+}
+
 // resolvePath converts an RDP path to a path relative to the shared root.
-// os.Root enforces containment again during each filesystem operation.
+// [os.Root] enforces containment again during each filesystem operation.
 func (d *DiskDevice) resolvePath(rdpPath string) (string, bool) {
 	p := filepath.Clean(strings.TrimLeft(strings.ReplaceAll(rdpPath, "\\", "/"), "/"))
 	if d.root == nil || !filepath.IsLocal(p) {
@@ -154,22 +202,21 @@ func (d *DiskDevice) allocFileID() uint32 {
 
 // osErrToNTStatus maps common os errors to NTSTATUS codes.
 func osErrToNTStatus(err error) uint32 {
-	if err == nil {
+	switch {
+	case err == nil:
 		return StatusSuccess
-	}
-	if errors.Is(err, os.ErrNotExist) {
+	case errors.Is(err, os.ErrNotExist):
 		return StatusObjectNameNotFound
-	}
-	if errors.Is(err, os.ErrExist) {
+	case errors.Is(err, os.ErrExist):
 		return StatusObjectNameCollision
-	}
-	if errors.Is(err, os.ErrPermission) {
+	case errors.Is(err, os.ErrPermission):
 		return StatusAccessDenied
+	case errors.Is(err, errNotDirectory), errors.Is(err, syscall.ENOTDIR):
+		return StatusNotADirectory
+	case errors.Is(err, syscall.EISDIR):
+		// Windows answers a read or write of a directory this way.
+		return StatusInvalidDeviceRequest
+	default:
+		return StatusUnsuccessful
 	}
-	if pathErr, ok := errors.AsType[*os.PathError](err); ok {
-		if errors.Is(pathErr.Err, errors.New("not a directory")) {
-			return StatusNotADirectory
-		}
-	}
-	return StatusUnsuccessful
 }

@@ -1,15 +1,20 @@
-// Package rdpdr implements the MS-RDPEFS (Remote Desktop Protocol: File System
-// Virtual Channel Extension) for redirecting local disk drives to an RDP server.
+// Package rdpdr implements the MS-RDPEFS (Remote Desktop Protocol: File
+// System Virtual Channel Extension) for redirecting local disk drives to
+// an RDP server.
 //
-// The handler manages the RDPDR static virtual channel initialization sequence
-// and dispatches I/O requests to registered disk devices.
+// The handler manages the RDPDR static virtual channel initialization
+// sequence and dispatches I/O requests to registered disk devices.
 package rdpdr
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"fmt"
 	"log/slog"
+	"maps"
+	"math"
+	"slices"
 	"sync"
 	"unicode/utf16"
 )
@@ -34,8 +39,9 @@ const (
 	PakIDDeviceListRemove   uint16 = 0x444D // Client Device List Remove
 	PakIDUserLoggedOn       uint16 = 0x554C // Server User Logged On
 
-	// MS-RDPEPC 2.2.2.3 — Printer Component PacketID
-	PakIDPrnCacheData uint16 = 0x5043 // Server Printer Cache Data
+	// PakIDPrnCacheData is the Server Printer Cache Data packet of the
+	// printer component (MS-RDPEPC 2.2.2.3).
+	PakIDPrnCacheData uint16 = 0x5043
 )
 
 // Device types (MS-RDPEFS 2.2.1.3)
@@ -47,8 +53,9 @@ const (
 	DeviceTypeSmartcard uint32 = 0x00000020
 )
 
-// invalidPortHandle is the sentinel value for a closed port handle.
-// On Unix this equals -1 (as uintptr); on Windows it equals INVALID_HANDLE_VALUE.
+// invalidPortHandle is the sentinel value for a closed port handle. On
+// Unix this equals -1 (as uintptr); on Windows it equals
+// INVALID_HANDLE_VALUE.
 const invalidPortHandle = ^uintptr(0)
 
 // Device is the interface that all redirected devices must implement.
@@ -319,7 +326,8 @@ func (h *Handler) ProcessPDU(data []byte) {
 	}
 }
 
-// handleServerAnnounce processes Server Announce Request and sends Client Announce Reply + Client Name.
+// handleServerAnnounce processes Server Announce Request and sends Client
+// Announce Reply and Client Name Request.
 func (h *Handler) handleServerAnnounce(body []byte) {
 	if len(body) < 8 {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "Server Announce too short")
@@ -365,7 +373,7 @@ func (h *Handler) sendClientName() {
 	binary.LittleEndian.PutUint16(pdu[2:4], PakIDClientNameReq)
 	binary.LittleEndian.PutUint32(pdu[4:8], 1) // unicodeFlag = 1
 	// codePage = 0 (offset 8, already zero)
-	binary.LittleEndian.PutUint32(pdu[12:16], uint32(len(nameUTF16)))
+	binary.LittleEndian.PutUint32(pdu[12:16], length32(nameUTF16))
 	copy(pdu[16:], nameUTF16)
 
 	if err := h.sendFn(pdu); err != nil {
@@ -374,8 +382,8 @@ func (h *Handler) sendClientName() {
 	}
 }
 
-// handleServerCoreCap processes Server Core Capability Request.
-// Waits for both Server Caps and Server ID Confirm before sending the client response.
+// handleServerCoreCap processes Server Core Capability Request. The
+// client answers once both it and Server Client ID Confirm have arrived.
 func (h *Handler) handleServerCoreCap(body []byte) {
 	if len(body) < 4 {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "Server Core Caps too short")
@@ -419,18 +427,12 @@ func (h *Handler) handleServerCoreCap(body []byte) {
 	h.trySendCapAndDeviceList()
 }
 
-// sendCoreCapResponse sends DR_CORE_CAPABILITY_RSP with General, Drive, and
-// optionally Port capability sets.
+// sendCoreCapResponse sends DR_CORE_CAPABILITY_RSP (MS-RDPEFS 2.2.2.8):
+// the General and Drive capability sets, and the Port, Printer and Smart
+// Card sets when such a device is redirected.
 func (h *Handler) sendCoreCapResponse() {
-	// General capability set: header(4) + version(4) + osType(4) + osVersion(4) +
-	// protocolMajor(2) + protocolMinor(2) + ioCode1(4) + ioCode2(4) +
-	// extendedPDU(4) + extraFlags1(4) + extraFlags2(4) + specialTypeDeviceCap(4) = 44 bytes
-	const generalCapLen = 44
-	const capSetLen = 8 // type(2) + length(2) + version(4)
-
-	// Check which device types are registered
-	var hasPort, hasPrinter, hasSmartcard bool
-	var smartcardCount uint32
+	var hasPort, hasPrinter bool
+	var smartcards uint32
 	for _, dev := range h.devices {
 		switch dev.Type() {
 		case DeviceTypeSerial, DeviceTypeParallel:
@@ -438,92 +440,56 @@ func (h *Handler) sendCoreCapResponse() {
 		case DeviceTypePrinter:
 			hasPrinter = true
 		case DeviceTypeSmartcard:
-			hasSmartcard = true
-			smartcardCount++
+			smartcards++
 		}
 	}
-
-	numCaps := uint16(2) // General + Drive (always)
-	capsSize := generalCapLen + capSetLen
-	if hasPort {
-		numCaps++
-		capsSize += capSetLen
+	sets := [][]byte{h.generalCapability(smartcards), capabilitySet(CapDriveType, GeneralCapVersion2)}
+	numCaps := uint16(2)
+	for _, opt := range []struct {
+		present bool
+		capType uint16
+	}{{hasPort, CapPortType}, {hasPrinter, CapPrinterType}, {smartcards > 0, CapSmartCard}} {
+		if opt.present {
+			sets = append(sets, capabilitySet(opt.capType, GeneralCapVersion1))
+			numCaps++
+		}
 	}
-	if hasPrinter {
-		numCaps++
-		capsSize += capSetLen
-	}
-	if hasSmartcard {
-		numCaps++
-		capsSize += capSetLen
-	}
-	pduLen := 4 + 4 + capsSize // header(4) + numCaps(2)+pad(2) + caps
-	pdu := make([]byte, pduLen)
-
-	binary.LittleEndian.PutUint16(pdu[0:2], ComponentRDPDR)
-	binary.LittleEndian.PutUint16(pdu[2:4], PakIDClientCoreCap)
-	binary.LittleEndian.PutUint16(pdu[4:6], numCaps)
-	// pdu[6:8] = padding
-
-	off := 8
-
-	// General capability set
-	binary.LittleEndian.PutUint16(pdu[off:off+2], CapGeneralType)
-	binary.LittleEndian.PutUint16(pdu[off+2:off+4], generalCapLen)
-	binary.LittleEndian.PutUint32(pdu[off+4:off+8], GeneralCapVersion2)
-	// osType = 0, osVersion = 0 (off+8..off+16)
-	binary.LittleEndian.PutUint16(pdu[off+16:off+18], 1)      // protocolMajor = 1
-	binary.LittleEndian.PutUint16(pdu[off+18:off+20], 0x000C) // protocolMinor = RDP6X
-	ioCode1 := h.serverIOCode1 & 0x0000FFFF                   // negotiate: AND of client and server ioCode1
-	if ioCode1 == 0 {
-		ioCode1 = 0x0000FFFF // fallback if server didn't advertise
-	}
-	binary.LittleEndian.PutUint32(pdu[off+20:off+24], ioCode1)
-	// ioCode2 = 0 (off+24..off+28)
-	binary.LittleEndian.PutUint32(pdu[off+28:off+32], 0x00000007) // extendedPDU: DEVICE_REMOVE | DISPLAY_NAME | USER_LOGGEDON
-	binary.LittleEndian.PutUint32(pdu[off+32:off+36], 0x00000001) // extraFlags1: ENABLE_ASYNCIO
-	// extraFlags2 = 0 (off+36..off+40)
-	// specialTypeDeviceCap: count of smartcard devices (MS-RDPEFS 2.2.2.7.1)
-	binary.LittleEndian.PutUint32(pdu[off+40:off+44], smartcardCount)
-	off += generalCapLen
-
-	// Drive capability set
-	binary.LittleEndian.PutUint16(pdu[off:off+2], CapDriveType)
-	binary.LittleEndian.PutUint16(pdu[off+2:off+4], capSetLen)
-	binary.LittleEndian.PutUint32(pdu[off+4:off+8], GeneralCapVersion2)
-	off += capSetLen
-
-	// Port capability set (serial/parallel)
-	if hasPort {
-		binary.LittleEndian.PutUint16(pdu[off:off+2], CapPortType)
-		binary.LittleEndian.PutUint16(pdu[off+2:off+4], capSetLen)
-		binary.LittleEndian.PutUint32(pdu[off+4:off+8], GeneralCapVersion1)
-		off += capSetLen
-	}
-
-	// Printer capability set
-	if hasPrinter {
-		binary.LittleEndian.PutUint16(pdu[off:off+2], CapPrinterType)
-		binary.LittleEndian.PutUint16(pdu[off+2:off+4], capSetLen)
-		binary.LittleEndian.PutUint32(pdu[off+4:off+8], GeneralCapVersion1)
-		off += capSetLen
-	}
-
-	// Smartcard capability set
-	if hasSmartcard {
-		binary.LittleEndian.PutUint16(pdu[off:off+2], CapSmartCard)
-		binary.LittleEndian.PutUint16(pdu[off+2:off+4], capSetLen)
-		binary.LittleEndian.PutUint32(pdu[off+4:off+8], GeneralCapVersion1)
-	}
-
+	// numCapabilities(2) and 2 bytes of padding, then the sets.
+	pdu := binary.LittleEndian.AppendUint16(EncodeSharedHeader(ComponentRDPDR, PakIDClientCoreCap), numCaps)
+	pdu = append(append(pdu, 0, 0), slices.Concat(sets...)...)
 	if err := h.sendFn(pdu); err != nil {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "send core cap response failed",
 			slog.Any("err", err))
 	}
 }
 
-// handleClientIDConfirm processes Server Client ID Confirm.
-// Waits for both Server Caps and Server ID Confirm before sending the client response.
+// capabilitySet returns a capability set with only its
+// CAPABILITY_HEADER: type, length 8 and version.
+func capabilitySet(capType uint16, version uint32) []byte {
+	b := binary.LittleEndian.AppendUint16(nil, capType)
+	return binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint16(b, 8), version)
+}
+
+// generalCapability returns the client's GENERAL_CAPS_SET (MS-RDPEFS
+// 2.2.2.7.1), 44 bytes, for the given number of smart card devices.
+// ioCode1 is the server's, or every I/O code when the server sent none.
+func (h *Handler) generalCapability(smartcards uint32) []byte {
+	ioCode1 := h.serverIOCode1 & 0x0000FFFF
+	if ioCode1 == 0 {
+		ioCode1 = 0x0000FFFF
+	}
+	le := binary.LittleEndian
+	b := le.AppendUint32(le.AppendUint16(le.AppendUint16(nil, CapGeneralType), 44), GeneralCapVersion2)
+	b = le.AppendUint32(le.AppendUint32(b, 0), 0)          // osType, osVersion
+	b = le.AppendUint16(le.AppendUint16(b, 1), 0x000C)     // protocolMajorVersion, protocolMinorVersion (RDP6X)
+	b = le.AppendUint32(le.AppendUint32(b, ioCode1), 0)    // ioCode1, ioCode2
+	b = le.AppendUint32(b, 0x00000007)                     // extendedPDU: DEVICE_REMOVE, DISPLAY_NAME, USER_LOGGEDON
+	b = le.AppendUint32(le.AppendUint32(b, 0x00000001), 0) // extraFlags1: ENABLE_ASYNCIO; extraFlags2
+	return le.AppendUint32(b, smartcards)                  // SpecialTypeDeviceCap
+}
+
+// handleClientIDConfirm processes Server Client ID Confirm. The client
+// answers once both it and Server Core Capability Request have arrived.
 func (h *Handler) handleClientIDConfirm(body []byte) {
 	if len(body) < 8 {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "Client ID Confirm too short")
@@ -541,9 +507,10 @@ func (h *Handler) handleClientIDConfirm(body []byte) {
 	h.trySendCapAndDeviceList()
 }
 
-// trySendCapAndDeviceList sends the capability response and device list once
-// both Server Core Capability Request and Server Client ID Confirm have arrived.
-// Disk drives are NOT announced until User Logged On (MS-RDPEFS 3.2.5.1.4).
+// trySendCapAndDeviceList sends the capability response and device list
+// once both Server Core Capability Request and Server Client ID Confirm
+// have arrived. Disk drives are NOT announced until User Logged On
+// (MS-RDPEFS 3.2.5.1.4).
 func (h *Handler) trySendCapAndDeviceList() {
 	if !h.gotServerCap || !h.gotIDConfirm {
 		return
@@ -554,113 +521,107 @@ func (h *Handler) trySendCapAndDeviceList() {
 	h.sendDeviceListFiltered(false)
 }
 
-// handleUserLoggedOn processes Server User Logged On and announces disk devices.
+// handleUserLoggedOn processes Server User Logged On and announces disk
+// devices.
 func (h *Handler) handleUserLoggedOn() {
 	h.log.LogAttrs(context.Background(), slog.LevelDebug, "user logged on, announcing drives")
 	h.userLoggedOn = true
 	h.sendDeviceListFiltered(true)
 }
 
-// sendDeviceListFiltered sends DR_CORE_DEVICELIST_ANNOUNCE_REQ.
-// sendDeviceListFiltered sends DR_CORE_DEVICELIST_ANNOUNCE_REQ.
-// When includeDevices is false, sends an empty list (pre-logon).
-// When true, sends all registered devices (post User Logged On).
-// Non-smartcard devices are announced after user logon (MS-RDPEFS 3.2.5.1.4);
-// only smartcards go pre-logon.
+// sendDeviceListFiltered sends DR_CORE_DEVICELIST_ANNOUNCE_REQ
+// (MS-RDPEFS 2.2.2.9) with the devices in device ID order: before the
+// user logs on (includeDevices false) only the smart cards, afterwards
+// every other device (MS-RDPEFS 3.2.5.1.4).
 func (h *Handler) sendDeviceListFiltered(includeDevices bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	type devEntry struct {
-		devType uint32
-		id      uint32
-		dosName [8]byte
-		devData []byte
-	}
-
-	var entries []devEntry
-	var prnIdx int
-	for _, dev := range h.devices {
-		// Pre-logon: only announce smartcard devices.
-		// Post-logon: announce all non-smartcard devices (smartcard already announced).
-		if !includeDevices {
-			if dev.Type() != DeviceTypeSmartcard {
-				continue
-			}
-		} else {
-			if dev.Type() == DeviceTypeSmartcard {
-				continue
-			}
+	ports := h.printerPortsLocked()
+	var count uint32
+	var entries []byte
+	for _, dev := range h.sortedDevicesLocked() {
+		if (dev.Type() == DeviceTypeSmartcard) == includeDevices {
+			continue
 		}
-		var dosName [8]byte
-		name := dev.Name()
-		if dev.Type() == DeviceTypePrinter {
-			// MS-RDPEPC: PreferredDosName for printers is "PRNn" (port name).
-			s := fmt.Sprintf("PRN%d", prnIdx)
-			copy(dosName[:], s)
-			prnIdx++
-		} else {
-			// PreferredDosName: max 7 ASCII chars + null, replace non-ASCII with '_'
-			for i := 0; i < 7 && i < len(name); i++ {
-				c := name[i]
-				if c > 0x7F {
-					c = '_'
-				}
-				dosName[i] = c
-			}
-		}
-		var devData []byte
-		switch dev.Type() {
-		case DeviceTypeDisk:
-			// DeviceData: full drive name as null-terminated ASCII (MS-RDPEFS
-			// 2.2.1.3), matching serial/parallel and the MS reference client.
-			// NOT UTF-16: Windows reads this field as the ASCII friendly name,
-			// so a UTF-16 value displays only the first character ("test" -> "t").
-			devData = append([]byte(name), 0)
-		case DeviceTypeSerial, DeviceTypeParallel:
-			// DeviceData: null-terminated ASCII name (MS-RDPESP 2.2.2.1)
-			devData = append([]byte(name), 0)
-		case DeviceTypePrinter:
-			devData = dev.(*PrinterDevice).DeviceData()
-		case DeviceTypeSmartcard:
-			// DeviceDataLength = 0 for smartcard
-		}
-		entries = append(entries, devEntry{devType: dev.Type(), id: dev.ID(), dosName: dosName, devData: devData})
+		entries = append(entries, deviceAnnounce(dev, ports[dev.ID()])...)
+		count++
 	}
-
-	// header(4) + deviceCount(4) + per-device(20 + devDataLen)
-	numDevices := uint32(len(entries))
-	totalLen := 8
-	for _, e := range entries {
-		totalLen += 20 + len(e.devData)
-	}
-	pdu := make([]byte, totalLen)
-	binary.LittleEndian.PutUint16(pdu[0:2], ComponentRDPDR)
-	binary.LittleEndian.PutUint16(pdu[2:4], PakIDDeviceListAnnounce)
-	binary.LittleEndian.PutUint32(pdu[4:8], numDevices)
-
-	off := 8
-	for _, e := range entries {
-		binary.LittleEndian.PutUint32(pdu[off:off+4], e.devType)
-		binary.LittleEndian.PutUint32(pdu[off+4:off+8], e.id)
-		copy(pdu[off+8:off+16], e.dosName[:])
-		binary.LittleEndian.PutUint32(pdu[off+16:off+20], uint32(len(e.devData)))
-		copy(pdu[off+20:], e.devData)
-		off += 20 + len(e.devData)
-	}
-
-	if numDevices > 0 {
+	pdu := binary.LittleEndian.AppendUint32(EncodeSharedHeader(ComponentRDPDR, PakIDDeviceListAnnounce), count)
+	pdu = append(pdu, entries...)
+	if count > 0 {
 		h.log.LogAttrs(context.Background(), slog.LevelDebug, "device list PDU",
 			slog.String("hex", fmt.Sprintf("%x", pdu)))
 	}
-
 	if err := h.sendFn(pdu); err != nil {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "send device list failed",
 			slog.Any("err", err))
 	}
-
 	h.log.LogAttrs(context.Background(), slog.LevelInfo, "device list announced",
-		slog.Int("devices", int(numDevices)))
+		slog.Int("devices", int(count)))
+}
+
+// sortedDevicesLocked returns the devices in device ID order. Caller must
+// hold h.mu.
+func (h *Handler) sortedDevicesLocked() []Device {
+	devs := slices.Collect(maps.Values(h.devices))
+	slices.SortFunc(devs, func(a, b Device) int { return cmp.Compare(a.ID(), b.ID()) })
+	return devs
+}
+
+// printerPortsLocked returns each printer's PreferredDosName, "PRNn",
+// numbered in device ID order (MS-RDPEPC 2.2.2.1), by device ID. Caller
+// must hold h.mu.
+func (h *Handler) printerPortsLocked() map[uint32]string {
+	ports := make(map[uint32]string)
+	for _, dev := range h.sortedDevicesLocked() {
+		if dev.Type() == DeviceTypePrinter {
+			ports[dev.ID()] = fmt.Sprintf("PRN%d", len(ports))
+		}
+	}
+	return ports
+}
+
+// deviceAnnounce returns a DEVICE_ANNOUNCE (MS-RDPEFS 2.2.1.3):
+// DeviceType, DeviceId, PreferredDosName, DeviceDataLength and
+// DeviceData. A printer is announced on port, its "PRNn" port name.
+func deviceAnnounce(dev Device, port string) []byte {
+	var dosName [8]byte
+	var data []byte
+	switch dev.Type() {
+	case DeviceTypePrinter:
+		copy(dosName[:], port)
+		if pd, ok := dev.(*PrinterDevice); ok {
+			data = pd.DeviceData()
+		}
+	case DeviceTypeSmartcard:
+		// No DeviceData; PreferredDosName from the name.
+		copyDosName(&dosName, dev.Name())
+	default:
+		copyDosName(&dosName, dev.Name())
+		// DeviceData of a drive or port: the full name as null-terminated
+		// ASCII (MS-RDPEFS 2.2.1.3, MS-RDPESP 2.2.2.1), as the Microsoft
+		// client sends it. Windows reads it as ASCII, so a UTF-16 name
+		// shows only its first character.
+		data = append([]byte(dev.Name()), 0)
+	}
+	le := binary.LittleEndian
+	b := le.AppendUint32(le.AppendUint32(nil, dev.Type()), dev.ID())
+	b = le.AppendUint32(append(b, dosName[:]...), length32(data))
+	return append(b, data...)
+}
+
+// copyDosName copies the first seven bytes of name into a
+// PreferredDosName, replacing each non-ASCII byte with '_'; the eighth
+// byte stays the null terminator.
+func copyDosName(dosName *[8]byte, name string) {
+	for i := 0; i < 7 && i < len(name); i++ {
+		c := name[i]
+		if c > 0x7F {
+			c = '_'
+		}
+		dosName[i] = c
+	}
 }
 
 // handleDeviceReply processes Server Device Announce Response.
@@ -681,7 +642,8 @@ func (h *Handler) handleDeviceReply(body []byte) {
 	}
 }
 
-// handleIORequest parses DR_DEVICE_IOREQUEST and dispatches to the appropriate device.
+// handleIORequest parses DR_DEVICE_IOREQUEST and dispatches to the
+// appropriate device.
 func (h *Handler) handleIORequest(body []byte) {
 	if len(body) < 20 {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "IO request too short")
@@ -776,7 +738,18 @@ func irpMajorName(fn uint32) string {
 	}
 }
 
-// encodeUTF16LE encodes a Go string as UTF-16LE bytes (no BOM, no null terminator).
+// length32 returns the length of b as a 32-bit field. Callers pass
+// names and buffers far below 4 GiB; a longer one is a bug.
+func length32(b []byte) uint32 {
+	n := uint64(len(b))
+	if n > math.MaxUint32 {
+		panic(fmt.Sprintf("rdpdr: %d bytes for a 32-bit length", n))
+	}
+	return uint32(n)
+}
+
+// encodeUTF16LE encodes a Go string as UTF-16LE bytes (no BOM, no null
+// terminator).
 func encodeUTF16LE(s string) []byte {
 	runes := utf16.Encode([]rune(s))
 	buf := make([]byte, len(runes)*2)
@@ -786,7 +759,8 @@ func encodeUTF16LE(s string) []byte {
 	return buf
 }
 
-// decodeUTF16LE decodes UTF-16LE bytes to a Go string, stripping any null terminator.
+// decodeUTF16LE decodes UTF-16LE bytes to a Go string, stripping any null
+// terminator.
 func decodeUTF16LE(b []byte) string {
 	if len(b) < 2 {
 		return ""

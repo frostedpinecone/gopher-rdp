@@ -1,0 +1,314 @@
+[
+  {
+    "name": "Answer a directory open of a file with a generic failure",
+    "file": "protocol/rdpdr/disk.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveNotADirectory$",
+    "old": "case errors.Is(err, errNotDirectory), errors.Is(err, syscall.ENOTDIR):",
+    "new": "case errors.Is(err, syscall.ENOTDIR):"
+  },
+  {
+    "name": "Answer a read of a directory with a generic failure",
+    "file": "protocol/rdpdr/disk.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveReadErrors$",
+    "old": "\t\treturn StatusInvalidDeviceRequest",
+    "new": "\t\treturn StatusUnsuccessful"
+  },
+  {
+    "name": "Send the lock reply without padding",
+    "file": "protocol/rdpdr/disk.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveErrorReplyFields$",
+    "old": "\tcase IrpLockControl:\n\t\t// DR_DRIVE_LOCK_RSP: 5 bytes of padding (MS-RDPEFS 2.2.3.4.12).\n\t\treplyZeroed(h, req, StatusSuccess, lengthAndPadding)",
+    "new": "\tcase IrpLockControl:\n\t\t// DR_DRIVE_LOCK_RSP: 5 bytes of padding (MS-RDPEFS 2.2.3.4.12).\n\t\treplyZeroed(h, req, StatusSuccess, 0)"
+  },
+  {
+    "name": "Report every read error as end of file",
+    "file": "protocol/rdpdr/disk_io.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveReadErrors$",
+    "old": "if !errors.Is(err, io.EOF) {",
+    "new": "if false && !errors.Is(err, io.EOF) {"
+  },
+  {
+    "name": "Send a failed read without its Length",
+    "file": "protocol/rdpdr/disk_io.go",
+    "package": "./protocol/rdpdr",
+    "run": "^(TestDriveReadErrors|TestDriveErrorReplyFields)$",
+    "old": "\t\treplyZeroed(h, req, status, lengthField)",
+    "new": "\t\treplyZeroed(h, req, status, 0)"
+  },
+  {
+    "name": "Read at offsets past int64",
+    "file": "protocol/rdpdr/disk_io.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveOffsetsPastInt64$",
+    "old": "if length > maxReadSize || offset > math.MaxInt64 {",
+    "new": "if length > maxReadSize || false && offset > math.MaxInt64 {"
+  },
+  {
+    "name": "Write at offsets past int64",
+    "file": "protocol/rdpdr/disk_io.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveOffsetsPastInt64$",
+    "old": "\tif offset > math.MaxInt64 {\n\t\treplyZeroed(h, req, StatusInvalidParameter, lengthAndPadding)",
+    "new": "\tif false && offset > math.MaxInt64 {\n\t\treplyZeroed(h, req, StatusInvalidParameter, lengthAndPadding)"
+  },
+  {
+    "name": "Write all the data, whatever its Length",
+    "file": "protocol/rdpdr/disk_io.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveReadWrite$",
+    "old": "if int64(length) < int64(len(data)) {",
+    "new": "if false && int64(length) < int64(len(data)) {"
+  },
+  {
+    "name": "Create a file that FILE_OVERWRITE does not find",
+    "file": "protocol/rdpdr/disk_create.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveCreateMissingOrReadOnly$",
+    "old": "\tcase FileOverwrite:\n\t\treturn d.openWritable(path, os.O_TRUNC, FileOverwritten)",
+    "new": "\tcase FileOverwrite:\n\t\treturn d.openWritable(path, os.O_CREATE|os.O_TRUNC, FileOverwritten)"
+  },
+  {
+    "name": "Say FILE_OVERWRITTEN for a file FILE_OVERWRITE_IF creates",
+    "file": "protocol/rdpdr/disk_create.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveCreateMissingOrReadOnly$",
+    "old": "\t\treturn d.openWritable(path, os.O_CREATE, FileCreated)\n\tcase FileSupersede:",
+    "new": "\t\treturn d.openWritable(path, os.O_CREATE, FileOverwritten)\n\tcase FileSupersede:"
+  },
+  {
+    "name": "Say FILE_SUPERSEDED for a file FILE_SUPERSEDE creates",
+    "file": "protocol/rdpdr/disk_create.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveCreateMissingOrReadOnly$",
+    "old": "\t\t\treturn d.openWritable(path, os.O_CREATE|os.O_TRUNC, FileSuperseded)\n\t\t}\n\t\treturn d.openWritable(path, os.O_CREATE, FileCreated)",
+    "new": "\t\t\treturn d.openWritable(path, os.O_CREATE|os.O_TRUNC, FileSuperseded)\n\t\t}\n\t\treturn d.openWritable(path, os.O_CREATE, FileSuperseded)"
+  },
+  {
+    "name": "Keep a superseded file's contents",
+    "file": "protocol/rdpdr/disk_create.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveCreateDispositions$",
+    "old": "os.O_CREATE|os.O_TRUNC, FileSuperseded)",
+    "new": "os.O_CREATE, FileSuperseded)"
+  },
+  {
+    "name": "Open an existing file for writing only with FILE_OPEN_IF",
+    "file": "protocol/rdpdr/disk_create.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveCreateMissingOrReadOnly$",
+    "old": "\t\tif exists {\n\t\t\treturn d.openExisting(path)\n\t\t}",
+    "new": "\t\tif exists {\n\t\t\treturn d.openWritable(path, 0, FileOpened)\n\t\t}"
+  },
+  {
+    "name": "Open files for writing on a read-only drive",
+    "file": "protocol/rdpdr/disk_create.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestReadOnlyDriveHandles$",
+    "old": "\tif !d.readOnly {\n\t\tif f, err := d.root.OpenFile(path, os.O_RDWR, 0); err == nil {",
+    "new": "\tif true {\n\t\tif f, err := d.root.OpenFile(path, os.O_RDWR, 0); err == nil {"
+  },
+  {
+    "name": "Create directories on a read-only drive",
+    "file": "protocol/rdpdr/disk_create.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveCreateDispositions$",
+    "old": "\tif d.readOnly {\n\t\treturn 0, os.ErrPermission\n\t}\n\tif err := mkdir(",
+    "new": "\tif false && d.readOnly {\n\t\treturn 0, os.ErrPermission\n\t}\n\tif err := mkdir("
+  },
+  {
+    "name": "Create files on a read-only drive",
+    "file": "protocol/rdpdr/disk_create.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveCreateDispositions$",
+    "old": "\tif d.readOnly {\n\t\treturn nil, 0, os.ErrPermission\n\t}\n\tf, err := d.root.OpenFile(path, os.O_RDWR|flags, 0o644)",
+    "new": "\tif false && d.readOnly {\n\t\treturn nil, 0, os.ErrPermission\n\t}\n\tf, err := d.root.OpenFile(path, os.O_RDWR|flags, 0o644)"
+  },
+  {
+    "name": "Open a directory with FILE_NON_DIRECTORY_FILE",
+    "file": "protocol/rdpdr/disk_create.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveCreateDispositions$",
+    "old": "if nonDir && existingDir {",
+    "new": "if false && nonDir && existingDir {"
+  },
+  {
+    "name": "Allow one more open file",
+    "file": "protocol/rdpdr/disk_create.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveOpenFileLimit$",
+    "old": "if len(d.files) >= maxOpenFiles {",
+    "new": "if len(d.files) > maxOpenFiles {"
+  },
+  {
+    "name": "Answer set information with Length 0",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSetInformationLength$",
+    "old": "status, binary.LittleEndian.AppendUint32(nil, setLen))",
+    "new": "status, binary.LittleEndian.AppendUint32(nil, 0))"
+  },
+  {
+    "name": "Truncate to sizes past int64",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveOffsetsPastInt64$",
+    "old": "\tif size > math.MaxInt64 {\n\t\treturn StatusInvalidParameter",
+    "new": "\tif false && size > math.MaxInt64 {\n\t\treturn StatusInvalidParameter"
+  },
+  {
+    "name": "Rename over an existing file without ReplaceIfExists",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveRenameReplaceIfExists$",
+    "old": "if data[0] == 0 && newPath != of.path {",
+    "new": "if false && data[0] == 0 && newPath != of.path {"
+  },
+  {
+    "name": "Refuse renaming a file to its own name",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveRenameReplaceIfExists$",
+    "old": "if data[0] == 0 && newPath != of.path {",
+    "new": "if data[0] == 0 && newPath != of.path+\"\\x00\" {"
+  },
+  {
+    "name": "Convert times before 1601",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestTimeToFiletime$",
+    "old": "if t.IsZero() || secs > maxFiletimeSeconds || ticks < 0 {",
+    "new": "if t.IsZero() || secs > maxFiletimeSeconds || ticks < -1 {"
+  },
+  {
+    "name": "Convert times past the last FILETIME",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestTimeToFiletime$",
+    "old": "if t.IsZero() || secs > maxFiletimeSeconds || ticks < 0 {",
+    "new": "if t.IsZero() || false && secs > maxFiletimeSeconds || ticks < 0 {"
+  },
+  {
+    "name": "Drop the sub-second part of a FILETIME",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestTimeToFiletime$",
+    "old": "ticks := secs*10_000_000 + int64(t.Nanosecond()/100)",
+    "new": "ticks := secs*10_000_000 + int64(t.Nanosecond()/100)*0"
+  },
+  {
+    "name": "Treat ? as an ordinary character",
+    "file": "protocol/rdpdr/disk_dir.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveQueryDirectoryPatterns$",
+    "old": "case pi < len(p) && (p[pi] == '?' || p[pi] == n[ni]):",
+    "new": "case pi < len(p) && (p[pi] == '!' || p[pi] == n[ni]):"
+  },
+  {
+    "name": "Match patterns with their case",
+    "file": "protocol/rdpdr/disk_dir.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveQueryDirectoryPatterns$",
+    "old": "p, n := []rune(strings.ToLower(pattern)), []rune(strings.ToLower(name))",
+    "new": "p, n := []rune(pattern), []rune(strings.ToLower(name))"
+  },
+  {
+    "name": "Require a character for a trailing *",
+    "file": "protocol/rdpdr/disk_dir.go",
+    "package": "./protocol/rdpdr",
+    "run": "^(TestDriveQueryDirectoryPatterns|TestDriveQueryDirectoryLiteralNames)$",
+    "old": "\tfor pi < len(p) && p[pi] == '*' {\n\t\tpi++\n\t}",
+    "new": "\tfor false && pi < len(p) && p[pi] == '*' {\n\t\tpi++\n\t}"
+  },
+  {
+    "name": "Match *.* only against names with a dot",
+    "file": "protocol/rdpdr/disk_dir.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveQueryDirectoryPatterns$",
+    "old": "all := pattern == \"\" || pattern == \"*\" || pattern == \"*.*\"",
+    "new": "all := pattern == \"\" || pattern == \"*\""
+  },
+  {
+    "name": "Add the Reserved byte to FileBothDirectoryInformation",
+    "file": "protocol/rdpdr/disk_dir.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveQueryDirectory$",
+    "old": "buf = append(le.AppendUint32(buf, 0), make([]byte, 25)...)",
+    "new": "buf = append(le.AppendUint32(buf, 0), make([]byte, 26)...)"
+  },
+  {
+    "name": "Add 32-bit lengths that can wrap",
+    "file": "protocol/rdpdr/printer_cache.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterCacheLengths$",
+    "old": "\t\ttotal += uint64(n)",
+    "new": "\t\ttotal = uint64(uint32(total) + n)"
+  },
+  {
+    "name": "Cut fields the message does not hold",
+    "file": "protocol/rdpdr/printer_cache.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterCacheLengths$",
+    "old": "\tif total > uint64(len(data)) {\n\t\treturn nil, false",
+    "new": "\tif false && total > uint64(len(data)) {\n\t\treturn nil, false"
+  },
+  {
+    "name": "Ignore the printer cache port",
+    "file": "protocol/rdpdr/printer_cache.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterCacheAddByPort$",
+    "old": "if port != \"\" && ports[pd.id] == port {",
+    "new": "if false && port != \"\" && ports[pd.id] == port {"
+  },
+  {
+    "name": "Ignore the printer cache name",
+    "file": "protocol/rdpdr/printer_cache.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterCacheEvents$",
+    "old": "if byName == nil && pd.name == name {",
+    "new": "if false && byName == nil && pd.name == name {"
+  },
+  {
+    "name": "Announce devices in descending ID order",
+    "file": "protocol/rdpdr/rdpdr.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDeviceListOrder$",
+    "old": "return cmp.Compare(a.ID(), b.ID())",
+    "new": "return cmp.Compare(b.ID(), a.ID())"
+  },
+  {
+    "name": "Number printer ports from 1",
+    "file": "protocol/rdpdr/rdpdr.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDeviceListOrder$",
+    "old": "ports[dev.ID()] = fmt.Sprintf(\"PRN%d\", len(ports))",
+    "new": "ports[dev.ID()] = fmt.Sprintf(\"PRN%d\", len(ports)+1)"
+  },
+  {
+    "name": "Send ioCode1 0 when the server sent none",
+    "file": "protocol/rdpdr/rdpdr.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestCoreCapabilityResponse$",
+    "old": "\tif ioCode1 == 0 {\n\t\tioCode1 = 0x0000FFFF",
+    "new": "\tif false && ioCode1 == 0 {\n\t\tioCode1 = 0x0000FFFF"
+  },
+  {
+    "name": "Leave the optional capability sets out of the count",
+    "file": "protocol/rdpdr/rdpdr.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestCoreCapabilityResponse$",
+    "old": "\t\t\tnumCaps++",
+    "new": "\t\t\tnumCaps += 0"
+  },
+  {
+    "name": "Keep non-ASCII bytes in a DOS name",
+    "file": "protocol/rdpdr/rdpdr.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDosNameNonASCII$",
+    "old": "\t\tif c > 0x7F {",
+    "new": "\t\tif c > 0xFE {"
+  }
+]

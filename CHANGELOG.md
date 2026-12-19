@@ -266,6 +266,29 @@
   wraps to another device's address, such as bus 300 to bus 44. A device
   that lists more endpoints than its interface descriptor counts no
   longer makes the client write past the interface result.
+- A server can no longer crash the client with a printer cache message
+  whose field lengths add up past 32 bits, which any server could send
+  whether or not a printer was redirected. A printer's cached
+  configuration now goes to the printer announced on the message's port
+  instead of whichever printer came first, and devices are announced in
+  device ID order, so each printer keeps its `PRNn` port from session to
+  session.
+- Drive redirection follows MS-RDPEFS more closely. A rename no longer
+  replaces an existing file unless the server asks it to. Directory
+  searches treat only `*` and `?` as wildcards, so a name holding
+  brackets is found by its own name. Replies to failed requests carry
+  their Length and padding fields, and set information replies repeat
+  the request's Length, as the specification requires. Opening a file as
+  a directory answers `STATUS_NOT_A_DIRECTORY`, reading a directory
+  `STATUS_INVALID_DEVICE_REQUEST` instead of end of file, and offsets and
+  sizes from 2^63 up are refused.
+- Drive file creation follows each disposition's meaning: overwriting a
+  missing file fails, overwrite-if and supersede report a new file as
+  created, open-if opens an existing read-only file instead of failing,
+  and supersede empties the file instead of deleting it first. A
+  read-only drive opens files for reading only. File times outside the
+  years 1678 to 2262 are no longer garbled. These changes follow the
+  specification and FreeRDP but have not been tried against Windows.
 
 ## Inherited upstream history
 

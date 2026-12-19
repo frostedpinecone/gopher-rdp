@@ -335,6 +335,14 @@ The repository includes targeted mutation cases.
   and the ADD_DEVICE strings. [FuzzTransferRequest](../protocol/urbdrc/transfer_fuzz_test.go)
   checks the completions and device requests for arbitrary transfer
   requests, and `FuzzReadMSUSBConfig` the configuration reader.
+- [Drive redirection cases](../scripts/mutants/rdpdr-drive-tests.json)
+  check [the drive](../protocol/rdpdr/drive_irp_test.go)'s create
+  dispositions, the fields of failed replies, offset limits, rename
+  collisions, search patterns and FILETIME conversion, and
+  [the RDPDR handler](../protocol/rdpdr/rdpdr_core_test.go)'s device
+  order, printer ports, printer cache lengths and capability response.
+  [FuzzDriveIRP](../protocol/rdpdr/rdpdr_fuzz_test.go) checks the reply
+  to any drive request, and `FuzzProcessPDU` the handler's messages.
 - [Web cases](../scripts/mutants/web-tests.json) cover control messages and
   reporting of failed page writes.
 - [Viewer cases](../scripts/mutants/web-viewer-tests.json) check microphone

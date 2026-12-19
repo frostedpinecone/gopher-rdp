@@ -6,287 +6,282 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"math"
 	"time"
 )
+
+// windowsEpochSeconds is the number of seconds from the FILETIME epoch,
+// 1601-01-01 UTC, to the Unix epoch.
+const windowsEpochSeconds = 11644473600
+
+// maxFiletimeSeconds is the last whole second after 1601 that a FILETIME
+// holds as a positive signed count of 100-nanosecond intervals, in the
+// year 30828.
+const maxFiletimeSeconds = math.MaxInt64/10_000_000 - 1
+
+// withLength prefixes buf with its 32-bit Length, as query responses
+// carry it (MS-RDPEFS 2.2.3.4).
+func withLength(buf []byte) []byte {
+	return append(binary.LittleEndian.AppendUint32(make([]byte, 0, 4+len(buf)), length32(buf)), buf...)
+}
 
 // handleQueryVolumeInfo processes IRP_MJ_QUERY_VOLUME_INFORMATION.
 func (d *DiskDevice) handleQueryVolumeInfo(h *Handler, req *IORequest) {
 	if len(req.Payload) < 4 {
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusInvalidParameter, nil)
+		replyZeroed(h, req, StatusInvalidParameter, lengthField)
 		return
 	}
-
 	infoClass := binary.LittleEndian.Uint32(req.Payload[0:4])
-
 	d.log.LogAttrs(context.Background(), slog.LevelDebug, "QueryVolume",
 		slog.String("infoClass", fmt.Sprintf("0x%X", infoClass)),
 		slog.Int("fileID", int(req.FileID)))
+	buf, ok := d.volumeInformation(infoClass)
+	if !ok {
+		replyZeroed(h, req, StatusNotSupported, lengthField)
+		return
+	}
+	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, withLength(buf))
+}
 
-	switch infoClass {
+// volumeInformation returns the drive's volume information in the given
+// class (MS-FSCC 2.5), or false for a class the drive does not answer.
+// The sizes describe a 4 GiB volume with 2 GiB free.
+func (d *DiskDevice) volumeInformation(class uint32) ([]byte, bool) {
+	le := binary.LittleEndian
+	switch class {
 	case FileFsVolumeInformation:
-		// MS-FSCC 2.5.9: Length(4) + VolumeCreationTime(8) + VolumeSerialNumber(4) +
-		// VolumeLabelLength(4) + SupportsObjects(1) + VolumeLabel(variable)
+		// VolumeCreationTime, VolumeSerialNumber, VolumeLabelLength,
+		// SupportsObjects and VolumeLabel; MS-RDPEFS 2.2.3.3.6 leaves out
+		// the Reserved byte.
 		label := encodeUTF16LE(d.name)
-		const hdr = 17 // no padding between SupportsObjects and VolumeLabel
-		out := make([]byte, 4+hdr+len(label))
-		binary.LittleEndian.PutUint32(out[0:4], uint32(hdr+len(label)))
-		binary.LittleEndian.PutUint32(out[12:16], 0x12345678) // serial
-		binary.LittleEndian.PutUint32(out[16:20], uint32(len(label)))
-		copy(out[4+hdr:], label)
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out)
-
+		buf := le.AppendUint32(le.AppendUint32(make([]byte, 8), 0x12345678), length32(label))
+		return append(append(buf, 0), label...), true
 	case FileFsSizeInformation:
-		// MS-FSCC 2.5.8: Length(4) + TotalAllocationUnits(8) + AvailableAllocationUnits(8) +
-		// SectorsPerAllocationUnit(4) + BytesPerSector(4)
-		var out [4 + 24]byte
-		binary.LittleEndian.PutUint32(out[0:4], 24)
-		binary.LittleEndian.PutUint64(out[4:12], 1024*1024) // total ~1TB
-		binary.LittleEndian.PutUint64(out[12:20], 512*1024) // available ~512GB
-		binary.LittleEndian.PutUint32(out[20:24], 8)        // sectors per unit
-		binary.LittleEndian.PutUint32(out[24:28], 512)      // bytes per sector
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out[:])
-
+		// TotalAllocationUnits, AvailableAllocationUnits,
+		// SectorsPerAllocationUnit and BytesPerSector.
+		buf := le.AppendUint64(le.AppendUint64(nil, 1<<20), 512<<10)
+		return le.AppendUint32(le.AppendUint32(buf, 8), 512), true
 	case FileFsFullSizeInformation:
-		// MS-FSCC 2.5.4: Length(4) + TotalAllocationUnits(8) + CallerAvailable(8) +
-		// ActualAvailable(8) + SectorsPerAllocationUnit(4) + BytesPerSector(4)
-		var out [4 + 32]byte
-		binary.LittleEndian.PutUint32(out[0:4], 32)
-		binary.LittleEndian.PutUint64(out[4:12], 1024*1024)
-		binary.LittleEndian.PutUint64(out[12:20], 512*1024)
-		binary.LittleEndian.PutUint64(out[20:28], 512*1024)
-		binary.LittleEndian.PutUint32(out[28:32], 8)
-		binary.LittleEndian.PutUint32(out[32:36], 512)
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out[:])
-
+		// TotalAllocationUnits, CallerAvailableAllocationUnits,
+		// ActualAvailableAllocationUnits, SectorsPerAllocationUnit and
+		// BytesPerSector.
+		buf := le.AppendUint64(le.AppendUint64(le.AppendUint64(nil, 1<<20), 512<<10), 512<<10)
+		return le.AppendUint32(le.AppendUint32(buf, 8), 512), true
 	case FileFsAttributeInformation:
-		// MS-FSCC 2.5.1: Length(4) + FileSystemAttributes(4) + MaxComponentNameLen(4) +
-		// FileSystemNameLength(4) + FileSystemName(variable)
-		fsName := encodeUTF16LE("FAT32")
-		const hdr = 12
-		out := make([]byte, 4+hdr+len(fsName))
-		binary.LittleEndian.PutUint32(out[0:4], uint32(hdr+len(fsName)))
-		// CASE_SENSITIVE_SEARCH | CASE_PRESERVED_NAMES | UNICODE_ON_DISK
-		binary.LittleEndian.PutUint32(out[4:8], 0x00000007)
-		binary.LittleEndian.PutUint32(out[8:12], 260) // max component name length
-		binary.LittleEndian.PutUint32(out[12:16], uint32(len(fsName)))
-		copy(out[4+hdr:], fsName)
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out)
-
+		// FILE_CASE_SENSITIVE_SEARCH, FILE_CASE_PRESERVED_NAMES and
+		// FILE_UNICODE_ON_DISK; MaximumComponentNameLength; the name.
+		name := encodeUTF16LE("FAT32")
+		buf := le.AppendUint32(le.AppendUint32(le.AppendUint32(nil, 0x7), 260), length32(name))
+		return append(buf, name...), true
 	case FileFsDeviceInformation:
-		// MS-FSCC 2.5.10: Length(4) + DeviceType(4) + Characteristics(4)
-		var out [4 + 8]byte
-		binary.LittleEndian.PutUint32(out[0:4], 8)
-		binary.LittleEndian.PutUint32(out[4:8], 0x00000007) // FILE_DEVICE_DISK
-		// Characteristics = 0 (no FILE_REMOTE_DEVICE)
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out[:])
-
+		// FILE_DEVICE_DISK, without FILE_REMOTE_DEVICE.
+		return le.AppendUint32(le.AppendUint32(nil, 0x7), 0), true
 	default:
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusNotSupported, nil)
+		return nil, false
 	}
 }
 
 // handleQueryInfo processes IRP_MJ_QUERY_INFORMATION.
 func (d *DiskDevice) handleQueryInfo(h *Handler, req *IORequest) {
 	if len(req.Payload) < 4 {
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusInvalidParameter, nil)
+		replyZeroed(h, req, StatusInvalidParameter, lengthField)
 		return
 	}
-
 	infoClass := binary.LittleEndian.Uint32(req.Payload[0:4])
-
 	d.log.LogAttrs(context.Background(), slog.LevelDebug, "QueryInfo",
 		slog.String("infoClass", fmt.Sprintf("0x%X", infoClass)),
 		slog.Int("fileID", int(req.FileID)))
 
-	d.mu.Lock()
-	of, ok := d.files[req.FileID]
-	d.mu.Unlock()
-
+	of, ok := d.file(req.FileID)
 	if !ok {
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusNoSuchFile, nil)
+		replyZeroed(h, req, StatusNoSuchFile, lengthField)
 		return
 	}
-
 	fi, err := d.root.Stat(of.path)
 	if err != nil {
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, osErrToNTStatus(err), nil)
+		replyZeroed(h, req, osErrToNTStatus(err), lengthField)
 		return
 	}
+	buf, ok := fileInformation(infoClass, fi, of.deleteOnClose)
+	if !ok {
+		replyZeroed(h, req, StatusNotSupported, lengthField)
+		return
+	}
+	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, withLength(buf))
+}
 
-	switch infoClass {
+// fileInformation returns a file's information in the given class
+// (MS-FSCC 2.4), or false for a class the drive does not answer.
+// MS-RDPEFS 2.2.3.3.8 leaves out the Reserved fields of
+// FileBasicInformation and FileStandardInformation.
+func fileInformation(class uint32, fi fs.FileInfo, deletePending bool) ([]byte, bool) {
+	le := binary.LittleEndian
+	switch class {
 	case FileBasicInformation:
-		// MS-FSCC 2.4.7: CreationTime(8) + LastAccessTime(8) + LastWriteTime(8) +
-		// ChangeTime(8) + FileAttributes(4) = 36 bytes
-		const basicInfoLen = 36
-		var out [4 + basicInfoLen]byte
-		binary.LittleEndian.PutUint32(out[0:4], basicInfoLen)
+		// CreationTime, LastAccessTime, LastWriteTime, ChangeTime and
+		// FileAttributes.
 		ft := timeToFiletime(fi.ModTime())
-		binary.LittleEndian.PutUint64(out[4:12], ft)  // creation time
-		binary.LittleEndian.PutUint64(out[12:20], ft) // last access
-		binary.LittleEndian.PutUint64(out[20:28], ft) // last write
-		binary.LittleEndian.PutUint64(out[28:36], ft) // change time
-		binary.LittleEndian.PutUint32(out[36:40], fileInfoToAttributes(fi))
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out[:])
-
+		buf := le.AppendUint64(le.AppendUint64(le.AppendUint64(le.AppendUint64(nil, ft), ft), ft), ft)
+		return le.AppendUint32(buf, fileInfoToAttributes(fi)), true
 	case FileStandardInformation:
-		// MS-FSCC 2.4.41: AllocationSize(8) + EndOfFile(8) + NumberOfLinks(4) +
-		// DeletePending(1) + Directory(1) = 22 bytes
-		const stdInfoLen = 22
-		var out [4 + stdInfoLen]byte
-		binary.LittleEndian.PutUint32(out[0:4], stdInfoLen)
-		if !fi.IsDir() {
-			size := fi.Size()
-			allocSize := (size + 4095) &^ 4095
-			binary.LittleEndian.PutUint64(out[4:12], uint64(allocSize))
-			binary.LittleEndian.PutUint64(out[12:20], uint64(size))
-		}
-		binary.LittleEndian.PutUint32(out[20:24], 1) // number of links
-		if of.deleteOnClose {
-			out[24] = 1
-		}
-		if fi.IsDir() {
-			out[25] = 1
-		}
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out[:])
-
+		// AllocationSize, EndOfFile, NumberOfLinks, DeletePending and
+		// Directory.
+		size := fileSize(fi)
+		buf := le.AppendUint32(le.AppendUint64(le.AppendUint64(nil, allocationSize(size)), size), 1)
+		return append(buf, boolByte(deletePending), boolByte(fi.IsDir())), true
 	case FileAttributeTagInformation:
-		// MS-FSCC 2.4.6: Length(4) + FileAttributes(4) + ReparseTag(4)
-		var out [4 + 8]byte
-		binary.LittleEndian.PutUint32(out[0:4], 8)
-		binary.LittleEndian.PutUint32(out[4:8], fileInfoToAttributes(fi))
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out[:])
-
+		// FileAttributes and ReparseTag.
+		return le.AppendUint32(le.AppendUint32(nil, fileInfoToAttributes(fi)), 0), true
 	default:
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusNotSupported, nil)
+		return nil, false
 	}
 }
 
-// handleSetInfo processes IRP_MJ_SET_INFORMATION.
+// fileSize returns the size the server sees for a file: 0 for a
+// directory.
+func fileSize(fi fs.FileInfo) uint64 {
+	size := fi.Size()
+	if fi.IsDir() || size < 0 {
+		return 0
+	}
+	return uint64(size)
+}
+
+// allocationSize rounds a file size up to whole 4 KiB clusters.
+func allocationSize(size uint64) uint64 {
+	return (size + 4095) &^ 4095
+}
+
+// boolByte returns 1 for true and 0 for false.
+func boolByte(b bool) byte {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// handleSetInfo processes IRP_MJ_SET_INFORMATION:
+// DR_DRIVE_SET_INFORMATION_REQ's FsInformationClass, Length, 24 bytes of
+// padding and SetBuffer (MS-RDPEFS 2.2.3.3.9). The reply's Length equals
+// the request's, as MS-RDPEFS 2.2.3.4.9 requires, whatever the status.
 func (d *DiskDevice) handleSetInfo(h *Handler, req *IORequest) {
 	if len(req.Payload) < 8 {
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusInvalidParameter, nil)
+		replyZeroed(h, req, StatusInvalidParameter, lengthField)
 		return
 	}
-
 	infoClass := binary.LittleEndian.Uint32(req.Payload[0:4])
-	var setLen uint32
-	if len(req.Payload) >= 8 {
-		setLen = binary.LittleEndian.Uint32(req.Payload[4:8])
-	}
-	// padding at [8:32], SetBuffer at [32:]
+	setLen := binary.LittleEndian.Uint32(req.Payload[4:8])
 	var setData []byte
 	if len(req.Payload) > 32 {
 		setData = req.Payload[32:]
 	}
-
 	d.log.LogAttrs(context.Background(), slog.LevelDebug, "SetInfo",
 		slog.String("infoClass", fmt.Sprintf("0x%X", infoClass)),
 		slog.Int("setLen", int(setLen)),
 		slog.Int("setDataLen", len(setData)),
 		slog.Int("fileID", int(req.FileID)))
+	status := d.setInformation(req.FileID, infoClass, setData)
+	h.sendIOCompletion(req.DeviceID, req.CompletionID, status, binary.LittleEndian.AppendUint32(nil, setLen))
+}
 
-	d.mu.Lock()
-	of, ok := d.files[req.FileID]
-	d.mu.Unlock()
-
+// setInformation applies one set information request and returns its
+// status. New timestamps are acknowledged but not applied.
+func (d *DiskDevice) setInformation(fileID, class uint32, data []byte) uint32 {
+	of, ok := d.file(fileID)
 	if !ok {
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusNoSuchFile, nil)
-		return
+		return StatusNoSuchFile
 	}
-
-	switch infoClass {
+	switch class {
 	case FileEndOfFileInformation:
-		if d.readOnly {
-			h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusAccessDenied, nil)
-			return
-		}
-		if len(setData) < 8 {
-			h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusInvalidParameter, nil)
-			return
-		}
-		newSize := int64(binary.LittleEndian.Uint64(setData[0:8]))
-		if err := of.f.Truncate(newSize); err != nil {
-			h.sendIOCompletion(req.DeviceID, req.CompletionID, osErrToNTStatus(err), nil)
-			return
-		}
-		var out [4]byte
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out[:])
-
+		return d.setEndOfFile(of, data)
 	case FileDispositionInformation:
-		if d.readOnly || of.path == "." {
-			h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusAccessDenied, nil)
-			return
-		}
-		d.mu.Lock()
-		if len(setData) >= 1 {
-			of.deleteOnClose = setData[0] != 0
-		} else {
-			// Empty SetBuffer means "mark for deletion" (MS-RDPEFS directory delete pattern).
-			of.deleteOnClose = true
-		}
-		d.mu.Unlock()
-		var out [4]byte
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out[:])
-
+		return d.setDeletePending(of, data)
 	case FileRenameInformation:
-		if d.readOnly || of.path == "." {
-			h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusAccessDenied, nil)
-			return
-		}
-		// MS-FSCC 2.4.34: ReplaceIfExists(1) + RootDirectory(1) + FileNameLength(4) + FileName(variable)
-		if len(setData) < 6 {
-			h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusInvalidParameter, nil)
-			return
-		}
-		// replaceIfExists := setData[0]
-		nameLen := binary.LittleEndian.Uint32(setData[2:6])
-		if uint64(nameLen) > uint64(len(setData)-6) {
-			h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusInvalidParameter, nil)
-			return
-		}
-		newRdpPath := decodeUTF16LE(setData[6 : 6+nameLen])
-		newPath, ok := d.resolvePath(newRdpPath)
-		if !ok {
-			h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusAccessDenied, nil)
-			return
-		}
-		if err := d.root.Rename(of.path, newPath); err != nil {
-			h.sendIOCompletion(req.DeviceID, req.CompletionID, osErrToNTStatus(err), nil)
-			return
-		}
-		d.mu.Lock()
-		of.path = newPath
-		d.mu.Unlock()
-		var out [4]byte
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out[:])
-
+		return d.rename(of, data)
 	case FileBasicInformation:
-		// Timestamps — acknowledge but don't enforce (os.Chtimes is limited)
-		var out [4]byte
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out[:])
-
+		return StatusSuccess
 	default:
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusNotSupported, nil)
+		return StatusNotSupported
 	}
 }
 
+// setEndOfFile truncates or extends a file to FILE_END_OF_FILE_INFORMATION's
+// EndOfFile, which must fit an int64.
+func (d *DiskDevice) setEndOfFile(of *openFile, data []byte) uint32 {
+	if d.readOnly {
+		return StatusAccessDenied
+	}
+	if len(data) < 8 {
+		return StatusInvalidParameter
+	}
+	size := binary.LittleEndian.Uint64(data[0:8])
+	if size > math.MaxInt64 {
+		return StatusInvalidParameter
+	}
+	return osErrToNTStatus(of.f.Truncate(int64(size)))
+}
+
+// setDeletePending sets FILE_DISPOSITION_INFORMATION's DeletePending: the
+// file is deleted when it is closed. An empty buffer marks the file for
+// deletion, as Windows sends it for directories. The share's root cannot
+// be deleted.
+func (d *DiskDevice) setDeletePending(of *openFile, data []byte) uint32 {
+	if d.readOnly || of.path == "." {
+		return StatusAccessDenied
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	of.deleteOnClose = len(data) == 0 || data[0] != 0
+	return StatusSuccess
+}
+
+// rename moves a file to RDP_FILE_RENAME_INFORMATION's FileName
+// (MS-RDPEFS 2.2.3.3.9.1): ReplaceIfExists(1), RootDirectory(1),
+// FileNameLength(4) and FileName. Without ReplaceIfExists an existing
+// target fails with STATUS_OBJECT_NAME_COLLISION (MS-FSCC 2.4.37).
+func (d *DiskDevice) rename(of *openFile, data []byte) uint32 {
+	if d.readOnly || of.path == "." {
+		return StatusAccessDenied
+	}
+	if len(data) < 6 {
+		return StatusInvalidParameter
+	}
+	nameLen := binary.LittleEndian.Uint32(data[2:6])
+	if int64(nameLen) > int64(len(data)-6) {
+		return StatusInvalidParameter
+	}
+	newPath, ok := d.resolvePath(decodeUTF16LE(data[6 : 6+nameLen]))
+	if !ok {
+		return StatusAccessDenied
+	}
+	if data[0] == 0 && newPath != of.path {
+		if _, err := d.root.Lstat(newPath); err == nil {
+			return StatusObjectNameCollision
+		}
+	}
+	if err := d.root.Rename(of.path, newPath); err != nil {
+		return osErrToNTStatus(err)
+	}
+	d.mu.Lock()
+	of.path = newPath
+	d.mu.Unlock()
+	return StatusSuccess
+}
+
+// timeToFiletime converts t to a FILETIME: 100-nanosecond intervals since
+// 1601-01-01 UTC. It works from seconds, since UnixNano overflows outside
+// the years 1678 to 2262. The zero time, and times a FILETIME cannot
+// hold, before 1601 or after 30828, become 0.
 func timeToFiletime(t time.Time) uint64 {
-	if t.IsZero() {
+	secs := t.Unix() + windowsEpochSeconds
+	ticks := secs*10_000_000 + int64(t.Nanosecond()/100)
+	if t.IsZero() || secs > maxFiletimeSeconds || ticks < 0 {
 		return 0
 	}
-	return uint64(t.UnixNano()/100) + windowsEpochDiff
+	return uint64(ticks)
 }
 
-// filetimeToTime converts a Windows FILETIME to time.Time.
-func filetimeToTime(ft uint64) time.Time {
-	if ft == 0 || ft < windowsEpochDiff {
-		return time.Time{}
-	}
-	nsec := (int64(ft) - windowsEpochDiff) * 100
-	return time.Unix(nsec/1e9, nsec%1e9)
-}
-
-// fileInfoToAttributes converts os.FileInfo to NT file attributes.
+// fileInfoToAttributes converts an [fs.FileInfo] to NT file attributes.
 func fileInfoToAttributes(fi fs.FileInfo) uint32 {
 	attrs := uint32(0)
 	if fi.IsDir() {
