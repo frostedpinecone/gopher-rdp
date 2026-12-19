@@ -10,7 +10,9 @@ client supports it.
 Text and bitmap clipboard sharing is enabled by default. Keep
 `no-clipboard true` to disable it. Bitmaps travel only through the
 single-window desktop viewer; the browser and multi-monitor viewers share
-text. For local files, share an existing
+text. On Linux the desktop viewer uses `wl-copy` and `wl-paste` under
+Wayland, both from wl-clipboard, and otherwise `xclip` or `xsel`; it logs
+a warning when it finds none. For local files, share an existing
 directory under a drive name. The remote desktop can read the contents
 of this example share.
 

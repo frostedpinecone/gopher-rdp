@@ -3,12 +3,18 @@ package web
 import (
 	"encoding/binary"
 	"slices"
+	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
 	"github.com/frostedpinecone/gopher-rdp/protocol/audin"
 	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
 	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 )
+
+// clipboardAckTimeout bounds how long a browser clipboard announcement
+// waits for CB_FORMAT_LIST_RESPONSE before forwarding the next input
+// event (such as Ctrl+V).
+const clipboardAckTimeout = 250 * time.Millisecond
 
 // inputClient receives decoded browser input for the RDP session.
 type inputClient interface {
@@ -23,6 +29,7 @@ type inputClient interface {
 	RefreshRect(x, y, width, height int) error
 	SetClipboard(text string) error
 	SetClipboardImage(pngData []byte) error
+	WaitClipboardAck(timeout time.Duration) error
 	AudioInputFormat() (audin.AudioFormat, bool)
 	SendAudioInput(pcm []byte) error
 	SendCameraSample(nalData []byte)
@@ -47,13 +54,13 @@ func (s *monitorSession) handleInput(client inputClient, payload []byte) error {
 		h := int(binary.LittleEndian.Uint16(payload[3:5]))
 		return s.resizeDesktop(client, w, h)
 	case 0x05:
-		return client.SetClipboard(string(payload[1:]))
+		return setClipboardText(client, string(payload[1:]))
 	case 0x08: // lock keys: [0x08][toggle flags:u8], as a Synchronize event has them
 		return client.SendLockKeys(rdp.LockKeys(payload[1]))
 	case 0x09:
 		if s.dispatcher == nil {
 			// The clipboard holds the image until the server requests it.
-			return client.SetClipboardImage(slices.Clone(payload[1:]))
+			return setClipboardImage(client, slices.Clone(payload[1:]))
 		}
 	case 0x07:
 		if f, ok := client.AudioInputFormat(); ok {
@@ -70,6 +77,26 @@ func (s *monitorSession) handleInput(client inputClient, payload []byte) error {
 	default:
 		s.log.Warn("unknown input type", "type", payload[0])
 	}
+	return nil
+}
+
+// setClipboardText announces browser text and waits briefly for the
+// server's CB_FORMAT_LIST_RESPONSE before the following Ctrl+V arrives.
+func setClipboardText(client inputClient, text string) error {
+	if err := client.SetClipboard(text); err != nil {
+		return err
+	}
+	_ = client.WaitClipboardAck(clipboardAckTimeout)
+	return nil
+}
+
+// setClipboardImage announces a browser PNG image and waits briefly for
+// the server's CB_FORMAT_LIST_RESPONSE.
+func setClipboardImage(client inputClient, pngData []byte) error {
+	if err := client.SetClipboardImage(pngData); err != nil {
+		return err
+	}
+	_ = client.WaitClipboardAck(clipboardAckTimeout)
 	return nil
 }
 

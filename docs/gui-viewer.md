@@ -71,7 +71,7 @@ broker shares the remote session with the viewer processes.
 | --- | --- |
 | Right Ctrl+F4 | Disconnect the session. In a multi-monitor session this closes all viewer windows. It also exits the disconnected screen. |
 | F11 | Toggle fullscreen for the focused window. Leaving fullscreen restores the initial resolution. |
-| Ctrl+V | With clipboard sharing enabled, offer the local clipboard to the remote desktop, replacing what was offered before. A single window tries an image first, then text. Multiple windows share text. |
+| Ctrl+V | With clipboard sharing enabled, offer the local clipboard to the remote desktop if it changed since it was last shared, and send V only after the server takes it, waiting at most a quarter of a second. A single window offers the text and the image of one copy together; multiple windows share text. A window also offers a changed local clipboard when it gains the focus, so pasting from the remote desktop's menus works too. |
 | Ctrl+Shift+R | Redraw the single viewer window from its local framebuffer. |
 | Ctrl+Shift+D | Save diagnostic images in the current working directory in single-window mode. |
 

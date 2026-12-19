@@ -17,7 +17,6 @@ import (
 	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
-	"github.com/frostedpinecone/gopher-rdp/display"
 	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
 
@@ -44,6 +43,7 @@ type childGame struct {
 	cursorCache map[uint16]*cursor
 	resizing    resizeWatch
 	audio       childAudio
+	clip        *clipboardSync
 
 	// Pipe output
 	outMu  sync.Mutex
@@ -120,6 +120,10 @@ func RunChild() error {
 		initialW:     width,
 		initialH:     height,
 	}
+	g.clip = newClipboardSync(logger, false, func(text string, _ []byte) error {
+		g.sendMsg(MsgChildClipboard, []byte(text))
+		return nil
+	}, nil)
 	go g.recvLoop(os.Stdin)
 
 	// Set window size in logical pixels for HiDPI.
@@ -273,9 +277,7 @@ func (g *childGame) handleResize(payload []byte) {
 
 // handleClipboard puts the remote clipboard's text on the local one.
 func (g *childGame) handleClipboard(text string) {
-	if err := display.WriteClipboard(text); err != nil {
-		g.log.Debug("WriteClipboard failed", "error", err)
-	}
+	g.clip.writeRemoteText(text)
 }
 
 // handleAudio plays a MsgAudio's samples. The audio context takes the
@@ -380,8 +382,10 @@ func (g *childGame) Update() error {
 		return ebiten.Termination
 	}
 	if g.disconnected.Load() {
+		g.clip.focusChanged(false)
 		return nil
 	}
+	g.clip.focusChanged(ebiten.IsFocused())
 	sink := brokerSink{g}
 	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
 		w, h := toggleFullscreen(g.initialW, g.initialH, ebiten.Monitor().DeviceScaleFactor())
@@ -389,10 +393,8 @@ func (g *childGame) Update() error {
 		g.log.Info("hotkey: fullscreen", "fullscreen", ebiten.IsFullscreen(), "width", w, "height", h)
 		g.resizing.reset()
 	}
-	if inpututil.IsKeyJustPressed(ebiten.KeyV) && ctrlPressed() {
-		if text, err := display.ReadClipboard(); err == nil && text != "" {
-			g.sendMsg(MsgChildClipboard, []byte(text))
-		}
+	if pastePressed() {
+		g.clip.syncLocal()
 	}
 	g.input.poll(sink, g.keyboardMode)
 	return nil

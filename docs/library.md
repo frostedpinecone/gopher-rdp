@@ -188,9 +188,13 @@ Enable clipboard sharing only with consent. `OnClipboardUpdate` reports
 the available formats. After a user requests a paste, use
 `RequestClipboard` or `RequestClipboardImage`. The response arrives later
 via `OnClipboardText` or `OnClipboardImage` (PNG). To offer data to the
-remote session, use `SetClipboard` or `SetClipboardImage`. Each call
-replaces what was offered before, so text and an image set earlier are not
-offered together. The client tells the server once its clipboard channel
+remote session, use `SetClipboard` or `SetClipboardImage`, or
+`SetClipboardData` for the text and image of one local copy together.
+Each call replaces what was offered before, so text and an image set by
+separate calls are not offered together. Before sending the keystroke
+that pastes, call `WaitClipboardAck` with a short timeout: it returns
+once the server has taken the offer, so the paste does not get the
+previous clipboard. The client tells the server once its clipboard channel
 is ready, and offers the data again after a reconnect, until something is
 copied in the remote session. `SetClipboardEnabled` also outlasts a
 reconnect.

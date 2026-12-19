@@ -326,5 +326,93 @@
     "run": "^TestWheelSteps$",
     "old": "\t*rest -= float64(steps)\n",
     "new": "\t*rest = 0 * float64(steps)\n"
+  },
+  {
+    "name": "Re-announce an unchanged local clipboard",
+    "file": "display/gui/clipboard.go",
+    "package": "./display/gui",
+    "run": "^(TestClipboardSyncOwnership|TestClipboardBeforePasteWaitsForAck|TestBrokerForwardChildClipboard|TestClipboardFocus|TestBrokerRemembersRemoteText)$",
+    "old": "\tif s.hasSnap && text == s.lastText && bytes.Equal(img, s.lastImage) {",
+    "new": "\tif false && s.hasSnap && text == s.lastText && bytes.Equal(img, s.lastImage) {"
+  },
+  {
+    "name": "Announce an empty local clipboard",
+    "file": "display/gui/clipboard.go",
+    "package": "./display/gui",
+    "run": "^(TestClipboardSyncOwnership|TestClipboardBeforePasteWaitsForAck|TestBrokerForwardChildClipboard|TestClipboardFocus|TestBrokerRemembersRemoteText)$",
+    "old": "\tif text == \"\" && len(img) == 0 {\n\t\treturn false",
+    "new": "\tif false && text == \"\" && len(img) == 0 {\n\t\treturn false"
+  },
+  {
+    "name": "Leave the image out of a local snapshot",
+    "file": "display/gui/clipboard.go",
+    "package": "./display/gui",
+    "run": "^(TestClipboardSyncOwnership|TestClipboardBeforePasteWaitsForAck|TestBrokerForwardChildClipboard|TestClipboardFocus|TestBrokerRemembersRemoteText)$",
+    "old": "\tif s.images {\n",
+    "new": "\tif false && s.images {\n"
+  },
+  {
+    "name": "Forget the session's text locally",
+    "file": "display/gui/clipboard.go",
+    "package": "./display/gui",
+    "run": "^(TestClipboardSyncOwnership|TestClipboardBeforePasteWaitsForAck|TestBrokerForwardChildClipboard|TestClipboardFocus|TestBrokerRemembersRemoteText)$",
+    "old": "\ts.lastText = text\n\ts.lastImage = nil\n\ts.hasSnap = true\n",
+    "new": "\ts.lastImage = nil\n\ts.hasSnap = true\n"
+  },
+  {
+    "name": "Forget the session's image locally",
+    "file": "display/gui/clipboard.go",
+    "package": "./display/gui",
+    "run": "^(TestClipboardSyncOwnership|TestClipboardBeforePasteWaitsForAck|TestBrokerForwardChildClipboard|TestClipboardFocus|TestBrokerRemembersRemoteText)$",
+    "old": "\ts.lastImage = slices.Clone(pngData)\n",
+    "new": "\ts.lastImage = slices.Clone([]byte(nil))\n"
+  },
+  {
+    "name": "Paste before the acknowledgement",
+    "file": "display/gui/clipboard.go",
+    "package": "./display/gui",
+    "run": "^(TestClipboardSyncOwnership|TestClipboardBeforePasteWaitsForAck|TestBrokerForwardChildClipboard|TestClipboardFocus|TestBrokerRemembersRemoteText)$",
+    "old": "\tif err := s.waitAck(pasteAckTimeout); err != nil {",
+    "new": "\tif err := error(nil); err != nil {"
+  },
+  {
+    "name": "Read the local clipboard on every focused tick",
+    "file": "display/gui/clipboard.go",
+    "package": "./display/gui",
+    "run": "^(TestClipboardSyncOwnership|TestClipboardBeforePasteWaitsForAck|TestBrokerForwardChildClipboard|TestClipboardFocus|TestBrokerRemembersRemoteText)$",
+    "old": "\tif focused && !s.focused {",
+    "new": "\tif focused {"
+  },
+  {
+    "name": "Read the local clipboard on the first focus only",
+    "file": "display/gui/clipboard.go",
+    "package": "./display/gui",
+    "run": "^(TestClipboardSyncOwnership|TestClipboardBeforePasteWaitsForAck|TestBrokerForwardChildClipboard|TestClipboardFocus|TestBrokerRemembersRemoteText)$",
+    "old": "\ts.focused = focused\n}",
+    "new": "\ts.focused = s.focused || focused\n}"
+  },
+  {
+    "name": "Forward unchanged text again",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^(TestClipboardSyncOwnership|TestClipboardBeforePasteWaitsForAck|TestBrokerForwardChildClipboard|TestClipboardFocus|TestBrokerRemembersRemoteText)$",
+    "old": "\tunchanged := s.hasClipText && text == s.lastClipText",
+    "new": "\tunchanged := false && s.hasClipText && text == s.lastClipText"
+  },
+  {
+    "name": "Forward a window's text without waiting",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^(TestClipboardSyncOwnership|TestClipboardBeforePasteWaitsForAck|TestBrokerForwardChildClipboard|TestClipboardFocus|TestBrokerRemembersRemoteText)$",
+    "old": "\tif err := wait(pasteAckTimeout); err != nil {",
+    "new": "\tif err := error(nil); err != nil {"
+  },
+  {
+    "name": "Forget the session's text in the broker",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^(TestClipboardSyncOwnership|TestClipboardBeforePasteWaitsForAck|TestBrokerForwardChildClipboard|TestClipboardFocus|TestBrokerRemembersRemoteText)$",
+    "old": "\ts.lastClipText = text\n\ts.hasClipText = true\n\ts.clipMu.Unlock()\n\ts.sendToPrimary",
+    "new": "\ts.clipMu.Unlock()\n\ts.sendToPrimary"
   }
 ]

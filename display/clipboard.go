@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"runtime"
@@ -36,6 +37,16 @@ const clipboardTimeout = 5 * time.Second
 // getMethod caches the clipboard backend for the life of the process.
 var getMethod = sync.OnceValue(detectClipboard)
 
+// hasHelpers reports whether every named helper is available on PATH.
+func hasHelpers(names ...string) bool {
+	for _, name := range names {
+		if _, err := exec.LookPath(name); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // detectClipboard prefers native tools for the current desktop session.
 func detectClipboard() clipMethod {
 	switch runtime.GOOS {
@@ -44,20 +55,31 @@ func detectClipboard() clipMethod {
 	case "windows":
 		return clipPowershell
 	case "linux", "freebsd", "openbsd", "netbsd":
-		if os.Getenv("WAYLAND_DISPLAY") != "" {
-			if _, err := exec.LookPath("wl-copy"); err == nil {
-				return clipWlCopy
-			}
+		if os.Getenv("WAYLAND_DISPLAY") != "" && hasHelpers("wl-copy", "wl-paste") {
+			return clipWlCopy
 		}
-		if _, err := exec.LookPath("xclip"); err == nil {
+		if hasHelpers("xclip") {
 			return clipXClip
 		}
-		if _, err := exec.LookPath("xsel"); err == nil {
+		if hasHelpers("xsel") {
 			return clipXSel
 		}
 		return clipNone
 	}
 	return clipNone
+}
+
+// CheckClipboard logs a warning when no local clipboard helper is installed.
+func CheckClipboard(log *slog.Logger) {
+	getMethod().warnIfMissing(log)
+}
+
+// warnIfMissing logs once when clipboard detection found no helper.
+func (m clipMethod) warnIfMissing(log *slog.Logger) {
+	if m != clipNone || log == nil {
+		return
+	}
+	log.Warn("no local clipboard helper found; install wl-clipboard, xclip, or xsel")
 }
 
 // runClipboard bounds pipe cleanup if a helper leaves a descriptor open.
@@ -84,7 +106,7 @@ func (m clipMethod) readText(ctx context.Context) (string, error) {
 	var cmd *exec.Cmd
 	switch m {
 	case clipWlCopy:
-		cmd = exec.CommandContext(ctx, "wl-paste", "--no-newline")
+		cmd = exec.CommandContext(ctx, "wl-paste", "--type", "text", "--no-newline")
 	case clipXClip:
 		cmd = exec.CommandContext(ctx, "xclip", "-selection", "clipboard", "-o")
 	case clipXSel:
@@ -97,8 +119,14 @@ func (m clipMethod) readText(ctx context.Context) (string, error) {
 		return "", nil
 	}
 	var out strings.Builder
+	var diagnostics bytes.Buffer
 	cmd.Stdout = &out
+	cmd.Stderr = &diagnostics
 	if err := runClipboard(ctx, cmd); err != nil {
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 &&
+			out.Len() == 0 && m.noText(diagnostics.String()) {
+			return "", nil
+		}
 		return "", err
 	}
 	if m == clipPowershell {
@@ -107,15 +135,35 @@ func (m clipMethod) readText(ctx context.Context) (string, error) {
 	return out.String(), nil
 }
 
+// noText recognizes the messages helpers emit when no text is copied:
+// those of wl-paste 2.3.0, and those of xclip's errconvsel when nothing
+// owns the clipboard or its owner holds no text.
+func (m clipMethod) noText(message string) bool {
+	switch m {
+	case clipWlCopy:
+		return strings.Contains(message, "Nothing is copied") ||
+			strings.Contains(message, "Clipboard content is not available as")
+	case clipXClip:
+		return strings.Contains(message, "There is no owner for the CLIPBOARD selection") ||
+			strings.Contains(message, "cannot convert CLIPBOARD selection")
+	default:
+		return false
+	}
+}
+
 // WriteClipboard writes text to the system clipboard.
 func WriteClipboard(text string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), clipboardTimeout)
 	defer cancel()
+	return getMethod().writeText(ctx, text)
+}
 
+// writeText streams plain UTF-8 text to the selected clipboard helper.
+func (m clipMethod) writeText(ctx context.Context, text string) error {
 	var cmd *exec.Cmd
-	switch getMethod() {
+	switch m {
 	case clipWlCopy:
-		cmd = exec.CommandContext(ctx, "wl-copy")
+		cmd = exec.CommandContext(ctx, "wl-copy", "--type", "text/plain;charset=utf-8")
 	case clipXClip:
 		cmd = exec.CommandContext(ctx, "xclip", "-selection", "clipboard")
 	case clipXSel:

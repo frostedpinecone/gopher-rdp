@@ -715,8 +715,10 @@
   }
 
   var isMac = /Mac|iPhone|iPad/.test(navigator.platform);
-  // Last clipboard text received from the remote desktop (for copy event fallback).
+  // Last clipboard text received from the remote desktop (for copy event fallback)
+  // and last text shared in either direction (so remote-to-remote paste skips 0x05).
   var remoteClipText = "";
+  var lastSharedClipText = "";
 
   function showOverlay(text) {
     spinner.style.display = "none";
@@ -813,6 +815,7 @@
     } else if (msgType === 0x05) {
       // Clipboard text from remote: [0x05][utf8...]
       remoteClipText = new TextDecoder().decode(buf.subarray(1));
+      lastSharedClipText = remoteClipText;
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(remoteClipText).catch(function() {});
       }
@@ -1281,7 +1284,8 @@
   document.addEventListener("paste", function(e) {
     e.preventDefault();
     var text = (e.clipboardData || window.clipboardData).getData("text/plain");
-    if (text && ws.readyState === WebSocket.OPEN) {
+    if (text && text !== lastSharedClipText && ws.readyState === WebSocket.OPEN) {
+      lastSharedClipText = text;
       var encoded = new TextEncoder().encode(text);
       var msg = new Uint8Array(1 + encoded.length);
       msg[0] = 0x05;

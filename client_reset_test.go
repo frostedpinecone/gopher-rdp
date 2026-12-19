@@ -206,3 +206,23 @@ func TestCloseStopsHandlers(t *testing.T) {
 		}
 	})
 }
+
+// TestCloseWakesClipboardWait closes the handlers while a paste waits
+// for the server to acknowledge a Format List it never answers: the
+// wait ends with cliprdr.ErrClosed instead of running out its time.
+func TestCloseWakesClipboardWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, _ := captureClient()
+		c.log, c.logPdu = discardLogger, discardLogger
+		h := cliprdr.NewHandler(func([]byte) error { return nil }, discardLogger)
+		h.ProcessPDU([]byte{0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}) // Monitor Ready: a list goes out
+		c.clipHandler = h
+		done := make(chan error, 1)
+		go func() { done <- c.WaitClipboardAck(time.Hour) }()
+		synctest.Wait()
+		c.closeHandlers()
+		if err := <-done; !errors.Is(err, cliprdr.ErrClosed) {
+			t.Errorf("the wait ended with %v, want cliprdr.ErrClosed", err)
+		}
+	})
+}

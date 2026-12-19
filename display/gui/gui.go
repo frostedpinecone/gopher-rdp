@@ -211,9 +211,11 @@ type game struct {
 	stridedRectsInFrame int  // per-rect strided callbacks fired in this frame
 	egfxActive          bool // true once any EGFX strided callback has fired
 
-	polled   inputState
-	cursor   cursor
-	resizing resizeWatch
+	polled        inputState
+	cursor        cursor
+	resizing      resizeWatch
+	clip          *clipboardSync
+	clipNeedsSync atomic.Bool // a reconnect asks for the local clipboard
 
 	// Disconnect detection
 	disconnected atomic.Bool
@@ -276,6 +278,7 @@ func newGame(client *rdp.Client, opts *rdp.Options, width, height int) *game {
 		noDPR:        opts.NoDPR,
 		interpolate:  opts.Interpolate,
 	}
+	g.clip = newClipboardSync(logger, true, client.SetClipboardData, client.WaitClipboardAck)
 	g.registerPaint()
 	g.registerSession()
 	g.registerClipboard()
@@ -420,6 +423,7 @@ func (g *game) registerSession() {
 	g.client.OnReconnected(func() {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "RDP reconnected")
 		g.polled.locksSent.Store(false)
+		g.clipNeedsSync.Store(true)
 		g.disconnected.Store(false)
 		if prevReconnected != nil {
 			prevReconnected()
@@ -445,6 +449,7 @@ func (g *game) registerSession() {
 
 // registerClipboard bridges the remote clipboard to the local one.
 func (g *game) registerClipboard() {
+	display.CheckClipboard(g.log)
 	g.client.OnClipboardUpdate(func(hasText, hasImage bool) {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "clipboard update from remote",
 			slog.Bool("hasText", hasText), slog.Bool("hasImage", hasImage))
@@ -452,11 +457,11 @@ func (g *game) registerClipboard() {
 	})
 	g.client.OnClipboardText(func(text string) {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "clipboard text from remote", slog.Int("chars", len(text)))
-		g.logError("WriteClipboard failed", display.WriteClipboard(text))
+		g.clip.writeRemoteText(text)
 	})
 	g.client.OnClipboardImage(func(pngData []byte) {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "clipboard image from remote", slog.Int("bytes", len(pngData)))
-		g.logError("WriteClipboardImage failed", display.WriteClipboardImage(pngData))
+		g.clip.writeRemoteImage(pngData)
 	})
 }
 
@@ -558,7 +563,14 @@ func (g *game) Update() error {
 		return ebiten.Termination
 	}
 	if g.disconnected.Load() {
+		g.clip.focusChanged(false)
 		return nil
+	}
+	focused := ebiten.IsFocused()
+	g.clip.focusChanged(focused)
+	// A copy made while the session reconnected goes once it is back.
+	if focused && g.clipNeedsSync.Swap(false) {
+		g.clip.syncLocal()
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
 		w, h := toggleFullscreen(g.initialW, g.initialH, g.scale())
@@ -577,26 +589,17 @@ func (g *game) Update() error {
 			g.refreshScreenFromFramebuffer()
 		}
 	}
-	if inpututil.IsKeyJustPressed(ebiten.KeyV) && ctrlPressed() {
+	if pastePressed() {
 		g.paste()
 	}
 	g.polled.poll(g.input, g.keyboardMode)
 	return nil
 }
 
-// paste sends the local clipboard to the remote before Ctrl+V goes out:
-// an image if it holds one, otherwise its text.
+// paste ensures any local clipboard change is announced and acknowledged
+// before the paste keystroke goes out.
 func (g *game) paste() {
-	if img, err := display.ReadClipboardImage(); err == nil && len(img) > 0 {
-		err := g.client.SetClipboardImage(img)
-		if err == nil {
-			return
-		}
-		g.logError("SetClipboardImage failed", err)
-	}
-	if text, err := display.ReadClipboard(); err == nil && text != "" {
-		g.logError("SetClipboard failed", g.client.SetClipboard(text))
-	}
+	g.clip.beforePaste()
 }
 
 // dumpAll writes the framebuffer, the screen and the EGFX surfaces to

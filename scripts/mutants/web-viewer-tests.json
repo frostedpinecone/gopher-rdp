@@ -332,8 +332,16 @@
     "file": "display/web/input.go",
     "package": "./display/web",
     "run": "^TestClipboardImageOwnership$",
-    "old": "return client.SetClipboardImage(slices.Clone(payload[1:]))",
-    "new": "_ = slices.Clone(payload[1:])\n\t\t\treturn client.SetClipboardImage(payload[1:])"
+    "old": "return setClipboardImage(client, slices.Clone(payload[1:]))",
+    "new": "_ = slices.Clone(payload[1:])\n\t\t\treturn setClipboardImage(client, payload[1:])"
+  },
+  {
+    "name": "Skip waiting for clipboard format list ack in web viewer",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestClipboardPasteWaitsForAck$",
+    "old": "func setClipboardText(client inputClient, text string) error {\n\tif err := client.SetClipboard(text); err != nil {\n\t\treturn err\n\t}\n\t_ = client.WaitClipboardAck(clipboardAckTimeout)",
+    "new": "func setClipboardText(client inputClient, text string) error {\n\tif err := client.SetClipboard(text); err != nil {\n\t\treturn err\n\t}"
   },
   {
     "name": "Forward a standalone image in monitor mode",
@@ -366,5 +374,13 @@
     "run": "^TestViewerInput$",
     "old": "return client.SendLockKeys(rdp.LockKeys(payload[1]))",
     "new": "return client.SendLockKeys(rdp.LockKeys(payload[1]) &^ rdp.ScrollLock)"
+  },
+  {
+    "name": "Announce a browser image without waiting",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestClipboardPasteWaitsForAck$",
+    "old": "\tif err := client.SetClipboardImage(pngData); err != nil {\n\t\treturn err\n\t}\n\t_ = client.WaitClipboardAck(clipboardAckTimeout)\n",
+    "new": "\tif err := client.SetClipboardImage(pngData); err != nil {\n\t\treturn err\n\t}\n"
   }
 ]

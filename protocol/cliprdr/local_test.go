@@ -1,11 +1,15 @@
 package cliprdr
 
 import (
+	"context"
 	"encoding/binary"
+	"errors"
+	"io"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -186,4 +190,98 @@ func TestFormatListOrder(t *testing.T) {
 	if len(lists) != 2 || !slices.Equal(lists[1], []uint32{CFUnicodeText}) {
 		t.Errorf("the server received the lists %v, want the empty reply and then the text", lists)
 	}
+}
+
+// TestSetLocalDataOffersBoth verifies that one local clipboard snapshot
+// holding both text and an image advertises and serves both formats,
+// and a later text-only snapshot stops offering the image.
+func TestSetLocalDataOffersBoth(t *testing.T) {
+	h, c := readyHandler()
+	img := createTestPNG(t, 2, 2)
+	if err := h.SetLocalData("cell", img); err != nil {
+		t.Fatal(err)
+	}
+	if ok, data := response(t, h, c, CFUnicodeText); !ok || textFromWire(data) != "cell" {
+		t.Errorf("text response = %t, %q, want cell", ok, textFromWire(data))
+	}
+	if ok, _ := response(t, h, c, CFDIB); !ok {
+		t.Error("image response failed when both text and image were offered")
+	}
+	if err := h.SetLocalData("only", nil); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := response(t, h, c, CFDIB); ok {
+		t.Error("image remained offered after text-only snapshot")
+	}
+	want := [][]uint32{{}, {CFUnicodeText, CFDIB}, {CFUnicodeText}}
+	if got := c.lists(); !slices.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("lists = %v, want %v", got, want)
+	}
+}
+
+// TestWaitFormatListAck blocks until CB_FORMAT_LIST_RESPONSE arrives,
+// respects context cancellation, and wakes on send error, disable, or close.
+func TestWaitFormatListAck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := &channel{}
+		var failNext atomic.Bool
+		h := NewHandler(func(data []byte) error {
+			if failNext.Swap(false) {
+				return io.ErrShortWrite
+			}
+			return c.send(data)
+		}, testLog)
+
+		h.ProcessPDU(encodePDU(CBMonitorReady, 0, nil))
+		h.ProcessPDU(encodePDU(CBFormatListResponse, CBResponseOK, nil))
+
+		if err := h.SetLocalClipboard("first"); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- h.WaitFormatList(t.Context()) }()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Fatalf("WaitFormatList returned early with %v before response", err)
+		default:
+		}
+
+		h.ProcessPDU(encodePDU(CBFormatListResponse, CBResponseOK, nil))
+		if err := <-done; err != nil {
+			t.Fatalf("WaitFormatList after response: %v", err)
+		}
+
+		// Context deadline stops waiting when no response arrives.
+		if err := h.SetLocalClipboard("timeout"); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		if err := h.WaitFormatList(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("WaitFormatList timeout = %v, want DeadlineExceeded", err)
+		}
+		h.ProcessPDU(encodePDU(CBFormatListResponse, CBResponseOK, nil))
+
+		// Failed send does not leave WaitFormatList waiting for an ack.
+		failNext.Store(true)
+		if err := h.SetLocalClipboard("failed"); !errors.Is(err, io.ErrShortWrite) {
+			t.Fatalf("failed send err = %v, want ErrShortWrite", err)
+		}
+		if err := h.WaitFormatList(t.Context()); err != nil {
+			t.Fatalf("WaitFormatList after failed send: %v", err)
+		}
+
+		// Close wakes a blocked waiter with ErrClosed.
+		if err := h.SetLocalClipboard("closing"); err != nil {
+			t.Fatal(err)
+		}
+		closedDone := make(chan error, 1)
+		go func() { closedDone <- h.WaitFormatList(t.Context()) }()
+		synctest.Wait()
+		h.Close()
+		if err := <-closedDone; !errors.Is(err, ErrClosed) {
+			t.Fatalf("WaitFormatList on Close = %v, want ErrClosed", err)
+		}
+	})
 }

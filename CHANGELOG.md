@@ -435,6 +435,17 @@
 - In Unicode mode the browser viewer sends emoji typed from the keyboard,
   characters composed with dead keys, input methods' text and text from
   mobile keyboards. Before, it dropped them all.
+- Text copied locally reaches the session reliably: the paste key now
+  waits until the server has taken the clipboard offer, at most a quarter
+  of a second, instead of racing it. The desktop viewer offers a changed
+  local clipboard when its window gains the focus, so menu pastes in the
+  session work, and both viewers no longer re-offer unchanged text on
+  Ctrl+V, which replaced files and formatted text copied in the session.
+  The single-window viewer offers the text and image of one copy
+  together instead of only the image.
+- On Wayland the desktop viewer offers remote text as `text/plain` and
+  reads only text from `wl-paste`, needs both `wl-copy` and `wl-paste`,
+  and logs a warning when no clipboard helper is installed.
 
 ## Inherited upstream history
 

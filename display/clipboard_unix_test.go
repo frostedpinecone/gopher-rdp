@@ -6,9 +6,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -143,6 +146,11 @@ func TestReadClipboardText(t *testing.T) {
 	}{
 		{"whole lines", "wl-paste", clipWlCopy, `printf 'line\n\n'`, "line\n\n"},
 		{"PowerShell", "powershell.exe", clipPowershell, `printf 'a\r\nb\r\n\r\n'`, "a\r\nb\r\n"},
+		// xclip's messages when nothing or an image is copied mean no text.
+		{"xclip, no owner", "xclip", clipXClip,
+			"echo 'xclip: Error: There is no owner for the CLIPBOARD selection' >&2; exit 1", ""},
+		{"xclip, image only", "xclip", clipXClip,
+			`echo "xclip: Error: 'gimp' (0x1a00007) cannot convert CLIPBOARD selection to target 'STRING'" >&2; exit 1`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fakeClipboard(t, tc.tool, tc.script)
@@ -151,5 +159,118 @@ func TestReadClipboardText(t *testing.T) {
 				t.Errorf("read %q, %v, want %q", got, err, tc.want)
 			}
 		})
+	}
+}
+
+// TestWaylandClipboardTypes checks that wl-copy and wl-paste pass
+// explicit text MIME types and treat non-text clipboard errors cleanly.
+func TestWaylandClipboardTypes(t *testing.T) {
+	t.Run("wl-copy passes utf8 text type", func(t *testing.T) {
+		started := fakeClipboard(t, "wl-copy", `
+printf '%s\n' "$@" > "$STARTED.args"
+/bin/cat > "$STARTED.stdin"`)
+		if err := clipWlCopy.writeText(t.Context(), "<html>hi</html>"); err != nil {
+			t.Fatal(err)
+		}
+		args, err := os.ReadFile(started + ".args")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(args); got != "--type\ntext/plain;charset=utf-8\n" {
+			t.Errorf("wl-copy args = %q, want --type text/plain;charset=utf-8", got)
+		}
+		stdin, err := os.ReadFile(started + ".stdin")
+		if err != nil || string(stdin) != "<html>hi</html>" {
+			t.Errorf("wl-copy stdin = %q, %v", stdin, err)
+		}
+	})
+
+	t.Run("wl-paste passes text type", func(t *testing.T) {
+		started := fakeClipboard(t, "wl-paste", `
+printf '%s\n' "$@" > "$STARTED.args"
+printf 'hello'`)
+		got, err := clipWlCopy.readText(t.Context())
+		if err != nil || got != "hello" {
+			t.Fatalf("readText = %q, %v, want hello", got, err)
+		}
+		args, err := os.ReadFile(started + ".args")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(args) != "--type\ntext\n--no-newline\n" {
+			t.Errorf("wl-paste args = %q, want --type text --no-newline", args)
+		}
+	})
+
+	t.Run("wl-paste non-text returns empty without error", func(t *testing.T) {
+		fakeClipboard(t, "wl-paste", `echo 'Clipboard content is not available as text' >&2; exit 1`)
+		got, err := clipWlCopy.readText(t.Context())
+		if err != nil || got != "" {
+			t.Errorf("non-text read = %q, %v, want empty nil", got, err)
+		}
+	})
+
+	t.Run("wl-paste real failure still returns error", func(t *testing.T) {
+		fakeClipboard(t, "wl-paste", `echo 'Cannot connect' >&2; exit 1`)
+		_, err := clipWlCopy.readText(t.Context())
+		if err == nil {
+			t.Error("expected error on compositor failure")
+		}
+	})
+
+	t.Run("output before a no-text message is an error", func(t *testing.T) {
+		fakeClipboard(t, "wl-paste", `printf partial; echo 'Nothing is copied' >&2; exit 1`)
+		if got, err := clipWlCopy.readText(t.Context()); err == nil {
+			t.Errorf("partial read = %q, nil, want an error", got)
+		}
+	})
+
+	t.Run("a no-text message with another status is an error", func(t *testing.T) {
+		fakeClipboard(t, "wl-paste", `echo 'Nothing is copied' >&2; exit 2`)
+		if _, err := clipWlCopy.readText(t.Context()); err == nil {
+			t.Error("exit status 2 read without an error")
+		}
+	})
+}
+
+// TestDetectClipboard checks that Wayland requires both wl-copy and
+// wl-paste and that clipNone logs a warning when no helper is installed.
+func TestDetectClipboard(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux helper detection test")
+	}
+	emptyDir := t.TempDir()
+	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
+	t.Setenv("PATH", emptyDir)
+	if got := detectClipboard(); got != clipNone {
+		t.Fatalf("empty PATH detected %d, want clipNone", got)
+	}
+
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	clipNone.warnIfMissing(log)
+	if !strings.Contains(logs.String(), "no local clipboard helper found") {
+		t.Errorf("clipNone warning log = %q", logs.String())
+	}
+	logs.Reset()
+	clipWlCopy.warnIfMissing(log)
+	if logs.Len() != 0 {
+		t.Errorf("available helper logged %q", logs.String())
+	}
+
+	// wl-copy alone without wl-paste must not select clipWlCopy.
+	writeHelper := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(emptyDir, name), []byte("#!/bin/sh\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeHelper("wl-copy")
+	if got := detectClipboard(); got != clipNone {
+		t.Fatalf("wl-copy without wl-paste detected %d, want clipNone", got)
+	}
+	writeHelper("wl-paste")
+	if got := detectClipboard(); got != clipWlCopy {
+		t.Fatalf("wl-copy + wl-paste detected %d, want clipWlCopy", got)
 	}
 }

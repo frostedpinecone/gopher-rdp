@@ -92,8 +92,48 @@
     "file": "display/clipboard.go",
     "package": "./display",
     "run": "^TestClipboardDeadline$",
-    "old": "exec.CommandContext(ctx, \"wl-paste\", \"--type\"",
-    "new": "exec.CommandContext(context.WithoutCancel(ctx), \"wl-paste\", \"--type\""
+    "old": "exec.CommandContext(ctx, \"wl-paste\", \"--type\", \"image/png\"",
+    "new": "exec.CommandContext(context.WithoutCancel(ctx), \"wl-paste\", \"--type\", \"image/png\""
+  },
+  {
+    "name": "Omit the Wayland text MIME type on write",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^TestWaylandClipboardTypes$",
+    "old": "exec.CommandContext(ctx, \"wl-copy\", \"--type\", \"text/plain;charset=utf-8\")",
+    "new": "exec.CommandContext(ctx, \"wl-copy\")"
+  },
+  {
+    "name": "Omit the Wayland text MIME type on read",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^TestWaylandClipboardTypes$",
+    "old": "exec.CommandContext(ctx, \"wl-paste\", \"--type\", \"text\", \"--no-newline\")",
+    "new": "exec.CommandContext(ctx, \"wl-paste\", \"--no-newline\")"
+  },
+  {
+    "name": "Treat non-text Wayland clipboard errors as failures",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^TestWaylandClipboardTypes$",
+    "old": "out.Len() == 0 && m.noText",
+    "new": "false && out.Len() == 0 && m.noText"
+  },
+  {
+    "name": "Select Wayland clipboard without wl-paste",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^TestDetectClipboard$",
+    "old": "hasHelpers(\"wl-copy\", \"wl-paste\")",
+    "new": "hasHelpers(\"wl-copy\")"
+  },
+  {
+    "name": "Suppress missing clipboard helper warning",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^TestDetectClipboard$",
+    "old": "if m != clipNone || log == nil {",
+    "new": "if true || m != clipNone || log == nil {"
   },
   {
     "name": "Pass an empty PNG to the image helper",
@@ -190,5 +230,37 @@
     "run": "^TestBitmapBatch$",
     "old": "_, err := w.Write(binaryFrame(buf))\n\treturn err",
     "new": "_, _ = w.Write(binaryFrame(buf))\n\treturn nil"
+  },
+  {
+    "name": "Take xclip's no-owner message for an error",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^(TestReadClipboardText|TestWaylandClipboardTypes)$",
+    "old": "\t\treturn strings.Contains(message, \"There is no owner for the CLIPBOARD selection\") ||\n\t\t\tstrings.Contains(message, \"cannot convert CLIPBOARD selection\")\n",
+    "new": "\t\treturn false ||\n\t\t\tstrings.Contains(message, \"cannot convert CLIPBOARD selection\")\n"
+  },
+  {
+    "name": "Take xclip's cannot-convert message for an error",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^(TestReadClipboardText|TestWaylandClipboardTypes)$",
+    "old": "\t\t\tstrings.Contains(message, \"cannot convert CLIPBOARD selection\")\n",
+    "new": "\t\t\tfalse\n"
+  },
+  {
+    "name": "Take any failed status for no text",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^(TestReadClipboardText|TestWaylandClipboardTypes)$",
+    "old": "exit.ExitCode() == 1 &&\n\t\t\tout.Len() == 0 && m.noText(",
+    "new": "exit.ExitCode() >= 1 &&\n\t\t\tout.Len() == 0 && m.noText("
+  },
+  {
+    "name": "Drop partial text before a no-text message",
+    "file": "display/clipboard.go",
+    "package": "./display",
+    "run": "^(TestReadClipboardText|TestWaylandClipboardTypes)$",
+    "old": "\t\t\tout.Len() == 0 && m.noText(",
+    "new": "\t\t\tout.Len() >= 0 && m.noText("
   }
 ]

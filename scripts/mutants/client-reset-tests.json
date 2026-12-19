@@ -446,5 +446,13 @@
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.closeHandlers()\n\treturn nil\n}",
     "new": "\treturn nil\n}"
+  },
+  {
+    "name": "Leave a clipboard wait running through a close",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCloseWakesClipboardWait$",
+    "old": "\tif c.clipHandler != nil {\n\t\tc.clipHandler.Close()\n\t}\n",
+    "new": "\tif false && c.clipHandler != nil {\n\t\tc.clipHandler.Close()\n\t}\n"
   }
 ]

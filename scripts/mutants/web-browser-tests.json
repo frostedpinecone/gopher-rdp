@@ -390,5 +390,13 @@
     "run": "^TestPageText$",
     "old": "  if (kbMode === \"unicode\") {\n    textField = document.createElement(\"textarea\");",
     "new": "  if (true) {\n    textField = document.createElement(\"textarea\");"
+  },
+  {
+    "name": "Re-send unchanged clipboard text on browser paste",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageClipboardPaste$",
+    "old": "if (text && text !== lastSharedClipText && ws.readyState === WebSocket.OPEN) {",
+    "new": "if (text && ws.readyState === WebSocket.OPEN) {"
   }
 ]

@@ -58,7 +58,10 @@ need those options.
 - The browser keeps F11 for fullscreen. The page forwards F12 if the
   browser delivers it. The [desktop viewer's disconnect shortcut](gui-viewer.md#session-shortcuts)
   applies only to native windows.
-- Ctrl+V pastes plain text. On macOS, the page translates Cmd+C and
+- Ctrl+V pastes plain text. The page offers it to the session only when
+  it differs from the text shared last, so pasting text copied in the
+  session keeps its formatting there, and the paste key waits until the
+  session has taken a new offer. On macOS, the page translates Cmd+C and
   Cmd+V to Ctrl+C and Ctrl+V for the remote desktop. A remote copy
   reaches the browser as text; images copied in the session stay there.
 - When the tab loses focus, as switching tabs or windows does, it releases

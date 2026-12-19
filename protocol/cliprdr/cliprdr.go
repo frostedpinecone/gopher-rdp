@@ -8,6 +8,7 @@ package cliprdr
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -16,6 +17,9 @@ import (
 
 	"github.com/frostedpinecone/gopher-rdp/util"
 )
+
+// ErrClosed is returned by WaitFormatList when the handler is closed.
+var ErrClosed = errors.New("cliprdr: handler closed")
 
 // PDU message types (MS-RDPECLIP 2.2.1).
 const (
@@ -245,8 +249,12 @@ type Handler struct {
 	useLongFormatNames bool
 	ready              bool
 	enabled            bool
+	closed             bool
 	localText          string
 	localImage         []byte
+	listSeq            uint64
+	listAckedSeq       uint64
+	listAckCh          chan struct{}
 	pendingFormat      uint32
 	discardPending     bool
 	queued             []uint32
@@ -273,10 +281,28 @@ func (h *Handler) SetEnabled(enabled bool) {
 	if !enabled {
 		h.queued = nil
 		h.discardPending = h.pendingFormat != 0
+		h.wakeListWaitersLocked()
 	}
 	h.mu.Unlock()
 	if announce {
 		h.logAnnounce(h.announce())
+	}
+}
+
+// Close marks the handler closed and wakes any WaitFormatList callers.
+func (h *Handler) Close() {
+	h.mu.Lock()
+	h.closed = true
+	h.wakeListWaitersLocked()
+	h.mu.Unlock()
+}
+
+// wakeListWaitersLocked unblocks goroutines waiting for a Format List
+// reply. Caller holds h.mu.
+func (h *Handler) wakeListWaitersLocked() {
+	if h.listAckCh != nil {
+		close(h.listAckCh)
+		h.listAckCh = nil
 	}
 }
 
@@ -378,7 +404,7 @@ func (h *Handler) handleMonitorReady() {
 	h.ready = true
 	h.mu.Unlock()
 	list, _ := h.formatList()
-	h.logAnnounce(h.sendFn(list))
+	h.logAnnounce(h.sendFormatList(list))
 }
 
 // announce sends the format list for the local clipboard once the server
@@ -390,7 +416,26 @@ func (h *Handler) announce() error {
 	if !ready {
 		return nil
 	}
-	return h.sendFn(list)
+	return h.sendFormatList(list)
+}
+
+// sendFormatList writes a CB_FORMAT_LIST PDU and tracks its reply.
+// Caller holds listMu.
+func (h *Handler) sendFormatList(list []byte) error {
+	h.mu.Lock()
+	h.listSeq++
+	seq := h.listSeq
+	h.mu.Unlock()
+	if err := h.sendFn(list); err != nil {
+		h.mu.Lock()
+		if h.listAckedSeq < seq {
+			h.listAckedSeq = seq
+			h.wakeListWaitersLocked()
+		}
+		h.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 // logAnnounce reports a format list that could not be sent.
@@ -456,11 +501,45 @@ func (h *Handler) handleFormatList(payload []byte) {
 	notify(hasText, hasImage)
 }
 
-// handleFormatListResponse reports rejection of our format announcement.
+// handleFormatListResponse records acknowledgement of our format list
+// and reports rejection.
 func (h *Handler) handleFormatListResponse(flags uint16) {
 	if flags&CBResponseOK == 0 {
 		h.log.LogAttrs(context.Background(), slog.LevelWarn, "server rejected our format list")
 	}
+	h.mu.Lock()
+	if h.listAckedSeq < h.listSeq {
+		h.listAckedSeq++
+		h.wakeListWaitersLocked()
+	}
+	h.mu.Unlock()
+}
+
+// WaitFormatList waits until every CB_FORMAT_LIST sent before this call
+// has been answered by CB_FORMAT_LIST_RESPONSE, sharing is disabled,
+// the handler closes, or ctx ends.
+func (h *Handler) WaitFormatList(ctx context.Context) error {
+	h.mu.Lock()
+	target := h.listSeq
+	for h.listAckedSeq < target && h.enabled && !h.closed {
+		if h.listAckCh == nil {
+			h.listAckCh = make(chan struct{})
+		}
+		ch := h.listAckCh
+		h.mu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		h.mu.Lock()
+	}
+	closed := h.closed && h.listAckedSeq < target
+	h.mu.Unlock()
+	if closed {
+		return ErrClosed
+	}
+	return nil
 }
 
 // handleFormatDataRequest answers each request with data or a failure.
@@ -546,6 +625,13 @@ func (h *Handler) SetLocalClipboard(text string) error {
 // advertised.
 func (h *Handler) SetLocalImage(pngData []byte) error {
 	return h.setLocal("", pngData)
+}
+
+// SetLocalData replaces the local clipboard with both the text and PNG
+// image of one local clipboard snapshot, announcing whichever are
+// non-empty. The caller must keep pngData unchanged while advertised.
+func (h *Handler) SetLocalData(text string, pngData []byte) error {
+	return h.setLocal(text, pngData)
 }
 
 // setLocal replaces the local clipboard and announces it once the server

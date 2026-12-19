@@ -72,6 +72,22 @@
     "new": "func (c *Client) SetClipboardImage(pngData []byte) error {\n\tclip := c.clipHandler"
   },
   {
+    "name": "Read the handler in SetClipboardData without the lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHandlerAccessDuringReconnect$/^SetClipboardData$",
+    "old": "func (c *Client) SetClipboardData(text string, pngData []byte) error {\n\tclip := loadHandler(c, &c.clipHandler)",
+    "new": "func (c *Client) SetClipboardData(text string, pngData []byte) error {\n\tclip := c.clipHandler"
+  },
+  {
+    "name": "Read the handler in WaitClipboardAck without the lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHandlerAccessDuringReconnect$/^WaitClipboardAck$",
+    "old": "func (c *Client) WaitClipboardAck(timeout time.Duration) error {\n\tclip := loadHandler(c, &c.clipHandler)",
+    "new": "func (c *Client) WaitClipboardAck(timeout time.Duration) error {\n\tclip := c.clipHandler"
+  },
+  {
     "name": "Read the handler in RequestClipboard without the lock",
     "file": "client.go",
     "package": ".",

@@ -54,9 +54,16 @@ See [Run examples](RUN_EXAMPLES.md) for more launch commands. Check the
 for graphics support on your platform. You can use the web build on a
 machine without a local desktop, but the viewer listens on loopback.
 
+On Linux the desktop client shares the clipboard through command-line
+helpers: install [wl-clipboard](https://github.com/bugaevc/wl-clipboard),
+which provides `wl-copy` and `wl-paste`, under Wayland, or `xclip` or
+`xsel` under X11. Without one it logs a warning and shares no clipboard.
+Windows and macOS use their built-in tools.
+
 ## Resources
 
 - [Install Go](https://go.dev/doc/install)
 - [Install Just](https://just.systems/man/en/packages.html)
 - [Build variants and cross-compilation](docs/development.md)
+- [wl-clipboard](https://github.com/bugaevc/wl-clipboard) and [xclip](https://github.com/astrand/xclip)
 - [Troubleshooting](docs/troubleshooting.md)

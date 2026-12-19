@@ -5,6 +5,8 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
 	"github.com/frostedpinecone/gopher-rdp/protocol/audin"
@@ -23,7 +25,11 @@ type inputRecorder struct {
 	format      audin.AudioFormat
 	recording   bool
 	packets     [][]byte
+	texts       []string
 	images      [][]byte
+	waitAcks    int
+	waitAckFn   func(time.Duration) error
+	errClip     error
 	layouts     [][]disp.MonitorLayout
 	errResize   error
 	refreshes   []MonitorRect
@@ -67,9 +73,30 @@ func (r *inputRecorder) SendAudioInput(pcm []byte) error {
 	return nil
 }
 
+// SetClipboard records text sent from the browser clipboard.
+func (r *inputRecorder) SetClipboard(text string) error {
+	if r.errClip != nil {
+		return r.errClip
+	}
+	r.texts = append(r.texts, text)
+	return nil
+}
+
 // SetClipboardImage retains the slice until a later paste, like CLIPRDR.
 func (r *inputRecorder) SetClipboardImage(data []byte) error {
+	if r.errClip != nil {
+		return r.errClip
+	}
 	r.images = append(r.images, data)
+	return nil
+}
+
+// WaitClipboardAck records format-list ack waits and runs any test hook.
+func (r *inputRecorder) WaitClipboardAck(timeout time.Duration) error {
+	r.waitAcks++
+	if r.waitAckFn != nil {
+		return r.waitAckFn(timeout)
+	}
 	return nil
 }
 
@@ -153,6 +180,52 @@ func TestClipboardImageOwnership(t *testing.T) {
 	if err := s.handleInput(&r, []byte{9, 1}); err != nil || len(r.images) != 1 {
 		t.Fatalf("monitor forwarded a standalone clipboard image, got %x, err %v", r.images, err)
 	}
+}
+
+// TestClipboardPasteWaitsForAck verifies that a clipboard announcement
+// holds the following Ctrl+V keystroke until WaitClipboardAck returns.
+func TestClipboardPasteWaitsForAck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		s := &monitorSession{}
+		r := &inputRecorder{
+			waitAckFn: func(timeout time.Duration) error {
+				select {
+				case <-release:
+					return nil
+				case <-time.After(timeout):
+					return errors.New("timeout")
+				}
+			},
+		}
+
+		done := make(chan error, 1)
+		go func() {
+			if err := s.handleInput(r, append([]byte{0x05}, "hello"...)); err != nil {
+				done <- err
+				return
+			}
+			done <- s.handleInput(r, []byte{0x01, 0x2F, 0x00, 0x00, 0x00})
+		}()
+		synctest.Wait()
+		if r.key != 0 {
+			t.Fatalf("KeyV %x went out while WaitClipboardAck was blocked", r.key)
+		}
+		close(release)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(r.texts, []string{"hello"}) || r.key != 0x2F || !r.pressed || r.waitAcks != 1 {
+			t.Fatalf("texts=%q key=%x pressed=%t waits=%d", r.texts, r.key, r.pressed, r.waitAcks)
+		}
+		// A pasted image waits the same way.
+		if err := s.handleInput(r, []byte{0x09, 0x89, 'P', 'N', 'G'}); err != nil {
+			t.Fatal(err)
+		}
+		if len(r.images) != 1 || r.waitAcks != 2 {
+			t.Fatalf("the image paste set %d images and waited %d times in all, want 1 and 2", len(r.images), r.waitAcks)
+		}
+	})
 }
 
 // TestMicrophonePackets checks matching, converted and malformed messages

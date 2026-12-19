@@ -252,8 +252,8 @@
     "file": "protocol/cliprdr/cliprdr.go",
     "package": "./protocol/cliprdr",
     "run": "^(TestLocalClipboardReplaced|TestRemoteCopyReplacesLocal|TestStateCarriesOver|TestFormatListOrder|TestHandlerHandshake_WithLongFormatNames|TestHandlerSetLocalClipboard)$",
-    "old": "\tif !ready {\n\t\treturn nil\n\t}\n\treturn h.sendFn(list)",
-    "new": "\tif false && !ready {\n\t\treturn nil\n\t}\n\treturn h.sendFn(list)"
+    "old": "\tif !ready {\n\t\treturn nil\n\t}\n\treturn h.sendFormatList(list)",
+    "new": "\tif false && !ready {\n\t\treturn nil\n\t}\n\treturn h.sendFormatList(list)"
   },
   {
     "name": "Let a copy's list overtake Monitor Ready's",
@@ -470,5 +470,21 @@
     "run": "^TestReadClipboardText$",
     "old": "\t\treturn strings.TrimSuffix(out.String(), \"\\r\\n\"), nil",
     "new": "\t\treturn out.String(), nil"
+  },
+  {
+    "name": "Return from WaitFormatList without waiting for the response",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestWaitFormatListAck$",
+    "old": "for h.listAckedSeq < target && h.enabled && !h.closed {",
+    "new": "for false && h.listAckedSeq < target && h.enabled && !h.closed {"
+  },
+  {
+    "name": "Drop the image when announcing combined text and image",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestSetLocalDataOffersBoth$",
+    "old": "func (h *Handler) SetLocalData(text string, pngData []byte) error {\n\treturn h.setLocal(text, pngData)",
+    "new": "func (h *Handler) SetLocalData(text string, pngData []byte) error {\n\t_ = pngData\n\treturn h.setLocal(text, nil)"
   }
 ]

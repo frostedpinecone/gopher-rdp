@@ -33,6 +33,8 @@ func TestHandlerAccessDuringReconnect(t *testing.T) {
 		{"SetClipboardEnabled", func(c *Client) { c.SetClipboardEnabled(true) }},
 		{"SetClipboard", func(c *Client) { _ = c.SetClipboard("text") }},
 		{"SetClipboardImage", func(c *Client) { _ = c.SetClipboardImage(nil) }},
+		{"SetClipboardData", func(c *Client) { _ = c.SetClipboardData("text", nil) }},
+		{"WaitClipboardAck", func(c *Client) { _ = c.WaitClipboardAck(0) }},
 		{"RequestClipboard", func(c *Client) { _ = c.RequestClipboard() }},
 		{"RequestClipboardImage", func(c *Client) { _ = c.RequestClipboardImage() }},
 		{"DumpEGFXSurfaces", func(c *Client) { c.DumpEGFXSurfaces() }},

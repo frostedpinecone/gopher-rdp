@@ -1926,6 +1926,9 @@ func (c *Client) clearConnection() {
 // or devices: the graphics pipeline, the camera, USB and device
 // redirection.
 func (c *Client) closeHandlers() {
+	if c.clipHandler != nil {
+		c.clipHandler.Close()
+	}
 	if c.egfxHandler != nil {
 		c.egfxHandler.Close()
 	}
@@ -3805,6 +3808,29 @@ func (c *Client) SetClipboardImage(pngData []byte) error {
 		return ErrNotConnected
 	}
 	return clip.SetLocalImage(pngData)
+}
+
+// SetClipboardData replaces the local clipboard the remote session pastes
+// from with the text and PNG image of one local snapshot, offering
+// whichever are non-empty.
+func (c *Client) SetClipboardData(text string, pngData []byte) error {
+	clip := loadHandler(c, &c.clipHandler)
+	if clip == nil {
+		return ErrNotConnected
+	}
+	return clip.SetLocalData(text, pngData)
+}
+
+// WaitClipboardAck waits up to timeout for the server to acknowledge
+// every pending CB_FORMAT_LIST sent before this call.
+func (c *Client) WaitClipboardAck(timeout time.Duration) error {
+	clip := loadHandler(c, &c.clipHandler)
+	if clip == nil {
+		return ErrNotConnected
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return clip.WaitFormatList(ctx)
 }
 
 // RequestClipboard sends a request to the server for its clipboard text.

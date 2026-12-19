@@ -594,6 +594,55 @@ func TestPageText(t *testing.T) {
 	}
 }
 
+// TestPageClipboardPaste checks that pasting unchanged remote or local
+// text sends only KeyV without clobbering the remote clipboard, while
+// pasting new local text sends 0x05 before KeyV.
+func TestPageClipboardPaste(t *testing.T) {
+	page := openBrowser(t)
+	v := serveViewerPage(t)
+	openViewer(t, page, v, "scancode")
+
+	dispatchPaste := func(text string) {
+		t.Helper()
+		expr := fmt.Sprintf(`(function(){
+			var dt = new DataTransfer();
+			dt.setData("text/plain", %q);
+			document.dispatchEvent(new ClipboardEvent("paste", {clipboardData: dt, cancelable: true}));
+		})()`, text)
+		page.eval(expr, nil)
+	}
+
+	// Deliver remote clipboard text "remote". The page takes messages in
+	// order, so once the reconnect overlay that follows shows and hides
+	// again, it has taken the text.
+	v.out <- append([]byte{0x05}, "remote"...)
+	for _, status := range []byte{1, 0} {
+		v.out <- []byte{0x0E, status}
+		waitFor(t, page, fmt.Sprintf("document.getElementById('overlay').classList.contains('hidden') === %t", status == 0))
+	}
+
+	// Remote-to-remote paste of "remote" sends only KeyV, not 0x05.
+	dispatchPaste("remote")
+	if got := v.next(t, 0x01, 0x05); !slices.Equal(got, []byte{0x01, 0x2F, 0, 0, 0}) {
+		t.Fatalf("remote-to-remote paste sent %x, want KeyV only", got)
+	}
+
+	// New local text sends 0x05 then KeyV.
+	dispatchPaste("local-new")
+	if got := v.next(t, 0x01, 0x05); string(got) != "\x05local-new" {
+		t.Fatalf("new local paste first sent %q, want 0x05 local-new", got)
+	}
+	if got := v.next(t, 0x01, 0x05); !slices.Equal(got, []byte{0x01, 0x2F, 0, 0, 0}) {
+		t.Fatalf("new local paste second sent %x, want KeyV", got)
+	}
+
+	// Repeating the same local text sends only KeyV.
+	dispatchPaste("local-new")
+	if got := v.next(t, 0x01, 0x05); !slices.Equal(got, []byte{0x01, 0x2F, 0, 0, 0}) {
+		t.Fatalf("repeated local paste sent %x, want KeyV only", got)
+	}
+}
+
 // waitFor waits until a JavaScript expression in the page is true.
 func waitFor(t *testing.T, page *browserPage, expression string) {
 	t.Helper()

@@ -48,6 +48,10 @@ type brokerState struct {
 	// but unchanged monitors already have correct content on screen.
 	resizingIdx int  // monitor being resized (-1 = none)
 	resizing    bool // true between ResizeMulti and repaint completes
+
+	clipMu       sync.Mutex
+	lastClipText string
+	hasClipText  bool
 }
 
 // RunMulti launches one Ebiten child process per monitor and routes RDP
@@ -279,15 +283,58 @@ func (s *brokerState) handleChildMessage(idx int, msgType byte, payload []byte) 
 			s.resizeMonitor(idx, int(w), int(h))
 		}
 	case MsgChildClipboard:
-		if err := s.client.SetClipboard(string(payload)); err != nil {
-			s.log.Debug("SetClipboard error", "error", err)
-		}
+		s.forwardChildClipboard(string(payload))
 	case MsgChildDisconnect:
 		s.log.Info("child requested disconnect", "monitor", idx)
 		_ = s.client.CloseWithCause(display.ErrDisconnectShortcut)
 		return false
 	}
 	return true
+}
+
+// remoteClipboardText sends the remote clipboard's text to the primary
+// window, which writes it to the local clipboard, and remembers it as
+// shared, so that a window pasting it back into the session sends
+// nothing.
+func (s *brokerState) remoteClipboardText(text string) {
+	s.clipMu.Lock()
+	s.lastClipText = text
+	s.hasClipText = true
+	s.clipMu.Unlock()
+	s.sendToPrimary(MsgClipboard, []byte(text))
+}
+
+// forwardChildClipboard announces changed local text from a child window
+// and waits for CB_FORMAT_LIST_RESPONSE before the next pipe message
+// (such as Ctrl+V) is forwarded.
+func (s *brokerState) forwardChildClipboard(text string) {
+	s.forwardClipboardText(text, s.client.SetClipboard, s.client.WaitClipboardAck)
+}
+
+// forwardClipboardText deduplicates local text against the last shared
+// text, announces it with set, and waits for its reply with wait.
+func (s *brokerState) forwardClipboardText(
+	text string,
+	set func(string) error,
+	wait func(time.Duration) error,
+) {
+	s.clipMu.Lock()
+	unchanged := s.hasClipText && text == s.lastClipText
+	s.clipMu.Unlock()
+	if unchanged {
+		return
+	}
+	if err := set(text); err != nil {
+		s.log.Debug("SetClipboard error", "error", err)
+		return
+	}
+	s.clipMu.Lock()
+	s.lastClipText = text
+	s.hasClipText = true
+	s.clipMu.Unlock()
+	if err := wait(pasteAckTimeout); err != nil {
+		s.log.Debug("WaitClipboardAck error", "error", err)
+	}
 }
 
 // forwardInput sends a child window's input message to sink, moving its
@@ -439,12 +486,11 @@ func (s *brokerState) registerBrokerCallbacks() {
 		s.sendToAllChildren(MsgCursor, payload)
 	})
 	// The windows share text only; one of them writes the local clipboard.
+	display.CheckClipboard(s.log)
 	s.client.OnClipboardUpdate(func(hasText, hasImage bool) {
 		s.logError("clipboard request failed", display.FetchRemoteClipboard(s.client, hasText, hasImage, false))
 	})
-	s.client.OnClipboardText(func(text string) {
-		s.sendToPrimary(MsgClipboard, []byte(text))
-	})
+	s.client.OnClipboardText(s.remoteClipboardText)
 	// Audio goes to the primary monitor's child only, to play once.
 	s.client.OnAudioData(func(sample *rdpsnd.AudioSample) {
 		s.sendToPrimary(MsgAudio, EncodeAudio(sample.Format.Channels, sample.Format.SamplesPerSec,

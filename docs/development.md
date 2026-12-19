@@ -222,10 +222,14 @@ and run it again.
   the clipboard state, and the viewers request what they can place. They
   also check which byte of a 32-bit bitmap is alpha and where its masks
   put the colors, text that ends at its NUL, and the line breaks read
-  from the local clipboard.
+  from the local clipboard. They check that a wait for the server to take
+  an offer ends on its reply, and that one copy offers text and image
+  together.
 - [Display cases](../scripts/mutants/display-tests.json) cover pixel conversion,
-  monitor clipping and WebSocket frames. Clipboard tests on Linux and macOS
-  use temporary helper programs and leave the system clipboard untouched.
+  monitor clipping and WebSocket frames, and the clipboard helpers: the
+  Wayland text types, the helpers detected, and the messages that mean
+  nothing is copied. Clipboard tests on Linux and macOS use temporary
+  helper programs and leave the system clipboard untouched.
 - [EGFX cases](../scripts/mutants/egfx-tests.json) check surface and cache
   copies, bitmap row strides, progressive tile reuse and H.264 frame delivery.
 - [GUI form cases](../scripts/mutants/gui-form-tests.json) check the
@@ -236,9 +240,11 @@ and run it again.
   viewers' shared [input handling](../display/gui/input_test.go): key
   repeat, wheel steps, UTF-16 units for typed characters, the resize
   debounce, when the lock keys go to the session and which modifiers
-  make keys shortcuts in Unicode mode, and the broker's signed pointer
-  positions, Pause and lock key forwarding, its request for the lock
-  keys after a reconnect, the window protocol's field limits and message
+  make keys shortcuts in Unicode mode, when the desktop viewers offer the
+  local clipboard and that a paste waits for the server to take it, and
+  the broker's signed pointer positions, Pause and lock key forwarding,
+  shared clipboard text, its request for the lock keys after a
+  reconnect, the window protocol's field limits and message
   lengths, the child windows' log file and log groups, and audio
   conversion. Add `-tags gui` to `go test`.
 - [GUI window cases](../scripts/mutants/gui-window-tests.json) check bitmap
@@ -323,10 +329,10 @@ and run it again.
   sends drag moves without button flags, keeps a captured pointer's
   release on the desktop, sends the ISO, Brazilian and Japanese keys,
   Pause and Break, wheel steps in proportion, emoji and composed text in
-  Unicode mode, and sends the lock keys when it should, pressing held
-  keys and buttons again after them. Run the list with
-  `GOPHER_RDP_BROWSER` set to a Chromium binary; without it the tests
-  skip.
+  Unicode mode, pasted text only when it changed, and sends the lock keys
+  when it should, pressing held keys and buttons again after them. Run
+  the list with `GOPHER_RDP_BROWSER` set to a Chromium binary; without
+  it the tests skip.
 - [Session cases](../scripts/mutants/client-session-tests.json) check
   the two completion channels, callback order and cleanup after failed
   attempts. The [local peer](../client_session_test.go) sends a distinct
@@ -362,7 +368,7 @@ and run it again.
 - [Reset cases](../scripts/mutants/client-reset-tests.json) check that a
   reconnect [clears every session value](../client_reset_test.go), keeps
   the auto-reconnect cookie, and closes the handlers that hold devices,
-  files or goroutines, as `Close` does.
+  files or goroutines, as `Close` does, ending a paste's clipboard wait.
 - [Standard RDP Security cases](../scripts/mutants/sec-tests.json) check
   how [server certificates](../protocol/sec/cert_test.go) are refused:
   key and certificate lengths that run past their data or wrap, bit
@@ -459,8 +465,9 @@ and run it again.
 - [Web cases](../scripts/mutants/web-tests.json) cover control messages and
   reporting of failed page writes.
 - [Viewer cases](../scripts/mutants/web-viewer-tests.json) check microphone
-  conversion, clipboard image ownership, keyboard, Pause, lock key and
-  wheel events, display sizes and frame encoding.
+  conversion, clipboard image ownership and waits for the server to take
+  an offer, keyboard, Pause, lock key and wheel events, display sizes and
+  frame encoding.
 
 In a disposable copy, run the named package with the case's `run` filter.
 Confirm the test passes first. Replace `old` with `new` once in `file`,
