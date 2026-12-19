@@ -304,6 +304,13 @@
   fields. On Windows, the special characters of SET_CHARS went to the
   wrong fields of the port settings; this fix has not been tried on
   Windows.
+- Printer redirection keeps at most 512 MiB of print data in memory
+  across open jobs. A job that would pass it fails with a disk-full
+  status and is dropped, instead of a server filling the client's
+  memory. An IPP submission gives up after 60 seconds instead of holding
+  up every redirected device while the IPP server does not answer, and
+  an attribute too long for IPP stops the submission instead of sending
+  a malformed request. Failed print requests keep their reply fields.
 
 ## Inherited upstream history
 

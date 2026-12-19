@@ -343,6 +343,10 @@ The repository includes targeted mutation cases.
   Windows settings conversions, which run on every system.
   [FuzzSerialIRP](../protocol/rdpdr/port_fuzz_linux_test.go) checks the
   reply to any request to an open serial port.
+- [Printer cases](../scripts/mutants/rdpdr-printer-tests.json) check the
+  [printer](../protocol/rdpdr/printer_requests_test.go)'s cap on print
+  data held in memory, the IPP timeout and attribute lengths, the fields
+  of failed replies, the job limit and the announce data.
 - [Drive redirection cases](../scripts/mutants/rdpdr-drive-tests.json)
   check [the drive](../protocol/rdpdr/drive_irp_test.go)'s create
   dispositions, the fields of failed replies, offset limits, rename

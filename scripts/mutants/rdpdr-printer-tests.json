@@ -1,0 +1,90 @@
+[
+  {
+    "name": "Hold any amount of print data",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterMemoryLimit$",
+    "old": "\tcase p.buffered+len(data) > p.maxBuffered:",
+    "new": "\tcase false && p.buffered+len(data) > p.maxBuffered:"
+  },
+  {
+    "name": "Keep counting a closed job's data",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterMemoryLimit$",
+    "old": "\tif ok {\n\t\tp.buffered -= len(job.buf)\n\t}",
+    "new": "\tif ok {\n\t\tp.buffered -= 0\n\t}"
+  },
+  {
+    "name": "Keep counting a dropped job's data",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterMemoryLimit$",
+    "old": "\t\tp.buffered -= len(job.buf)\n\t\tjob.buf, job.failed = nil, true",
+    "new": "\t\tp.buffered -= 0\n\t\tjob.buf, job.failed = nil, true"
+  },
+  {
+    "name": "Take more data into a dropped job",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterMemoryLimit$",
+    "old": "\tcase job.failed:\n\t\treturn StatusDiskFull",
+    "new": "\tcase false && job.failed:\n\t\treturn StatusDiskFull"
+  },
+  {
+    "name": "Submit over IPP without a deadline",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterIPPTimeout$",
+    "old": "\tctx, cancel := context.WithTimeout(context.Background(), p.ippTimeout)",
+    "new": "\tctx, cancel := context.WithCancel(context.Background())"
+  },
+  {
+    "name": "Write IPP lengths that wrap",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterIPPLongAttribute$",
+    "old": "\tif nameLen > math.MaxUint16 || valueLen > math.MaxUint16 {",
+    "new": "\tif false && nameLen > math.MaxUint16 || valueLen > math.MaxUint16*2 {"
+  },
+  {
+    "name": "Send failed printer writes without padding",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterErrorReplies$",
+    "old": "\t\treplyZeroed(h, req, status, lengthAndPadding)",
+    "new": "\t\treplyZeroed(h, req, status, 0)"
+  },
+  {
+    "name": "Start a 257th print job",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterErrorReplies$",
+    "old": "\tif len(p.jobs) >= maxPrintJobs {",
+    "new": "\tif len(p.jobs) > maxPrintJobs {"
+  },
+  {
+    "name": "Take all of a printer write's data",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterRequests$",
+    "old": "\tif int64(length) < int64(len(data)) {\n\t\tdata = data[:length]\n\t}\n\tstatus := p.addData(",
+    "new": "\tif false && int64(length) < int64(len(data)) {\n\t\tdata = data[:length]\n\t}\n\tstatus := p.addData("
+  },
+  {
+    "name": "Swap the driver and printer name lengths",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterDeviceData$",
+    "old": "\tbuf = le.AppendUint32(le.AppendUint32(buf, length32(driver)), length32(name))",
+    "new": "\tbuf = le.AppendUint32(le.AppendUint32(buf, length32(name)), length32(driver))"
+  },
+  {
+    "name": "Save empty print jobs",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterRequests$",
+    "old": "\tif ok && len(job.buf) > 0 {",
+    "new": "\tif ok {"
+  }
+]

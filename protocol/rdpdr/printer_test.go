@@ -11,6 +11,7 @@ import (
 	"testing"
 )
 
+// TestPrinterDeviceInterface checks a printer's ID, type and name.
 func TestPrinterDeviceInterface(t *testing.T) {
 	dev := NewPrinterDevice(10, "TestPrinter", "MS Publisher Imagesetter", t.TempDir(), "", false, slog.New(slog.DiscardHandler))
 	var d Device = dev // verify interface compliance
@@ -26,6 +27,8 @@ func TestPrinterDeviceInterface(t *testing.T) {
 	}
 }
 
+// TestPrinterDeviceData checks a printer's announce data, as the default
+// printer and as another.
 func TestPrinterDeviceData(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -107,6 +110,8 @@ func TestPrinterDeviceData(t *testing.T) {
 	}
 }
 
+// TestPrinterDefaultDriver checks the driver name a printer gets without
+// one.
 func TestPrinterDefaultDriver(t *testing.T) {
 	dev := NewPrinterDevice(1, "Test", "", t.TempDir(), "", false, slog.New(slog.DiscardHandler))
 	if dev.driverName != "MS Publisher Imagesetter" {
@@ -114,6 +119,8 @@ func TestPrinterDefaultDriver(t *testing.T) {
 	}
 }
 
+// TestPrinterCreateWriteClose checks that a print job's data is saved to
+// a file when it is closed.
 func TestPrinterCreateWriteClose(t *testing.T) {
 	outDir := t.TempDir()
 	var sent [][]byte
@@ -205,6 +212,7 @@ func TestPrinterCreateWriteClose(t *testing.T) {
 	}
 }
 
+// TestPrinterUnsupportedIRP checks that a printer refuses reads.
 func TestPrinterUnsupportedIRP(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {
@@ -232,6 +240,8 @@ func TestPrinterUnsupportedIRP(t *testing.T) {
 	}
 }
 
+// TestPrinterWriteInvalidFileID checks that a write to an unknown job is
+// refused.
 func TestPrinterWriteInvalidFileID(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {
@@ -265,8 +275,8 @@ func TestPrinterWriteInvalidFileID(t *testing.T) {
 	}
 }
 
-// runPrintJob drives CREATE → WRITE → CLOSE on a PrinterDevice and returns all sent PDUs.
-func runPrintJob(t *testing.T, dev *PrinterDevice, docData []byte) [][]byte {
+// runPrintJob drives CREATE → WRITE → CLOSE on a PrinterDevice.
+func runPrintJob(t *testing.T, dev *PrinterDevice, docData []byte) {
 	t.Helper()
 	var sent [][]byte
 	sendFn := func(data []byte) error {
@@ -292,11 +302,11 @@ func runPrintJob(t *testing.T, dev *PrinterDevice, docData []byte) [][]byte {
 	dev.HandleIRP(h, &IORequest{DeviceID: 1, FileID: fileID, CompletionID: 101, MajorFn: IrpWrite, Payload: payload})
 
 	// CLOSE
-	sent = sent[:0]
 	dev.HandleIRP(h, &IORequest{DeviceID: 1, FileID: fileID, CompletionID: 102, MajorFn: IrpClose})
-	return sent
 }
 
+// TestPrinterIPPSubmit checks the IPP Print-Job request a closed job
+// sends: its content type, header and document.
 func TestPrinterIPPSubmit(t *testing.T) {
 	var gotBody []byte
 	var gotContentType string
@@ -348,6 +358,8 @@ func TestPrinterIPPSubmit(t *testing.T) {
 	}
 }
 
+// TestPrinterIPPAndFile checks that a job is both saved and submitted
+// when the printer has an output directory and an IPP URL.
 func TestPrinterIPPAndFile(t *testing.T) {
 	outDir := t.TempDir()
 	var ippReceived bool
@@ -383,6 +395,8 @@ func TestPrinterIPPAndFile(t *testing.T) {
 	}
 }
 
+// TestPrinterIPPOnly checks that a printer without an output directory
+// saves no file.
 func TestPrinterIPPOnly(t *testing.T) {
 	outDir := t.TempDir() // we'll verify nothing is written here
 	var ippReceived bool
