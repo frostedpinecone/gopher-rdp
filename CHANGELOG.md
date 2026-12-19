@@ -397,6 +397,13 @@
   place the colors instead of being assumed. Received clipboard text ends
   at its first NUL, a reply nobody asked for is dropped, and reading the
   local clipboard keeps the trailing line breaks of the copied text.
+- The web viewer no longer leaves keys or mouse buttons held in the
+  session. Switching away from the tab, as Alt+Tab does, used to leave a
+  held Ctrl or Alt down, and releasing a button outside the page left the
+  drag running. The page now releases what it holds when it loses focus,
+  and keeps the pointer captured during a drag. A drag's moves no longer
+  carry the button flag, which the protocol defines as the button's
+  release. `just test-browser` runs the page in headless Chromium.
 
 ## Inherited upstream history
 

@@ -143,7 +143,7 @@ func TestMonitorsSurviveRDPDrop(t *testing.T) {
 		t.Errorf("tab 1 drew at (%d, %d), want (11, 13)", x, y)
 	}
 	move := binary.LittleEndian.AppendUint16([]byte{0x02, 10, 0, 20, 0}, 0x0800)
-	if err := sendClientFrame(tab1, move); err != nil {
+	if err := sendClientFrame(tab1, wsBinary, move); err != nil {
 		t.Fatal(err)
 	}
 	if x, y := clientUntilMouse(t, recovered); x != 330 || y != 20 {

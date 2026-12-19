@@ -154,6 +154,13 @@ test-gui:
 test-window *flags:
     scripts/gui-window-test.sh "$@"
 
+# Run the browser page's tests in headless Chromium, from GOPHER_RDP_BROWSER or PATH; flags such as -v go to go test.
+[group('verification')]
+[linux]
+[positional-arguments]
+test-browser *flags:
+    browser="${GOPHER_RDP_BROWSER:-$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)}"; [ -n "$browser" ] || { echo "test-browser: set GOPHER_RDP_BROWSER or put chromium on PATH" >&2; exit 1; }; GOPHER_RDP_BROWSER="$browser" go test -count=1 -run '^TestPage' "$@" ./display/web
+
 # Run the smart card backend's tests against the installed pcscd, started privately under bubblewrap; flags such as -v go to go test.
 [group('verification')]
 [linux]

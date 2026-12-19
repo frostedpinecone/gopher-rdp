@@ -52,6 +52,9 @@ need those options.
 - Ctrl+V pastes plain text. On macOS, the page translates Cmd+C and
   Cmd+V to Ctrl+C and Ctrl+V for the remote desktop. A remote copy
   reaches the browser as text; images copied in the session stay there.
+- When the tab loses focus, as switching tabs or windows does, it releases
+  the keys and mouse buttons it held in the session. A drag goes on
+  outside the page until the button is released.
 - Clipboard access depends on browser permissions and user interaction.
   The example session profile disables clipboard sharing. Remove that
   setting only when you want to share clipboard contents.

@@ -1,0 +1,58 @@
+[
+  {
+    "name": "Send drag moves with the held button",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageReleasesHeldInput$",
+    "old": "    sendPointer(lastX, lastY, 0x0800); // PTRFLAGS_MOVE",
+    "new": "    sendPointer(lastX, lastY, 0x0800 | heldButtons); // PTRFLAGS_MOVE"
+  },
+  {
+    "name": "Release nothing on focus loss",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageReleasesHeldInput$",
+    "old": "  window.addEventListener(\"blur\", releaseHeld);",
+    "new": "  window.addEventListener(\"blur\", function() {});"
+  },
+  {
+    "name": "Forget the keys pressed",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageReleasesHeldInput$",
+    "old": "    if (pressed) heldKeys.add(code); else heldKeys.delete(code);",
+    "new": "    if (false) heldKeys.add(code); else heldKeys.delete(code);"
+  },
+  {
+    "name": "Keep released keys as held",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageReleasesHeldInput$",
+    "old": "    if (pressed) heldKeys.add(code); else heldKeys.delete(code);",
+    "new": "    if (pressed) heldKeys.add(code);"
+  },
+  {
+    "name": "Release no held button on focus loss",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageReleasesHeldInput$",
+    "old": "      if (heldButtons & btn) sendPointer(lastX, lastY, btn);",
+    "new": "      if (false && heldButtons & btn) sendPointer(lastX, lastY, btn);"
+  },
+  {
+    "name": "Leave the pointer uncaptured",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageReleaseOutsideCanvas$",
+    "old": "    canvas.setPointerCapture(e.pointerId);",
+    "new": "    void e.pointerId;"
+  },
+  {
+    "name": "Report positions beyond the desktop",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageReleaseOutsideCanvas$",
+    "old": "    lastX = Math.min(Math.max(Math.round((e.clientX - rect.left) * (W / rect.width)), 0), W - 1);",
+    "new": "    lastX = Math.round((e.clientX - rect.left) * (W / rect.width));"
+  }
+]

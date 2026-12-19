@@ -65,11 +65,18 @@ func dialWebSocket(t *testing.T, serverURL, path string) net.Conn {
 	return conn
 }
 
-// sendClientFrame sends a masked binary WebSocket frame (as browsers do).
-func sendClientFrame(conn net.Conn, payload []byte) error {
+// First bytes of a final client frame: text and binary.
+const (
+	wsText   byte = 0x81
+	wsBinary byte = 0x82
+)
+
+// sendClientFrame sends a masked WebSocket frame (as browsers do) whose
+// first byte is first, such as wsBinary.
+func sendClientFrame(conn net.Conn, first byte, payload []byte) error {
 	n := len(payload)
 	var hdr [14]byte // max: 10 header + 4 mask
-	hdr[0] = 0x82    // FIN + binary
+	hdr[0] = first
 
 	var hdrLen int
 	switch {
@@ -259,8 +266,8 @@ func TestWebSocketUpgrade(t *testing.T) {
 	conn := dialWebSocket(t, server.URL, "/")
 	defer conn.Close()
 
-	// Send "hello" as a masked binary frame
-	if err := sendClientFrame(conn, []byte("hello")); err != nil {
+	// Send "hello" as a masked text frame; the server reads any data frame.
+	if err := sendClientFrame(conn, wsText, []byte("hello")); err != nil {
 		t.Fatalf("send: %v", err)
 	}
 
@@ -313,7 +320,7 @@ func TestWebSocketLargeFrame(t *testing.T) {
 	conn := dialWebSocket(t, server.URL, "/")
 	defer conn.Close()
 
-	if err := sendClientFrame(conn, testData); err != nil {
+	if err := sendClientFrame(conn, wsBinary, testData); err != nil {
 		t.Fatalf("send: %v", err)
 	}
 
@@ -374,7 +381,7 @@ func TestWebSocketWithServeMux(t *testing.T) {
 	defer conn.Close()
 
 	// Send "test" as a masked binary frame
-	if err := sendClientFrame(conn, []byte("test")); err != nil {
+	if err := sendClientFrame(conn, wsBinary, []byte("test")); err != nil {
 		t.Fatalf("send: %v", err)
 	}
 
@@ -470,7 +477,7 @@ func TestWebSocketHTTPKeepAlive(t *testing.T) {
 	}
 
 	// Send a WebSocket frame (must use br for reads since it may have buffered data)
-	if err := sendClientFrame(conn, []byte("keepalive")); err != nil {
+	if err := sendClientFrame(conn, wsBinary, []byte("keepalive")); err != nil {
 		t.Fatalf("send: %v", err)
 	}
 

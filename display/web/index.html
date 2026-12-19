@@ -1109,9 +1109,14 @@
     "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "ContextMenu"
   ]);
 
+  // Keys this page holds pressed in the session, by e.code. A tab that
+  // loses focus gets no keyup for them, so releaseHeld sends their release.
+  var heldKeys = new Set();
+
   function sendKey(code, pressed) {
     var sc = scancodeMap[code];
     if (sc === undefined) return;
+    if (pressed) heldKeys.add(code); else heldKeys.delete(code);
     var flags = 0;
     if (!pressed) flags |= 0x8000; // KBDFLAG_RELEASE
     if (extendedKeys.has(code)) flags |= 0x0100; // KBDFLAG_EXTENDED
@@ -1217,64 +1222,66 @@
     sendKey(e.code, false);
   });
 
-  // Mouse input: [0x02][x:u16 LE][y:u16 LE][buttons:u16 LE]
-  var mouseButtons = 0;
+  // Mouse input: [0x02][x:u16 LE][y:u16 LE][flags:u16 LE]. A move carries
+  // PTRFLAGS_MOVE only: a button flag without PTRFLAGS_DOWN is a release.
+  // The canvas captures the pointer while a button is held, so that moves
+  // and the release arrive even outside it.
+  var heldButtons = 0, lastX = 0, lastY = 0;
+  var buttonFlags = {0: 0x1000, 2: 0x2000, 1: 0x4000}; // PTRFLAGS_BUTTON1, 2 and 3
 
-  function sendMouse(x, y) {
+  function sendPointer(x, y, flags) {
     var buf = new Uint8Array(7);
     buf[0] = 0x02;
     buf[1] = x & 0xFF; buf[2] = (x >> 8) & 0xFF;
     buf[3] = y & 0xFF; buf[4] = (y >> 8) & 0xFF;
-    var flags = 0x0800 | mouseButtons; // PTRFLAGS_MOVE
     buf[5] = flags & 0xFF; buf[6] = (flags >> 8) & 0xFF;
     ws.send(buf);
   }
 
-  canvas.addEventListener("mousemove", function(e) {
+  // pointerPosition keeps a position on the desktop, even for a pointer
+  // captured outside the canvas.
+  function pointerPosition(e) {
     var rect = canvas.getBoundingClientRect();
-    var x = Math.round((e.clientX - rect.left) * (W / rect.width));
-    var y = Math.round((e.clientY - rect.top) * (H / rect.height));
-    sendMouse(x, y);
+    lastX = Math.min(Math.max(Math.round((e.clientX - rect.left) * (W / rect.width)), 0), W - 1);
+    lastY = Math.min(Math.max(Math.round((e.clientY - rect.top) * (H / rect.height)), 0), H - 1);
+  }
+
+  canvas.addEventListener("pointermove", function(e) {
+    pointerPosition(e);
+    sendPointer(lastX, lastY, 0x0800); // PTRFLAGS_MOVE
   });
 
-  canvas.addEventListener("mousedown", function(e) {
+  canvas.addEventListener("pointerdown", function(e) {
+    var btn = buttonFlags[e.button];
+    if (!btn) return;
     e.preventDefault();
-    var rect = canvas.getBoundingClientRect();
-    var x = Math.round((e.clientX - rect.left) * (W / rect.width));
-    var y = Math.round((e.clientY - rect.top) * (H / rect.height));
-    var btn = 0;
-    if (e.button === 0) btn = 0x1000; // PTRFLAGS_BUTTON1
-    else if (e.button === 2) btn = 0x2000; // PTRFLAGS_BUTTON2
-    else if (e.button === 1) btn = 0x4000; // PTRFLAGS_BUTTON3
-    mouseButtons = btn;
-    var flags = 0x8000 | btn; // PTRFLAGS_DOWN | button
-    var buf = new Uint8Array(7);
-    buf[0] = 0x02;
-    buf[1] = x & 0xFF; buf[2] = (x >> 8) & 0xFF;
-    buf[3] = y & 0xFF; buf[4] = (y >> 8) & 0xFF;
-    buf[5] = flags & 0xFF; buf[6] = (flags >> 8) & 0xFF;
-    ws.send(buf);
+    canvas.setPointerCapture(e.pointerId);
+    pointerPosition(e);
+    heldButtons |= btn;
+    sendPointer(lastX, lastY, 0x8000 | btn); // PTRFLAGS_DOWN
   });
 
-  canvas.addEventListener("mouseup", function(e) {
+  canvas.addEventListener("pointerup", function(e) {
+    var btn = buttonFlags[e.button];
+    if (!btn || !(heldButtons & btn)) return;
     e.preventDefault();
-    var rect = canvas.getBoundingClientRect();
-    var x = Math.round((e.clientX - rect.left) * (W / rect.width));
-    var y = Math.round((e.clientY - rect.top) * (H / rect.height));
-    var btn = 0;
-    if (e.button === 0) btn = 0x1000;
-    else if (e.button === 2) btn = 0x2000;
-    else if (e.button === 1) btn = 0x4000;
-    mouseButtons = 0;
-    // Release: button flag without PTRFLAGS_DOWN
-    var flags = btn;
-    var buf = new Uint8Array(7);
-    buf[0] = 0x02;
-    buf[1] = x & 0xFF; buf[2] = (x >> 8) & 0xFF;
-    buf[3] = y & 0xFF; buf[4] = (y >> 8) & 0xFF;
-    buf[5] = flags & 0xFF; buf[6] = (flags >> 8) & 0xFF;
-    ws.send(buf);
+    pointerPosition(e);
+    heldButtons &= ~btn;
+    sendPointer(lastX, lastY, btn);
   });
+
+  // releaseHeld releases what the session still holds for this page when
+  // the page can no longer see the release: when the tab loses focus,
+  // which switching tabs and minimizing the window also do.
+  function releaseHeld() {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    heldKeys.forEach(function(code) { sendKey(code, false); });
+    [0x1000, 0x2000, 0x4000].forEach(function(btn) {
+      if (heldButtons & btn) sendPointer(lastX, lastY, btn);
+    });
+    heldButtons = 0;
+  }
+  window.addEventListener("blur", releaseHeld);
 
   canvas.addEventListener("wheel", function(e) {
     e.preventDefault();

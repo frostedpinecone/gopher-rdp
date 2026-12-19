@@ -121,6 +121,19 @@ such as `-v` go to `go test`.
 just test-pcscd
 ```
 
+The page tests load the web viewer's page in headless Chromium, driven
+over its DevTools protocol by [browser_test.go](../display/web/browser_test.go),
+with a test server that records what the page sends over its WebSocket.
+They check the keys and mouse buttons the page releases and the pointer
+messages of a drag. The recipe takes Chromium from `GOPHER_RDP_BROWSER`
+or `PATH`, and each run gets a private profile and home; a plain
+`go test` skips these tests. Extra arguments such as `-v` go to
+`go test`.
+
+```bash
+just test-browser
+```
+
 The form smoke test runs the desktop client against FreeRDP's shadow
 server on 127.0.0.1. It checks that the form reports a refused connection
 and then turns into the session. It needs Xvfb, xdotool, ImageMagick and
@@ -298,6 +311,11 @@ and run it again.
   [single-tab](../display/web/recovery_test.go) and
   [monitor](../display/web/monitors_test.go) tests run the viewers
   against [rdptest](../internal/rdptest/rdptest.go)'s loopback server.
+- [Browser page cases](../scripts/mutants/web-browser-tests.json) check
+  that the page releases held keys and buttons when it loses focus,
+  sends drag moves without button flags and keeps a captured pointer's
+  release on the desktop. Run the list with `GOPHER_RDP_BROWSER` set to
+  a Chromium binary; without it the tests skip.
 - [Session cases](../scripts/mutants/client-session-tests.json) check
   the two completion channels, callback order and cleanup after failed
   attempts. The [local peer](../client_session_test.go) sends a distinct

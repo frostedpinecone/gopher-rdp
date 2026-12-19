@@ -148,7 +148,7 @@ func nextMessage(t *testing.T, tab net.Conn, want byte, refuse ...byte) []byte {
 func pressKey(t *testing.T, tab net.Conn, scancode uint16) {
 	t.Helper()
 	msg := binary.LittleEndian.AppendUint16([]byte{0x01}, scancode)
-	if err := sendClientFrame(tab, binary.LittleEndian.AppendUint16(msg, 0)); err != nil {
+	if err := sendClientFrame(tab, wsBinary, binary.LittleEndian.AppendUint16(msg, 0)); err != nil {
 		t.Fatal(err)
 	}
 }
