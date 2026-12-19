@@ -17,6 +17,8 @@ import (
 	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/display"
+	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -37,22 +39,11 @@ type childGame struct {
 	rgbaBuf      []byte
 	mu           sync.Mutex
 
-	lastMouseX int
-	lastMouseY int
-
-	// Custom cursor overlay
-	cursorImg    *ebiten.Image
-	cursorHotX   int
-	cursorHotY   int
-	cursorHidden bool
-	cursorCache  map[uint16]*cursorEntry
-
-	// Dynamic resize (debounced)
-	resizeTimer *time.Timer
-	pendingW    int
-	pendingH    int
-	lastOutW    float64
-	lastOutH    float64
+	input       inputState
+	cursor      cursor
+	cursorCache map[uint16]*cursor
+	resizing    resizeWatch
+	audio       childAudio
 
 	// Clipboard bridging
 	lastClipText string
@@ -70,45 +61,40 @@ type childGame struct {
 	initialH int
 }
 
-type cursorEntry struct {
-	img  *ebiten.Image
-	hotX int
-	hotY int
+// childAudio plays the broker's audio samples, set up with the first.
+type childAudio struct {
+	once   sync.Once
+	stream *pcmStream
+	// player must stay referenced: Ebitengine closes a player once it is
+	// unreachable (audio.go of ebiten v2.10.7, runtime.AddCleanup).
+	player *audio.Player
+}
+
+// childLogLevels maps GOPHER_RDP_LOG_LEVEL to slog levels; trace is
+// rdp.LevelTrace.
+var childLogLevels = map[string]slog.Level{
+	"trace": slog.Level(-8),
+	"debug": slog.LevelDebug,
+	"info":  slog.LevelInfo,
+	"warn":  slog.LevelWarn,
+	"error": slog.LevelError,
 }
 
 // RunChild is the entry point for child processes. Called from main() when
 // GOPHER_RDP_CHILD is set. Reads MsgInit from stdin, creates an Ebiten
 // window, and runs the game loop.
 func RunChild() error {
-	stdin := os.Stdin
-	stdout := os.Stdout
-
-	// Create logger matching the parent's format.
-	var logger *slog.Logger
+	logger := slog.New(slog.DiscardHandler)
 	if lvl := os.Getenv("GOPHER_RDP_LOG_LEVEL"); lvl != "" && lvl != "off" {
-		var level slog.Level
-		switch lvl {
-		case "trace":
-			level = slog.Level(-8) // rdp.LevelTrace
-		case "debug":
-			level = slog.LevelDebug
-		case "info":
-			level = slog.LevelInfo
-		case "warn":
-			level = slog.LevelWarn
-		case "error":
-			level = slog.LevelError
-		default:
+		level, ok := childLogLevels[lvl]
+		if !ok {
 			level = slog.LevelInfo
 		}
 		logger = slog.New(newChildLogHandler(os.Stderr, level))
-	} else {
-		logger = slog.New(slog.DiscardHandler)
 	}
 
-	// Read MsgInit from broker.
 	var buf [256]byte
-	msgType, payload, err := ReadMsg(stdin, buf[:])
+	msgType, payload, err := ReadMsg(os.Stdin, buf[:])
 	if err != nil {
 		return fmt.Errorf("read init: %w", err)
 	}
@@ -123,7 +109,6 @@ func RunChild() error {
 
 	screen := ebiten.NewImage(width, height)
 	screen.Fill(color.NRGBA{0, 0, 0, 0xFF})
-
 	g := &childGame{
 		log:          logger,
 		grab:         newKeyboardGrab(grabKeyboard, logger),
@@ -133,20 +118,16 @@ func RunChild() error {
 		width:        width,
 		height:       height,
 		rgbaBuf:      make([]byte, width*height*4),
-		cursorCache:  make(map[uint16]*cursorEntry),
-		stdout:       stdout,
+		cursorCache:  make(map[uint16]*cursor),
+		stdout:       os.Stdout,
 		initialW:     width,
 		initialH:     height,
 	}
-
-	// Start recv goroutine to read messages from broker.
-	go g.recvLoop(stdin)
+	go g.recvLoop(os.Stdin)
 
 	// Set window size in logical pixels for HiDPI.
 	scale := ebiten.Monitor().DeviceScaleFactor()
-	logW := int(math.Round(float64(width) / scale))
-	logH := int(math.Round(float64(height) / scale))
-	ebiten.SetWindowSize(logW, logH)
+	ebiten.SetWindowSize(int(math.Round(float64(width)/scale)), int(math.Round(float64(height)/scale)))
 	title := fmt.Sprintf("gopher-rdp [display %d]", monIdx)
 	if primary {
 		title += " (primary)"
@@ -156,16 +137,20 @@ func RunChild() error {
 	return ebiten.RunGameWithOptions(g, windowOptions())
 }
 
-// sendMsg writes a message to the broker via stdout.
+// sendMsg writes a message to the broker via stdout. A failed write
+// means the broker is gone, which the receive loop also sees.
 func (g *childGame) sendMsg(msgType byte, payload []byte) {
 	g.outMu.Lock()
-	WriteMsg(g.stdout, msgType, payload)
+	err := WriteMsg(g.stdout, msgType, payload)
 	g.outMu.Unlock()
+	if err != nil {
+		g.log.Debug("message to broker failed", "type", msgType, "error", err)
+	}
 }
 
 // recvLoop reads messages from the broker via stdin.
 func (g *childGame) recvLoop(r io.Reader) {
-	buf := make([]byte, 4*1024*1024) // 4MB reusable buffer for bitmaps
+	buf := make([]byte, 4*1024*1024) // reused for bitmaps
 	for {
 		msgType, payload, err := ReadMsg(r, buf)
 		if err != nil {
@@ -175,129 +160,104 @@ func (g *childGame) recvLoop(r io.Reader) {
 		}
 		switch msgType {
 		case MsgBitmap:
-			if len(payload) < 8 {
-				continue
-			}
 			g.handleBitmap(payload)
 		case MsgCursor:
-			if len(payload) < 1 {
-				continue
-			}
 			g.handleCursor(payload)
 		case MsgDisconnect:
 			g.log.Info("disconnect received")
+			if g.audio.player != nil {
+				g.audio.player.Pause()
+			}
 			g.disconnected.Store(true)
 			g.terminated.Store(true)
 			return
 		case MsgResize:
-			if len(payload) < 4 {
-				continue
-			}
-			w, h := DecodeResize(payload)
-			g.handleResize(int(w), int(h))
+			g.handleResize(payload)
 		case MsgClipboard:
-			text := string(payload)
-			g.mu.Lock()
-			g.lastClipText = text
-			g.mu.Unlock()
-			if err := writeClipboardSafe(text); err != nil {
-				g.log.Debug("WriteClipboard failed", "error", err)
-			}
+			g.handleClipboard(string(payload))
 		case MsgAudio:
-			if len(payload) < 8 {
-				continue
-			}
 			g.handleAudio(payload)
 		}
 	}
 }
 
+// handleBitmap draws a MsgBitmap's rectangle, clipped to the screen.
 func (g *childGame) handleBitmap(payload []byte) {
-	x, y, w, h, rgba := DecodeBitmap(payload)
-	ix, iy, iw, ih := int(x), int(y), int(w), int(h)
-	needed := iw * ih * 4
-	if len(rgba) < needed {
+	if len(payload) < 8 {
 		return
 	}
-
+	x, y, w, h, rgba := DecodeBitmap(payload)
+	ix, iy, iw, ih := int(x), int(y), int(w), int(h)
+	if len(rgba) < iw*ih*4 {
+		return
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-
-	if ix+iw > g.width {
-		iw = g.width - ix
-	}
-	if iy+ih > g.height {
-		ih = g.height - iy
-	}
+	iw = min(iw, g.width-ix)
+	ih = min(ih, g.height-iy)
 	if iw <= 0 || ih <= 0 {
 		return
 	}
-
-	// Repack if clipped (stride changed).
-	pixNeeded := iw * ih * 4
+	pix := rgba[:iw*ih*4]
 	if iw != int(w) {
-		srcStride := int(w) * 4
-		dstStride := iw * 4
-		if len(g.rgbaBuf) < pixNeeded {
-			g.rgbaBuf = make([]byte, pixNeeded)
+		// Clipped on the right: repack the rows at the narrower stride.
+		srcStride, dstStride := int(w)*4, iw*4
+		if len(g.rgbaBuf) < len(pix) {
+			g.rgbaBuf = make([]byte, len(pix))
 		}
 		for row := range ih {
 			copy(g.rgbaBuf[row*dstStride:row*dstStride+dstStride], rgba[row*srcStride:row*srcStride+dstStride])
 		}
-		sub := g.screen.SubImage(image.Rect(ix, iy, ix+iw, iy+ih)).(*ebiten.Image)
-		sub.WritePixels(g.rgbaBuf[:pixNeeded])
-	} else {
-		sub := g.screen.SubImage(image.Rect(ix, iy, ix+iw, iy+ih)).(*ebiten.Image)
-		sub.WritePixels(rgba[:pixNeeded])
+		pix = g.rgbaBuf[:len(pix)]
 	}
+	writeRect(g.screen, image.Rect(ix, iy, ix+iw, iy+ih), pix)
 }
 
+// handleCursor changes the pointer to a new shape, which it caches, to
+// a cached one or to the system or no pointer.
 func (g *childGame) handleCursor(payload []byte) {
+	if len(payload) < 1 {
+		return
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	subtype := payload[0]
-	switch subtype {
+	switch payload[0] {
 	case CursorNull:
-		g.cursorHidden = true
-		g.cursorImg = nil
+		g.cursor = cursor{hidden: true}
 	case CursorDefault:
-		g.cursorHidden = false
-		g.cursorImg = nil
+		g.cursor = cursor{}
 	case CursorShape:
 		if len(payload) < 11 {
 			return
 		}
-		cacheIdx := binary.LittleEndian.Uint16(payload[1:3])
-		hotX := int(binary.LittleEndian.Uint16(payload[3:5]))
-		hotY := int(binary.LittleEndian.Uint16(payload[5:7]))
-		w := int(binary.LittleEndian.Uint16(payload[7:9]))
-		h := int(binary.LittleEndian.Uint16(payload[9:11]))
+		le := binary.LittleEndian
+		w, h := int(le.Uint16(payload[7:9])), int(le.Uint16(payload[9:11]))
 		rgba := payload[11:]
-		if w > 0 && h > 0 && len(rgba) >= w*h*4 {
-			img := ebiten.NewImage(w, h)
-			img.WritePixels(rgba[:w*h*4])
-			entry := &cursorEntry{img: img, hotX: hotX, hotY: hotY}
-			g.cursorCache[cacheIdx] = entry
-			g.cursorImg = img
-			g.cursorHotX = hotX
-			g.cursorHotY = hotY
-			g.cursorHidden = false
+		if w <= 0 || h <= 0 || len(rgba) < w*h*4 {
+			return
 		}
+		img := ebiten.NewImage(w, h)
+		img.WritePixels(rgba[:w*h*4])
+		c := &cursor{img: img, hotX: int(le.Uint16(payload[3:5])), hotY: int(le.Uint16(payload[5:7]))}
+		g.cursorCache[le.Uint16(payload[1:3])] = c
+		g.cursor = *c
 	case CursorCached:
 		if len(payload) < 3 {
 			return
 		}
-		cacheIdx := binary.LittleEndian.Uint16(payload[1:3])
-		if entry, ok := g.cursorCache[cacheIdx]; ok {
-			g.cursorImg = entry.img
-			g.cursorHotX = entry.hotX
-			g.cursorHotY = entry.hotY
-			g.cursorHidden = false
+		if c, ok := g.cursorCache[binary.LittleEndian.Uint16(payload[1:3])]; ok {
+			g.cursor = *c
 		}
 	}
 }
 
-func (g *childGame) handleResize(newW, newH int) {
+// handleResize replaces the screen with a black one of the new size.
+func (g *childGame) handleResize(payload []byte) {
+	if len(payload) < 4 {
+		return
+	}
+	w, h := DecodeResize(payload)
+	newW, newH := int(w), int(h)
 	g.mu.Lock()
 	if g.width == newW && g.height == newH {
 		g.mu.Unlock()
@@ -312,57 +272,94 @@ func (g *childGame) handleResize(newW, newH int) {
 	g.log.Info("resized", "width", newW, "height", newH)
 }
 
-// Audio handling — lazily initialize Ebiten audio context on first sample.
-var (
-	childAudioOnce   sync.Once
-	childAudioStream *pcmStream
-	childAudioPlayer *audio.Player
-)
+// handleClipboard puts the remote clipboard's text on the local one.
+func (g *childGame) handleClipboard(text string) {
+	g.mu.Lock()
+	g.lastClipText = text
+	g.mu.Unlock()
+	if err := display.WriteClipboard(text); err != nil {
+		g.log.Debug("WriteClipboard failed", "error", err)
+	}
+}
 
+// handleAudio plays a MsgAudio's samples. The audio context takes the
+// first sample's rate, as Ebitengine allows only one context.
 func (g *childGame) handleAudio(payload []byte) {
+	if len(payload) < 8 {
+		return
+	}
 	channels, rate, bps, pcm := DecodeAudio(payload)
 	if len(pcm) == 0 {
 		return
 	}
-	childAudioOnce.Do(func() {
+	a := &g.audio
+	a.once.Do(func() {
 		r := int(rate)
 		if r <= 0 {
 			r = 44100
 		}
 		g.log.Info("audio: creating context", "rate", r)
-		childAudioStream = newPCMStream()
-		audioCtx := audio.NewContext(r)
-		p, err := audioCtx.NewPlayer(childAudioStream)
+		stream := newPCMStream()
+		p, err := audio.NewContext(r).NewPlayer(stream)
 		if err != nil {
 			g.log.Error("audio player init failed", "error", err)
 			return
 		}
 		p.SetBufferSize(100 * time.Millisecond)
 		p.Play()
-		childAudioPlayer = p
+		a.stream, a.player = stream, p
 	})
-	if childAudioStream == nil {
+	if a.stream == nil {
 		return
 	}
-	// Write raw PCM, converting format as needed.
-	sample := &rdpsnd.AudioSample{
-		Format: rdpsnd.AudioFormat{
-			Channels:      channels,
-			SamplesPerSec: rate,
-			BitsPerSample: bps,
-		},
-		Data: pcm,
+	a.stream.WriteRaw(&rdpsnd.AudioSample{
+		Format: rdpsnd.AudioFormat{Channels: channels, SamplesPerSec: rate, BitsPerSample: bps},
+		Data:   pcm,
+	})
+}
+
+// brokerSink sends a child window's input to the broker.
+type brokerSink struct{ g *childGame }
+
+// key sends a MsgKeyboard.
+func (s brokerSink) key(scancode uint16, pressed, extended bool) {
+	var flags uint16
+	if extended {
+		flags |= pdu.KbdFlagsExtended
 	}
-	childAudioStream.WriteRaw(sample)
+	if !pressed {
+		flags |= pdu.KbdFlagsRelease
+	}
+	s.g.sendMsg(MsgKeyboard, EncodeKeyboard(scancode, flags))
 }
 
-// writeClipboardSafe wraps display.WriteClipboard but avoids importing display
-// in a way that creates circular deps — we just use the OS tools directly.
-func writeClipboardSafe(text string) error {
-	// Import-safe: use display package.
-	return writeClipboard(text)
+// unicode sends a MsgUnicodeInput.
+func (s brokerSink) unicode(unit uint16, pressed bool) {
+	var flags uint16
+	if !pressed {
+		flags = pdu.KbdFlagsRelease
+	}
+	s.g.sendMsg(MsgUnicodeInput, EncodeUnicode(unit, flags))
 }
 
+// mouse sends a MsgMouse.
+func (s brokerSink) mouse(x, y int, flags uint16) {
+	s.g.sendMsg(MsgMouse, EncodeMouse(x, y, flags))
+}
+
+// wheel sends a MsgWheel.
+func (s brokerSink) wheel(x, y, steps int, horizontal bool) {
+	s.g.sendMsg(MsgWheel, EncodeWheel(x, y, steps, horizontal))
+}
+
+// resize asks the broker for a new size of this monitor.
+func (s brokerSink) resize(width, height int) {
+	s.g.log.LogAttrs(context.Background(), slog.LevelInfo, "window resized, requesting resize",
+		slog.Int("width", width), slog.Int("height", height))
+	s.g.sendMsg(MsgChildResize, EncodeResize(width, height))
+}
+
+// Update handles the window's hotkeys and sends its input to the broker.
 func (g *childGame) Update() error {
 	if g.terminated.Load() {
 		return ebiten.Termination
@@ -378,161 +375,33 @@ func (g *childGame) Update() error {
 	if g.disconnected.Load() {
 		return nil
 	}
-
+	sink := brokerSink{g}
 	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
-		if ebiten.IsFullscreen() {
-			// Exit fullscreen → restore initial RDP resolution.
-			ebiten.SetFullscreen(false)
-			scale := ebiten.Monitor().DeviceScaleFactor()
-			logW := int(math.Round(float64(g.initialW) / scale))
-			logH := int(math.Round(float64(g.initialH) / scale))
-			ebiten.SetWindowSize(logW, logH)
-			g.sendMsg(MsgChildResize, EncodeResize(uint16(g.initialW), uint16(g.initialH)))
-			g.log.Info("hotkey: exit fullscreen", "width", g.initialW, "height", g.initialH)
-		} else {
-			// Enter fullscreen → resize RDP to monitor's physical resolution.
-			scale := ebiten.Monitor().DeviceScaleFactor()
-			monW, monH := ebiten.Monitor().Size()
-			physW := int(math.Round(float64(monW) * scale))
-			physH := int(math.Round(float64(monH) * scale))
-			ebiten.SetFullscreen(true)
-			g.sendMsg(MsgChildResize, EncodeResize(uint16(physW), uint16(physH)))
-			g.log.Info("hotkey: enter fullscreen", "width", physW, "height", physH)
-		}
-		// Cancel any pending LayoutF debounce.
-		if g.resizeTimer != nil {
-			g.resizeTimer.Stop()
-		}
-		g.lastOutW = 0
-		g.lastOutH = 0
+		w, h := toggleFullscreen(g.initialW, g.initialH, ebiten.Monitor().DeviceScaleFactor())
+		sink.resize(w, h)
+		g.log.Info("hotkey: fullscreen", "fullscreen", ebiten.IsFullscreen(), "width", w, "height", h)
+		g.resizing.reset()
 	}
-
-	// Ctrl+V: read local clipboard and send to broker.
-	if inpututil.IsKeyJustPressed(ebiten.KeyV) &&
-		(ebiten.IsKeyPressed(ebiten.KeyControlLeft) || ebiten.IsKeyPressed(ebiten.KeyControlRight)) {
-		if text, err := readClipboard(); err == nil && text != "" {
+	if inpututil.IsKeyJustPressed(ebiten.KeyV) && ctrlPressed() {
+		if text, err := display.ReadClipboard(); err == nil && text != "" {
 			g.sendMsg(MsgChildClipboard, []byte(text))
 		}
 	}
-
-	// Unicode mode: capture typed characters.
-	if g.keyboardMode == rdp.KeyboardUnicode {
-		for _, r := range ebiten.AppendInputChars(nil) {
-			g.sendMsg(MsgUnicodeInput, EncodeUnicode(uint16(r), 0))      // press
-			g.sendMsg(MsgUnicodeInput, EncodeUnicode(uint16(r), 0x8000)) // release
-		}
-	}
-
-	// Keyboard: detect just-pressed, repeat, and just-released keys.
-	// Key repeat: initial delay ~500ms (30 ticks @60TPS), then ~33ms (2 ticks).
-	const repeatDelay = 30
-	const repeatInterval = 2
-	for key, entry := range keyMap {
-		if g.keyboardMode == rdp.KeyboardUnicode && !controlKeys[key] {
-			continue
-		}
-		dur := inpututil.KeyPressDuration(key)
-		if dur == 1 {
-			// Just pressed
-			var flags uint16
-			if entry.extended {
-				flags |= 0x0100
-			}
-			g.sendMsg(MsgKeyboard, EncodeKeyboard(entry.scancode, flags))
-		} else if dur > repeatDelay && (dur-repeatDelay)%repeatInterval == 0 {
-			// Key repeat
-			var flags uint16
-			if entry.extended {
-				flags |= 0x0100
-			}
-			g.sendMsg(MsgKeyboard, EncodeKeyboard(entry.scancode, flags))
-		}
-		if inpututil.IsKeyJustReleased(key) {
-			flags := uint16(0x8000) // release flag
-			if entry.extended {
-				flags |= 0x0100
-			}
-			g.sendMsg(MsgKeyboard, EncodeKeyboard(entry.scancode, flags))
-		}
-	}
-
-	// Mouse position.
-	mx, my := ebiten.CursorPosition()
-	if mx != g.lastMouseX || my != g.lastMouseY {
-		g.lastMouseX = mx
-		g.lastMouseY = my
-		g.sendMsg(MsgMouse, EncodeMouse(uint16(mx), uint16(my), 0x0800)) // PtrFlagsMove
-	}
-
-	// Mouse buttons.
-	type mouseBtn struct {
-		btn  ebiten.MouseButton
-		flag uint16
-	}
-	buttons := [3]mouseBtn{
-		{ebiten.MouseButtonLeft, 0x1000},   // PtrFlagsButton1
-		{ebiten.MouseButtonRight, 0x2000},  // PtrFlagsButton2
-		{ebiten.MouseButtonMiddle, 0x4000}, // PtrFlagsButton3
-	}
-	for _, b := range buttons {
-		if inpututil.IsMouseButtonJustPressed(b.btn) {
-			g.sendMsg(MsgMouse, EncodeMouse(uint16(mx), uint16(my), 0x8000|b.flag)) // PtrFlagsDown|button
-		}
-		if inpututil.IsMouseButtonJustReleased(b.btn) {
-			g.sendMsg(MsgMouse, EncodeMouse(uint16(mx), uint16(my), b.flag))
-		}
-	}
-
-	// Mouse wheel.
-	wx, wy := ebiten.Wheel()
-	if wy != 0 {
-		delta := int(wy)
-		if delta == 0 {
-			if wy > 0 {
-				delta = 1
-			} else {
-				delta = -1
-			}
-		}
-		g.sendMsg(MsgWheel, EncodeWheel(uint16(mx), uint16(my), int16(delta), false))
-	}
-	if wx != 0 {
-		delta := int(wx)
-		if delta == 0 {
-			if wx > 0 {
-				delta = 1
-			} else {
-				delta = -1
-			}
-		}
-		g.sendMsg(MsgWheel, EncodeWheel(uint16(mx), uint16(my), int16(delta), true))
-	}
-
+	g.input.poll(sink, g.keyboardMode)
 	return nil
 }
 
+// Draw shows the session's screen and the remote pointer, or the
+// disconnected notice.
 func (g *childGame) Draw(screen *ebiten.Image) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-
 	if g.disconnected.Load() {
 		drawDigitalOverlay(screen, "Disconnected")
 		return
 	}
-
 	screen.DrawImage(g.screen, nil)
-
-	if g.cursorImg != nil {
-		ebiten.SetCursorMode(ebiten.CursorModeHidden)
-		mx, my := ebiten.CursorPosition()
-		op := &ebiten.DrawImageOptions{}
-		op.GeoM.Translate(float64(mx-g.cursorHotX), float64(my-g.cursorHotY))
-		screen.DrawImage(g.cursorImg, op)
-	} else if g.cursorHidden {
-		ebiten.SetCursorMode(ebiten.CursorModeHidden)
-	} else {
-		ebiten.SetCursorMode(ebiten.CursorModeVisible)
-	}
+	g.cursor.draw(screen)
 }
 
 // DrawFinalScreen disables filtering for pixel-perfect output.
@@ -543,62 +412,17 @@ func (g *childGame) DrawFinalScreen(screen ebiten.FinalScreen, offscreen *ebiten
 	screen.DrawImage(offscreen, op)
 }
 
-func (g *childGame) Layout(outsideWidth, outsideHeight int) (int, int) {
+// Layout returns the session's size; LayoutF is used instead.
+func (g *childGame) Layout(_, _ int) (int, int) {
 	return g.width, g.height
 }
 
-// LayoutF implements ebiten.LayoutFer for precise HiDPI handling.
-// Detects window resize and sends MsgChildResize to broker (debounced).
+// LayoutF implements ebiten.LayoutFer for precise HiDPI handling and
+// asks the broker for a new monitor size when the window's changes.
 func (g *childGame) LayoutF(outsideWidth, outsideHeight float64) (float64, float64) {
 	g.mu.Lock()
 	curW, curH := g.width, g.height
 	g.mu.Unlock()
-
-	if outsideWidth == g.lastOutW && outsideHeight == g.lastOutH {
-		return float64(curW), float64(curH)
-	}
-
-	// First call: record WM size, don't trigger resize.
-	if g.lastOutW == 0 && g.lastOutH == 0 {
-		g.lastOutW = outsideWidth
-		g.lastOutH = outsideHeight
-		return float64(curW), float64(curH)
-	}
-	g.lastOutW = outsideWidth
-	g.lastOutH = outsideHeight
-
-	// Convert logical size to physical pixels.
-	scale := ebiten.Monitor().DeviceScaleFactor()
-	physW := int(math.Round(outsideWidth * scale))
-	physH := int(math.Round(outsideHeight * scale))
-
-	// Detect resize — debounce 200ms.
-	if physW > 0 && physH > 0 && (physW != curW || physH != curH) {
-		if physW != g.pendingW || physH != g.pendingH {
-			g.pendingW = physW
-			g.pendingH = physH
-			if g.resizeTimer != nil {
-				g.resizeTimer.Stop()
-			}
-			g.resizeTimer = time.AfterFunc(200*time.Millisecond, func() {
-				// The timer runs on its own goroutine, so it sends the size
-				// it was started for instead of reading pendingW/pendingH.
-				w, h := physW, physH
-				g.log.LogAttrs(context.Background(), slog.LevelInfo, "window resized, requesting resize",
-					slog.Int("width", w), slog.Int("height", h))
-				g.sendMsg(MsgChildResize, EncodeResize(uint16(w), uint16(h)))
-			})
-		}
-	}
-
+	g.resizing.layout(outsideWidth, outsideHeight, ebiten.Monitor().DeviceScaleFactor(), curW, curH, brokerSink{g})
 	return float64(curW), float64(curH)
-}
-
-// readClipboard and writeClipboard delegate to the display package.
-func readClipboard() (string, error) {
-	return readClipboardImpl()
-}
-
-func writeClipboard(text string) error {
-	return writeClipboardImpl(text)
 }

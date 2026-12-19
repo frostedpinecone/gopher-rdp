@@ -621,6 +621,10 @@ type cliFlags struct {
 
 	log, logFile                     optionalString
 	logLevel, cpuProfile, memProfile string
+
+	// logOut is the -log-file newLogger opened, nil without one. The
+	// windows of the multi-monitor viewer log to it too.
+	logOut *os.File
 }
 
 // defineFlags registers the command-line flags on fs.
@@ -957,10 +961,7 @@ func newLogger(f *cliFlags) (*slog.Logger, func(), error) {
 				cliLogf("Failed to close %s: %v", name, err)
 			}
 		}
-		// GUI child processes write to the same file.
-		if err := os.Setenv("GOPHER_RDP_LOG_FILE", name); err != nil {
-			cliLogf("Failed to pass the log file to GUI windows: %v", err)
-		}
+		f.logOut = file
 	}
 	comps := f.log.val // "" means all, "RDP,EGFX" means filter
 	if comps == "" || comps == "true" {
@@ -1258,7 +1259,7 @@ func runSession(f *cliFlags, opts *rdp.Options, monitors []rdp.MonitorConfig, lo
 		if len(monitors) > 1 {
 			cliLogf("Multi-display GUI: %d monitors", len(monitors))
 		}
-		err := runGUI(client, opts, monitors, int(opts.Width), int(opts.Height))
+		err := runGUI(client, opts, monitors, f.logOut, int(opts.Width), int(opts.Height))
 		return session.finishGUI(client, err)
 	}
 	sigChan := make(chan os.Signal, 1)

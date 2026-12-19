@@ -8,6 +8,7 @@ import (
 	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/display"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
@@ -226,7 +227,7 @@ func (l *launcher) shortcuts(note func(formAction)) {
 		note(l.form.press(keySelectAll))
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyV) {
-		if text, err := readClipboardImpl(); err == nil {
+		if text, err := display.ReadClipboard(); err == nil {
 			l.form.paste(text)
 			note(actionNone)
 		}

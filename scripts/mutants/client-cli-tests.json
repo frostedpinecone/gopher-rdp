@@ -36,15 +36,15 @@
     "file": "client/session.go",
     "package": "./client",
     "run": "^TestSessionLog$/^transport$",
-    "old": "s.once.Do(func() {\n\t\tcliLog(\"%s\", s.message(cause, fallback))",
-    "new": "cliLog(\"%s\", s.message(cause, fallback))\n\ts.once.Do(func() {"
+    "old": "s.once.Do(func() {\n\t\tcliLogf(\"%s\", s.message(cause, fallback))",
+    "new": "cliLogf(\"%s\", s.message(cause, fallback))\n\ts.once.Do(func() {"
   },
   {
     "name": "Report a retry as a final disconnect",
     "file": "client/session.go",
     "package": "./client",
     "run": "^TestSessionRecovery$",
-    "old": "cliLog(\"Connection lost, reconnecting...\")",
+    "old": "cliLogf(\"Connection lost, reconnecting...\")",
     "new": "s.end(nil, \"Disconnected\")"
   },
   {
@@ -205,8 +205,8 @@
     "name": "Run without the log file",
     "file": "client/main.go",
     "package": "./client",
-    "old": "\t\tcliLog(\"Failed to create %s: %v\", logFileName(f), err)\n\t\treturn 1",
-    "new": "\t\tcliLog(\"Failed to create %s: %v\", logFileName(f), err)\n\t\treturn 0"
+    "old": "\t\tcliLogf(\"Failed to create %s: %v\", logFileName(f), err)\n\t\treturn 1",
+    "new": "\t\tcliLogf(\"Failed to create %s: %v\", logFileName(f), err)\n\t\treturn 0"
   },
   {
     "name": "Serve the command line",
@@ -275,15 +275,15 @@
     "name": "Keep the log file open",
     "file": "client/main.go",
     "package": "./client",
-    "old": "\t\t\tif err := file.Close(); err != nil {\n\t\t\t\tcliLog(\"Failed to close %s: %v\", name, err)",
-    "new": "\t\t\tif err := error(nil); err != nil {\n\t\t\t\tcliLog(\"Failed to close %s: %v\", name, err)"
+    "old": "\t\t\tif err := file.Close(); err != nil {\n\t\t\t\tcliLogf(\"Failed to close %s: %v\", name, err)",
+    "new": "\t\t\tif err := error(nil); err != nil {\n\t\t\t\tcliLogf(\"Failed to close %s: %v\", name, err)"
   },
   {
-    "name": "Tell GUI windows no log file",
+    "name": "Keep the log file from the viewer windows",
     "file": "client/main.go",
     "package": "./client",
-    "old": "\t\tif err := os.Setenv(\"GOPHER_RDP_LOG_FILE\", name); err != nil {",
-    "new": "\t\tif err := os.Setenv(\"GOPHER_RDP_LOG_FILE\", \"\"); err != nil {"
+    "old": "\t\tf.logOut = file\n",
+    "new": "\t\tf.logOut = nil\n"
   },
   {
     "name": "Filter by the word true",

@@ -8,8 +8,8 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 )
 
-// 5×7 dot-matrix glyphs (LED display style).
-// Each byte is one row, bits 4..0 = pixels left-to-right.
+// digitalFont holds 5×7 dot-matrix glyphs in an LED display style. Each
+// byte is one row, bits 4..0 its dots from left to right.
 var digitalFont = map[byte][7]byte{
 	'A': {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11},
 	'B': {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E},
@@ -56,90 +56,59 @@ const (
 // drawDigitalText renders s in a dot-matrix LED style, centered on screen.
 func drawDigitalText(screen *ebiten.Image, s string, clr color.Color) {
 	sw, sh := screen.Bounds().Dx(), screen.Bounds().Dy()
+	// Scale the dots so that the text is about 1/16 of the screen high.
+	dotSize := max(sh/(dotH*16), 2)
+	cell := dotSize + dotGap
+	charW := (dotW + 1) * cell // a glyph and a one-dot gap
+	ox := (sw - (len(s)*charW - cell)) / 2
+	oy := (sh - dotH*cell) / 2
 
-	// Scale dots so total text height ≈ 1/16 of screen height.
-	dotSize := sh / (dotH * 16)
-	if dotSize < 2 {
-		dotSize = 2
-	}
-	cellW := dotSize + dotGap
-	cellH := dotSize + dotGap
-	charW := dotW*cellW + cellW // 5 dots + 1 dot gap between chars
-	totalW := len(s)*charW - cellW
-	totalH := dotH * cellH
-
-	// Create dot pixel (reuse for all dots).
-	dot := ebiten.NewImage(dotSize, dotSize)
-	dot.Fill(clr)
-
-	// Center on screen.
-	ox := (sw - totalW) / 2
-	oy := (sh - totalH) / 2
-
-	for ci, ch := range []byte(s) {
-		glyph, ok := digitalFont[ch]
-		if !ok {
-			// uppercase fallback
-			if ch >= 'a' && ch <= 'z' {
-				glyph, ok = digitalFont[ch-32]
-			}
-			if !ok {
-				continue
-			}
-		}
-		cx := ox + ci*charW
-		for row := 0; row < dotH; row++ {
-			bits := glyph[row]
-			for col := 0; col < dotW; col++ {
-				if bits&(1<<(4-col)) != 0 {
-					op := &ebiten.DrawImageOptions{}
-					op.GeoM.Translate(
-						float64(cx+col*cellW),
-						float64(oy+row*cellH),
-					)
-					screen.DrawImage(dot, op)
-				}
-			}
+	lit := ebiten.NewImage(dotSize, dotSize)
+	lit.Fill(clr)
+	dim := ebiten.NewImage(dotSize, dotSize)
+	dim.Fill(color.NRGBA{0x1A, 0x0E, 0x00, 0xFF})
+	for i, ch := range []byte(s) {
+		if glyph, ok := glyphFor(ch); ok {
+			drawGlyph(screen, glyph, ox+i*charW, oy, cell, lit, dim)
 		}
 	}
-
-	// Draw dim dots for "off" LEDs to complete the effect.
-	dimClr := color.NRGBA{0x1A, 0x0E, 0x00, 0xFF}
-	dimDot := ebiten.NewImage(dotSize, dotSize)
-	dimDot.Fill(dimClr)
-
-	for ci, ch := range []byte(s) {
-		glyph, ok := digitalFont[ch]
-		if !ok {
-			if ch >= 'a' && ch <= 'z' {
-				glyph, ok = digitalFont[ch-32]
-			}
-			if !ok {
-				continue
-			}
-		}
-		cx := ox + ci*charW
-		for row := 0; row < dotH; row++ {
-			bits := glyph[row]
-			for col := 0; col < dotW; col++ {
-				if bits&(1<<(4-col)) == 0 {
-					op := &ebiten.DrawImageOptions{}
-					op.GeoM.Translate(
-						float64(cx+col*cellW),
-						float64(oy+row*cellH),
-					)
-					screen.DrawImage(dimDot, op)
-				}
-			}
-		}
-	}
-
 	// Dispose scratch images so they don't leak across frames.
-	dot.Deallocate()
-	dimDot.Deallocate()
+	lit.Deallocate()
+	dim.Deallocate()
 }
 
-// drawDigitalOverlay fills the screen black and draws a centered digital message.
+// glyphFor returns the dot rows of ch, or of its capital when the font
+// has no lowercase form.
+func glyphFor(ch byte) ([dotH]byte, bool) {
+	if glyph, ok := digitalFont[ch]; ok {
+		return glyph, true
+	}
+	if ch >= 'a' && ch <= 'z' {
+		glyph, ok := digitalFont[ch-'a'+'A']
+		return glyph, ok
+	}
+	return [dotH]byte{}, false
+}
+
+// drawGlyph draws a glyph's dots with its top left at (x, y), cell
+// pixels apart: lit where its bits are set and dim elsewhere, like an
+// LED display's unlit dots.
+func drawGlyph(screen *ebiten.Image, glyph [dotH]byte, x, y, cell int, lit, dim *ebiten.Image) {
+	for row, bits := range glyph {
+		for col := range dotW {
+			dot := dim
+			if bits&(1<<(dotW-1-col)) != 0 {
+				dot = lit
+			}
+			op := &ebiten.DrawImageOptions{}
+			op.GeoM.Translate(float64(x+col*cell), float64(y+row*cell))
+			screen.DrawImage(dot, op)
+		}
+	}
+}
+
+// drawDigitalOverlay fills the screen black and draws msg centered on it
+// in dot-matrix style.
 func drawDigitalOverlay(screen *ebiten.Image, msg string) {
 	screen.Fill(color.Black)
 

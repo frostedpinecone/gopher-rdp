@@ -36,8 +36,8 @@
     "file": "display/gui/child.go",
     "package": "./display/gui",
     "run": "^TestChildWindow$",
-    "old": "iw = g.width - ix",
-    "new": "iw = g.width - ix - 1"
+    "old": "iw = min(iw, g.width-ix)",
+    "new": "iw = min(iw, g.width-ix-1)"
   },
   {
     "name": "Read clipped rows with the clipped stride",
@@ -49,51 +49,51 @@
   },
   {
     "name": "Drop the extended flag on key press",
-    "file": "display/gui/child.go",
+    "file": "display/gui/input.go",
     "package": "./display/gui",
-    "run": "^TestChildWindow$",
-    "old": "// Just pressed\n\t\t\tvar flags uint16\n\t\t\tif entry.extended {",
-    "new": "// Just pressed\n\t\t\tvar flags uint16\n\t\t\tif false && entry.extended {"
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "sink.key(entry.scancode, true, entry.extended)",
+    "new": "sink.key(entry.scancode, true, false)"
   },
   {
     "name": "Send key releases without the release flag",
     "file": "display/gui/child.go",
     "package": "./display/gui",
     "run": "^TestChildWindow$",
-    "old": "flags := uint16(0x8000) // release flag",
-    "new": "flags := uint16(0) // release flag"
+    "old": "\t\tflags |= pdu.KbdFlagsRelease\n",
+    "new": "\t\tflags |= 0\n"
   },
   {
     "name": "Send pointer moves without the move flag",
-    "file": "display/gui/child.go",
+    "file": "display/gui/input.go",
     "package": "./display/gui",
-    "run": "^TestChildWindow$",
-    "old": "EncodeMouse(uint16(mx), uint16(my), 0x0800)) // PtrFlagsMove",
-    "new": "EncodeMouse(uint16(mx), uint16(my), 0)) // PtrFlagsMove"
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "sink.mouse(x, y, pdu.PtrFlagsMove)",
+    "new": "sink.mouse(x, y, 0)"
   },
   {
     "name": "Report the left button as the right one",
-    "file": "display/gui/child.go",
+    "file": "display/gui/input.go",
     "package": "./display/gui",
-    "run": "^TestChildWindow$",
-    "old": "{ebiten.MouseButtonLeft, 0x1000},   // PtrFlagsButton1",
-    "new": "{ebiten.MouseButtonLeft, 0x2000},   // PtrFlagsButton1"
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "{ebiten.MouseButtonLeft, pdu.PtrFlagsButton1},",
+    "new": "{ebiten.MouseButtonLeft, pdu.PtrFlagsButton2},"
   },
   {
     "name": "Send button presses without the down flag",
-    "file": "display/gui/child.go",
+    "file": "display/gui/input.go",
     "package": "./display/gui",
-    "run": "^TestChildWindow$",
-    "old": "EncodeMouse(uint16(mx), uint16(my), 0x8000|b.flag)",
-    "new": "EncodeMouse(uint16(mx), uint16(my), b.flag)"
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "sink.mouse(x, y, pdu.PtrFlagsDown|b.flag)",
+    "new": "sink.mouse(x, y, b.flag)"
   },
   {
     "name": "Request a new size without the debounce",
-    "file": "display/gui/child.go",
+    "file": "display/gui/input.go",
     "package": "./display/gui",
-    "run": "^TestChildWindow$",
-    "old": "time.AfterFunc(200*time.Millisecond,",
-    "new": "time.AfterFunc(0,"
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "time.AfterFunc(resizeDebounce, func()",
+    "new": "time.AfterFunc(0, func()"
   },
   {
     "name": "Ignore size changes from the broker",
@@ -113,11 +113,11 @@
   },
   {
     "name": "Read the pending size when the resize timer fires",
-    "file": "display/gui/child.go",
+    "file": "display/gui/input.go",
     "package": "./display/gui",
-    "run": "^TestChildWindow$",
-    "old": "w, h := physW, physH",
-    "new": "w, h := g.pendingW, g.pendingH"
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "func() { sink.resize(w, h) })",
+    "new": "func() { sink.resize(r.pendingW, r.pendingH) })"
   },
   {
     "name": "Ignore typed characters in the form",
@@ -241,19 +241,19 @@
   },
   {
     "name": "Send pressed keys without the extended flag",
-    "file": "display/gui/gui.go",
+    "file": "display/gui/child.go",
     "package": "./display/gui",
-    "run": "^TestSessionWindow$",
-    "old": "SendKeyboardExtended(sc, true, entry.extended)",
-    "new": "SendKeyboardExtended(sc, true, false)"
+    "run": "^TestChildWindow$",
+    "old": "\t\tflags |= pdu.KbdFlagsExtended\n",
+    "new": "\t\tflags |= 0\n"
   },
   {
     "name": "Send released keys without the extended flag",
-    "file": "display/gui/gui.go",
+    "file": "display/gui/input.go",
     "package": "./display/gui",
-    "run": "^TestSessionWindow$",
-    "old": "SendKeyboardExtended(sc, false, entry.extended)",
-    "new": "SendKeyboardExtended(sc, false, false)"
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "sink.key(entry.scancode, false, entry.extended)",
+    "new": "sink.key(entry.scancode, false, false)"
   },
   {
     "name": "Drop the extended flag in the broker",
@@ -268,8 +268,8 @@
     "file": "display/gui/broker.go",
     "package": "./display/gui",
     "run": "^TestForwardKeyboard$",
-    "old": "flags&pdu.KbdFlagsRelease == 0",
-    "new": "flags&0 == 0"
+    "old": "sink.key(scancode, flags&pdu.KbdFlagsRelease == 0,",
+    "new": "sink.key(scancode, flags&0 == 0,"
   },
   {
     "name": "Run windows with Ebitengine's default class",
@@ -422,5 +422,13 @@
     "run": "^TestConnectFormSuccessWindow$",
     "old": "if disconnectPressed() {",
     "new": "if false && disconnectPressed() {"
+  },
+  {
+    "name": "Send characters as truncated code points",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildUnicodeWindow$",
+    "old": "for _, unit := range utf16.Encode(chars) {",
+    "new": "for _, r := range chars {\n\t\tunit := uint16(r&0xFFFF) + 0*uint16(len(utf16.Encode(nil)))"
   }
 ]

@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
 )
@@ -18,7 +19,7 @@ func guiDPR() float64 { return 1.0 }
 func runGUIChild() {}
 
 // runGUI reports that this build has no GUI.
-func runGUI(_ *rdp.Client, _ *rdp.Options, _ []rdp.MonitorConfig, _, _ int) error {
+func runGUI(_ *rdp.Client, _ *rdp.Options, _ []rdp.MonitorConfig, _ *os.File, _, _ int) error {
 	return fmt.Errorf("GUI not available (build without -tags gui)")
 }
 

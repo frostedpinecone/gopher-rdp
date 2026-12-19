@@ -199,13 +199,20 @@ The repository includes targeted mutation cases.
   connection form's editing and selection, click positions, focus order,
   address parsing, size limits, password masking, layout and messages.
   Add `-tags gui` to `go test`.
+- [GUI input cases](../scripts/mutants/gui-input-tests.json) check the
+  viewers' shared [input handling](../display/gui/input_test.go): key
+  repeat, wheel steps, UTF-16 units for typed characters and the resize
+  debounce, and the broker's signed pointer positions, the window
+  protocol's field limits and message lengths, the child windows' log
+  file and log groups, and audio conversion. Add `-tags gui` to `go test`.
 - [GUI window cases](../scripts/mutants/gui-window-tests.json) check bitmap
-  placement and clipping, key and mouse flags, resize requests and
+  placement and clipping, key and mouse flags, drags past the window's
+  edge, surrogate pairs in Unicode mode, resize requests and
   disconnects in a child viewer window, and typing over selections,
   clicks and double clicks, Ctrl+A, Shift+Tab, retries, the success
   notice and Escape in the connection form. They also check extended
-  keys, F12 forwarding and the Right Ctrl+F4 disconnect shortcut in
-  both desktop viewers. Use the [GUI mutation command](#run-a-gui-mutation-case)
+  keys, F12 forwarding, the pointer, the debounced resize requests and
+  the Right Ctrl+F4 disconnect shortcut in both desktop viewers. Use the [GUI mutation command](#run-a-gui-mutation-case)
   below for individual cases.
 - [GUI keyboard grab cases](../scripts/mutants/gui-keyboard-grab-tests.json)
   check how the desktop viewers find their window, grab and release the

@@ -41,9 +41,6 @@ const (
 	windowH = 240
 	// msgTimeout bounds each wait for a message from the child.
 	msgTimeout = 5 * time.Second
-	// resizeDebounce is the delay the child waits before it asks for a
-	// new size.
-	resizeDebounce = 200 * time.Millisecond
 )
 
 // Colours drawn into the child window.
@@ -95,7 +92,29 @@ func TestChildWindow(t *testing.T) {
 	checkBitmaps(c)
 	checkKeyboard(c)
 	checkMouse(c)
+	checkDrag(c)
 	checkResize(c)
+	checkDisconnect(c)
+}
+
+// TestChildUnicodeWindow types characters into a child window in Unicode
+// mode and checks the UTF-16 units it sends, each pressed and released:
+// one for a character of the Basic Multilingual Plane and a surrogate
+// pair for one outside it.
+func TestChildUnicodeWindow(t *testing.T) {
+	requireWindowTest(t)
+	c := startWindowChild(t, false, rdp.KeyboardUnicode)
+	c.focus()
+	// A freshly focused window under Xvfb can lose the first character
+	// typed (roadmap #17), so a throwaway one goes first.
+	c.run("type", "x")
+	time.Sleep(10 * inputHold)
+	c.drain()
+	c.run("type", "--delay", "100", "\u00e9\U0001F600")
+	for _, unit := range []uint16{0x00E9, 0xD83D, 0xDE00} {
+		c.expect(MsgUnicodeInput, le16(unit, 0))
+		c.expect(MsgUnicodeInput, le16(unit, 0x8000))
+	}
 	checkDisconnect(c)
 }
 
@@ -251,28 +270,54 @@ func checkMouse(c *windowChild) {
 	c.expect(MsgMouse, le16(100, 50, 0x2000))
 }
 
+// checkDrag holds the left button down and drags past the window's top
+// left corner. X11 reports the pointer to the window for the whole drag,
+// so the child sends positions left of and above its origin, as 16-bit
+// two's complement.
+func checkDrag(c *windowChild) {
+	c.t.Helper()
+	c.run("windowmove", c.window, "100", "100")
+	c.run("mousemove", "--window", c.window, "100", "50")
+	time.Sleep(inputHold)
+	c.drain()
+	c.run("mousedown", "1")
+	c.expect(MsgMouse, le16(100, 50, 0x9000))
+	c.run("mousemove", "80", "90")
+	c.expect(MsgMouse, le16(0xFFEC, 0xFFF6, 0x0800))
+	c.run("mouseup", "1")
+	c.expect(MsgMouse, le16(0xFFEC, 0xFFF6, 0x1000))
+}
+
 // checkResize resizes the window twice and checks the debounced size
 // requests. It then answers the last request as the broker would and
 // checks that the child draws a fresh screen at the new size.
 func checkResize(c *windowChild) {
 	c.t.Helper()
-	for _, size := range []struct{ w, h uint16 }{{400, 300}, {360, 260}} {
-		c.drain()
-		start := time.Now()
-		c.run("windowsize", c.window,
-			strconv.Itoa(int(size.w)), strconv.Itoa(int(size.h)))
-		c.expect(MsgChildResize, le16(size.w, size.h))
-		if elapsed := time.Since(start); elapsed < resizeDebounce {
-			c.t.Fatalf("resize to %dx%d requested after %v, before the %v "+
-				"debounce", size.w, size.h, elapsed, resizeDebounce)
-		}
-	}
+	c.checkResizeRequests(MsgChildResize)
 	c.send(MsgResize, le16(360, 260))
 	c.sendBitmap(350, 250, 10, 10, solid(10, 10, white))
 	c.waitPixels(image.Pt(360, 260), []pixelWant{
 		{40, 30, black}, {349, 249, black}, {350, 250, white},
 		{359, 259, white},
 	})
+}
+
+// checkResizeRequests resizes the window to 400×300 and then 360×260,
+// and checks that each size is requested in a message of the given
+// kind, no sooner than the debounce allows.
+func (c *windowChild) checkResizeRequests(kind byte) {
+	c.t.Helper()
+	for _, size := range []struct{ w, h uint16 }{{400, 300}, {360, 260}} {
+		c.drain()
+		start := time.Now()
+		c.run("windowsize", c.window,
+			strconv.Itoa(int(size.w)), strconv.Itoa(int(size.h)))
+		c.expect(kind, le16(size.w, size.h))
+		if elapsed := time.Since(start); elapsed < resizeDebounce {
+			c.t.Fatalf("resize to %dx%d requested after %v, before the %v "+
+				"debounce", size.w, size.h, elapsed, resizeDebounce)
+		}
+	}
 }
 
 // checkDisconnect sends a disconnect and checks that the child exits
@@ -600,8 +645,8 @@ func (c *windowChild) waitPixels(size image.Point, wants []pixelWant) {
 func mismatches(img image.Image, wants []pixelWant) []string {
 	bad := make([]string, 0, len(wants))
 	for _, w := range wants {
-		got := color.NRGBAModel.Convert(img.At(w.x, w.y)).(color.NRGBA)
-		if got != w.c {
+		got, ok := color.NRGBAModel.Convert(img.At(w.x, w.y)).(color.NRGBA)
+		if !ok || got != w.c {
 			bad = append(bad, fmt.Sprintf("(%d,%d) is %v, want %v",
 				w.x, w.y, got, w.c))
 		}

@@ -112,7 +112,7 @@ Closing a disconnected viewer leaves that final message intact.
 |------|---------|-------------|
 | `-log [COMP,...]` | disabled | Enable logging to stderr, optionally filtered by component |
 | `-log-level` | info | Set the threshold to `all`/`trace`, `debug`, `info`, `warn` or `error` |
-| `-log-file [name]` | stderr | With `-log`, create or truncate the named file (default `gopher-rdp.log`) |
+| `-log-file [name]` | stderr | With `-log`, create or truncate the named file (default `gopher-rdp.log`); the multi-monitor viewer's windows log to it too |
 
 Use a comma-separated filter such as `-log RDP,WEB`. Component names
 include `RDP`, `TPKT`, `NLA`, `X224`, `MCS`, `SEC`, `LIC`, `PDU`,

@@ -30,7 +30,6 @@ type childProc struct {
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
 	stdout  io.ReadCloser
-	logFile io.Closer   // log file redirected to stderr (nil if stderr)
 	writeCh chan []byte // buffered channel for async writes
 	done    chan struct{}
 }
@@ -52,8 +51,9 @@ type brokerState struct {
 }
 
 // RunMulti launches one Ebiten child process per monitor and routes RDP
-// callbacks between the client and child processes.
-func RunMulti(client *rdp.Client, opts *rdp.Options, monitors []MonitorInfo) error {
+// callbacks between the client and child processes. The children log to
+// childLog, the CLI's log file, or without one to stderr.
+func RunMulti(client *rdp.Client, opts *rdp.Options, monitors []MonitorInfo, childLog *os.File) error {
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
@@ -68,56 +68,47 @@ func RunMulti(client *rdp.Client, opts *rdp.Options, monitors []MonitorInfo) err
 		log:         logger,
 		resizingIdx: -1,
 	}
-
-	// Spawn child processes.
 	for i, mon := range monitors {
-		child, err := spawnChild(i, mon, opts.KeyboardMode, opts.GrabKeyboard, logger)
+		child, err := spawnChild(i, mon, opts, childLog, logger)
 		if err != nil {
-			// Clean up already-spawned children.
-			for j := 0; j < i; j++ {
-				state.children[j].stdin.Close()
-				state.children[j].cmd.Process.Kill()
+			for _, started := range state.children[:i] {
+				state.stopChild(started)
 			}
 			return err
 		}
 		state.children[i] = child
 	}
-
-	// Start per-child writer goroutines.
 	for i := range state.children {
 		go state.runChildWriter(i)
 	}
-
-	// Register RDP callbacks.
 	state.registerBrokerCallbacks()
 
-	// Start per-child input reader goroutines.
 	var wg sync.WaitGroup
 	for i := range state.children {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			state.runInputReader(idx)
-		}(i)
+		wg.Go(func() { state.runInputReader(i) })
 	}
-
-	// Wait for all children to exit.
 	wg.Wait()
 	logger.Info("all child windows closed, shutting down")
-	client.Close()
+	if err := client.Close(); err != nil {
+		logger.Debug("client close failed", "error", err)
+	}
 	return nil
 }
 
-// spawnChild starts the viewer process for monitor idx and sends it the
-// monitor's geometry, the keyboard mode and whether to grab the keyboard.
-func spawnChild(idx int, mon MonitorInfo, kbMode rdp.KeyboardMode, grabKeyboard bool, log *slog.Logger) (*childProc, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, err
+// stopChild closes a child's input and kills it, after another child
+// failed to start.
+func (s *brokerState) stopChild(child *childProc) {
+	if err := child.stdin.Close(); err != nil {
+		s.log.Debug("child stdin close failed", "error", err)
 	}
-	cmd := exec.Command(exe)
-	// Pass log level to child so it can match the parent's log format.
-	logLevel := "off"
+	if err := child.cmd.Process.Kill(); err != nil {
+		s.log.Debug("child kill failed", "error", err)
+	}
+}
+
+// childLogLevel names the most detailed level log reports, for the
+// child's GOPHER_RDP_LOG_LEVEL: trace, debug, info, warn, error or off.
+func childLogLevel(log *slog.Logger) string {
 	for _, probe := range []struct {
 		level slog.Level
 		name  string
@@ -129,60 +120,59 @@ func spawnChild(idx int, mon MonitorInfo, kbMode rdp.KeyboardMode, grabKeyboard 
 		{slog.LevelError, "error"},
 	} {
 		if log.Enabled(context.Background(), probe.level) {
-			logLevel = probe.name
-			break
+			return probe.name
 		}
 	}
-	cmd.Env = append(os.Environ(), "GOPHER_RDP_CHILD=1",
-		"GOPHER_RDP_LOG_LEVEL="+logLevel)
-	// If a log file is configured, direct child stderr there too;
-	// otherwise child logs go to the parent's stderr.
-	var logFile *os.File
-	if lf := os.Getenv("GOPHER_RDP_LOG_FILE"); lf != "" {
-		if f, err := os.OpenFile(lf, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err == nil {
-			logFile = f
-			cmd.Stderr = f
-		} else {
-			cmd.Stderr = os.Stderr
-		}
-	} else {
-		cmd.Stderr = os.Stderr
-	}
+	return "off"
+}
 
-	stdin, err := cmd.StdinPipe()
+// childCommand returns the command that runs exe as one monitor's
+// viewer. It logs to childLog as the same open file as the CLI, so that
+// their writes share its offset instead of overwriting each other, or
+// without one to the broker's stderr.
+func childCommand(exe string, log *slog.Logger, childLog *os.File) *exec.Cmd {
+	// The broker waits for each child; a child ends with its window.
+	cmd := exec.CommandContext(context.Background(), exe)
+	cmd.Env = append(os.Environ(), "GOPHER_RDP_CHILD=1", "GOPHER_RDP_LOG_LEVEL="+childLogLevel(log))
+	cmd.Stderr = os.Stderr
+	if childLog != nil {
+		cmd.Stderr = childLog
+	}
+	return cmd
+}
+
+// spawnChild starts the viewer process for monitor idx and sends it the
+// monitor's geometry, the keyboard mode and whether to grab the keyboard.
+func spawnChild(idx int, mon MonitorInfo, opts *rdp.Options, childLog *os.File, log *slog.Logger) (*childProc, error) {
+	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		stdin.Close()
-		return nil, err
-	}
-
-	if err := cmd.Start(); err != nil {
-		stdin.Close()
-		return nil, err
-	}
-
-	// Send MsgInit.
-	initPayload := EncodeInit(uint8(idx), int32(mon.X), int32(mon.Y),
-		uint16(mon.Width), uint16(mon.Height), uint8(kbMode), mon.Primary, grabKeyboard)
-	if err := WriteMsg(stdin, MsgInit, initPayload); err != nil {
-		cmd.Process.Kill()
-		return nil, err
-	}
-
-	log.Info("spawned child", "monitor", idx, "pid", cmd.Process.Pid,
-		"width", mon.Width, "height", mon.Height)
-
+	cmd := childCommand(exe, log, childLog)
 	child := &childProc{
 		cmd:     cmd,
-		stdin:   stdin,
-		stdout:  stdout,
-		logFile: logFile,
 		writeCh: make(chan []byte, 512),
 		done:    make(chan struct{}),
 	}
+	if child.stdin, err = cmd.StdinPipe(); err != nil {
+		return nil, err
+	}
+	if child.stdout, err = cmd.StdoutPipe(); err != nil {
+		_ = child.stdin.Close() // the child never started
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		_ = child.stdin.Close() // the child never started
+		return nil, err
+	}
+	initPayload := EncodeInit(idx, mon.X, mon.Y, mon.Width, mon.Height,
+		clampU8(int(opts.KeyboardMode)), mon.Primary, opts.GrabKeyboard)
+	if err := WriteMsg(child.stdin, MsgInit, initPayload); err != nil {
+		_ = cmd.Process.Kill() // the child is useless without its geometry
+		return nil, err
+	}
+	log.Info("spawned child", "monitor", idx, "pid", cmd.Process.Pid,
+		"width", mon.Width, "height", mon.Height)
 	return child, nil
 }
 
@@ -214,20 +204,16 @@ func (s *brokerState) runChildWriter(idx int) {
 	}
 }
 
-// sendToChild queues a message for async delivery to a child.
+// sendToChild queues a message for a child. It is dropped when the
+// child's queue is full, so that a slow child cannot stall the session.
 func sendToChild(child *childProc, msgType byte, payload []byte) {
-	totalLen := 5 + len(payload) // [len:u32][type:u8][payload]
-	buf := make([]byte, totalLen)
-	buf[0] = byte(1 + len(payload))
-	buf[1] = byte((1 + len(payload)) >> 8)
-	buf[2] = byte((1 + len(payload)) >> 16)
-	buf[3] = byte((1 + len(payload)) >> 24)
-	buf[4] = msgType
-	copy(buf[5:], payload)
+	buf, err := frame(msgType, payload)
+	if err != nil {
+		return
+	}
 	select {
 	case child.writeCh <- buf:
 	default:
-		// Drop if channel full — back-pressure.
 	}
 }
 
@@ -238,87 +224,88 @@ func (s *brokerState) sendToAllChildren(msgType byte, payload []byte) {
 	}
 }
 
-// runInputReader reads input messages from a child's stdout and routes them
-// to the RDP client with coordinate translation.
+// runInputReader handles a child's messages until its stdout closes or
+// it asks to disconnect, then waits for it to exit.
 func (s *brokerState) runInputReader(idx int) {
 	child := s.children[idx]
-	defer func() {
-		close(child.done)
-		child.stdin.Close()
-		child.cmd.Wait()
-		if child.logFile != nil {
-			child.logFile.Close()
-		}
-		s.log.Info("child exited", "monitor", idx)
-	}()
-
+	defer s.reapChild(idx, child)
 	buf := make([]byte, 256)
 	for {
 		msgType, payload, err := ReadMsg(child.stdout, buf)
-		if err != nil {
-			return
-		}
-
-		// Read current monitor offset under lock.
-		s.mu.Lock()
-		monX, monY := s.monitors[idx].X, s.monitors[idx].Y
-		s.mu.Unlock()
-
-		switch msgType {
-		case MsgKeyboard:
-			if len(payload) < 4 {
-				continue
-			}
-			if err := forwardKeyboard(s.client, payload); err != nil {
-				s.log.Debug("SendKeyboard error", "error", err)
-			}
-		case MsgMouse:
-			if len(payload) < 6 {
-				continue
-			}
-			x, y, buttons := DecodeMouse(payload)
-			// Translate to virtual desktop coords.
-			absX := int(x) + monX
-			absY := int(y) + monY
-			if err := s.client.SendMouse(absX, absY, buttons); err != nil {
-				s.log.Debug("SendMouse error", "error", err)
-			}
-		case MsgWheel:
-			if len(payload) < 7 {
-				continue
-			}
-			x, y, delta, horiz := DecodeWheel(payload)
-			absX := int(x) + monX
-			absY := int(y) + monY
-			if err := s.client.SendMouseWheel(absX, absY, int(delta), horiz); err != nil {
-				s.log.Debug("SendMouseWheel error", "error", err)
-			}
-		case MsgChildResize:
-			if len(payload) < 4 {
-				continue
-			}
-			w, h := DecodeResize(payload)
-			s.resizeMonitor(idx, int(w), int(h))
-		case MsgChildClipboard:
-			text := string(payload)
-			if err := s.client.SetClipboard(text); err != nil {
-				s.log.Debug("SetClipboard error", "error", err)
-			}
-		case MsgUnicodeInput:
-			if len(payload) < 4 {
-				continue
-			}
-			codepoint, flags := DecodeUnicode(payload)
-			pressed := flags&0x8000 == 0
-			if err := s.client.SendUnicode(codepoint, pressed); err != nil {
-				s.log.Debug("SendUnicode error", "error", err)
-			}
-		case MsgChildDisconnect:
-			s.log.Info("child requested disconnect", "monitor", idx)
-			_ = s.client.CloseWithCause(display.ErrDisconnectShortcut)
+		if err != nil || !s.handleChildMessage(idx, msgType, payload) {
 			return
 		}
 	}
+}
+
+// reapChild waits for an exited child and closes its pipes.
+func (s *brokerState) reapChild(idx int, child *childProc) {
+	close(child.done)
+	if err := child.stdin.Close(); err != nil {
+		s.log.Debug("child stdin close failed", "monitor", idx, "error", err)
+	}
+	if err := child.cmd.Wait(); err != nil {
+		s.log.Debug("child exit", "monitor", idx, "error", err)
+	}
+	s.log.Info("child exited", "monitor", idx)
+}
+
+// handleChildMessage acts on one message from child idx and reports
+// whether to keep reading.
+func (s *brokerState) handleChildMessage(idx int, msgType byte, payload []byte) bool {
+	s.mu.Lock()
+	monX, monY := s.monitors[idx].X, s.monitors[idx].Y
+	s.mu.Unlock()
+	if forwardInput(clientSink{s.client, s.log}, msgType, payload, monX, monY) {
+		return true
+	}
+	switch msgType {
+	case MsgChildResize:
+		if len(payload) >= 4 {
+			w, h := DecodeResize(payload)
+			s.resizeMonitor(idx, int(w), int(h))
+		}
+	case MsgChildClipboard:
+		if err := s.client.SetClipboard(string(payload)); err != nil {
+			s.log.Debug("SetClipboard error", "error", err)
+		}
+	case MsgChildDisconnect:
+		s.log.Info("child requested disconnect", "monitor", idx)
+		_ = s.client.CloseWithCause(display.ErrDisconnectShortcut)
+		return false
+	}
+	return true
+}
+
+// forwardInput sends a child window's input message to sink, moving its
+// positions from the window to the virtual desktop at (monX, monY). It
+// reports whether the message was input, valid or not.
+func forwardInput(sink inputSink, msgType byte, payload []byte, monX, monY int) bool {
+	switch msgType {
+	case MsgKeyboard:
+		if len(payload) >= 4 {
+			scancode, flags := DecodeKeyboard(payload)
+			sink.key(scancode, flags&pdu.KbdFlagsRelease == 0, flags&pdu.KbdFlagsExtended != 0)
+		}
+	case MsgUnicodeInput:
+		if len(payload) >= 4 {
+			unit, flags := DecodeUnicode(payload)
+			sink.unicode(unit, flags&pdu.KbdFlagsRelease == 0)
+		}
+	case MsgMouse:
+		if len(payload) >= 6 {
+			x, y, buttons := DecodeMouse(payload)
+			sink.mouse(monX+x, monY+y, buttons)
+		}
+	case MsgWheel:
+		if len(payload) >= 7 {
+			x, y, steps, horizontal := DecodeWheel(payload)
+			sink.wheel(monX+x, monY+y, steps, horizontal)
+		}
+	default:
+		return false
+	}
+	return true
 }
 
 // resizeMonitor updates a monitor's dimensions, repositions all monitors,
@@ -334,10 +321,10 @@ func (s *brokerState) resizeMonitor(childIdx, newW, newH int) {
 	layouts := make([]disp.MonitorLayout, len(s.monitors))
 	for i, m := range s.monitors {
 		layouts[i] = disp.MonitorLayout{
-			Left:   int32(m.X - offX),
-			Top:    int32(m.Y - offY),
-			Width:  uint32(m.Width),
-			Height: uint32(m.Height),
+			Left:   clampI32(m.X - offX),
+			Top:    clampI32(m.Y - offY),
+			Width:  clampU32(m.Width),
+			Height: clampU32(m.Height),
 		}
 		if m.Primary {
 			layouts[i].Flags = 0x01
@@ -345,7 +332,7 @@ func (s *brokerState) resizeMonitor(childIdx, newW, newH int) {
 	}
 
 	// Send resize confirmation to the child.
-	sendToChild(s.children[childIdx], MsgResize, EncodeResize(uint16(newW), uint16(newH)))
+	sendToChild(s.children[childIdx], MsgResize, EncodeResize(newW, newH))
 	// Suppress bitmap forwarding to unchanged monitors until reactivation completes.
 	s.resizingIdx = childIdx
 	s.resizing = true
@@ -361,9 +348,9 @@ func (s *brokerState) resizeMonitor(childIdx, newW, newH int) {
 	}
 }
 
-// repositionMonitors auto-positions all monitors left-to-right.
-// Coordinates are kept non-negative for bitmap routing (server sends uint16 coords).
-// Must be called with s.mu held.
+// repositionMonitors places the monitors left to right from the
+// origin, keeping coordinates non-negative for bitmap routing, as the
+// server sends uint16 coordinates. s.mu is held.
 func (s *brokerState) repositionMonitors() {
 	xPos := 0
 	for i := range s.monitors {
@@ -397,78 +384,24 @@ func (s *brokerState) updateOpts() {
 			Width: m.Width, Height: m.Height,
 			Primary: m.Primary,
 		}
-		if r := m.X + m.Width; r > maxR {
-			maxR = r
-		}
-		if b := m.Y + m.Height; b > maxB {
-			maxB = b
-		}
+		maxR = max(maxR, m.X+m.Width)
+		maxB = max(maxB, m.Y+m.Height)
 	}
 	if len(configs) > 1 {
 		s.opts.Monitors = configs
 	}
 	if maxR > 0 {
-		s.opts.Width = uint16(maxR)
+		s.opts.Width = clampU16(maxR)
 	}
 	if maxB > 0 {
-		s.opts.Height = uint16(maxB)
+		s.opts.Height = clampU16(maxB)
 	}
 }
 
-// registerBrokerCallbacks registers RDP callbacks that route updates to children.
+// registerBrokerCallbacks registers the client callbacks that route the
+// session's updates to the children.
 func (s *brokerState) registerBrokerCallbacks() {
-	var (
-		inPaint    bool
-		frameBatch []bitmapRect
-	)
-
-	s.client.OnBeginPaint(func() {
-		inPaint = true
-		frameBatch = frameBatch[:0]
-	})
-
-	s.client.OnEndPaint(func() {
-		inPaint = false
-		if len(frameBatch) > 0 {
-			s.routeBitmaps(frameBatch)
-		}
-	})
-
-	s.client.OnStridedBitmap(func(x, y, w, h int, data []byte, stride int) {
-		// Convert strided to contiguous 32bpp RGBA.
-		dstStride := w * 4
-		dataCopy := make([]byte, dstStride*h)
-		for row := range h {
-			copy(dataCopy[row*dstStride:row*dstStride+dstStride], data[row*stride:row*stride+dstStride])
-		}
-		rect := bitmapRect{X: x, Y: y, Width: w, Height: h, Data: dataCopy}
-		if inPaint {
-			frameBatch = append(frameBatch, rect)
-			return
-		}
-		s.routeBitmaps([]bitmapRect{rect})
-	})
-
-	s.client.OnBitmap(func(u *rdp.BitmapUpdate) {
-		if u.Width <= 0 || u.Height <= 0 || u.Width > 32768 || u.Height > 32768 {
-			return
-		}
-		// Convert to 32bpp RGBA.
-		needed := u.Width * u.Height * 4
-		rgba := make([]byte, needed)
-		if u.BitsPerPixel == 32 && u.TopDown && len(u.Data) >= needed {
-			copy(rgba, u.Data[:needed])
-		} else if len(u.Data) >= u.Width*u.Height*(u.BitsPerPixel/8) {
-			display.ConvertToRGBA(rgba, u.Data, u.Width, u.Height, u.BitsPerPixel, u.TopDown)
-		}
-		rect := bitmapRect{X: u.X, Y: u.Y, Width: u.Width, Height: u.Height, Data: rgba}
-		if inPaint {
-			frameBatch = append(frameBatch, rect)
-			return
-		}
-		s.routeBitmaps([]bitmapRect{rect})
-	})
-
+	s.registerBitmaps()
 	s.client.OnPointer(func(u *rdp.PointerUpdate) {
 		var payload []byte
 		switch u.Type {
@@ -483,20 +416,18 @@ func (s *brokerState) registerBrokerCallbacks() {
 		}
 		s.sendToAllChildren(MsgCursor, payload)
 	})
-
 	s.client.OnClipboardUpdate(func(hasText, hasImage bool) {
 		if hasText {
-			s.client.RequestClipboard()
+			s.logError("RequestClipboard failed", s.client.RequestClipboard())
 		}
 		if hasImage {
-			s.client.RequestClipboardImage()
+			s.logError("RequestClipboardImage failed", s.client.RequestClipboardImage())
 		}
 	})
 	s.client.OnClipboardText(func(text string) {
 		s.sendToAllChildren(MsgClipboard, []byte(text))
 	})
-
-	// Audio: send to primary monitor's child only (avoid duplicate playback).
+	// Audio goes to the primary monitor's child only, to play once.
 	s.client.OnAudioData(func(sample *rdpsnd.AudioSample) {
 		payload := EncodeAudio(sample.Format.Channels, sample.Format.SamplesPerSec,
 			sample.Format.BitsPerSample, sample.Data)
@@ -509,10 +440,8 @@ func (s *brokerState) registerBrokerCallbacks() {
 		}
 		s.mu.Unlock()
 	})
-
-	// OnResize: server confirmed the resize (deactivation-reactivation complete).
-	// The bitmap repaint flood follows over multiple frames. Clear the
-	// suppression after a delay to cover the entire flood.
+	// The server confirmed a resize; its repaint takes several frames,
+	// so bitmaps reach every monitor again after two seconds.
 	s.client.OnResize(func(newW, newH int) {
 		s.log.Info("server confirmed resize", "width", newW, "height", newH)
 		time.AfterFunc(2*time.Second, func() {
@@ -522,7 +451,6 @@ func (s *brokerState) registerBrokerCallbacks() {
 			s.mu.Unlock()
 		})
 	})
-
 	prevDisconnect := s.client.GetOnDisconnect()
 	s.client.OnDisconnect(func(err error) {
 		s.log.Info("RDP disconnected", "error", err)
@@ -532,6 +460,61 @@ func (s *brokerState) registerBrokerCallbacks() {
 	})
 }
 
+// registerBitmaps routes the session's bitmaps to the children,
+// gathering those of an EGFX frame until it ends. The client's receive
+// goroutine runs every drawing callback, so the batch needs no lock.
+func (s *brokerState) registerBitmaps() {
+	var (
+		inPaint    bool
+		frameBatch []bitmapRect
+	)
+	route := func(rect bitmapRect) {
+		if inPaint {
+			frameBatch = append(frameBatch, rect)
+			return
+		}
+		s.routeBitmaps([]bitmapRect{rect})
+	}
+	s.client.OnBeginPaint(func() {
+		inPaint = true
+		frameBatch = frameBatch[:0]
+	})
+	s.client.OnEndPaint(func() {
+		inPaint = false
+		if len(frameBatch) > 0 {
+			s.routeBitmaps(frameBatch)
+		}
+	})
+	s.client.OnStridedBitmap(func(x, y, w, h int, data []byte, stride int) {
+		dstStride := w * 4
+		dataCopy := make([]byte, dstStride*h)
+		for row := range h {
+			copy(dataCopy[row*dstStride:row*dstStride+dstStride], data[row*stride:row*stride+dstStride])
+		}
+		route(bitmapRect{X: x, Y: y, Width: w, Height: h, Data: dataCopy})
+	})
+	s.client.OnBitmap(func(u *rdp.BitmapUpdate) {
+		if u.Width <= 0 || u.Height <= 0 || u.Width > 32768 || u.Height > 32768 {
+			return
+		}
+		needed := u.Width * u.Height * 4
+		rgba := make([]byte, needed)
+		if u.BitsPerPixel == 32 && u.TopDown && len(u.Data) >= needed {
+			copy(rgba, u.Data[:needed])
+		} else if len(u.Data) >= u.Width*u.Height*(u.BitsPerPixel/8) {
+			display.ConvertToRGBA(rgba, u.Data, u.Width, u.Height, u.BitsPerPixel, u.TopDown)
+		}
+		route(bitmapRect{X: u.X, Y: u.Y, Width: u.Width, Height: u.Height, Data: rgba})
+	})
+}
+
+// logError logs err, if any, at error level.
+func (s *brokerState) logError(msg string, err error) {
+	if err != nil {
+		s.log.Error(msg, "error", err)
+	}
+}
+
 // bitmapRect holds a 32bpp RGBA bitmap in virtual desktop coordinates.
 type bitmapRect struct {
 	X, Y          int
@@ -539,7 +522,8 @@ type bitmapRect struct {
 	Data          []byte // 32bpp RGBA, top-down, Width*Height*4 bytes
 }
 
-// routeBitmaps clips bitmap rects to each monitor and sends to the appropriate child.
+// routeBitmaps clips each rectangle to each monitor and sends the part
+// in it to that monitor's child.
 func (s *brokerState) routeBitmaps(rects []bitmapRect) {
 	s.mu.Lock()
 	monitors := make([]MonitorInfo, len(s.monitors))
@@ -561,10 +545,9 @@ func (s *brokerState) routeBitmaps(rects []bitmapRect) {
 			if !ok {
 				continue
 			}
-			payloadSize := 8 + len(clipped.Data)
-			payload := make([]byte, payloadSize)
-			EncodeBitmapInto(payload, uint16(clipped.X), uint16(clipped.Y),
-				uint16(clipped.Width), uint16(clipped.Height), clipped.Data)
+			payload := make([]byte, 8+len(clipped.Data))
+			EncodeBitmapInto(payload, clampU16(clipped.X), clampU16(clipped.Y),
+				clampU16(clipped.Width), clampU16(clipped.Height), clipped.Data)
 			sendToChild(children[i], MsgBitmap, payload)
 		}
 	}
@@ -615,12 +598,4 @@ func clipBitmapToMonitor(rect bitmapRect, mon MonitorInfo) (bitmapRect, bool) {
 		Height: ih,
 		Data:   dataCopy,
 	}, true
-}
-
-// forwardKeyboard sends a child window's MsgKeyboard payload to the
-// server, keeping its release and extended-key flags.
-func forwardKeyboard(k keyboardSender, payload []byte) error {
-	scancode, flags := DecodeKeyboard(payload)
-	return k.SendKeyboardExtended(scancode, flags&pdu.KbdFlagsRelease == 0,
-		flags&pdu.KbdFlagsExtended != 0)
 }

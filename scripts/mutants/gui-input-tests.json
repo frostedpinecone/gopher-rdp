@@ -1,0 +1,186 @@
+[
+  {
+    "name": "Send characters as truncated code points",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestSendChars$",
+    "old": "for _, unit := range utf16.Encode(chars) {",
+    "new": "for _, r := range chars {\n\t\tunit := uint16(r&0xFFFF) + 0*uint16(len(utf16.Encode(nil)))"
+  },
+  {
+    "name": "Send no press on a key's first tick",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestKeyRepeats$",
+    "old": "return ticks == 1 ||",
+    "new": "return ticks == 2 ||"
+  },
+  {
+    "name": "Repeat a key from its 30th tick",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestKeyRepeats$",
+    "old": "ticks > repeatDelay &&",
+    "new": "ticks >= repeatDelay &&"
+  },
+  {
+    "name": "Round a small wheel offset up to two steps",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestWheelSteps$",
+    "old": "\tcase v > 0:\n\t\treturn 1",
+    "new": "\tcase v > 0:\n\t\treturn 2"
+  },
+  {
+    "name": "Apply the first window size",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestResizeWatch$",
+    "old": "if first || w <= 0",
+    "new": "if false && first || w <= 0"
+  },
+  {
+    "name": "Restart the timer for the pending size",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestResizeWatch$",
+    "old": " || w == r.pendingW && h == r.pendingH {",
+    "new": " || false && w == r.pendingW && h == r.pendingH {"
+  },
+  {
+    "name": "Keep the window size across a reset",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestResizeWatch$",
+    "old": "\tr.lastW, r.lastH = 0, 0\n",
+    "new": "\t_, _ = r.lastW, r.lastH\n"
+  },
+  {
+    "name": "Keep a pending resize across a reset",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestResizeWatch$",
+    "old": "func (r *resizeWatch) reset() {\n\tif r.timer != nil {",
+    "new": "func (r *resizeWatch) reset() {\n\tif false && r.timer != nil {"
+  },
+  {
+    "name": "Decode child positions as unsigned",
+    "file": "display/gui/proto.go",
+    "package": "./display/gui",
+    "run": "^TestForwardInput$|^TestSignedFields$",
+    "old": "\treturn int16At(p[0:2]), int16At(p[2:4]), binary.LittleEndian.Uint16(p[4:6])",
+    "new": "\treturn int(binary.LittleEndian.Uint16(p[0:2])), int16At(p[2:4]), binary.LittleEndian.Uint16(p[4:6])"
+  },
+  {
+    "name": "Leave the monitor offset off a pointer",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestForwardInput$",
+    "old": "sink.mouse(monX+x, monY+y, buttons)",
+    "new": "sink.mouse(x, monY+y, buttons)"
+  },
+  {
+    "name": "Turn the wheel the other way",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestForwardInput$",
+    "old": "sink.wheel(monX+x, monY+y, steps, horizontal)",
+    "new": "sink.wheel(monX+x, monY+y, -steps, horizontal)"
+  },
+  {
+    "name": "Forward every Unicode unit as a press",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestForwardInput$",
+    "old": "sink.unicode(unit, flags&pdu.KbdFlagsRelease == 0)",
+    "new": "sink.unicode(unit, flags&0 == 0)"
+  },
+  {
+    "name": "Read a short pointer message",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestForwardInput$",
+    "old": "\tcase MsgMouse:\n\t\tif len(payload) >= 6 {",
+    "new": "\tcase MsgMouse:\n\t\tif len(payload) >= 3 {"
+  },
+  {
+    "name": "Wrap positions past int16",
+    "file": "display/gui/proto.go",
+    "package": "./display/gui",
+    "run": "^TestSignedFields$",
+    "old": "\tv = min(max(v, math.MinInt16), math.MaxInt16)\n",
+    "new": "\tv = min(max(v, math.MinInt16), math.MaxInt16+v)\n"
+  },
+  {
+    "name": "Wrap sizes past uint16",
+    "file": "display/gui/proto.go",
+    "package": "./display/gui",
+    "run": "^TestSignedFields$",
+    "old": "\tif v > math.MaxUint16 {\n\t\treturn math.MaxUint16",
+    "new": "\tif false && v > math.MaxUint16 {\n\t\treturn math.MaxUint16"
+  },
+  {
+    "name": "Read any message length",
+    "file": "display/gui/proto.go",
+    "package": "./display/gui",
+    "run": "^TestReadMsgLength$",
+    "old": "if n == 0 || n > maxMsgLen {",
+    "new": "if n == 0 || false && n > maxMsgLen {"
+  },
+  {
+    "name": "Read an empty message",
+    "file": "display/gui/proto.go",
+    "package": "./display/gui",
+    "run": "^TestReadMsgLength$",
+    "old": "if n == 0 || n > maxMsgLen {",
+    "new": "if false && n == 0 || n > maxMsgLen {"
+  },
+  {
+    "name": "Log children to stderr with a log file",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestChildCommand$",
+    "old": "\tif childLog != nil {\n\t\tcmd.Stderr = childLog",
+    "new": "\tif false && childLog != nil {\n\t\tcmd.Stderr = childLog"
+  },
+  {
+    "name": "Start children without their role",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestChildCommand$",
+    "old": "\"GOPHER_RDP_CHILD=1\"",
+    "new": "\"GOPHER_RDP_CHILD=0\""
+  },
+  {
+    "name": "Drop a group's name from record attributes",
+    "file": "display/gui/log.go",
+    "package": "./display/gui",
+    "run": "^TestChildLogHandlerGroups$",
+    "old": "\t\ta.Key = h.prefix + a.Key\n\t\tallAttrs",
+    "new": "\t\ta.Key = \"\" + a.Key\n\t\tallAttrs"
+  },
+  {
+    "name": "Open a group with an empty name",
+    "file": "display/gui/log.go",
+    "package": "./display/gui",
+    "run": "^TestChildLogHandlerGroups$",
+    "old": "\tif name == \"\" {\n\t\treturn h",
+    "new": "\tif false && name == \"\" {\n\t\treturn h"
+  },
+  {
+    "name": "Widen 8-bit samples unsigned",
+    "file": "display/gui/audio.go",
+    "package": "./display/gui",
+    "run": "^TestPCMStream_8BitTo16Bit$",
+    "old": "out = append(out, 0, b^0x80)",
+    "new": "out = append(out, 0, b)"
+  },
+  {
+    "name": "Play mono on the left channel only",
+    "file": "display/gui/audio.go",
+    "package": "./display/gui",
+    "run": "^TestPCMStream_MonoToStereo$",
+    "old": "out = append(out, data[i], data[i+1], data[i], data[i+1])",
+    "new": "out = append(out, data[i], data[i+1], 0, 0)"
+  }
+]

@@ -1,0 +1,227 @@
+//go:build gui
+
+package gui
+
+import (
+	"context"
+	"log/slog"
+	"math"
+	"time"
+	"unicode/utf16"
+
+	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
+
+	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/inpututil"
+)
+
+// inputSink receives a viewer window's input: the session's client in
+// the single-window viewer, the broker in a child window, a recorder in
+// tests. Positions are relative to the window and may lie outside it
+// during a drag.
+type inputSink interface {
+	key(scancode uint16, pressed, extended bool)
+	unicode(unit uint16, pressed bool)
+	mouse(x, y int, flags uint16)
+	wheel(x, y, steps int, horizontal bool)
+	resize(width, height int)
+}
+
+// Key repeat: a held key sends its first repeat after repeatDelay ticks,
+// about 500 ms at 60 ticks a second, then one every repeatInterval.
+const (
+	repeatDelay    = 30
+	repeatInterval = 2
+)
+
+// resizeDebounce is how long a window keeps a new size before the
+// session is asked for it.
+const resizeDebounce = 200 * time.Millisecond
+
+// mouseButtons pairs each button with its pointer event flag.
+var mouseButtons = [...]struct {
+	button ebiten.MouseButton
+	flag   uint16
+}{
+	{ebiten.MouseButtonLeft, pdu.PtrFlagsButton1},
+	{ebiten.MouseButtonRight, pdu.PtrFlagsButton2},
+	{ebiten.MouseButtonMiddle, pdu.PtrFlagsButton3},
+}
+
+// inputState is what a viewer's input polling keeps between ticks.
+type inputState struct {
+	lastX, lastY int
+}
+
+// poll sends one tick's keyboard, mouse and wheel input to sink. In
+// Unicode mode, typed characters go as UTF-16 units and only the keys
+// in controlKeys as scancodes.
+func (s *inputState) poll(sink inputSink, mode rdp.KeyboardMode) {
+	if mode == rdp.KeyboardUnicode {
+		sendChars(sink, ebiten.AppendInputChars(nil))
+	}
+	for key, entry := range keyMap {
+		if mode == rdp.KeyboardUnicode && !controlKeys[key] {
+			continue
+		}
+		if keyRepeats(inpututil.KeyPressDuration(key)) {
+			sink.key(entry.scancode, true, entry.extended)
+		}
+		if inpututil.IsKeyJustReleased(key) {
+			sink.key(entry.scancode, false, entry.extended)
+		}
+	}
+	s.pollMouse(sink)
+}
+
+// pollMouse sends a move when the pointer moved, then button changes
+// and wheel steps at its position.
+func (s *inputState) pollMouse(sink inputSink) {
+	x, y := ebiten.CursorPosition()
+	if x != s.lastX || y != s.lastY {
+		s.lastX, s.lastY = x, y
+		sink.mouse(x, y, pdu.PtrFlagsMove)
+	}
+	for _, b := range mouseButtons {
+		if inpututil.IsMouseButtonJustPressed(b.button) {
+			sink.mouse(x, y, pdu.PtrFlagsDown|b.flag)
+		}
+		if inpututil.IsMouseButtonJustReleased(b.button) {
+			sink.mouse(x, y, b.flag)
+		}
+	}
+	wx, wy := ebiten.Wheel()
+	if wy != 0 {
+		sink.wheel(x, y, wheelSteps(wy), false)
+	}
+	if wx != 0 {
+		sink.wheel(x, y, wheelSteps(wx), true)
+	}
+}
+
+// sendChars presses and releases each UTF-16 unit of chars, so that a
+// character outside the Basic Multilingual Plane goes as its surrogate
+// pair.
+func sendChars(sink inputSink, chars []rune) {
+	for _, unit := range utf16.Encode(chars) {
+		sink.unicode(unit, true)
+		sink.unicode(unit, false)
+	}
+}
+
+// keyRepeats reports whether a key held for ticks ticks sends a press
+// on this one: its first, then each repeat.
+func keyRepeats(ticks int) bool {
+	return ticks == 1 || ticks > repeatDelay && (ticks-repeatDelay)%repeatInterval == 0
+}
+
+// wheelSteps rounds a wheel offset toward zero, keeping at least one
+// step in its direction.
+func wheelSteps(v float64) int {
+	switch n := int(v); {
+	case n != 0:
+		return n
+	case v > 0:
+		return 1
+	default:
+		return -1
+	}
+}
+
+// toggleFullscreen enters or leaves fullscreen and returns the session
+// size for the new state: the monitor's size in physical pixels, or the
+// initial size. scale converts logical to physical pixels.
+func toggleFullscreen(initialW, initialH int, scale float64) (width, height int) {
+	if ebiten.IsFullscreen() {
+		ebiten.SetFullscreen(false)
+		ebiten.SetWindowSize(int(math.Round(float64(initialW)/scale)), int(math.Round(float64(initialH)/scale)))
+		return initialW, initialH
+	}
+	monW, monH := ebiten.Monitor().Size()
+	ebiten.SetFullscreen(true)
+	return int(math.Round(float64(monW) * scale)), int(math.Round(float64(monH) * scale))
+}
+
+// resizeWatch turns changes of a window's size into session resizes,
+// sent once the size has held for resizeDebounce.
+type resizeWatch struct {
+	timer              *time.Timer
+	pendingW, pendingH int
+	lastW, lastH       float64 // the window's last outside size
+}
+
+// layout takes the window's outside size in logical pixels. The first
+// size only records the window, as the session already has its size.
+// After that, a size that differs from the session's, cur, schedules
+// sink.resize, replacing a pending request for another size.
+func (r *resizeWatch) layout(outW, outH, scale float64, curW, curH int, sink inputSink) {
+	if outW == r.lastW && outH == r.lastH {
+		return
+	}
+	first := r.lastW == 0 && r.lastH == 0
+	r.lastW, r.lastH = outW, outH
+	w, h := int(math.Round(outW*scale)), int(math.Round(outH*scale))
+	if first || w <= 0 || h <= 0 || w == curW && h == curH || w == r.pendingW && h == r.pendingH {
+		return
+	}
+	r.pendingW, r.pendingH = w, h
+	if r.timer != nil {
+		r.timer.Stop()
+	}
+	// The timer runs on its own goroutine, so it sends the size it was
+	// started for instead of reading pendingW and pendingH.
+	r.timer = time.AfterFunc(resizeDebounce, func() { sink.resize(w, h) })
+}
+
+// reset cancels a pending resize and forgets the window's size, so that
+// a fullscreen switch does not also send the size its layout reports.
+func (r *resizeWatch) reset() {
+	if r.timer != nil {
+		r.timer.Stop()
+	}
+	r.lastW, r.lastH = 0, 0
+}
+
+// clientSink sends input to the session's client. Input that fails, as
+// it does while the session is down, is logged at debug level.
+type clientSink struct {
+	client *rdp.Client
+	log    *slog.Logger
+}
+
+// key sends a scancode event.
+func (s clientSink) key(scancode uint16, pressed, extended bool) {
+	s.debug("SendKeyboard failed", s.client.SendKeyboardExtended(scancode, pressed, extended))
+}
+
+// unicode sends a Unicode keyboard event.
+func (s clientSink) unicode(unit uint16, pressed bool) {
+	s.debug("SendUnicode failed", s.client.SendUnicode(unit, pressed))
+}
+
+// mouse sends a pointer event; the client clamps the position.
+func (s clientSink) mouse(x, y int, flags uint16) {
+	s.debug("SendMouse failed", s.client.SendMouse(x, y, flags))
+}
+
+// wheel sends a wheel event.
+func (s clientSink) wheel(x, y, steps int, horizontal bool) {
+	s.debug("SendMouseWheel failed", s.client.SendMouseWheel(x, y, steps, horizontal))
+}
+
+// resize asks the server for a new desktop size.
+func (s clientSink) resize(width, height int) {
+	s.log.LogAttrs(context.Background(), slog.LevelInfo, "window resized, requesting resize",
+		slog.Int("width", width), slog.Int("height", height))
+	if err := s.client.Resize(width, height); err != nil {
+		s.log.LogAttrs(context.Background(), slog.LevelError, "Resize failed", slog.Any("error", err))
+	}
+}
+
+// debug logs a failed input event.
+func (s clientSink) debug(msg string, err error) {
+	if err != nil {
+		s.log.LogAttrs(context.Background(), slog.LevelDebug, msg, slog.Any("error", err))
+	}
+}

@@ -29,54 +29,54 @@ const (
 	// msgSessionKey carries one key event the session sent, as
 	// [scancode:u16][flags:u16] with the release and extended flags.
 	msgSessionKey byte = 0x51
+	// msgSessionMouse carries one pointer event, as MsgMouse does.
+	msgSessionMouse byte = 0x52
+	// msgSessionResize carries one resize request, as MsgChildResize does.
+	msgSessionResize byte = 0x53
 )
-
-// keyEvent is one key event a viewer sent to the server.
-type keyEvent struct {
-	scancode uint16
-	pressed  bool
-	extended bool
-}
-
-// keyRecorder records the key events a viewer sends.
-type keyRecorder struct {
-	events []keyEvent
-}
-
-// SendKeyboardExtended records the event.
-func (r *keyRecorder) SendKeyboardExtended(scancode uint16, pressed, extended bool) error {
-	r.events = append(r.events, keyEvent{scancode, pressed, extended})
-	return nil
-}
 
 // TestForwardKeyboard checks that the broker keeps the release and
 // extended-key flags of a child window's key message.
 func TestForwardKeyboard(t *testing.T) {
 	tests := []struct {
 		payload []byte
-		want    keyEvent
+		want    string
 	}{
-		{le16(0x1E, 0), keyEvent{0x1E, true, false}},
-		{le16(0x1E, 0x8000), keyEvent{0x1E, false, false}},
-		{le16(0x5B, 0x0100), keyEvent{0x5B, true, true}},
-		{le16(0x5B, 0x8100), keyEvent{0x5B, false, true}},
+		{le16(0x1E, 0), "key 1e down"},
+		{le16(0x1E, 0x8000), "key 1e up"},
+		{le16(0x5B, 0x0100), "key 5b down extended"},
+		{le16(0x5B, 0x8100), "key 5b up extended"},
 	}
 	for _, tt := range tests {
-		var r keyRecorder
-		if err := forwardKeyboard(&r, tt.payload); err != nil {
-			t.Fatal(err)
+		var r inputRecorder
+		if !forwardInput(&r, MsgKeyboard, tt.payload, 0, 0) {
+			t.Fatalf("payload %x not taken as input", tt.payload)
 		}
 		if len(r.events) != 1 || r.events[0] != tt.want {
-			t.Errorf("payload %x sent %+v, want %+v", tt.payload, r.events, tt.want)
+			t.Errorf("payload %x sent %q, want %q", tt.payload, r.events, tt.want)
 		}
 	}
 }
 
-// stdoutKeys writes each key event to stdout for TestSessionWindow.
-type stdoutKeys struct{}
+// stdoutSink writes the session's input to stdout for the session
+// window tests: keys as msgSessionKey, the pointer as msgSessionMouse
+// and resize requests as msgSessionResize. The resize timer writes from
+// its own goroutine.
+type stdoutSink struct {
+	mu sync.Mutex
+}
 
-// SendKeyboardExtended writes the event as a msgSessionKey message.
-func (stdoutKeys) SendKeyboardExtended(scancode uint16, pressed, extended bool) error {
+// write writes one message.
+func (s *stdoutSink) write(kind byte, payload []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := WriteMsg(os.Stdout, kind, payload); err != nil {
+		fmt.Fprintln(os.Stderr, "session viewer:", err)
+	}
+}
+
+// key writes a msgSessionKey.
+func (s *stdoutSink) key(scancode uint16, pressed, extended bool) {
 	var flags uint16
 	if extended {
 		flags |= 0x0100
@@ -84,7 +84,31 @@ func (stdoutKeys) SendKeyboardExtended(scancode uint16, pressed, extended bool) 
 	if !pressed {
 		flags |= 0x8000
 	}
-	return WriteMsg(os.Stdout, msgSessionKey, le16(scancode, flags))
+	s.write(msgSessionKey, le16(scancode, flags))
+}
+
+// unicode writes a MsgUnicodeInput.
+func (s *stdoutSink) unicode(unit uint16, pressed bool) {
+	var flags uint16
+	if !pressed {
+		flags = 0x8000
+	}
+	s.write(MsgUnicodeInput, EncodeUnicode(unit, flags))
+}
+
+// mouse writes a msgSessionMouse.
+func (s *stdoutSink) mouse(x, y int, flags uint16) {
+	s.write(msgSessionMouse, EncodeMouse(x, y, flags))
+}
+
+// wheel writes a MsgWheel.
+func (s *stdoutSink) wheel(x, y, steps int, horizontal bool) {
+	s.write(MsgWheel, EncodeWheel(x, y, steps, horizontal))
+}
+
+// resize writes a msgSessionResize.
+func (s *stdoutSink) resize(width, height int) {
+	s.write(msgSessionResize, EncodeResize(width, height))
 }
 
 // readyGame reports on stdout when the session's game loop first runs.
@@ -116,7 +140,7 @@ func runSessionChild(grabKeyboard bool, mode rdp.KeyboardMode) int {
 		return 1
 	}
 	g := newGame(client, opts, sessionTestW, sessionTestH)
-	g.keys = stdoutKeys{}
+	g.input = &stdoutSink{}
 	go func() {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		g.disconnected.Store(true)
@@ -141,9 +165,10 @@ func runSessionChild(grabKeyboard bool, mode rdp.KeyboardMode) int {
 // TestSessionWindow presses keys in a single-window session viewer and
 // checks the scancodes and flags it sends, including the extended flag
 // of the Windows key, an arrow and the right Ctrl key. F12 must reach
-// the server and leave the viewer running for the next key.
-// It runs only through scripts/gui-window-test.sh, which
-// provides a private Xvfb display.
+// the server and leave the viewer running for the next key. It then
+// checks the pointer and the debounced resize requests, whose timer
+// runs on its own goroutine, as -race shows. It runs only through
+// scripts/gui-window-test.sh, which provides a private Xvfb display.
 func TestSessionWindow(t *testing.T) {
 	requireWindowTest(t)
 	c := startTestProcess(t, windowSessionEnv+"=1")
@@ -170,5 +195,20 @@ func TestSessionWindow(t *testing.T) {
 		c.expect(msgSessionKey, le16(k.scancode, k.flags|0x8000))
 	}
 	c.checkRemoteShortcuts(msgSessionKey)
+	checkSessionMouse(c)
+	c.checkResizeRequests(msgSessionResize)
 	c.disconnect(false)
+}
+
+// checkSessionMouse moves the pointer and clicks the left button in the
+// session window, and checks the events it sends.
+func checkSessionMouse(c *windowChild) {
+	c.t.Helper()
+	c.drain()
+	c.run("mousemove", "--window", c.window, "100", "50")
+	c.expect(msgSessionMouse, le16(100, 50, 0x0800))
+	c.run("mousedown", "1")
+	c.expect(msgSessionMouse, le16(100, 50, 0x9000))
+	c.run("mouseup", "1")
+	c.expect(msgSessionMouse, le16(100, 50, 0x1000))
 }

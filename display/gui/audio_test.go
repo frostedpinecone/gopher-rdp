@@ -10,6 +10,8 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
 )
 
+// TestPCMStream_ReadSilenceWhenEmpty checks that an empty stream reads
+// silence.
 func TestPCMStream_ReadSilenceWhenEmpty(t *testing.T) {
 	s := newPCMStream()
 	buf := make([]byte, 128)
@@ -27,12 +29,14 @@ func TestPCMStream_ReadSilenceWhenEmpty(t *testing.T) {
 	}
 }
 
+// TestPCMStream_WriteReadRoundTrip checks that 16-bit stereo samples
+// read back unchanged.
 func TestPCMStream_WriteReadRoundTrip(t *testing.T) {
 	// Stereo 16-bit 44100 Hz — should pass through with no conversion
 	s := newPCMStream()
 	// Write 4 stereo samples (4 frames × 2 channels × 2 bytes = 16 bytes)
 	pcm := make([]byte, 16)
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		binary.LittleEndian.PutUint16(pcm[i*4:], uint16(int16(1000*(i+1))))    // L
 		binary.LittleEndian.PutUint16(pcm[i*4+2:], uint16(int16(-1000*(i+1)))) // R
 	}
@@ -53,7 +57,7 @@ func TestPCMStream_WriteReadRoundTrip(t *testing.T) {
 		t.Fatalf("expected n=32, got %d", n)
 	}
 	// First 16 bytes should match the input
-	for i := 0; i < 16; i++ {
+	for i := range 16 {
 		if out[i] != pcm[i] {
 			t.Fatalf("mismatch at byte %d: want 0x%02X got 0x%02X", i, pcm[i], out[i])
 		}
@@ -66,6 +70,8 @@ func TestPCMStream_WriteReadRoundTrip(t *testing.T) {
 	}
 }
 
+// TestPCMStream_MonoToStereo checks that a mono sample plays on both
+// channels.
 func TestPCMStream_MonoToStereo(t *testing.T) {
 	s := newPCMStream()
 	// 2 mono 16-bit samples: [500, -500]
@@ -101,6 +107,8 @@ func TestPCMStream_MonoToStereo(t *testing.T) {
 	}
 }
 
+// TestPCMStream_8BitTo16Bit checks the conversion of unsigned 8-bit
+// samples to signed 16-bit ones.
 func TestPCMStream_8BitTo16Bit(t *testing.T) {
 	s := newPCMStream()
 	// 2 mono 8-bit samples: silence(128) and loud(255)
@@ -131,6 +139,8 @@ func TestPCMStream_8BitTo16Bit(t *testing.T) {
 	}
 }
 
+// TestPCMStream_BufferOverflow checks that a full stream drops its
+// oldest bytes.
 func TestPCMStream_BufferOverflow(t *testing.T) {
 	s := newPCMStream()
 
@@ -157,7 +167,7 @@ func TestPCMStream_BufferOverflow(t *testing.T) {
 
 	// First 4 bytes should be 0xFF (oldest surviving data from original fill)
 	// Actually the first bytes should be from the original fill minus 4 dropped
-	for i := 0; i < ringBufSize-4; i++ {
+	for i := range ringBufSize - 4 {
 		if out[i] != 0xFF {
 			t.Errorf("byte %d: want 0xFF got 0x%02X", i, out[i])
 			break
@@ -165,14 +175,14 @@ func TestPCMStream_BufferOverflow(t *testing.T) {
 	}
 }
 
+// TestPCMStream_ConcurrentAccess writes and reads from two goroutines;
+// each read fills its whole buffer, with data or silence.
 func TestPCMStream_ConcurrentAccess(t *testing.T) {
 	s := newPCMStream()
 	var wg sync.WaitGroup
 
 	// Concurrent writer
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		sample := &rdpsnd.AudioSample{
 			Format: rdpsnd.AudioFormat{
 				Tag:           rdpsnd.WaveFormatPCM,
@@ -182,21 +192,20 @@ func TestPCMStream_ConcurrentAccess(t *testing.T) {
 			},
 			Data: make([]byte, 256),
 		}
-		for i := 0; i < 1000; i++ {
+		for range 1000 {
 			s.WriteRaw(sample)
 		}
-	}()
+	})
 
 	// Concurrent reader
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		buf := make([]byte, 128)
-		for i := 0; i < 2000; i++ {
-			s.Read(buf)
+		for range 2000 {
+			if n, err := s.Read(buf); n != len(buf) || err != nil {
+				t.Errorf("Read = %d, %v; want a full buffer", n, err)
+				return
+			}
 		}
-	}()
-
+	})
 	wg.Wait()
-	// No panic or data race = pass
 }

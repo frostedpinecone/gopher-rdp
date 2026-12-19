@@ -336,6 +336,14 @@
   server's UTF-16 reader groups to `SCardListReadersA`, and a Transmit
   without a command no longer panics; these Windows fixes have not been
   tried on Windows.
+- The desktop viewer sends a character outside the Basic Multilingual
+  Plane, such as most emoji, as its UTF-16 surrogate pair in Unicode
+  keyboard mode, instead of only its low 16 bits. In the multi-monitor
+  viewer, dragging past a window's left or top edge takes the remote
+  pointer to that edge, or onto the monitor beside it, instead of to the
+  far side of the desktop, and the windows' lines in a `-log-file` are no
+  longer overwritten by the CLI's. Applications that call
+  `gui.RunMulti` pass it the file the windows log to, or nil for stderr.
 
 ## Inherited upstream history
 

@@ -407,11 +407,10 @@ func TestProfilingHandler(t *testing.T) {
 }
 
 // TestNewLogger stays silent without -log, writes to the -log-file and
-// passes its name to GUI windows, and fails when the file cannot be
+// keeps it for the viewer windows, and fails when the file cannot be
 // created.
 func TestNewLogger(t *testing.T) {
 	t.Chdir(t.TempDir())
-	t.Setenv("GOPHER_RDP_LOG_FILE", "")
 	logger, closeLog, err := newLogger(parseFlags(t, "-log-file"))
 	if err != nil || logger.Enabled(t.Context(), 12) {
 		t.Fatalf("logging without -log: %v", err)
@@ -421,9 +420,13 @@ func TestNewLogger(t *testing.T) {
 		t.Fatalf("log file created without -log: %v", err)
 	}
 
-	logger, closeLog, err = newLogger(parseFlags(t, "-log=NLA", "-log-level", "debug", "-log-file=s.log"))
+	f := parseFlags(t, "-log=NLA", "-log-level", "debug", "-log-file=s.log")
+	logger, closeLog, err = newLogger(f)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if f.logOut == nil || f.logOut.Name() != "s.log" {
+		t.Fatalf("log file kept for the viewer windows: %v", f.logOut)
 	}
 	logger.Debug("kept", "component", "NLA")
 	logger.Info("dropped", "component", "X224")
@@ -432,9 +435,8 @@ func TestNewLogger(t *testing.T) {
 		t.Fatalf("%d descriptors still open on the log file", n)
 	}
 	data, err := os.ReadFile("s.log")
-	if err != nil || !strings.Contains(string(data), "[GOPHER-RDP NLA DEBUG] kept") || strings.Contains(string(data), "dropped") ||
-		os.Getenv("GOPHER_RDP_LOG_FILE") != "s.log" {
-		t.Fatalf("log %q, %v, variable %q", data, err, os.Getenv("GOPHER_RDP_LOG_FILE"))
+	if err != nil || !strings.Contains(string(data), "[GOPHER-RDP NLA DEBUG] kept") || strings.Contains(string(data), "dropped") {
+		t.Fatalf("log %q, %v", data, err)
 	}
 	logger, closeLog, err = newLogger(parseFlags(t, "-log=true", "-log-file=all.log"))
 	if err != nil {

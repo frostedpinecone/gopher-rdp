@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -62,6 +64,8 @@ func TestBrokerDisconnect(t *testing.T) {
 	}
 }
 
+// TestClipBitmapToMonitor checks how rectangles clip to a monitor and
+// move to its coordinates.
 func TestClipBitmapToMonitor(t *testing.T) {
 	// Helper to make pixel data of a given size (w*h*4 bytes).
 	makePixels := func(w, h int) []byte {
@@ -154,6 +158,8 @@ func TestClipBitmapToMonitor(t *testing.T) {
 	}
 }
 
+// TestClipBitmapPixelData checks the pixels of a rectangle clipped on
+// both sides.
 func TestClipBitmapPixelData(t *testing.T) {
 	// 4x2 bitmap with distinct pixel values.
 	// Row 0: [R0,R1,R2,R3], Row 1: [R4,R5,R6,R7]
@@ -185,5 +191,39 @@ func TestClipBitmapPixelData(t *testing.T) {
 	}
 	if !bytes.Equal(clipped.Data, expected) {
 		t.Errorf("pixel data mismatch:\n  got:  %v\n  want: %v", clipped.Data, expected)
+	}
+}
+
+// TestChildCommand checks that a monitor's viewer logs to the CLI's log
+// file as the same open file: a line it writes between two of the CLI's
+// stays between them instead of being overwritten.
+func TestChildCommand(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "s.log")
+	cli, err := os.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := cli.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	cmd := childCommand("viewer", slog.New(slog.DiscardHandler), cli)
+	if !slices.Contains(cmd.Env, "GOPHER_RDP_CHILD=1") || !slices.Contains(cmd.Env, "GOPHER_RDP_LOG_LEVEL=off") {
+		t.Errorf("child environment lacks its settings: %q", cmd.Env[len(cmd.Env)-2:])
+	}
+	for _, line := range []struct {
+		w    io.Writer
+		text string
+	}{{cli, "cli 1\n"}, {cmd.Stderr, "child\n"}, {cli, "cli 2\n"}} {
+		if _, err := io.WriteString(line.w, line.text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if data, err := os.ReadFile(name); err != nil || string(data) != "cli 1\nchild\ncli 2\n" {
+		t.Errorf("log file %q, %v; want the three lines in order", data, err)
+	}
+	if cmd := childCommand("viewer", slog.New(slog.DiscardHandler), nil); cmd.Stderr != os.Stderr {
+		t.Errorf("without a log file, the child logs to %v", cmd.Stderr)
 	}
 }

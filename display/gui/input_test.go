@@ -1,0 +1,243 @@
+//go:build gui
+
+package gui
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"log/slog"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+// inputRecorder records the input a viewer or the broker sends, one
+// line per event.
+type inputRecorder struct {
+	mu     sync.Mutex
+	events []string
+}
+
+// addf records an event.
+func (r *inputRecorder) addf(format string, args ...any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, fmt.Sprintf(format, args...))
+}
+
+// recorded returns the events so far.
+func (r *inputRecorder) recorded() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.events)
+}
+
+// key records a scancode event.
+func (r *inputRecorder) key(scancode uint16, pressed, extended bool) {
+	ev := fmt.Sprintf("key %02x %s", scancode, map[bool]string{true: "down", false: "up"}[pressed])
+	if extended {
+		ev += " extended"
+	}
+	r.addf("%s", ev)
+}
+
+// unicode records a Unicode event.
+func (r *inputRecorder) unicode(unit uint16, pressed bool) {
+	r.addf("unicode %04x %s", unit, map[bool]string{true: "down", false: "up"}[pressed])
+}
+
+// mouse records a pointer event.
+func (r *inputRecorder) mouse(x, y int, flags uint16) { r.addf("mouse %d,%d %04x", x, y, flags) }
+
+// wheel records a wheel event.
+func (r *inputRecorder) wheel(x, y, steps int, horizontal bool) {
+	r.addf("wheel %d,%d %d horizontal=%v", x, y, steps, horizontal)
+}
+
+// resize records a resize request.
+func (r *inputRecorder) resize(width, height int) { r.addf("resize %dx%d", width, height) }
+
+// TestSendChars checks that characters go as UTF-16 units, each pressed
+// and released, with a surrogate pair for one outside the Basic
+// Multilingual Plane.
+func TestSendChars(t *testing.T) {
+	var r inputRecorder
+	sendChars(&r, []rune("a\u00e9\U0001F600"))
+	want := []string{
+		"unicode 0061 down", "unicode 0061 up",
+		"unicode 00e9 down", "unicode 00e9 up",
+		"unicode d83d down", "unicode d83d up",
+		"unicode de00 down", "unicode de00 up",
+	}
+	if !slices.Equal(r.events, want) {
+		t.Errorf("events %q, want %q", r.events, want)
+	}
+}
+
+// TestKeyRepeats checks on which ticks a held key sends a press: the
+// first, then every second tick after 30.
+func TestKeyRepeats(t *testing.T) {
+	var got []int
+	for ticks := range 37 {
+		if keyRepeats(ticks) {
+			got = append(got, ticks)
+		}
+	}
+	if want := []int{1, 32, 34, 36}; !slices.Equal(got, want) {
+		t.Errorf("presses on ticks %v, want %v", got, want)
+	}
+}
+
+// TestWheelSteps checks that wheel offsets round toward zero but keep
+// at least one step.
+func TestWheelSteps(t *testing.T) {
+	for v, want := range map[float64]int{0.25: 1, -0.4: -1, 2.75: 2, -3: -3} {
+		if got := wheelSteps(v); got != want {
+			t.Errorf("wheelSteps(%v) = %d, want %d", v, got, want)
+		}
+	}
+}
+
+// TestForwardInput checks how the broker moves a child window's input
+// to the virtual desktop. Positions left of or above the window, which a
+// drag sends, stay negative instead of wrapping to the far edge.
+func TestForwardInput(t *testing.T) {
+	for _, tt := range []struct {
+		kind    byte
+		payload []byte
+		want    string
+	}{
+		{MsgMouse, le16(0xFFEC, 0xFFF6, 0x0800), "mouse 1900,-10 0800"},
+		{MsgMouse, le16(100, 50, 0x9000), "mouse 2020,50 9000"},
+		{MsgWheel, append(le16(0xFFFE, 5, 0xFFFD), 1), "wheel 1918,5 -3 horizontal=true"},
+		{MsgUnicodeInput, le16(0xD83D, 0x8000), "unicode d83d up"},
+	} {
+		var r inputRecorder
+		if !forwardInput(&r, tt.kind, tt.payload, 1920, 0) {
+			t.Fatalf("message %d not taken as input", tt.kind)
+		}
+		if got := r.recorded(); len(got) != 1 || got[0] != tt.want {
+			t.Errorf("message %d %x forwarded as %q, want %q", tt.kind, tt.payload, got, tt.want)
+		}
+	}
+	var r inputRecorder
+	for _, kind := range []byte{MsgKeyboard, MsgMouse, MsgWheel, MsgUnicodeInput} {
+		if !forwardInput(&r, kind, []byte{1, 2, 3}, 0, 0) {
+			t.Errorf("short message %d not taken as input", kind)
+		}
+	}
+	if forwardInput(&r, MsgChildResize, le16(800, 600), 0, 0) {
+		t.Error("resize taken as input")
+	}
+	if got := r.recorded(); len(got) != 0 {
+		t.Errorf("short or other messages forwarded: %q", got)
+	}
+}
+
+// TestResizeWatch checks the debounce of window resizes: the first size
+// is only recorded, even off the session's by a pixel, a new one is
+// requested after 200 ms, a newer one replaces it, a size that rounds
+// to the pending one leaves its timer alone, and the session's own size
+// requests nothing. reset cancels a pending request and forgets the
+// window's size.
+func TestResizeWatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var r inputRecorder
+		var w resizeWatch
+		w.layout(641, 400, 2, 1280, 800, &r) // the first size
+		w.layout(700, 400, 2, 1280, 800, &r)
+		time.Sleep(resizeDebounce - time.Millisecond)
+		w.layout(720, 400, 2, 1280, 800, &r) // replaces the pending request
+		time.Sleep(resizeDebounce / 2)
+		w.layout(720.2, 400, 2, 1280, 800, &r) // still 1440 pixels
+		time.Sleep(resizeDebounce/2 - time.Millisecond)
+		synctest.Wait()
+		if got := r.recorded(); len(got) != 0 {
+			t.Fatalf("requested %q before the debounce", got)
+		}
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		if got, want := r.recorded(), []string{"resize 1440x800"}; !slices.Equal(got, want) {
+			t.Fatalf("requested %q, want %q", got, want)
+		}
+		w.layout(640, 400, 2, 1280, 800, &r) // back to the session's size
+		w.layout(800, 500, 1, 1280, 800, &r)
+		w.reset()                            // cancels the request for 800x500
+		w.layout(900, 600, 1, 1280, 800, &r) // the first size after a reset
+		time.Sleep(2 * resizeDebounce)
+		synctest.Wait()
+		if got := r.recorded(); len(got) != 1 {
+			t.Errorf("requested %q, want only the first request", got)
+		}
+	})
+}
+
+// TestSignedFields checks the protocol's signed and clamped fields
+// against their bytes.
+func TestSignedFields(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		got  []byte
+		want []byte
+	}{
+		{"mouse left of and above", EncodeMouse(-20, -10, 0x0800), le16(0xFFEC, 0xFFF6, 0x0800)},
+		{"mouse past int16", EncodeMouse(40000, -40000, 0x1000), le16(0x7FFF, 0x8000, 0x1000)},
+		{"wheel", EncodeWheel(-2, 5, -3, true), append(le16(0xFFFE, 5, 0xFFFD), 1)},
+		{"resize clamped", EncodeResize(70000, -1), le16(0xFFFF, 0)},
+		{"init offsets", EncodeInit(300, -1920, 1080, 1920, 70000, 1, true, false),
+			[]byte{0xFF, 0x80, 0xF8, 0xFF, 0xFF, 0x38, 0x04, 0, 0, 0x80, 0x07, 0xFF, 0xFF, 1, 1, 0}},
+	} {
+		if !bytes.Equal(tt.got, tt.want) {
+			t.Errorf("%s: %x, want %x", tt.name, tt.got, tt.want)
+		}
+	}
+	if x, y, b := DecodeMouse(le16(0xFFEC, 0x7FFF, 0x0800)); x != -20 || y != 32767 || b != 0x0800 {
+		t.Errorf("DecodeMouse = %d, %d, %#x", x, y, b)
+	}
+	_, offX, offY, _, _, _, _, _ := DecodeInit([]byte{0, 0x80, 0xF8, 0xFF, 0xFF, 0x38, 0x04, 0, 0, 0, 0, 0, 0, 0})
+	if offX != -1920 || offY != 1080 {
+		t.Errorf("DecodeInit offsets %d, %d, want -1920, 1080", offX, offY)
+	}
+}
+
+// TestReadMsgLength checks that ReadMsg refuses a zero length and one
+// past maxMsgLen before reserving anything for the payload.
+func TestReadMsgLength(t *testing.T) {
+	for _, n := range []uint32{0, maxMsgLen + 1, 0xFFFFFFFF} {
+		hdr := append(binary.LittleEndian.AppendUint32(nil, n), MsgBitmap)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, _, err := ReadMsg(bytes.NewReader(hdr), nil)
+		runtime.ReadMemStats(&after)
+		if err == nil {
+			t.Errorf("length %#x accepted", n)
+		}
+		if grown := after.TotalAlloc - before.TotalAlloc; grown > 1<<20 {
+			t.Errorf("length %#x reserved %d bytes", n, grown)
+		}
+	}
+}
+
+// TestChildLogHandlerGroups checks that a child window's log keeps the
+// names of attribute groups as key prefixes.
+func TestChildLogHandlerGroups(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(newChildLogHandler(&buf, slog.LevelInfo)).With("monitor", 1).
+		WithGroup("audio").With("rate", 44100).WithGroup("")
+	log.Info("started", "channels", 2)
+	log.Debug("hidden")
+	if got := buf.String(); !strings.HasSuffix(got, "] started, monitor=1, audio.rate=44100, audio.channels=2\n") {
+		t.Errorf("log line %q", got)
+	}
+	// slog.Logger drops an empty group name itself; a handler called
+	// directly must return itself for one.
+	h := newChildLogHandler(&buf, slog.LevelInfo)
+	if got := h.WithGroup(""); got != slog.Handler(h) {
+		t.Errorf("WithGroup(\"\") returned %v, not the handler", got)
+	}
+}

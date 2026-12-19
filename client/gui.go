@@ -31,8 +31,8 @@ func runGUIChild() {
 }
 
 // runGUI runs the desktop viewer for a connected client: one window,
-// or one window per monitor.
-func runGUI(client *rdp.Client, opts *rdp.Options, monitors []rdp.MonitorConfig, w, h int) error {
+// or one window per monitor, whose processes log to logOut when set.
+func runGUI(client *rdp.Client, opts *rdp.Options, monitors []rdp.MonitorConfig, logOut *os.File, w, h int) error {
 	if len(monitors) > 1 {
 		monInfos := make([]gui.MonitorInfo, len(monitors))
 		for i, m := range monitors {
@@ -42,7 +42,7 @@ func runGUI(client *rdp.Client, opts *rdp.Options, monitors []rdp.MonitorConfig,
 				Primary: m.Primary,
 			}
 		}
-		return gui.RunMulti(client, opts, monInfos)
+		return gui.RunMulti(client, opts, monInfos, logOut)
 	}
 	return gui.Run(client, opts, w, h)
 }

@@ -4,10 +4,13 @@ package gui
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"testing"
 )
 
+// TestWriteReadMsg writes messages with and without a payload and
+// reads them back.
 func TestWriteReadMsg(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -47,6 +50,7 @@ func TestWriteReadMsg(t *testing.T) {
 	}
 }
 
+// TestBitmapRoundTrip encodes and decodes a bitmap message.
 func TestBitmapRoundTrip(t *testing.T) {
 	rgba := make([]byte, 10*10*4)
 	for i := range rgba {
@@ -81,6 +85,7 @@ func TestBitmapRoundTrip(t *testing.T) {
 	}
 }
 
+// TestInitRoundTrip encodes and decodes an init message.
 func TestInitRoundTrip(t *testing.T) {
 	payload := EncodeInit(2, -1920, 0, 1920, 1080, 1, true, false)
 	monIdx, offX, offY, w, h, kbMode, primary, grab := DecodeInit(payload)
@@ -110,6 +115,7 @@ func TestInitGrabKeyboard(t *testing.T) {
 	}
 }
 
+// TestAudioRoundTrip encodes and decodes an audio message.
 func TestAudioRoundTrip(t *testing.T) {
 	pcm := []byte{1, 2, 3, 4, 5, 6, 7, 8}
 	payload := EncodeAudio(2, 44100, 16, pcm)
@@ -122,6 +128,8 @@ func TestAudioRoundTrip(t *testing.T) {
 	}
 }
 
+// TestMultipleMessages reads several messages from one stream, then
+// EOF.
 func TestMultipleMessages(t *testing.T) {
 	// Write several messages, read them all back.
 	var buf bytes.Buffer
@@ -153,11 +161,13 @@ func TestMultipleMessages(t *testing.T) {
 
 	// Should be EOF now.
 	_, _, err = ReadMsg(&buf, readBuf[:])
-	if err != io.EOF {
+	if !errors.Is(err, io.EOF) {
 		t.Errorf("expected EOF, got %v", err)
 	}
 }
 
+// TestReadMsgReusesBuffer checks that ReadMsg reads into a buffer large
+// enough for the payload.
 func TestReadMsgReusesBuffer(t *testing.T) {
 	var buf bytes.Buffer
 	WriteMsg(&buf, MsgResize, EncodeResize(1920, 1080))

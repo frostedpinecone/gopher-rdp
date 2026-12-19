@@ -3798,7 +3798,9 @@ func (c *Client) SendKeyboardExtended(scancode uint16, pressed, extended bool) e
 
 // SendUnicode sends a Unicode keyboard event (TS_UNICODE_KEYBOARD_EVENT,
 // MS-RDPBCGR 2.2.8.1.1.3.1.1.1). Use this for characters that don't map
-// to a physical scancode (e.g. accented characters, CJK, emoji).
+// to a physical scancode (e.g. accented characters, CJK, emoji). Each
+// event carries one UTF-16 unit: send a character outside the Basic
+// Multilingual Plane, such as most emoji, as its two surrogates.
 func (c *Client) SendUnicode(codepoint uint16, pressed bool) error {
 	if c.State() != StateConnected {
 		return ErrNotConnected
