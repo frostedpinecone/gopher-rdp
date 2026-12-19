@@ -470,6 +470,49 @@ func TestPageLockKeys(t *testing.T) {
 	expect("reconnect", shift, press, []byte{0x08, 0x01}, shift, press, aDown, aUp)
 }
 
+// TestPageWheel dispatches wheel events at the canvas and checks the
+// steps the page sends, as [0x03][x][y][steps:i16][horizontal], positive
+// up and right: 100 pixels, 3 lines or a page make a step, fractions
+// wait until they add up to one, and a change of direction drops them.
+func TestPageWheel(t *testing.T) {
+	page := openBrowser(t)
+	v := serveViewerPage(t)
+	left, top := openViewer(t, page, v, "scancode")
+	for _, w := range []struct {
+		deltaX, deltaY float64
+		mode           int
+		want           []int // steps, and 1 for horizontal; none for no message
+	}{
+		{0, 500, 0, []int{-5, 0}},
+		{0, -30, 0, nil}, {0, -30, 0, nil}, {0, -30, 0, nil},
+		{0, -30, 0, []int{1, 0}},
+		{0, 90, 0, nil}, // drops the 20 pixels left over upward
+		{0, 10, 0, []int{-1, 0}},
+		{0, 3, 1, []int{-1, 0}},
+		{0, -2, 2, []int{2, 0}},
+		// Ten tenths add up to just under one in floating point.
+		{0, -10, 0, nil}, {0, -10, 0, nil}, {0, -10, 0, nil}, {0, -10, 0, nil}, {0, -10, 0, nil},
+		{0, -10, 0, nil}, {0, -10, 0, nil}, {0, -10, 0, nil}, {0, -10, 0, nil},
+		{0, -10, 0, []int{1, 0}},
+		{0, -5000000, 0, []int{32767, 0}}, // as many steps as 16 bits hold
+		{100, 0, 0, []int{1, 1}},
+		{-250, 0, 0, []int{-2, 1}},
+	} {
+		page.eval(fmt.Sprintf(`document.querySelector('canvas').dispatchEvent(new WheelEvent('wheel',
+			{deltaX: %v, deltaY: %v, deltaMode: %d, clientX: %v, clientY: %v, bubbles: true, cancelable: true}))`,
+			w.deltaX, w.deltaY, w.mode, left+40, top+30), nil)
+		if w.want == nil {
+			continue
+		}
+		got := v.next(t, 0x03)
+		steps := int(int16(binary.LittleEndian.Uint16(got[5:7])))
+		if want := []byte{0x03, 40, 0, 30, 0}; !slices.Equal(got[:5], want) || steps != w.want[0] || int(got[7]) != w.want[1] {
+			t.Fatalf("wheel %v,%v in mode %d went out as %x, want %d steps, horizontal %d",
+				w.deltaX, w.deltaY, w.mode, got, w.want[0], w.want[1])
+		}
+	}
+}
+
 // waitFor waits until a JavaScript expression in the page is true.
 func waitFor(t *testing.T, page *browserPage, expression string) {
 	t.Helper()

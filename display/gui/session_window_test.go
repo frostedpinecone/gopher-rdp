@@ -257,4 +257,5 @@ func checkSessionMouse(c *windowChild) {
 	c.expect(msgSessionMouse, le16(100, 50, 0x9000))
 	c.run("mouseup", "1")
 	c.expect(msgSessionMouse, le16(100, 50, 0x1000))
+	checkWheel(c, MsgWheel)
 }

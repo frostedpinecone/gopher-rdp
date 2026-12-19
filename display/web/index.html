@@ -1337,27 +1337,49 @@
   }
   window.addEventListener("blur", releaseHeld);
 
+  // Wheel input: [0x03][x:u16][y:u16][steps:i16][horizontal:u8], steps
+  // up or right. A notch is 100 pixels or 3 lines in browsers, and a
+  // page counts as one. The page keeps the fractions of a step that a
+  // touchpad gives until they add up to one, and drops them when the
+  // direction changes.
+  var wheelRest = {x: 0, y: 0};
+
+  function wheelSteps(axis, steps) {
+    if (wheelRest[axis] * steps < 0) wheelRest[axis] = 0;
+    wheelRest[axis] += steps;
+    // A little slack lets ten tenths, just under one in floating point, make a step.
+    var whole = Math.trunc(wheelRest[axis] + (wheelRest[axis] < 0 ? -1e-9 : 1e-9));
+    wheelRest[axis] -= whole;
+    return Math.max(-32768, Math.min(32767, whole));
+  }
+
+  function deltaSteps(delta, mode) {
+    if (mode === 1) return delta / 3;  // WheelEvent.DOM_DELTA_LINE
+    if (mode === 2) return delta;      // WheelEvent.DOM_DELTA_PAGE
+    return delta / 100;                // WheelEvent.DOM_DELTA_PIXEL
+  }
+
+  function sendWheel(x, y, steps, horiz) {
+    var buf = new Uint8Array(8);
+    buf[0] = 0x03;
+    buf[1] = x & 0xFF; buf[2] = (x >> 8) & 0xFF;
+    buf[3] = y & 0xFF; buf[4] = (y >> 8) & 0xFF;
+    buf[5] = steps & 0xFF; buf[6] = (steps >> 8) & 0xFF;
+    buf[7] = horiz;
+    ws.send(buf);
+  }
+
   canvas.addEventListener("wheel", function(e) {
     syncLocks(e);
     e.preventDefault();
     var rect = canvas.getBoundingClientRect();
     var x = Math.round((e.clientX - rect.left) * (W / rect.width));
     var y = Math.round((e.clientY - rect.top) * (H / rect.height));
-    var delta = Math.round(-e.deltaY / 100) || (e.deltaY < 0 ? 1 : -1);
-    var horiz = 0;
-    if (e.deltaX !== 0 && e.deltaY === 0) {
-      delta = Math.round(-e.deltaX / 100) || (e.deltaX < 0 ? 1 : -1);
-      horiz = 1;
-    }
-    var buf = new Uint8Array(8);
-    buf[0] = 0x03;
-    buf[1] = x & 0xFF; buf[2] = (x >> 8) & 0xFF;
-    buf[3] = y & 0xFF; buf[4] = (y >> 8) & 0xFF;
-    // delta as signed i16 LE
-    var d16 = delta & 0xFFFF;
-    buf[5] = d16 & 0xFF; buf[6] = (d16 >> 8) & 0xFF;
-    buf[7] = horiz;
-    ws.send(buf);
+    // deltaY is positive down and deltaX right; the session's steps up and right.
+    var up = wheelSteps("y", -deltaSteps(e.deltaY, e.deltaMode));
+    if (up) sendWheel(x, y, up, 0);
+    var right = wheelSteps("x", deltaSteps(e.deltaX, e.deltaMode));
+    if (right) sendWheel(x, y, right, 1);
   }, {passive: false});
 
   canvas.addEventListener("contextmenu", function(e) { e.preventDefault(); });

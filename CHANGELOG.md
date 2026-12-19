@@ -424,6 +424,14 @@
 - Both viewers send Pause pressed with Ctrl as Break, the extended
   scancode 0x46, as a keyboard does; Windows consoles stop a command on
   Ctrl+Break. Before, it went as Pause.
+- Wheel scrolling goes in proportion: the client sends each wheel click
+  as its own event of 120 units, where a flick of three or more clicks
+  used to go as about two, and both viewers keep a touchpad's fractions
+  of a click until they make one, where each used to scroll a whole
+  click. The browser viewer counts a click as 100 pixels or 3 lines,
+  whatever unit the browser reports.
+- Horizontal scrolling goes the right way in both viewers; it used to be
+  reversed.
 
 ## Inherited upstream history
 

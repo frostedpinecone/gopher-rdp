@@ -3,6 +3,7 @@ package rdp
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -26,6 +27,9 @@ func lastWords(t *testing.T, conn *packetCapture, n int) []uint16 {
 		t.Fatal("nothing sent")
 	}
 	p := conn.packets[len(conn.packets)-1]
+	if len(p) < 2*n {
+		t.Fatalf("the last packet has %d bytes, want at least %d", len(p), 2*n)
+	}
 	words := make([]uint16, n)
 	for i := range words {
 		words[i] = binary.LittleEndian.Uint16(p[len(p)-2*(n-i):])
@@ -52,28 +56,43 @@ func TestSendMouseClamps(t *testing.T) {
 	}
 }
 
-// TestSendMouseWheel checks the nine-bit rotation of each direction and
-// size, and the clamped position.
+// TestSendMouseWheel checks that each click goes as its own event of
+// 120 units, a nine-bit two's complement rotation with PTRFLAGS_WHEEL
+// (0x0200) or PTRFLAGS_HWHEEL (0x0400), at most 64 a call, at the
+// clamped position.
 func TestSendMouseWheel(t *testing.T) {
 	for _, tc := range []struct {
 		delta      int
 		horizontal bool
+		events     int
 		flags      uint16
 	}{
-		{1, false, 0x0200 | 0x78},
-		{-1, false, 0x0200 | 0x0100 | 0x88},
-		{3, false, 0x0200 | 0xff},
-		{-3, false, 0x0200 | 0x0100 | 0x01},
-		{2, true, 0x0400 | 0xf0},
+		{1, false, 1, 0x0200 | 0x78},
+		{-1, false, 1, 0x0200 | 0x0100 | 0x88},
+		{5, false, 5, 0x0200 | 0x78},
+		{-3, false, 3, 0x0200 | 0x0100 | 0x88},
+		{2, true, 2, 0x0400 | 0x78},
+		{1000, false, 64, 0x0200 | 0x78},
+		{math.MinInt, true, 64, 0x0400 | 0x0100 | 0x88},
 	} {
 		c, conn := connectedClient(t)
 		if err := c.SendMouseWheel(-1, 70000, tc.delta, tc.horizontal); err != nil {
 			t.Fatal(err)
 		}
-		got := lastWords(t, conn, 3)
-		if want := []uint16{tc.flags, 0, 0xffff}; !slices.Equal(got, want) {
-			t.Fatalf("wheel %d sent %#04x, want %#04x", tc.delta, got, want)
+		// The Input PDU's event count and padding, then each event's
+		// time (two words), message type 0x8001, flags and position.
+		got := lastWords(t, conn, 2+6*tc.events)
+		want := []uint16{uint16(tc.events), 0}
+		for range tc.events {
+			want = append(want, 0, 0, 0x8001, tc.flags, 0, 0xffff)
 		}
+		if !slices.Equal(got, want) {
+			t.Errorf("wheel %d sent %#04x, want %#04x", tc.delta, got, want)
+		}
+	}
+	c, conn := connectedClient(t)
+	if err := c.SendMouseWheel(10, 10, 0, false); err != nil || len(conn.packets) != 0 {
+		t.Errorf("no wheel clicks sent %d packets, %v, want none", len(conn.packets), err)
 	}
 }
 

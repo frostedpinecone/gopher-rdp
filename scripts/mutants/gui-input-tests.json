@@ -24,12 +24,12 @@
     "new": "ticks >= repeatDelay &&"
   },
   {
-    "name": "Round a small wheel offset up to two steps",
+    "name": "Make no step of ten tenths",
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestWheelSteps$",
-    "old": "\tcase v > 0:\n\t\treturn 1",
-    "new": "\tcase v > 0:\n\t\treturn 2"
+    "old": "\tsteps := int(*rest + math.Copysign(wheelSlack, *rest))",
+    "new": "\tsteps := int(*rest + 0*math.Copysign(wheelSlack, *rest))"
   },
   {
     "name": "Apply the first window size",
@@ -310,5 +310,21 @@
     "run": "^TestShortcutHeld$",
     "old": "|| pressed(ebiten.KeyMetaRight)\n",
     "new": "|| pressed(ebiten.KeyMetaRight) || pressed(ebiten.KeyAltRight)\n"
+  },
+  {
+    "name": "Keep the wheel's rest through a change of direction",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestWheelSteps$",
+    "old": "\tif *rest*offset < 0 {",
+    "new": "\tif false && *rest*offset < 0 {"
+  },
+  {
+    "name": "Keep no rest of a wheel step",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestWheelSteps$",
+    "old": "\t*rest -= float64(steps)\n",
+    "new": "\t*rest = 0 * float64(steps)\n"
   }
 ]

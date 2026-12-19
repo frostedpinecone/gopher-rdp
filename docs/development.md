@@ -244,11 +244,11 @@ and run it again.
 - [GUI window cases](../scripts/mutants/gui-window-tests.json) check bitmap
   placement and clipping, key and mouse flags, drags past the window's
   edge, surrogate pairs and shortcuts in Unicode mode, the ISO key,
-  Pause and Break, the lock keys after focus changes and reconnects with held keys
-  and buttons pressed again, resize requests and disconnects in a child
-  viewer window, and typing over selections,
-  clicks and double clicks, Ctrl+A, Shift+Tab, retries, the success
-  notice and Escape in the connection form. They also check extended
+  Pause and Break, the wheel's direction, the lock keys after focus
+  changes and reconnects with held keys and buttons pressed again, resize
+  requests and disconnects in a child viewer window, and typing over
+  selections, clicks and double clicks, Ctrl+A, Shift+Tab, retries, the
+  success notice and Escape in the connection form. They also check extended
   keys, F12 forwarding, the pointer, the debounced resize requests and
   the Right Ctrl+F4 disconnect shortcut in both desktop viewers. Use the [GUI mutation command](#run-a-gui-mutation-case)
   below for individual cases.
@@ -289,7 +289,8 @@ and run it again.
   [FuzzBitmapRects](../client_bitmap_fuzz_test.go) checks that a bitmap
   changes nothing outside its destination.
 - [Input and resize cases](../scripts/mutants/client-input-tests.json)
-  check how mouse, wheel and refresh positions are clamped, the desktop
+  check how mouse, wheel and refresh positions are clamped, the wheel's
+  events of one click each and their limit, the desktop
   size a resize stores, the box a multi-monitor layout spans, the
   layout a [replacement connection](../client_layout_test.go) announces
   after a multi-monitor resize, and the Pause sequence and lock keys'
@@ -321,7 +322,7 @@ and run it again.
   that the page releases held keys and buttons when it loses focus,
   sends drag moves without button flags, keeps a captured pointer's
   release on the desktop, sends the ISO, Brazilian and Japanese keys,
-  Pause and Break, and sends the lock keys when it should, pressing held keys and
+  Pause and Break and wheel steps in proportion, and sends the lock keys when it should, pressing held keys and
   buttons again after them. Run the list with `GOPHER_RDP_BROWSER` set to
   a Chromium binary; without it the tests skip.
 - [Session cases](../scripts/mutants/client-session-tests.json) check

@@ -222,5 +222,69 @@
     "run": "^TestPageKeys$",
     "old": "    if (code === \"Pause\") {\n      if (!pressed) return;\n",
     "new": "    if (code === \"Pause\") {\n"
+  },
+  {
+    "name": "Count three lines as a hundred",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageWheel$",
+    "old": "    if (mode === 1) return delta / 3;",
+    "new": "    if (mode === 1) return delta / 100;"
+  },
+  {
+    "name": "Count a page as a hundredth of a step",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageWheel$",
+    "old": "    if (mode === 2) return delta;",
+    "new": "    if (mode === 2) return delta / 100;"
+  },
+  {
+    "name": "Count 120 pixels a step",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageWheel$",
+    "old": "    return delta / 100;                // WheelEvent.DOM_DELTA_PIXEL",
+    "new": "    return delta / 120;                // WheelEvent.DOM_DELTA_PIXEL"
+  },
+  {
+    "name": "Keep the page's wheel rest through a change of direction",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageWheel$",
+    "old": "    if (wheelRest[axis] * steps < 0) wheelRest[axis] = 0;\n",
+    "new": ""
+  },
+  {
+    "name": "Make no step of the page's ten tenths",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageWheel$",
+    "old": "(wheelRest[axis] < 0 ? -1e-9 : 1e-9)",
+    "new": "(wheelRest[axis] < 0 ? -0 : 0)"
+  },
+  {
+    "name": "Wrap the page's wheel steps",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageWheel$",
+    "old": "    return Math.max(-32768, Math.min(32767, whole));",
+    "new": "    return whole;"
+  },
+  {
+    "name": "Scroll the page's session sideways the other way",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageWheel$",
+    "old": "wheelSteps(\"x\", deltaSteps(e.deltaX, e.deltaMode))",
+    "new": "wheelSteps(\"x\", -deltaSteps(e.deltaX, e.deltaMode))"
+  },
+  {
+    "name": "Scroll the page's session up for down",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageWheel$",
+    "old": "wheelSteps(\"y\", -deltaSteps(e.deltaY, e.deltaMode))",
+    "new": "wheelSteps(\"y\", deltaSteps(e.deltaY, e.deltaMode))"
   }
 ]

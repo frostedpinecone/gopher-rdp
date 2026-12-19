@@ -391,6 +391,24 @@ func checkMouse(c *windowChild) {
 	c.expect(MsgMouse, le16(100, 50, 0xA000))
 	c.run("mouseup", "3")
 	c.expect(MsgMouse, le16(100, 50, 0x2000))
+	checkWheel(c, MsgWheel)
+}
+
+// checkWheel clicks X11's wheel buttons in the window: 4 scrolls up, 5
+// down, 6 left and 7 right. Each click is one step, positive up and
+// right, as Windows takes them.
+func checkWheel(c *windowChild, kind byte) {
+	c.t.Helper()
+	for _, w := range []struct {
+		button     string
+		steps      int
+		horizontal bool
+	}{
+		{"4", 1, false}, {"5", -1, false}, {"6", -1, true}, {"7", 1, true},
+	} {
+		c.run("click", w.button)
+		c.expect(kind, EncodeWheel(100, 50, w.steps, w.horizontal))
+	}
 }
 
 // checkDrag holds the left button down and drags past the window's top

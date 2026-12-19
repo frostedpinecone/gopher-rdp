@@ -590,5 +590,21 @@
     "run": "^TestChildWindow$|^TestSessionWindow$",
     "old": "const breakScancode = 0x46",
     "new": "const breakScancode = 0x45"
+  },
+  {
+    "name": "Scroll the session sideways the other way",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "wheelSteps(&s.wheelX, -wx)",
+    "new": "wheelSteps(&s.wheelX, wx)"
+  },
+  {
+    "name": "Scroll the session up for down",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "wheelSteps(&s.wheelY, wy)",
+    "new": "wheelSteps(&s.wheelY, -wy)"
   }
 ]

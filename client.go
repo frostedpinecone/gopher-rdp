@@ -3969,33 +3969,47 @@ func clampUint16(v int) uint16 {
 	return uint16(v)
 }
 
-// SendMouseWheel sends a mouse wheel event. Positive delta scrolls up/right,
-// negative scrolls down/left. Set horizontal to true for horizontal scrolling.
-// Uses TS_POINTER_EVENT (InputMouse 0x8001) with PTRFLAGS_WHEEL/HWHEEL flags.
-// Rotation is encoded as 0x78 (120) per click, matching Windows WHEEL_DELTA.
+// wheelDelta is the rotation of one wheel click, Windows' WHEEL_DELTA.
+const wheelDelta = 0x78
+
+// maxWheelClicks bounds the clicks one SendMouseWheel call sends.
+const maxWheelClicks = 64
+
+// SendMouseWheel sends delta clicks of the mouse wheel: positive delta
+// scrolls up or right, negative down or left; set horizontal for
+// horizontal scrolling. Each click goes as its own TS_POINTER_EVENT
+// (InputMouse 0x8001) with PTRFLAGS_WHEEL or PTRFLAGS_HWHEEL and a
+// rotation of 120 units, Windows' WHEEL_DELTA, all in one Input PDU, so
+// that programs that count wheel messages scroll as far as those that
+// add up their rotation. More than maxWheelClicks clicks either way go
+// as that many; no clicks send nothing.
 func (c *Client) SendMouseWheel(x, y int, delta int, horizontal bool) error {
 	if c.State() != StateConnected {
 		return ErrNotConnected
+	}
+	clicks := maxWheelClicks
+	if delta > -maxWheelClicks && delta < maxWheelClicks {
+		clicks = max(delta, -delta)
+	}
+	if clicks == 0 {
+		return nil
 	}
 	flags := pdu.PtrFlagsWheel
 	if horizontal {
 		flags = pdu.PtrFlagsHWheel
 	}
 	// The rotation is a nine-bit two's complement value whose sign bit is
-	// PtrFlagsWheelNegative. A click is 120 units, at most 255 either way.
-	rotation := uint16(0xff)
-	if delta > -3 && delta < 3 {
-		rotation = clampUint16(max(delta, -delta) * 0x78)
-	}
+	// PtrFlagsWheelNegative.
 	if delta < 0 {
-		flags |= pdu.PtrFlagsWheelNegative | (0x100 - rotation)
+		flags |= pdu.PtrFlagsWheelNegative | (0x100 - wheelDelta)
 	} else {
-		flags |= rotation
+		flags |= wheelDelta
 	}
-
-	var buf [pdu.InputPDUHeaderSize + pdu.MouseEventSize]byte
-	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
-	payload = pdu.AppendMouseEvent(payload, flags, clampUint16(x), clampUint16(y))
+	px, py := clampUint16(x), clampUint16(y)
+	payload := pdu.AppendInputPDUHeader(make([]byte, 0, pdu.InputPDUHeaderSize+clicks*pdu.MouseEventSize), clampUint16(clicks))
+	for range clicks {
+		payload = pdu.AppendMouseEvent(payload, flags, px, py)
+	}
 	return c.sendDataPDU(pdu.PDUType2Input, payload)
 }
 

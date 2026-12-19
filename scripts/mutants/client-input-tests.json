@@ -16,20 +16,20 @@
     "new": "\tif v > math.MaxUint16 {\n\t\treturn math.MaxUint16 - 1\n\t}\n\treturn uint16(v)"
   },
   {
-    "name": "Send three wheel clicks without the limit",
+    "name": "Send more wheel clicks than the limit",
     "file": "client.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
-    "old": "if delta > -3 && delta < 3 {",
-    "new": "if delta > -3 && delta < 4 {"
+    "old": "\tif delta > -maxWheelClicks && delta < maxWheelClicks {",
+    "new": "\tif delta > -maxWheelClicks && delta < maxWheelClicks+1000 {"
   },
   {
     "name": "Encode downward rotation off by one",
     "file": "client.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
-    "old": "pdu.PtrFlagsWheelNegative | (0x100 - rotation)",
-    "new": "pdu.PtrFlagsWheelNegative | (0xff - rotation)"
+    "old": "pdu.PtrFlagsWheelNegative | (0x100 - wheelDelta)",
+    "new": "pdu.PtrFlagsWheelNegative | (0xff - wheelDelta)"
   },
   {
     "name": "Scroll horizontally as vertically",
@@ -44,8 +44,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
-    "old": "rotation = clampUint16(max(delta, -delta) * 0x78)",
-    "new": "rotation = clampUint16(delta * 0x78)"
+    "old": "\t\tclicks = max(delta, -delta)\n",
+    "new": "\t\tclicks = delta\n"
   },
   {
     "name": "Include a pixel past the refresh area",
@@ -278,5 +278,37 @@
     "run": "^TestSendLockKeys$",
     "old": "binary.LittleEndian.PutUint16(buf[4:6], InputSynchronize)",
     "new": "binary.LittleEndian.PutUint16(buf[4:6], InputScancode)"
+  },
+  {
+    "name": "Send all wheel clicks as one event",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSendMouseWheel$",
+    "old": "\tfor range clicks {\n\t\tpayload = pdu.AppendMouseEvent(payload, flags, px, py)",
+    "new": "\tfor range min(clicks, 1) {\n\t\tpayload = pdu.AppendMouseEvent(payload, flags, px, py)"
+  },
+  {
+    "name": "Send a wheel click as 255 units",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSendMouseWheel$",
+    "old": "\t\tflags |= wheelDelta\n",
+    "new": "\t\tflags |= 0xff\n"
+  },
+  {
+    "name": "Send a wheel event without clicks",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSendMouseWheel$",
+    "old": "\tif clicks == 0 {\n\t\treturn nil\n\t}\n\tflags := pdu.PtrFlagsWheel",
+    "new": "\tif false && clicks == 0 {\n\t\treturn nil\n\t}\n\tflags := pdu.PtrFlagsWheel"
+  },
+  {
+    "name": "Turn one click down into one up",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSendMouseWheel$",
+    "old": "\tif delta < 0 {\n\t\tflags |= pdu.PtrFlagsWheelNegative",
+    "new": "\tif delta < -1 {\n\t\tflags |= pdu.PtrFlagsWheelNegative"
   }
 ]

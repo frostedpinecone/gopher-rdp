@@ -68,6 +68,9 @@ type inputState struct {
 	// shortcutKeys holds the keys that Unicode mode pressed as scancodes
 	// for a shortcut, so that their releases go as scancodes too.
 	shortcutKeys [ebiten.KeyMax + 1]bool
+	// wheelX and wheelY keep the fractions of a wheel step, which a
+	// touchpad gives, until they add up to one: right and up.
+	wheelX, wheelY float64
 }
 
 // poll sends one tick's keyboard, mouse and wheel input to sink. In
@@ -178,11 +181,13 @@ func (s *inputState) pollMouse(sink inputSink, synced bool) {
 		}
 	}
 	wx, wy := ebiten.Wheel()
-	if wy != 0 {
-		sink.wheel(x, y, wheelSteps(wy), false)
+	if steps := wheelSteps(&s.wheelY, wy); steps != 0 {
+		sink.wheel(x, y, steps, false)
 	}
-	if wx != 0 {
-		sink.wheel(x, y, wheelSteps(wx), true)
+	// Ebitengine's horizontal offset is positive to the left, the
+	// session's to the right.
+	if steps := wheelSteps(&s.wheelX, -wx); steps != 0 {
+		sink.wheel(x, y, steps, true)
 	}
 }
 
@@ -202,17 +207,21 @@ func keyRepeats(ticks int) bool {
 	return ticks == 1 || ticks > repeatDelay && (ticks-repeatDelay)%repeatInterval == 0
 }
 
-// wheelSteps rounds a wheel offset toward zero, keeping at least one
-// step in its direction.
-func wheelSteps(v float64) int {
-	switch n := int(v); {
-	case n != 0:
-		return n
-	case v > 0:
-		return 1
-	default:
-		return -1
+// wheelSlack lets wheel offsets that add up to just under a step, as
+// ten of 0.1 do in floating point, make one.
+const wheelSlack = 1e-9
+
+// wheelSteps adds a wheel offset to rest, the fraction of a step left
+// over from earlier ones, returns the whole steps they make and keeps
+// the remainder in rest. An offset the other way drops rest.
+func wheelSteps(rest *float64, offset float64) int {
+	if *rest*offset < 0 {
+		*rest = 0
 	}
+	*rest += offset
+	steps := int(*rest + math.Copysign(wheelSlack, *rest))
+	*rest -= float64(steps)
+	return steps
 }
 
 // toggleFullscreen enters or leaves fullscreen and returns the session

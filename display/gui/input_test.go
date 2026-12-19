@@ -102,12 +102,23 @@ func TestKeyRepeats(t *testing.T) {
 	}
 }
 
-// TestWheelSteps checks that wheel offsets round toward zero but keep
-// at least one step.
+// TestWheelSteps feeds wheel offsets one by one and checks the steps
+// each makes: whole steps go at once and fractions wait until they add
+// up to one, even ten tenths, which floating point adds to just under;
+// an offset the other way drops what was left over.
 func TestWheelSteps(t *testing.T) {
-	for v, want := range map[float64]int{0.25: 1, -0.4: -1, 2.75: 2, -3: -3} {
-		if got := wheelSteps(v); got != want {
-			t.Errorf("wheelSteps(%v) = %d, want %d", v, got, want)
+	var rest float64
+	for i, tt := range []struct {
+		offset float64
+		want   int
+	}{
+		{5, 5}, {2.75, 2}, {0.25, 1}, {-3, -3},
+		{0.1, 0}, {0.1, 0}, {0.1, 0}, {0.1, 0}, {0.1, 0},
+		{0.1, 0}, {0.1, 0}, {0.1, 0}, {0.1, 0}, {0.1, 1},
+		{0.6, 0}, {-0.6, 0}, {-0.6, -1}, {0, 0}, {-0.8, -1},
+	} {
+		if got := wheelSteps(&rest, tt.offset); got != tt.want {
+			t.Errorf("offset %d, %v, made %d steps, want %d", i, tt.offset, got, tt.want)
 		}
 	}
 }
