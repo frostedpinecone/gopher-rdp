@@ -217,6 +217,14 @@
   product name lengths from 2^31 up are refused on 32-bit builds instead
   of panicking. The licensing encoders refuse blobs and messages too long
   for their 16-bit length fields instead of wrapping the length.
+- The full licensing exchange, which a server with RD Licensing starts,
+  now sends what MS-RDPELE specifies. The platform challenge is answered
+  with a PLATFORM_CHALLENGE_RESPONSE_DATA structure instead of the bare
+  challenge, the user and machine names go in their own blob types, and
+  the platform ID is `0x04010000` instead of `0x04000401`. These match
+  the specification's examples and FreeRDP but have not been tried
+  against a Windows license server. Servers that need no license, such
+  as Windows 11, are unaffected.
 
 ## Inherited upstream history
 

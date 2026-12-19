@@ -104,7 +104,12 @@ const (
 	BBEncryptedBlob   uint16 = 0x0009
 	BBKeyExchAlgBlob  uint16 = 0x000D
 	BBScopeBlob       uint16 = 0x000E
-	BBAnyBlob         uint16 = 0xFFFF
+	// BBClientUserNameBlob holds the user name in a new license request.
+	BBClientUserNameBlob uint16 = 0x000F
+	// BBClientMachineNameBlob holds the machine name in a new license
+	// request.
+	BBClientMachineNameBlob uint16 = 0x0010
+	BBAnyBlob               uint16 = 0xFFFF
 )
 
 // Key exchange algorithm
@@ -120,9 +125,21 @@ const (
 	// PlatformISV is CLIENT_IMAGE_ID_MICROSOFT, the vendor in a platform
 	// ID's second byte.
 	PlatformISV uint32 = 0x00010000
-	// ClientPlatformID is the platform ID the client sends: operating
-	// system 0x04, vendor 0x00 and build 0x0401.
-	ClientPlatformID uint32 = 0x04000401
+	// ClientPlatformID is the platform ID the client sends, the one in
+	// the example of MS-RDPELE section 4.2 and FreeRDP's.
+	ClientPlatformID = PlatformIDWindows | PlatformISV
+)
+
+// Platform challenge response data values (MS-RDPELE 2.2.2.5.1)
+const (
+	// ChallengeResponseVersion is the required wVersion.
+	ChallengeResponseVersion uint16 = 0x0100
+	// OtherPlatformChallengeType is OTHER_PLATFORMCHALLENGE_TYPE, the
+	// client type for a client that is not Windows.
+	OtherPlatformChallengeType uint16 = 0xFF00
+	// LicenseDetailDetail is LICENSE_DETAIL_DETAIL, support for large
+	// licenses, which RDP 5.0 and later clients should advertise.
+	LicenseDetailDetail uint16 = 0x0003
 )
 
 // Blob is a LICENSE_BINARY_BLOB (type(u16) + length(u16) + data).
@@ -299,8 +316,8 @@ func decodeScopes(data []byte) ([]Blob, error) {
 // null-terminated. It refuses a message too long for the preamble.
 func EncodeNewLicenseRequest(clientRandom, encryptedPreMaster []byte, username, hostname string) ([]byte, error) {
 	preMaster, err := EncodeBlob(Blob{Type: BBRandomBlob, Data: encryptedPreMaster})
-	user, err2 := EncodeBlob(Blob{Type: BBDataBlob, Data: append([]byte(username), 0)})
-	host, err3 := EncodeBlob(Blob{Type: BBDataBlob, Data: append([]byte(hostname), 0)})
+	user, err2 := EncodeBlob(Blob{Type: BBClientUserNameBlob, Data: append([]byte(username), 0)})
+	host, err3 := EncodeBlob(Blob{Type: BBClientMachineNameBlob, Data: append([]byte(hostname), 0)})
 	if err := errors.Join(err, err2, err3); err != nil {
 		return nil, fmt.Errorf("new license request: %w", err)
 	}
@@ -342,6 +359,23 @@ func DecodePlatformChallenge(data []byte) (*PlatformChallengeData, error) {
 	copy(pc.MACData, rest[0:16])
 
 	return pc, nil
+}
+
+// EncodeChallengeResponseData builds the PLATFORM_CHALLENGE_RESPONSE_DATA
+// that the client encrypts into its challenge response (MS-RDPELE
+// 2.2.2.5.1): wVersion, wClientType, wLicenseDetailLevel, cbChallenge,
+// then the decrypted challenge. As FreeRDP does, it gives the client
+// type as OTHER_PLATFORMCHALLENGE_TYPE and asks for detailed licenses.
+func EncodeChallengeResponseData(challenge []byte) ([]byte, error) {
+	n := uint64(len(challenge))
+	if n > math.MaxUint16 {
+		return nil, fmt.Errorf("platform challenge of %d bytes: %w", n, errTooLong)
+	}
+	data := binary.LittleEndian.AppendUint16(make([]byte, 0, 8+len(challenge)), ChallengeResponseVersion)
+	data = binary.LittleEndian.AppendUint16(data, OtherPlatformChallengeType)
+	data = binary.LittleEndian.AppendUint16(data, LicenseDetailDetail)
+	data = binary.LittleEndian.AppendUint16(data, uint16(n))
+	return append(data, challenge...), nil
 }
 
 // EncodePlatformChallengeResponse builds a

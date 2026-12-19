@@ -580,26 +580,35 @@ func TestEncodeLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	response, err2 := EncodePlatformChallengeResponse([]byte{0xA1, 0xA2}, []byte{0xB1}, sequence(0xC0, 16))
-	if err2 != nil {
-		t.Fatal(err2)
+	data, err3 := EncodeChallengeResponseData([]byte("T\x00E\x00S\x00T\x00\x00\x00"))
+	if err := errors.Join(err2, err3); err != nil {
+		t.Fatal(err)
 	}
 	for _, tt := range []struct {
 		name      string
 		got, want []byte
 	}{
 		{"new license request", newLicense, slices.Concat(
-			[]byte{0x13, 0x03, 65, 0}, // preamble: type, version 3, size
-			[]byte{1, 0, 0, 0},        // KEY_EXCHANGE_ALG_RSA
-			[]byte{0x01, 0x04, 0x00, 0x04},
+			[]byte{0x13, 0x03, 65, 0},      // preamble: type, version 3, size
+			[]byte{1, 0, 0, 0},             // KEY_EXCHANGE_ALG_RSA
+			[]byte{0x00, 0x00, 0x01, 0x04}, // the platform ID of MS-RDPELE 4.2
 			sequence(0x20, 32),
 			[]byte{0x02, 0, 3, 0, 0xE1, 0xE2, 0xE3}, // BB_RANDOM_BLOB
-			[]byte{0x01, 0, 3, 0, 'u', 's', 0},
-			[]byte{0x01, 0, 3, 0, 'p', 'c', 0})},
+			[]byte{0x0F, 0, 3, 0, 'u', 's', 0},      // BB_CLIENT_USER_NAME_BLOB
+			[]byte{0x10, 0, 3, 0, 'p', 'c', 0})},    // BB_CLIENT_MACHINE_NAME_BLOB
 		{"platform challenge response", response, slices.Concat(
 			[]byte{0x15, 0x03, 31, 0},
 			[]byte{0x01, 0, 2, 0, 0xA1, 0xA2},
 			[]byte{0x01, 0, 1, 0, 0xB1},
 			sequence(0xC0, 16))},
+		// MS-RDPELE 4.5 decrypts to the same bytes, apart from its
+		// Windows client type 0x0100.
+		{"challenge response data", data, slices.Concat(
+			[]byte{0x00, 0x01}, // wVersion
+			[]byte{0x00, 0xFF}, // OTHER_PLATFORMCHALLENGE_TYPE
+			[]byte{0x03, 0x00}, // LICENSE_DETAIL_DETAIL
+			[]byte{0x0A, 0x00}, // cbChallenge
+			[]byte("T\x00E\x00S\x00T\x00\x00\x00"))},
 	} {
 		if !bytes.Equal(tt.got, tt.want) {
 			t.Errorf("%s:\n got %x\nwant %x", tt.name, tt.got, tt.want)
@@ -648,6 +657,18 @@ func TestEncodeLimits(t *testing.T) {
 				t.Errorf("length field %d, want 65535", binary.LittleEndian.Uint16(got[2:4]))
 			}
 		})
+	}
+}
+
+// TestEncodeChallengeResponseDataLimit checks the 16-bit cbChallenge: a
+// challenge of 65535 bytes is written, one byte more is refused.
+func TestEncodeChallengeResponseDataLimit(t *testing.T) {
+	data, err := EncodeChallengeResponseData(make([]byte, 65535))
+	if err != nil || len(data) != 8+65535 || binary.LittleEndian.Uint16(data[6:8]) != 65535 {
+		t.Errorf("65535 bytes: got %d bytes and %v", len(data), err)
+	}
+	if data, err := EncodeChallengeResponseData(make([]byte, 65536)); !errors.Is(err, errTooLong) {
+		t.Errorf("65536 bytes: got %d bytes and %v, want a length error", len(data), err)
 	}
 }
 

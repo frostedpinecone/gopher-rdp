@@ -1415,9 +1415,10 @@ func (c *Client) requestLicense(body []byte) (*lic.LicenseCrypto, error) {
 }
 
 // answerPlatformChallenge decrypts the server's platform challenge and
-// returns it with the client's hardware ID, both encrypted, and a MAC
-// over the two. A wrong MAC on the challenge is only logged, because
-// some servers send non-conforming ones.
+// answers with the challenge response data and the client's hardware
+// ID, both encrypted, and a MAC over the two. A wrong MAC on the
+// challenge is only logged, because some servers send non-conforming
+// ones.
 func (c *Client) answerPlatformChallenge(keys *lic.LicenseCrypto, body []byte) error {
 	pc, err := lic.DecodePlatformChallenge(body)
 	if err != nil {
@@ -1431,8 +1432,14 @@ func (c *Client) answerPlatformChallenge(keys *lic.LicenseCrypto, body []byte) e
 	// which identify an anonymous client.
 	hwid := binary.LittleEndian.AppendUint32(make([]byte, 0, 20), lic.ClientPlatformID)
 	hwid = append(hwid, make([]byte, 16)...)
-	response, err := lic.EncodePlatformChallengeResponse(keys.Encrypt(challenge), keys.Encrypt(hwid),
-		keys.MAC(slices.Concat(challenge, hwid)))
+	// The challenge comes from a blob of at most 65535 bytes, so neither
+	// encoder can fail here.
+	data, err := lic.EncodeChallengeResponseData(challenge)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrLicensingFailed, err)
+	}
+	response, err := lic.EncodePlatformChallengeResponse(keys.Encrypt(data), keys.Encrypt(hwid),
+		keys.MAC(slices.Concat(data, hwid)))
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrLicensingFailed, err)
 	}

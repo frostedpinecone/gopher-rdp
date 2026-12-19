@@ -184,19 +184,27 @@
     "new": "\thwid = append(hwid, make([]byte, 12)...)\n"
   },
   {
-    "name": "MAC only the challenge",
+    "name": "MAC only the response data",
     "file": "client.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
-    "old": "\t\tkeys.MAC(slices.Concat(challenge, hwid)))",
-    "new": "\t\tkeys.MAC(challenge))"
+    "old": "\t\tkeys.MAC(slices.Concat(data, hwid)))",
+    "new": "\t\tkeys.MAC(data))"
   },
   {
     "name": "Send the hardware ID unencrypted",
     "file": "client.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
-    "old": "keys.Encrypt(challenge), keys.Encrypt(hwid),",
-    "new": "keys.Encrypt(challenge), hwid,"
+    "old": "keys.Encrypt(data), keys.Encrypt(hwid),",
+    "new": "keys.Encrypt(data), hwid,"
+  },
+  {
+    "name": "Answer with the bare challenge",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
+    "old": "lic.EncodePlatformChallengeResponse(keys.Encrypt(data), keys.Encrypt(hwid),\n\t\tkeys.MAC(slices.Concat(data, hwid)))",
+    "new": "lic.EncodePlatformChallengeResponse(keys.Encrypt(append(challenge, data[:0]...)), keys.Encrypt(hwid),\n\t\tkeys.MAC(slices.Concat(challenge, hwid)))"
   }
 ]

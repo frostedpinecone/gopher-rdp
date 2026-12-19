@@ -284,12 +284,14 @@ The repository includes targeted mutation cases.
   checks that any key that decodes can encrypt the client random.
 - [Licensing cases](../scripts/mutants/client-licensing-tests.json) check
   the MS-RDPELE handshake against [a license server](../client_licensing_test.go)
-  with an RSA key: the encrypted pre-master secret, the challenge
-  response, and how each stage ends on an alert or an unexpected message.
+  with an RSA key: the encrypted pre-master secret, the name blob types,
+  the platform ID, the challenge response data, and how each stage ends
+  on an alert or an unexpected message.
 - [Licensing package cases](../scripts/mutants/lic-tests.json) check the
   [license request decoder](../protocol/lic/lic_test.go)'s length and
   scope count limits, the bytes and 16-bit limits of the client's
-  messages, and the key derivation, MAC and RC4 against known answers.
+  messages and challenge response data, and the key derivation, MAC and
+  RC4 against known answers.
   [licensing-kat.py](../scripts/licensing-kat.py) computes those answers
   from the MS-RDPELE formulas, separately from the Go code.
   [FuzzDecodeLicensing](../protocol/lic/lic_fuzz_test.go) runs the

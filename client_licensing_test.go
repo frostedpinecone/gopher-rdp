@@ -95,7 +95,9 @@ type licenseServer struct {
 	err  error
 
 	username, machine string
-	randoms           [][]byte // the client random and pre-master secret
+	nameTypes         [2]uint16 // the user and machine name blob types
+	platformID        uint32    // from the new license request
+	randoms           [][]byte  // the client random and pre-master secret
 	verified          bool
 	extra             int    // messages after the script ended
 	clientLog         string // the client's warnings
@@ -149,6 +151,7 @@ func (s *licenseServer) handshake(tamperMAC bool) error {
 		return err
 	}
 	s.username, s.machine = string(bytes.TrimRight(user.Data, "\x00")), string(bytes.TrimRight(machine.Data, "\x00"))
+	s.nameTypes, s.platformID = [2]uint16{user.Type, machine.Type}, binary.LittleEndian.Uint32(body[4:8])
 	secret := new(big.Int).Exp(new(big.Int).SetBytes(reversed(premaster.Data)), licenseKey.D, licenseKey.N)
 	preMaster := reversed(secret.FillBytes(make([]byte, 128)))[:48]
 	s.randoms = [][]byte{clientRandom, preMaster}
@@ -171,10 +174,14 @@ func (s *licenseServer) handshake(tamperMAC bool) error {
 	if err := errors.Join(err, err2); err != nil || len(rest) != 16 {
 		return errors.Join(err, errors.New("short challenge response"))
 	}
-	wantHWID := binary.LittleEndian.AppendUint32(nil, lic.ClientPlatformID)
-	wantHWID = append(wantHWID, make([]byte, 16)...)
-	s.verified = bytes.Equal(keys.Decrypt(response.Data), challenge) && bytes.Equal(keys.Decrypt(hwid.Data), wantHWID) &&
-		bytes.Equal(rest, keys.MAC(slices.Concat(challenge, wantHWID)))
+	// PLATFORM_CHALLENGE_RESPONSE_DATA (MS-RDPELE 2.2.2.5.1): version
+	// 0x0100, OTHER_PLATFORMCHALLENGE_TYPE, LICENSE_DETAIL_DETAIL and
+	// the challenge with its length, as FreeRDP sends it. The hardware
+	// ID starts with the platform ID of MS-RDPELE section 4.2.
+	wantResponse := slices.Concat([]byte{0x00, 0x01, 0x00, 0xFF, 0x03, 0x00, byte(len(challenge)), 0}, challenge)
+	wantHWID := slices.Concat([]byte{0x00, 0x00, 0x01, 0x04}, make([]byte, 16))
+	s.verified = bytes.Equal(keys.Decrypt(response.Data), wantResponse) && bytes.Equal(keys.Decrypt(hwid.Data), wantHWID) &&
+		bytes.Equal(rest, keys.MAC(slices.Concat(wantResponse, wantHWID)))
 	return nil
 }
 
@@ -232,6 +239,12 @@ func TestLicensingHandshake(t *testing.T) {
 			if err != nil || s.err != nil || !s.verified || s.extra != 0 || s.username != "user" || s.machine != "gopher-rdp" {
 				t.Fatalf("client %v, server %v, verified %v, %d more messages, user %q, machine %q",
 					err, s.err, s.verified, s.extra, s.username, s.machine)
+			}
+			// BB_CLIENT_USER_NAME_BLOB, BB_CLIENT_MACHINE_NAME_BLOB and
+			// CLIENT_OS_ID_WINNT_POST_52 | CLIENT_IMAGE_ID_MICROSOFT
+			// (MS-RDPELE 2.2.2.2 and its example in section 4.2).
+			if s.nameTypes != [2]uint16{0x000F, 0x0010} || s.platformID != 0x04010000 {
+				t.Fatalf("name blob types %#04x, platform ID %#08x", s.nameTypes, s.platformID)
 			}
 			for _, random := range s.randoms {
 				if !slices.ContainsFunc(random, func(b byte) bool { return b != 0 }) {

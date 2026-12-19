@@ -60,15 +60,15 @@
     "name": "Allow a blob of 65536 bytes",
     "file": "protocol/lic/lic.go",
     "package": "./protocol/lic",
-    "old": "\tif n > math.MaxUint16 {",
-    "new": "\tif false && n > math.MaxUint16 {"
+    "old": "\tif n > math.MaxUint16 {\n\t\treturn nil, fmt.Errorf(\"license blob",
+    "new": "\tif false && n > math.MaxUint16 {\n\t\treturn nil, fmt.Errorf(\"license blob"
   },
   {
     "name": "Refuse a blob of 65535 bytes",
     "file": "protocol/lic/lic.go",
     "package": "./protocol/lic",
-    "old": "\tif n > math.MaxUint16 {",
-    "new": "\tif n >= math.MaxUint16 {"
+    "old": "\tif n > math.MaxUint16 {\n\t\treturn nil, fmt.Errorf(\"license blob",
+    "new": "\tif n >= math.MaxUint16 {\n\t\treturn nil, fmt.Errorf(\"license blob"
   },
   {
     "name": "Allow a message of 65536 bytes",
@@ -231,5 +231,82 @@
     "old": "mcs.DefaultClientName)\n\tif err != nil {",
     "new": "mcs.DefaultClientName)\n\tif false && err != nil {",
     "run": "^TestLicensingLongUserName$"
+  },
+  {
+    "name": "Send the user name as a data blob",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "Blob{Type: BBClientUserNameBlob,",
+    "new": "Blob{Type: BBDataBlob,"
+  },
+  {
+    "name": "Send the machine name as a data blob",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "Blob{Type: BBClientMachineNameBlob,",
+    "new": "Blob{Type: BBDataBlob,"
+  },
+  {
+    "name": "Send the old platform ID",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tClientPlatformID = PlatformIDWindows | PlatformISV\n",
+    "new": "\tClientPlatformID uint32 = 0x04000401\n"
+  },
+  {
+    "name": "Leave the vendor out of the platform ID",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tPlatformISV uint32 = 0x00010000\n",
+    "new": "\tPlatformISV uint32 = 0x00000000\n"
+  },
+  {
+    "name": "Write challenge response version 1",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tChallengeResponseVersion uint16 = 0x0100\n",
+    "new": "\tChallengeResponseVersion uint16 = 0x0001\n"
+  },
+  {
+    "name": "Claim a Windows client",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tOtherPlatformChallengeType uint16 = 0xFF00\n",
+    "new": "\tOtherPlatformChallengeType uint16 = 0x0100\n"
+  },
+  {
+    "name": "Ask for simple licenses",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tLicenseDetailDetail uint16 = 0x0003\n",
+    "new": "\tLicenseDetailDetail uint16 = 0x0001\n"
+  },
+  {
+    "name": "Leave out the challenge length",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tdata = binary.LittleEndian.AppendUint16(data, uint16(n))\n",
+    "new": "\tdata = binary.LittleEndian.AppendUint16(data, 0)\n"
+  },
+  {
+    "name": "Write the challenge length before the detail level",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tdata = binary.LittleEndian.AppendUint16(data, LicenseDetailDetail)\n\tdata = binary.LittleEndian.AppendUint16(data, uint16(n))\n",
+    "new": "\tdata = binary.LittleEndian.AppendUint16(data, uint16(n))\n\tdata = binary.LittleEndian.AppendUint16(data, LicenseDetailDetail)\n"
+  },
+  {
+    "name": "Allow a challenge of 65536 bytes",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tif n > math.MaxUint16 {\n\t\treturn nil, fmt.Errorf(\"platform challenge",
+    "new": "\tif false && n > math.MaxUint16 {\n\t\treturn nil, fmt.Errorf(\"platform challenge"
+  },
+  {
+    "name": "Refuse a challenge of 65535 bytes",
+    "file": "protocol/lic/lic.go",
+    "package": "./protocol/lic",
+    "old": "\tif n > math.MaxUint16 {\n\t\treturn nil, fmt.Errorf(\"platform challenge",
+    "new": "\tif n >= math.MaxUint16 {\n\t\treturn nil, fmt.Errorf(\"platform challenge"
   }
 ]
