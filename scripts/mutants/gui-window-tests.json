@@ -558,5 +558,37 @@
     "run": "^TestChildWindow$",
     "old": "\t\tasScancode := !unicode || controlKeys[key] || shortcut\n",
     "new": "\t\tasScancode := false && !unicode || controlKeys[key] || shortcut\n"
+  },
+  {
+    "name": "Send Ctrl+Pause as Pause",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "\t\tif ebiten.IsKeyPressed(ebiten.KeyControlLeft) || ebiten.IsKeyPressed(ebiten.KeyControlRight) {",
+    "new": "\t\tif false && ebiten.IsKeyPressed(ebiten.KeyControlLeft) || ebiten.IsKeyPressed(ebiten.KeyControlRight) {"
+  },
+  {
+    "name": "Send Break without the extended flag",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "\t\t\tsink.key(breakScancode, true, true)\n",
+    "new": "\t\t\tsink.key(breakScancode, true, false)\n"
+  },
+  {
+    "name": "Leave Break pressed",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "\t\t\tsink.key(breakScancode, false, true)\n",
+    "new": "\t\t\tsink.key(breakScancode, true, true)\n"
+  },
+  {
+    "name": "Send Break as Scroll Lock",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "const breakScancode = 0x46",
+    "new": "const breakScancode = 0x45"
   }
 ]

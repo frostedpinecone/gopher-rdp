@@ -421,6 +421,9 @@
   shortcuts such as Ctrl+C, Ctrl+Z and Alt+F reach the session. Before,
   only the modifier went. Right Alt, AltGr on many layouts, still types
   characters.
+- Both viewers send Pause pressed with Ctrl as Break, the extended
+  scancode 0x46, as a keyboard does; Windows consoles stop a command on
+  Ctrl+Break. Before, it went as Pause.
 
 ## Inherited upstream history
 

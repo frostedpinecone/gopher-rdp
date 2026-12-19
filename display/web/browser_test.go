@@ -376,6 +376,17 @@ func TestPageKeys(t *testing.T) {
 	if got := v.next(t, 0x01); !slices.Equal(got, []byte{0x01, 0x1E, 0, 0, 0}) {
 		t.Errorf("after Pause the page sent %x, want the A press", got)
 	}
+	// With Ctrl held, Pause goes as Break, the extended scancode 0x46
+	// pressed and released at once; its release sends nothing.
+	page.key("rawKeyDown", "ControlLeft", "Control", 17)
+	page.key("rawKeyDown", "Pause", "Cancel", 3)
+	page.key("keyUp", "Pause", "Cancel", 3)
+	page.key("keyUp", "ControlLeft", "Control", 17)
+	for _, want := range [][]byte{{0x01, 0x1D, 0, 0, 0}, {0x01, 0x46, 0, 0, 0x01}, {0x01, 0x46, 0, 0, 0x81}, {0x01, 0x1D, 0, 0, 0x80}} {
+		if got := v.next(t, 0x01); !slices.Equal(got, want) {
+			t.Errorf("Ctrl+Pause went out with %x, want %x", got, want)
+		}
+	}
 
 	// In Unicode mode Pause is a control key, not a character.
 	openViewer(t, page, v, "unicode")

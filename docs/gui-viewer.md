@@ -82,7 +82,8 @@ or the last remaining monitor window. Check the
 [CLI status messages](cli.md#logging) to see how the session ended.
 
 In scancode mode the viewer also sends the key left of Z on ISO
-keyboards, which types `<` and `>` on many European layouts, and Pause.
+keyboards, which types `<` and `>` on many European layouts, and Pause,
+which goes as Break with Ctrl held, as a keyboard sends it.
 The extra keys of Brazilian and Japanese keyboards do not reach it:
 Ebitengine reports no key for them. The browser viewer sends them.
 

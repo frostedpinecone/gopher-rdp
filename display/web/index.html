@@ -1121,9 +1121,18 @@
 
   function sendKey(code, pressed) {
     if (code === "Pause") {
-      // Pause has no scancode: it goes as the protocol sends it, Ctrl with
-      // KBDFLAGS_EXTENDED1, which the viewer turns into the whole sequence.
-      if (pressed) ws.send(new Uint8Array([0x01, 0x1D, 0x00, 0x00, 0x02]));
+      if (!pressed) return;
+      if (heldKeys.has("ControlLeft") || heldKeys.has("ControlRight")) {
+        // With Ctrl held a keyboard sends Break instead: the extended
+        // scancode 0x46, pressed and released at once.
+        ws.send(new Uint8Array([0x01, 0x46, 0x00, 0x00, 0x01]));
+        ws.send(new Uint8Array([0x01, 0x46, 0x00, 0x00, 0x81]));
+      } else {
+        // Pause has no scancode: it goes as the protocol sends it, Ctrl
+        // with KBDFLAGS_EXTENDED1, which the viewer turns into the whole
+        // sequence.
+        ws.send(new Uint8Array([0x01, 0x1D, 0x00, 0x00, 0x02]));
+      }
       return;
     }
     var sc = scancodeMap[code];

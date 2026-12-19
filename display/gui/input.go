@@ -52,6 +52,9 @@ var mouseButtons = [...]struct {
 	{ebiten.MouseButtonMiddle, pdu.PtrFlagsButton3},
 }
 
+// breakScancode is Break's scancode, Ctrl+Pause, with the extended flag.
+const breakScancode = 0x46
+
 // inputState is what a viewer's input polling keeps between ticks.
 type inputState struct {
 	lastX, lastY int
@@ -90,9 +93,16 @@ func (s *inputState) poll(sink inputSink, mode rdp.KeyboardMode) {
 	if unicode && !shortcut {
 		sendChars(sink, ebiten.AppendInputChars(nil))
 	}
-	// Pause has no scancode and no release of its own; see [rdp.Client.SendPause].
+	// Pause has no scancode and no release of its own; see
+	// [rdp.Client.SendPause]. With Ctrl held a keyboard sends Break
+	// instead, the extended scancode 0x46 pressed and released at once.
 	if inpututil.IsKeyJustPressed(ebiten.KeyPause) {
-		sink.pause()
+		if ebiten.IsKeyPressed(ebiten.KeyControlLeft) || ebiten.IsKeyPressed(ebiten.KeyControlRight) {
+			sink.key(breakScancode, true, true)
+			sink.key(breakScancode, false, true)
+		} else {
+			sink.pause()
+		}
 	}
 	s.pollKeys(sink, unicode, shortcut, synced)
 	s.pollMouse(sink, synced)

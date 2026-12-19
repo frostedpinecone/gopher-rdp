@@ -219,6 +219,7 @@ func checkKeyboard(c *windowChild) {
 	c.run("keydown", "127")
 	c.expect(MsgKeyboard, le16(0x1D, 0x0200))
 	c.run("keyup", "127")
+	c.checkBreak(MsgKeyboard)
 	c.checkRemoteShortcuts(MsgKeyboard)
 }
 
@@ -284,6 +285,21 @@ func checkResendLocks(c *windowChild) {
 	c.expect(MsgMouse, le16(30, 20, 0x9000))
 	c.expect(MsgKeyboard, le16(0x1E, 0x8000))
 	c.expect(MsgMouse, le16(30, 20, 0x1000))
+}
+
+// checkBreak presses Pause with Left Ctrl, keycode 37, held: it goes as
+// Break, the extended scancode 0x46 pressed and released at once, and
+// its release sends nothing, so the next key message is Ctrl's release.
+func (c *windowChild) checkBreak(kind byte) {
+	c.t.Helper()
+	for _, k := range []string{"keydown 37", "keydown 127", "keyup 127", "keyup 37"} {
+		action, key, _ := strings.Cut(k, " ")
+		c.run(action, key)
+		time.Sleep(inputHold)
+	}
+	for _, want := range [][]byte{le16(0x1D, 0), le16(0x46, 0x0100), le16(0x46, 0x8100), le16(0x1D, 0x8000)} {
+		c.expect(kind, want)
+	}
 }
 
 // checkRemoteShortcuts verifies plain F4, Left Ctrl+F4 and modified

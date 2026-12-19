@@ -45,9 +45,9 @@ need those options.
 - `-no-avc` turns off H.264 pass-through. This can help distinguish
   browser decoding problems from broader connection failures.
 - `-keyboard scancode` sends physical keys, including the key left of Z
-  on ISO keyboards, the extra Brazilian and Japanese keys and Pause. If
-  the local and remote layouts differ, try `-keyboard unicode` for typed
-  text.
+  on ISO keyboards, the extra Brazilian and Japanese keys and Pause,
+  which goes as Break with Ctrl held. If the local and remote layouts
+  differ, try `-keyboard unicode` for typed text.
 - The page gives the session the local Caps Lock, Num Lock and Scroll
   Lock states with the first key press, click or pointer move after it
   connects or reconnects, and after the tab regains the focus when they

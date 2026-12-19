@@ -80,14 +80,6 @@
     "new": ""
   },
   {
-    "name": "Send Pause on its release too",
-    "file": "display/web/index.html",
-    "package": "./display/web",
-    "run": "^TestPageKeys$",
-    "old": "      if (pressed) ws.send(new Uint8Array([0x01, 0x1D, 0x00, 0x00, 0x02]));",
-    "new": "      ws.send(new Uint8Array([0x01, 0x1D, 0x00, 0x00, 0x02]));"
-  },
-  {
     "name": "Take Pause for a character in Unicode mode",
     "file": "display/web/index.html",
     "package": "./display/web",
@@ -198,5 +190,37 @@
     "run": "^TestPageLockKeys$",
     "old": "(e.getModifierState(\"CapsLock\") ? 0x04 : 0)",
     "new": "(e.getModifierState(\"CapsLock\") ? 0x00 : 0)"
+  },
+  {
+    "name": "Send Ctrl+Pause as Pause in the page",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageKeys$",
+    "old": "      if (heldKeys.has(\"ControlLeft\") || heldKeys.has(\"ControlRight\")) {",
+    "new": "      if (false) {"
+  },
+  {
+    "name": "Send the page's Break without the extended flag",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageKeys$",
+    "old": "        ws.send(new Uint8Array([0x01, 0x46, 0x00, 0x00, 0x01]));",
+    "new": "        ws.send(new Uint8Array([0x01, 0x46, 0x00, 0x00, 0x00]));"
+  },
+  {
+    "name": "Leave the page's Break pressed",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageKeys$",
+    "old": "        ws.send(new Uint8Array([0x01, 0x46, 0x00, 0x00, 0x81]));\n",
+    "new": ""
+  },
+  {
+    "name": "Send Pause's release from the page",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageKeys$",
+    "old": "    if (code === \"Pause\") {\n      if (!pressed) return;\n",
+    "new": "    if (code === \"Pause\") {\n"
   }
 ]
