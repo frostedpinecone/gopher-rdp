@@ -13,8 +13,7 @@ const maxPipes = 255
 // Wire sizes of the interface and pipe structures (MS-RDPEUSB 2.2.9.1.2
 // and 2.2.10.3).
 const (
-	// interfaceInfoSize is a TS_USBD_INTERFACE_INFORMATION without its
-	// pipes.
+	// interfaceInfoSize is a TS_USBD_INTERFACE_INFORMATION without its pipes.
 	interfaceInfoSize = 12
 	// pipeInfoSize is a TS_USBD_PIPE_INFORMATION.
 	pipeInfoSize = 12
@@ -226,14 +225,14 @@ func writeMSUSBInterface(buf []byte, iface *MSUSBInterface) int {
 	return off
 }
 
-// msusbInterfaceWriteSize is the size of iface's
-// TS_USBD_INTERFACE_INFORMATION_RESULT.
+// msusbInterfaceWriteSize returns the size of iface's result: 16 bytes and 20
+// per pipe.
 func msusbInterfaceWriteSize(iface *MSUSBInterface) int {
 	return interfaceResultSize + len(iface.Pipes)*pipeResultSize
 }
 
-// WriteMSUSBInterfaceResult writes a single interface for
-// TS_URB_SELECT_INTERFACE_RESULT.
+// WriteMSUSBInterfaceResult encodes iface for a TS_URB_SELECT_INTERFACE_RESULT,
+// with all its pipes.
 func WriteMSUSBInterfaceResult(iface *MSUSBInterface) []byte {
 	size := msusbInterfaceWriteSize(iface)
 	buf := make([]byte, size)

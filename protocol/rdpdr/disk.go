@@ -31,8 +31,7 @@ const (
 // with STATUS_NOT_A_REPARSE_POINT.
 const fsctlGetReparsePoint = 0x900A8
 
-// errNotDirectory reports a directory open of something that is not a
-// directory.
+// errNotDirectory reports opening as a directory something that is not one.
 var errNotDirectory = errors.New("not a directory")
 
 // DiskDevice represents a redirected local directory.

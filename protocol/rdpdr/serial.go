@@ -47,8 +47,7 @@ const (
 	ioctlSerialConfigSize     uint32 = 0x001B0080
 )
 
-// SERIAL_HANDFLOW bits the client maps to the port's flow control
-// (ntddser.h).
+// SERIAL_HANDFLOW bits the client maps to the port's flow control (ntddser.h).
 const (
 	serialDTRControl   = 0x01 // ControlHandShake: SERIAL_DTR_CONTROL
 	serialCTSHandshake = 0x08 // ControlHandShake: SERIAL_CTS_HANDSHAKE

@@ -107,8 +107,7 @@ type ippServer struct {
 	bodies [][]byte
 }
 
-// newIPPServer starts an IPP server that answers every request with
-// status.
+// newIPPServer starts an IPP server that answers every request with status.
 func newIPPServer(t *testing.T, status int) *ippServer {
 	t.Helper()
 	s := &ippServer{t: t}

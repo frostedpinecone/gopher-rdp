@@ -82,10 +82,9 @@ func (d *DiskDevice) handleCreate(h *Handler, req *IORequest) {
 		append(binary.LittleEndian.AppendUint32(nil, fileID), info))
 }
 
-// openType reports whether a create opens a directory: when its options
-// say so, or when they say neither and the share holds a directory there
-// (MS-FSCC). A directory opened with FILE_NON_DIRECTORY_FILE fails with
-// STATUS_FILE_IS_A_DIRECTORY.
+// openType reports whether a create opens a directory: when its options say so,
+// or when they say neither and the share holds a directory there (MS-FSCC). A
+// directory opened as a file fails with STATUS_FILE_IS_A_DIRECTORY.
 func (d *DiskDevice) openType(path string, options uint32) (isDir bool, status uint32) {
 	fi, err := d.root.Stat(path)
 	existingDir := err == nil && fi.IsDir()
@@ -148,8 +147,7 @@ func (d *DiskDevice) createDirectory(path string, disposition uint32) (uint8, er
 	}
 }
 
-// makeDirectory creates a directory with mkdir unless the drive is
-// read-only.
+// makeDirectory creates a directory with mkdir unless the drive is read-only.
 func (d *DiskDevice) makeDirectory(path string, mkdir func(string, fs.FileMode) error) (uint8, error) {
 	if d.readOnly {
 		return 0, os.ErrPermission
@@ -206,9 +204,8 @@ func (d *DiskDevice) openExisting(path string) (*os.File, uint8, error) {
 	return f, FileOpened, nil
 }
 
-// openWritable opens path for reading and writing with the extra flags
-// and returns info as the Information value, unless the drive is
-// read-only.
+// openWritable opens path for reading and writing with the extra flags and
+// returns info as the Information value, unless the drive is read-only.
 func (d *DiskDevice) openWritable(path string, flags int, info uint8) (*os.File, uint8, error) {
 	if d.readOnly {
 		return nil, 0, os.ErrPermission

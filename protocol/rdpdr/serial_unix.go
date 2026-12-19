@@ -356,8 +356,7 @@ func (s *SerialDevice) ioctlGetBaudRate(h *Handler, req *IORequest, fd int) {
 		withLength(binary.LittleEndian.AppendUint32(nil, speedToBaud(getTermiosSpeed(&t)))))
 }
 
-// ioctlSetLineControl sets the stop bits, parity and word length of a
-// SERIAL_LINE_CONTROL.
+// ioctlSetLineControl sets the port's stop bits, parity and word length.
 func (s *SerialDevice) ioctlSetLineControl(h *Handler, req *IORequest, input []byte, fd int) {
 	if len(input) < 3 {
 		replyZeroed(h, req, StatusInvalidParameter, lengthField)
@@ -521,9 +520,8 @@ func setHandflow(t *syscall.Termios, controlHS, flowReplace uint32) {
 	}
 }
 
-// handflow returns ControlHandShake and FlowReplace for t's flow control,
-// as setHandflow takes them; RTS/CTS flow control also sets RTS
-// handshaking.
+// handflow returns ControlHandShake and FlowReplace for t's flow control, as
+// setHandflow takes them; RTS/CTS flow control also sets RTS handshaking.
 func handflow(t *syscall.Termios) (controlHS, flowReplace uint32) {
 	if t.Cflag&crtscts != 0 {
 		controlHS |= serialCTSHandshake
@@ -579,8 +577,8 @@ func (s *SerialDevice) ioctlGetModemStatus(h *Handler, req *IORequest, fd int) {
 	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, withLength(binary.LittleEndian.AppendUint32(nil, msr)))
 }
 
-// ioctlGetDTRRTS returns the DTR and RTS lines as SERIAL_DTR_STATE and
-// SERIAL_RTS_STATE.
+// ioctlGetDTRRTS returns the DTR and RTS lines as the SERIAL_DTR_STATE and
+// SERIAL_RTS_STATE bits.
 func (s *SerialDevice) ioctlGetDTRRTS(h *Handler, req *IORequest, fd int) {
 	modem, err := ioctlGetInt(fd, tiocmGet)
 	if err != nil {

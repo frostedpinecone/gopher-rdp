@@ -221,8 +221,7 @@ var urbHandlers = map[uint16]func(*Handler, *urbRequest){
 	tsURBGetOSFeatureDescriptorRequest:  (*Handler).urbOSFeatureDescriptorRequest,
 }
 
-// handleTransferRequest dispatches TRANSFER_IN_REQUEST /
-// TRANSFER_OUT_REQUEST.
+// handleTransferRequest dispatches TRANSFER_IN_REQUEST / TRANSFER_OUT_REQUEST.
 func (h *Handler) handleTransferRequest(channelID uint32, ds *deviceState, messageID uint32, body []byte, isIn bool) {
 	r, ok := parseTransferRequest(body, isIn)
 	if !ok {
@@ -276,8 +275,7 @@ func featureRequest(recipient uint8, isClear bool) func(*Handler, *urbRequest) {
 	return func(h *Handler, r *urbRequest) { h.urbControlFeatureRequest(r, recipient, isClear) }
 }
 
-// statusRequest returns the handler of a GET_STATUS request to
-// recipient.
+// statusRequest returns the handler of a GET_STATUS request to recipient.
 func statusRequest(recipient uint8) func(*Handler, *urbRequest) {
 	return func(h *Handler, r *urbRequest) { h.urbControlGetStatusRequest(r, recipient) }
 }
@@ -407,8 +405,7 @@ func findInterface(cfg *MSUSBConfig, number uint8) *MSUSBInterface {
 }
 
 // urbControlTransfer runs a TS_URB_CONTROL_TRANSFER, or with ex a
-// TS_URB_CONTROL_TRANSFER_EX, which adds a timeout before the setup
-// packet.
+// TS_URB_CONTROL_TRANSFER_EX, which adds a timeout before the setup packet.
 func (h *Handler) urbControlTransfer(r *urbRequest, ex bool) {
 	setupAt := 8 // after PipeHandle and TransferFlags
 	if ex {

@@ -262,9 +262,8 @@ func TestFrameNumber(t *testing.T) {
 	}
 }
 
-// selectConfigurationFields returns TS_URB_SELECT_CONFIGURATION fields
-// for one interface with two pipes, followed by the configuration
-// descriptor.
+// selectConfigurationFields returns TS_URB_SELECT_CONFIGURATION fields for one
+// interface with two pipes, followed by the configuration descriptor.
 func selectConfigurationFields() []byte {
 	pipe := func(maxPacket uint16, maxTransfer, flags uint32) []byte {
 		return slices.Concat(le16b(maxPacket), le16b(0), le32b(maxTransfer), le32b(flags))

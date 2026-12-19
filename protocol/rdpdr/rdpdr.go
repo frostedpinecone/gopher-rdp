@@ -53,9 +53,8 @@ const (
 	DeviceTypeSmartcard uint32 = 0x00000020
 )
 
-// invalidPortHandle is the sentinel value for a closed port handle. On
-// Unix this equals -1 (as uintptr); on Windows it equals
-// INVALID_HANDLE_VALUE.
+// invalidPortHandle is the sentinel value for a closed port handle. On Unix
+// this equals -1 (as uintptr); on Windows it equals INVALID_HANDLE_VALUE.
 const invalidPortHandle = ^uintptr(0)
 
 // Device is the interface that all redirected devices must implement.
@@ -519,8 +518,8 @@ func (h *Handler) trySendCapAndDeviceList() {
 	h.sendDeviceListFiltered(false)
 }
 
-// handleUserLoggedOn processes Server User Logged On and announces disk
-// devices.
+// handleUserLoggedOn processes Server User Logged On by announcing every device
+// but the smart cards.
 func (h *Handler) handleUserLoggedOn() {
 	h.log.LogAttrs(context.Background(), slog.LevelDebug, "user logged on, announcing drives")
 	h.userLoggedOn = true
@@ -746,8 +745,7 @@ func length32(b []byte) uint32 {
 	return uint32(n)
 }
 
-// encodeUTF16LE encodes a Go string as UTF-16LE bytes (no BOM, no null
-// terminator).
+// encodeUTF16LE encodes s as UTF-16LE, without a BOM or null terminator.
 func encodeUTF16LE(s string) []byte {
 	runes := utf16.Encode([]rune(s))
 	buf := make([]byte, len(runes)*2)
@@ -757,8 +755,7 @@ func encodeUTF16LE(s string) []byte {
 	return buf
 }
 
-// decodeUTF16LE decodes UTF-16LE bytes to a Go string, stripping any null
-// terminator.
+// decodeUTF16LE decodes UTF-16LE to a string without its trailing nulls.
 func decodeUTF16LE(b []byte) string {
 	if len(b) < 2 {
 		return ""

@@ -395,8 +395,7 @@ func TestReadOnlyRejectsWrite(t *testing.T) {
 	}
 }
 
-// TestUTF16Roundtrip checks that strings survive UTF-16LE encoding and
-// decoding.
+// TestUTF16Roundtrip checks that strings survive encoding and decoding.
 func TestUTF16Roundtrip(t *testing.T) {
 	tests := []string{
 		"hello",

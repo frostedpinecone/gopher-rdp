@@ -25,8 +25,7 @@ func (d typedDevice) Name() string { return d.name }
 // HandleIRP ignores the request.
 func (typedDevice) HandleIRP(*Handler, *IORequest) {}
 
-// newCoreHandler returns a handler for computer "PC" and the messages it
-// sends.
+// newCoreHandler returns a handler for computer "PC" and the messages it sends.
 func newCoreHandler() (*Handler, *[][]byte) {
 	var sent [][]byte
 	h := NewHandler(func(p []byte) error {

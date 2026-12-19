@@ -157,9 +157,8 @@ func TestDriveSetInformationLength(t *testing.T) {
 	}
 }
 
-// TestDriveOffsetsPastInt64 checks that reads, writes and new file sizes
-// from 2^63 up, which do not fit an int64, are refused and change
-// nothing.
+// TestDriveOffsetsPastInt64 checks that reads, writes and new file sizes from
+// 2^63 up, which do not fit an int64, are refused and change nothing.
 func TestDriveOffsetsPastInt64(t *testing.T) {
 	dh := newDriveHarness(t, false)
 	id := dh.open("file.txt", 0)
@@ -209,8 +208,7 @@ func TestTimeToFiletime(t *testing.T) {
 	}
 }
 
-// announcedDevices returns the device IDs and DOS names in a device list
-// announcement.
+// announcedDevices returns the device IDs and DOS names of a device list.
 func announcedDevices(t *testing.T, msg []byte) (ids []uint32, names []string) {
 	t.Helper()
 	off := 8

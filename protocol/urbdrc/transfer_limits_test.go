@@ -64,10 +64,9 @@ func TestTransferOutSizes(t *testing.T) {
 	}
 }
 
-// TestTransferBufferLimits checks that IN buffers are limited before
-// they are allocated: control transfers to the 16-bit wLength, bulk and
-// interrupt transfers to the 4 MiB MaximumTransferSize the client
-// advertises.
+// TestTransferBufferLimits checks that IN buffers are limited before they are
+// allocated: control transfers to the 16-bit wLength, bulk and interrupt
+// transfers to the 4 MiB MaximumTransferSize the client advertises.
 func TestTransferBufferLimits(t *testing.T) {
 	control := slices.Concat(le32b(0), le32b(1), []byte{0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0xFF, 0xFF})
 	bulk := slices.Concat(le32b(0x00000081), le32b(1))
@@ -227,8 +226,7 @@ func TestSelectConfigurationSize(t *testing.T) {
 	fits := append(slices.Repeat([]uint32{255}, 12), 68, 68, 67)
 	dev := &urbDevice{}
 	sent := runTransfer(t, dev, true, transferBody(0x0000, testRequestID, configurationFields(fits...), 0, nil))
-	// CbTsUrbResult, then the TS_URB_RESULT_HEADER: Size, Padding and
-	// UsbdStatus.
+	// CbTsUrbResult, then the TS_URB_RESULT_HEADER: Size, Padding and UsbdStatus.
 	header := slices.Concat(le32b(65516), le16b(65516), le16b(0), le32b(0))
 	if calls := dev.recorded(); !slices.Equal(calls, []string{"select configuration 1"}) || len(sent) != 1 ||
 		len(sent[0]) != 20+65516+8 || !bytes.Equal(sent[0][16:28], header) {

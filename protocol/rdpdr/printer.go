@@ -156,10 +156,9 @@ func (p *PrinterDevice) handleCreate(h *Handler, req *IORequest) {
 		append(binary.LittleEndian.AppendUint32(nil, fileID), FileCreated))
 }
 
-// handleWrite adds data to a print job: at most the request's Length of
-// the data that arrived. A write that would take the data held across
-// open jobs past maxBuffered fails with STATUS_DISK_FULL, and the job is
-// dropped.
+// handleWrite adds data to a print job: at most the request's Length of the
+// data that arrived. A write that would take the data held across open jobs
+// past maxBuffered fails with STATUS_DISK_FULL, and the job is dropped.
 func (p *PrinterDevice) handleWrite(h *Handler, req *IORequest) {
 	if len(req.Payload) < 32 {
 		replyZeroed(h, req, StatusInvalidParameter, lengthAndPadding)

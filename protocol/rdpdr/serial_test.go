@@ -67,8 +67,8 @@ func TestSerialIoctlCodes(t *testing.T) {
 	}
 }
 
-// TestSerialTimeoutsRoundTrip checks that SET_TIMEOUTS is returned by
-// GET_TIMEOUTS.
+// TestSerialTimeoutsRoundTrip checks that GET_TIMEOUTS returns what
+// SET_TIMEOUTS set.
 func TestSerialTimeoutsRoundTrip(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {
@@ -139,8 +139,8 @@ func TestSerialTimeoutsRoundTrip(t *testing.T) {
 	}
 }
 
-// TestSerialWaitMaskRoundTrip checks that SET_WAIT_MASK is returned by
-// GET_WAIT_MASK.
+// TestSerialWaitMaskRoundTrip checks that GET_WAIT_MASK returns what
+// SET_WAIT_MASK set.
 func TestSerialWaitMaskRoundTrip(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {

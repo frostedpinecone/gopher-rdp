@@ -110,8 +110,7 @@ func TestPrinterDeviceData(t *testing.T) {
 	}
 }
 
-// TestPrinterDefaultDriver checks the driver name a printer gets without
-// one.
+// TestPrinterDefaultDriver checks the driver name a printer gets without one.
 func TestPrinterDefaultDriver(t *testing.T) {
 	dev := NewPrinterDevice(1, "Test", "", t.TempDir(), "", false, slog.New(slog.DiscardHandler))
 	if dev.driverName != "MS Publisher Imagesetter" {
@@ -240,8 +239,7 @@ func TestPrinterUnsupportedIRP(t *testing.T) {
 	}
 }
 
-// TestPrinterWriteInvalidFileID checks that a write to an unknown job is
-// refused.
+// TestPrinterWriteInvalidFileID checks that writes to an unknown job fail.
 func TestPrinterWriteInvalidFileID(t *testing.T) {
 	var sent [][]byte
 	sendFn := func(data []byte) error {

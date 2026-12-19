@@ -1,6 +1,5 @@
-// Serial and parallel port redirection (MS-RDPESP) shares how a port is
-// opened, read, written and closed; the platform files supply the system
-// calls.
+// Serial and parallel port redirection (MS-RDPESP) shares how a port is opened,
+// read, written and closed; the platform files supply the system calls.
 
 package rdpdr
 

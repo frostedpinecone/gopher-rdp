@@ -6,8 +6,7 @@ import (
 	"testing"
 )
 
-// textDevice is a USB device with a description and a choice of being
-// composite.
+// textDevice is a USB device with a description, composite or not.
 type textDevice struct {
 	mockUSBDevice
 	composite bool

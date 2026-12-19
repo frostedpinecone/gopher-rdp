@@ -57,9 +57,8 @@ func (d *DiskDevice) handleQueryDirectory(h *Handler, req *IORequest) {
 	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out)
 }
 
-// startListing reads the entries of an open directory and keeps the file
-// name part of the search path as the pattern for the requests that
-// follow.
+// startListing reads the entries of an open directory and keeps the file name
+// part of the search path as the pattern for the requests that follow.
 func (d *DiskDevice) startListing(of *openFile, path string) error {
 	pattern := path
 	if i := strings.LastIndexAny(path, `\/`); i >= 0 {

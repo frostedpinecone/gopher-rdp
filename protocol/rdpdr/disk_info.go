@@ -63,8 +63,7 @@ func (d *DiskDevice) volumeInformation(class uint32) ([]byte, bool) {
 		return le.AppendUint32(le.AppendUint32(buf, 8), 512), true
 	case FileFsFullSizeInformation:
 		// TotalAllocationUnits, CallerAvailableAllocationUnits,
-		// ActualAvailableAllocationUnits, SectorsPerAllocationUnit and
-		// BytesPerSector.
+		// ActualAvailableAllocationUnits, SectorsPerAllocationUnit and BytesPerSector.
 		buf := le.AppendUint64(le.AppendUint64(le.AppendUint64(nil, 1<<20), 512<<10), 512<<10)
 		return le.AppendUint32(le.AppendUint32(buf, 8), 512), true
 	case FileFsAttributeInformation:
@@ -118,14 +117,12 @@ func fileInformation(class uint32, fi fs.FileInfo, deletePending bool) ([]byte, 
 	le := binary.LittleEndian
 	switch class {
 	case FileBasicInformation:
-		// CreationTime, LastAccessTime, LastWriteTime, ChangeTime and
-		// FileAttributes.
+		// CreationTime, LastAccessTime, LastWriteTime, ChangeTime and FileAttributes.
 		ft := timeToFiletime(fi.ModTime())
 		buf := le.AppendUint64(le.AppendUint64(le.AppendUint64(le.AppendUint64(nil, ft), ft), ft), ft)
 		return le.AppendUint32(buf, fileInfoToAttributes(fi)), true
 	case FileStandardInformation:
-		// AllocationSize, EndOfFile, NumberOfLinks, DeletePending and
-		// Directory.
+		// AllocationSize, EndOfFile, NumberOfLinks, DeletePending and Directory.
 		size := fileSize(fi)
 		buf := le.AppendUint32(le.AppendUint64(le.AppendUint64(nil, allocationSize(size)), size), 1)
 		return append(buf, boolByte(deletePending), boolByte(fi.IsDir())), true
@@ -137,8 +134,7 @@ func fileInformation(class uint32, fi fs.FileInfo, deletePending bool) ([]byte, 
 	}
 }
 
-// fileSize returns the size the server sees for a file: 0 for a
-// directory.
+// fileSize returns the size the server sees for a file: 0 for a directory.
 func fileSize(fi fs.FileInfo) uint64 {
 	size := fi.Size()
 	if fi.IsDir() || size < 0 {

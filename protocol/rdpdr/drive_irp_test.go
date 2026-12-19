@@ -36,8 +36,7 @@ type driveHarness struct {
 }
 
 // newDriveHarness shares a new directory holding file.txt ("hello"),
-// sub/inner.txt ("12345") and an empty directory, all modified at
-// testMtime.
+// sub/inner.txt ("12345") and an empty directory, all modified at testMtime.
 func newDriveHarness(t *testing.T, readOnly bool) *driveHarness {
 	t.Helper()
 	dh := &driveHarness{t: t, root: t.TempDir()}

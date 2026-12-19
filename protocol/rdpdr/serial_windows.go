@@ -306,8 +306,7 @@ func (s *SerialDevice) setModemLine(h *Handler, req *IORequest, handle syscall.H
 	replyResult(h, req, err)
 }
 
-// ioctlSetChars stores a SERIAL_CHARS and sets the DCB's characters from
-// it.
+// ioctlSetChars stores a SERIAL_CHARS and sets the DCB's characters from it.
 func (s *SerialDevice) ioctlSetChars(h *Handler, req *IORequest, input []byte, handle syscall.Handle) {
 	if len(input) < 6 {
 		replyZeroed(h, req, StatusInvalidParameter, lengthField)
@@ -381,8 +380,7 @@ func (s *SerialDevice) ioctlGetCommStatus(h *Handler, req *IORequest, handle sys
 	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, withLength(append(status, 0, 0)))
 }
 
-// ioctlResetDevice sets the port back to 9600 8N1 and clears the stored
-// state.
+// ioctlResetDevice sets the port back to 9600 8N1 and clears the stored state.
 func (s *SerialDevice) ioctlResetDevice(h *Handler, req *IORequest, handle syscall.Handle) {
 	_ = updateDCB(handle, (*dcb).reset) // best effort, as when the port opens
 	s.resetState()

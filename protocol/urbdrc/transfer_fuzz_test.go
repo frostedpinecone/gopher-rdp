@@ -21,8 +21,7 @@ func (d *limitDevice) ControlTransfer(bm, req uint8, value, index uint16, data [
 	return d.urbDevice.ControlTransfer(bm, req, value, index, data, timeout)
 }
 
-// BulkOrInterruptTransfer checks the buffer against the advertised
-// MaximumTransferSize.
+// BulkOrInterruptTransfer checks the buffer against MaximumTransferSize.
 func (d *limitDevice) BulkOrInterruptTransfer(ep uint8, data []byte, timeout uint32) (int, uint32) {
 	if len(data) > maxBulkTransfer {
 		d.t.Errorf("bulk transfer of %d bytes", len(data))

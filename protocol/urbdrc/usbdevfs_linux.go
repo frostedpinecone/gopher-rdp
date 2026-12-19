@@ -340,8 +340,7 @@ func (d *LinuxUSBDevice) parseConfiguration(config []byte) error {
 	return nil
 }
 
-// Descriptor returns the device descriptor read when the device was
-// opened.
+// Descriptor returns the device descriptor read when the device was opened.
 func (d *LinuxUSBDevice) Descriptor() DeviceDescriptor {
 	return d.desc
 }

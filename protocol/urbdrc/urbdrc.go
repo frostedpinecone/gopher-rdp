@@ -649,9 +649,8 @@ func (h *Handler) sendAddVirtualChannel(ctx context.Context, ds *deviceState) {
 	}
 }
 
-// sendAddDevice sends the ADD_DEVICE PDU on a per-device channel: the
-// instance, hardware, compatibility and container IDs, then
-// USB_DEVICE_CAPABILITIES.
+// sendAddDevice sends the ADD_DEVICE PDU on a per-device channel: the instance,
+// hardware, compatibility and container IDs, then USB_DEVICE_CAPABILITIES.
 func (h *Handler) sendAddDevice(channelID uint32, ds *deviceState) {
 	desc := ds.dev.Descriptor()
 	path := ds.dev.Path()
@@ -933,8 +932,8 @@ func (h *Handler) handleInternalIOControl(channelID uint32, ds *deviceState, mes
 
 // --- Helpers ---
 
-// appendCountedUTF16 appends s as a character count and null-terminated
-// UTF-16LE.
+// appendCountedUTF16 appends s, null-terminated, as UTF-16LE after its
+// character count.
 func appendCountedUTF16(buf []byte, s string) []byte {
 	return appendUTF16Chars(buf, append(utf16.Encode([]rune(s)), 0))
 }
