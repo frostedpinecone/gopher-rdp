@@ -132,8 +132,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
-    "old": "\tif c.reconnectWithTLS(x224.ProtocolSSL, 0, 0) == nil {\n\t\treturn true\n\t}",
-    "new": "\tif false && c.reconnectWithTLS(x224.ProtocolSSL, 0, 0) == nil {\n\t\treturn true\n\t}"
+    "old": "range append([]uint16{0}, tlsProbeVersions...)",
+    "new": "range tlsProbeVersions"
   },
   {
     "name": "Pass no certificates to the hook",
@@ -148,8 +148,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
-    "old": "\t\t\treturn verify(raw)\n",
-    "new": "\t\t\t_ = verify(raw)\n\t\t\treturn nil\n"
+    "old": "if err := verify(raw); err != nil {",
+    "new": "if err := verify(raw); false && err != nil {"
   },
   {
     "name": "Let the TLS handshake run without a limit",

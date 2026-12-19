@@ -156,8 +156,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
-    "old": "\t\treturn fmt.Errorf(\"%w: MCS Disconnect Provider Ultimatum (reason=%d)\", ErrDisconnected, reason)",
-    "new": "\t\t_ = reason\n\t\treturn nil"
+    "old": "if errors.Is(err, ErrDisconnected) {\n\t\t\treturn err\n\t\t}",
+    "new": "if false && errors.Is(err, ErrDisconnected) {\n\t\t\treturn err\n\t\t}"
   },
   {
     "name": "Treat the I/O channel as a virtual channel",

@@ -65,7 +65,28 @@ It illustrates the lifecycle with a placeholder host and no credentials.
 5. Without automatic reconnection you can wait on `Done()`. A disconnect
    closes the current channel even if the client is about to retry. With
    reconnect enabled, track `OnReconnecting`, `OnReconnected` and
-   `OnDisconnect`. A server-initiated disconnect ends the session.
+   `OnDisconnect`.
+
+### When recovery stops
+
+`AutoReconnect` applies after a connection has succeeded. A lost
+connection or heartbeat timeout starts recovery. A dropped TLS
+handshake can be retried. The following events stop recovery even
+when the retry count is unlimited.
+
+| Event | What the caller receives |
+| --- | --- |
+| The certificate verifier rejects the peer, including on a later handshake | `ErrTLSFailed` and the verifier's original error |
+| The server rejects the credentials | `ErrAuthFailed` and the server's reason |
+| NLA fails after sending credentials with `SingleAuthAttempt` enabled | `ErrAuthFailed` with the underlying failure |
+| The server disconnects or logs off the session | `ErrDisconnected` with the server's reason |
+| The server redirects the session | `ErrServerRedirect` and a `*RedirectError` with the target. The caller decides whether to connect there. |
+
+An initial `Connect` returns the error directly. During recovery
+`OnDisconnect` receives the error once. Use `errors.Is` for the
+[error values](../errors.go) and `errors.As` for the redirect details.
+If transient failures exhaust a finite retry limit, the callback
+receives `ErrReconnectFailed`.
 
 Call `Close()` to stop automatic recovery, including from
 `OnReconnecting`. It cancels the retry delay or pending dial and closes

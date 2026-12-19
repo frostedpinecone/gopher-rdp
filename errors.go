@@ -25,6 +25,10 @@ var (
 	ErrServerRedirect         = errors.New("server redirection")
 )
 
+// errCertificateRejected distinguishes the application's verdict from
+// an interrupted TLS handshake. The original verifier error is wrapped too.
+var errCertificateRejected = errors.New("server certificate rejected")
+
 // errBitmapFormat reports an uncompressed bitmap whose depth or length
 // does not describe complete rows.
 var errBitmapFormat = errors.New("unsupported bitmap layout")

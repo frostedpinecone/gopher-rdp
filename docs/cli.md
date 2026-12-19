@@ -50,6 +50,10 @@ for full commands.
 | `-auto-reconnect` | on | Toggle automatic reconnection |
 | `-reconnect-attempts` | 0 | Max reconnect attempts (0 = unlimited) |
 
+The retry limit applies to unexpected connection loss. Even with
+unlimited retries, rejected credentials, a server disconnect or a
+redirect stop automatic retries to that host.
+
 ## Visual effects
 
 The CLI enables all visual effects by default. To turn one off, use

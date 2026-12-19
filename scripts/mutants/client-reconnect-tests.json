@@ -36,8 +36,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestCloseDuringReconnectSetup$",
-    "old": "default:\n\t\tclose(c.done)\n\t}\n\tif c.reconnecting",
-    "new": "default:\n\t}\n\tif c.reconnecting"
+    "old": "\tc.cancel()\n\tc.closeDone()\n\tif c.reconnecting",
+    "new": "\tc.cancel()\n\tif c.reconnecting"
   },
   {
     "name": "Keep the stalled setup socket open",

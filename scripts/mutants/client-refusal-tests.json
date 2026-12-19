@@ -1,0 +1,226 @@
+[
+  {
+    "name": "Lose the reason the certificate verifier refused the server",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestConnectRejectsCertificate$",
+    "old": "return fmt.Errorf(\"%w: %w\", errCertificateRejected, err)",
+    "new": "return errCertificateRejected"
+  },
+  {
+    "name": "Treat verifier rejection as a transient handshake error",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestConnectRejectsCertificate$",
+    "old": "if errors.Is(err, errCertificateRejected) {",
+    "new": "if false && errors.Is(err, errCertificateRejected) {"
+  },
+  {
+    "name": "Try another version after a verifier rejects a probe",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestConnectRejectsCertificate$/^NLA_probe$",
+    "old": "if !c.mayRetryAuth(reconnErr) {",
+    "new": "if false && !c.mayRetryAuth(reconnErr) {"
+  },
+  {
+    "name": "Ignore a certificate refusal during TLS fallback",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestConnectRejectsCertificate$/^TLS_fallback$",
+    "old": "if err := c.reconnectWithTLS(x224.ProtocolSSL, version, version); err == nil || !c.mayRetryAuth(err) {",
+    "new": "if err := c.reconnectWithTLS(x224.ProtocolSSL, version, version); err == nil {"
+  },
+  {
+    "name": "Retry a rejected authentication on a new connection",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestReconnectRefusal$",
+    "old": "!errors.Is(err, ErrServerRedirect) && c.mayRetryAuth(err)",
+    "new": "!errors.Is(err, ErrServerRedirect)"
+  },
+  {
+    "name": "Skip the refusal check in the outer reconnect loop",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestReconnectRefusal$",
+    "old": "c.lifetime.Err() != nil || !c.mayReconnect(err)",
+    "new": "c.lifetime.Err() != nil"
+  },
+  {
+    "name": "Ignore SingleAuthAttempt when retrying a connection",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestReconnectSingleAuthAttempt$",
+    "old": "return !c.opts.SingleAuthAttempt || !errors.Is(err, nla.ErrCredentialsSent)",
+    "new": "return true"
+  },
+  {
+    "name": "Stop even if the TLS transport failed before verification",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestReconnectAfterTLSLoss$",
+    "old": "if errors.Is(err, errCertificateRejected) {",
+    "new": "if errors.Is(err, ErrTLSFailed) {"
+  },
+  {
+    "name": "Redial after an explicit disconnect",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestServerEndsSession$",
+    "old": "return !errors.Is(err, ErrDisconnected) && !errors.Is(err, ErrServerRedirect)",
+    "new": "return !errors.Is(err, ErrServerRedirect)"
+  },
+  {
+    "name": "Retry the old host after redirection",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestServerEndsSession$",
+    "old": "!errors.Is(err, ErrServerRedirect) && c.mayRetryAuth(err)",
+    "new": "c.mayRetryAuth(err)"
+  },
+  {
+    "name": "Ignore server instructions on the active connection",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestServerEndsSession$/^active$",
+    "old": "if c.opts.AutoReconnect && c.mayReconnect(err) {",
+    "new": "if c.opts.AutoReconnect {"
+  },
+  {
+    "name": "Discard a redirect during finalization",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestServerEndsSession$/^finalizing$/^redirect$",
+    "old": "_, kind, _, err := c.decodeSharePDU(userData)",
+    "new": "_, kind, _, err := c.decodeSharePDU(userData)\n\tif errors.Is(err, ErrServerRedirect) {\n\t\terr = nil\n\t}"
+  },
+  {
+    "name": "Lose the active connection's terminal error",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestServerEndsSession$/^active$/^logoff$",
+    "old": "return c.handleSlowPathPDU(userData)",
+    "new": "_ = c.handleSlowPathPDU(userData)"
+  },
+  {
+    "name": "Treat a nonzero Set Error Info code as retryable",
+    "file": "client.go",
+    "package": ".",
+    "run": "^FuzzSessionOutcome$",
+    "old": "if code := binary.LittleEndian.Uint32(payload); code != 0 {",
+    "new": "if code := binary.LittleEndian.Uint32(payload); false && code != 0 {"
+  },
+  {
+    "name": "Drop the reason supplied by the MCS disconnect",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestServerEndsSession$/^active$/^disconnect$",
+    "old": "ErrDisconnected, reason)",
+    "new": "ErrDisconnected, reason+1)"
+  },
+  {
+    "name": "Ignore a disconnect before the MCS connect response",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSetupDisconnect$/^connect$",
+    "old": "c.decodeMCS(resp)\n\tif err != nil {\n\t\treturn nil, nil, nil, err",
+    "new": "x224.DecodeDataTPDU(resp)\n\tif err != nil {\n\t\treturn nil, nil, nil, err"
+  },
+  {
+    "name": "Ignore a disconnect during user attachment",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSetupDisconnect$/^attach$",
+    "old": "c.decodeMCS(resp)\n\tif err != nil {\n\t\treturn fmt.Errorf(\"%w: %w\", ErrMCSConnectFailed, err)",
+    "new": "x224.DecodeDataTPDU(resp)\n\tif err != nil {\n\t\treturn fmt.Errorf(\"%w: %w\", ErrMCSConnectFailed, err)"
+  },
+  {
+    "name": "Ignore a disconnect while joining a channel",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSetupDisconnect$/^join$",
+    "old": "c.decodeMCS(resp)\n\tif err != nil {\n\t\treturn fmt.Errorf(\"%w: %w\", ErrMCSChannelJoinFailed, err)",
+    "new": "x224.DecodeDataTPDU(resp)\n\tif err != nil {\n\t\treturn fmt.Errorf(\"%w: %w\", ErrMCSChannelJoinFailed, err)"
+  },
+  {
+    "name": "Ignore a disconnect during licensing",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSetupDisconnect$/^license$",
+    "old": "c.decodeMCS(resp)\n\tif err != nil {\n\t\treturn 0, nil, err",
+    "new": "x224.DecodeDataTPDU(resp)\n\tif err != nil {\n\t\treturn 0, nil, err"
+  },
+  {
+    "name": "Ignore a disconnect in place of Demand Active",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSetupDisconnect$/^capabilities$",
+    "old": "c.decodeMCS(data)\n\t\tif err != nil {\n\t\t\treturn 0, nil, err",
+    "new": "x224.DecodeDataTPDU(data)\n\t\tif err != nil {\n\t\t\treturn 0, nil, err"
+  },
+  {
+    "name": "Drop an enhanced redirect during activation",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSetupDisconnect$/^redirect$",
+    "old": "control, _, rest, err := c.decodeSharePDU(userData)",
+    "new": "control, _, rest, err := c.decodeSharePDU(userData)\n\tif errors.Is(err, ErrServerRedirect) {\n\t\terr = nil\n\t}"
+  },
+  {
+    "name": "Drop a standard redirect during reactivation",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSetupDisconnect$/^reactivation$",
+    "old": "return sc.PDUType, 0, nil, c.redirectError(rest, false)",
+    "new": "return sc.PDUType, 0, nil, nil"
+  },
+  {
+    "name": "Ignore a failure while activating the desktop again",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestDrawingOrderReactivation$",
+    "old": "\"reactivation: capabilities exchange failed\", slog.Any(\"err\", err))\n\t\treturn err",
+    "new": "\"reactivation: capabilities exchange failed\", slog.Any(\"err\", err))\n\t\treturn nil"
+  },
+  {
+    "name": "Leave the failed reconnect's Done open",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestReconnectRefusal$",
+    "old": "c.closed = true\n\t\tc.closeDone()",
+    "new": "c.closed = true"
+  },
+  {
+    "name": "Leave devices open after the server ends a reconnect",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestServerEndsSession$/^finalizing$",
+    "old": "c.setState(StateDisconnected)\n\t\tc.closeHandlers()",
+    "new": "c.setState(StateDisconnected)"
+  },
+  {
+    "name": "Leave devices open after an active disconnect",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestServerEndsSession$/^active$",
+    "old": "c.waitForReceiver()\n\t\t}\n\t\tc.closeHandlers()",
+    "new": "c.waitForReceiver()\n\t\t}"
+  },
+  {
+    "name": "Release a device while a timed-out reader is still dispatching",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHeartbeatTerminalCleanup$",
+    "old": "if errors.Is(err, ErrHeartbeatTimeout) {",
+    "new": "if false && errors.Is(err, ErrHeartbeatTimeout) {"
+  },
+  {
+    "name": "Leave the active connection open after a server disconnect",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestServerEndsSession$/^active$/^disconnect$",
+    "old": "c.setState(StateDisconnected)\n\t\tc.closeTransport()",
+    "new": "c.setState(StateDisconnected)"
+  }
+]

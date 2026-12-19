@@ -191,6 +191,12 @@
 - `Client.Close` now cancels automatic reconnects and reconnects for
   resize, including during the retry delay, dialing and session setup.
   Previously the client could connect again after the application closed it.
+- A certificate refusal now stops TLS and CredSSP probes, including
+  fallback to TLS alone. Automatic recovery stops on certificate or
+  credential refusal, a server disconnect or a redirect. The caller
+  receives the original reason, including the target of a redirect.
+  `SingleAuthAttempt` also stops recovery if NLA fails after sending
+  credentials.
 
 ## Inherited upstream history
 

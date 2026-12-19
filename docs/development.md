@@ -238,6 +238,12 @@ The repository includes targeted mutation cases.
   resize. The [tests](../client_reconnect_test.go) use in-memory sockets
   and a simulated clock to close the client on either side of the final
   handshake and check which callbacks run.
+- [Refusal cases](../scripts/mutants/client-refusal-tests.json) check
+  that certificate and credential refusals, server disconnects and
+  redirects stop retries. The [local tests](../client_refusal_test.go)
+  count connections, check the error delivered to the application and
+  complete a retry after a dropped TLS handshake. `FuzzSessionOutcome`
+  checks which Share Data messages signal a server disconnect.
 - [Receive path cases](../scripts/mutants/client-receive-tests.json)
   check static virtual channel reassembly and its limits, bulk
   compression, fast-path fragments and the receive loop's dispatch.

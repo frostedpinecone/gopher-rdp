@@ -2,6 +2,8 @@ package rdp
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"slices"
 	"testing"
 
@@ -38,7 +40,9 @@ func TestDrawingOrderReactivation(t *testing.T) {
 	c.orderState.Bounds.Left = 11
 	var atResize orders.DecoderState
 	c.OnResize(func(_, _ int) { atResize = c.orderState })
-	c.handleReactivation()
+	if err := c.handleReactivation(); !errors.Is(err, io.EOF) {
+		t.Fatalf("reactivation with no server reply: %v", err)
+	}
 	if atResize != (orders.DecoderState{LastOrderType: 1}) {
 		t.Fatalf("order type %d and bounds %v at resize", atResize.LastOrderType, atResize.Bounds)
 	}

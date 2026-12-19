@@ -484,17 +484,15 @@ func (c *Client) authenticateNLA(tlsErr error) error {
 	}
 	c.log.LogAttrs(context.Background(), slog.LevelWarn, "all CredSSP attempts failed, falling back to TLS-only",
 		slog.Any("lastError", err))
-	if c.fallbackToTLS() {
-		return nil
-	}
-	// The server requires NLA: report the CredSSP error.
-	return err
+	return c.fallbackToTLS(err)
 }
 
-// mayRetryAuth reports whether CredSSP may run again after err: not when
-// the server refused the credentials, nor when SingleAuthAttempt is set
-// and the server already received them. Both errors wrap ErrAuthFailed.
+// mayRetryAuth applies the same certificate and credential policy to
+// version probes, TLS fallback and subsequent automatic reconnects.
 func (c *Client) mayRetryAuth(err error) bool {
+	if errors.Is(err, errCertificateRejected) {
+		return false
+	}
 	if errors.Is(err, nla.ErrCredentialsFatal) {
 		return false
 	}
@@ -514,6 +512,9 @@ func (c *Client) probeCredSSP(err error) error {
 		for _, version := range credsspProbeVersions {
 			c.log.LogAttrs(ctx, slog.LevelInfo, "retrying CredSSP", slog.String("tls", name), slog.Int("credsspVersion", version))
 			if reconnErr := c.reconnectWithTLS(x224.ProtocolSSL|x224.ProtocolHybrid, tlsVersion, tlsVersion); reconnErr != nil {
+				if !c.mayRetryAuth(reconnErr) {
+					return reconnErr
+				}
 				c.log.LogAttrs(ctx, slog.LevelDebug, "TLS handshake failed", slog.String("tls", name), slog.Any("error", reconnErr))
 				break
 			}
@@ -527,18 +528,18 @@ func (c *Client) probeCredSSP(err error) error {
 }
 
 // fallbackToTLS reconnects with TLS alone, first with the versions the
-// server prefers, then pinned to each version from TLS 1.3 down.
-func (c *Client) fallbackToTLS() bool {
-	if c.reconnectWithTLS(x224.ProtocolSSL, 0, 0) == nil {
-		return true
-	}
-	for _, version := range tlsProbeVersions {
-		c.log.LogAttrs(context.Background(), slog.LevelInfo, "retrying TLS-only", slog.String("tls", tls.VersionName(version)))
-		if c.reconnectWithTLS(x224.ProtocolSSL, version, version) == nil {
-			return true
+// server prefers, then pinned to each version from TLS 1.3 down. Keep
+// the CredSSP failure unless a verifier refuses the new connection.
+func (c *Client) fallbackToTLS(authErr error) error {
+	for _, version := range append([]uint16{0}, tlsProbeVersions...) {
+		if version != 0 {
+			c.log.LogAttrs(context.Background(), slog.LevelInfo, "retrying TLS-only", slog.String("tls", tls.VersionName(version)))
+		}
+		if err := c.reconnectWithTLS(x224.ProtocolSSL, version, version); err == nil || !c.mayRetryAuth(err) {
+			return err
 		}
 	}
-	return false
+	return authErr
 }
 
 // joinSession runs the MCS, security, licensing, capability and
@@ -718,7 +719,10 @@ func (c *Client) upgradeTLS() error {
 			for i, cert := range state.PeerCertificates {
 				raw[i] = cert.Raw
 			}
-			return verify(raw)
+			if err := verify(raw); err != nil {
+				return fmt.Errorf("%w: %w", errCertificateRejected, err)
+			}
+			return nil
 		}
 	}
 
@@ -940,6 +944,20 @@ func connectInitialPDU(gccRequest []byte) *mcs.ConnectInitial {
 	}
 }
 
+// decodeMCS recognizes a server disconnect in place of any expected
+// reply, before a phase-specific decoder can turn it into a parse error.
+func (c *Client) decodeMCS(data []byte) ([]byte, error) {
+	payload, err := x224.DecodeDataTPDU(data)
+	if err != nil {
+		return nil, fmt.Errorf("decoding X.224 DT: %w", err)
+	}
+	if mcs.PDUType(payload) == mcs.DomainMCSPDUDisconnectProviderUltimatum {
+		reason, _ := mcs.DecodeDisconnectProviderUltimatum(c.logMcs, payload)
+		return nil, fmt.Errorf("%w: MCS Disconnect Provider Ultimatum (reason=%d)", ErrDisconnected, reason)
+	}
+	return payload, nil
+}
+
 // readConnectResponse reads the MCS Connect Response and returns the
 // server's core, security and network data.
 func (c *Client) readConnectResponse() (*mcs.ServerCoreData, *mcs.ServerSecurityData, *mcs.ServerNetworkData, error) {
@@ -947,9 +965,9 @@ func (c *Client) readConnectResponse() (*mcs.ServerCoreData, *mcs.ServerSecurity
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to read MCS Connect Response: %w", err)
 	}
-	mcsPayload, err := x224.DecodeDataTPDU(resp)
+	mcsPayload, err := c.decodeMCS(resp)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("failed to parse X.224 DT: %w", err)
+		return nil, nil, nil, err
 	}
 	cr, err := mcs.DecodeConnectResponse(c.logMcs, mcsPayload)
 	if err != nil {
@@ -986,7 +1004,7 @@ func (c *Client) mcsAttachUser() error {
 		return fmt.Errorf("%w: failed to read Attach User Confirm: %w", ErrMCSConnectFailed, err)
 	}
 
-	mcsPayload, err := x224.DecodeDataTPDU(resp)
+	mcsPayload, err := c.decodeMCS(resp)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrMCSConnectFailed, err)
 	}
@@ -1034,7 +1052,7 @@ func (c *Client) mcsJoinChannel(channelID uint16) error {
 			ErrMCSChannelJoinFailed, channelID, err)
 	}
 
-	mcsPayload, err := x224.DecodeDataTPDU(resp)
+	mcsPayload, err := c.decodeMCS(resp)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrMCSChannelJoinFailed, err)
 	}
@@ -1057,9 +1075,9 @@ func (c *Client) readDataPDU() (channelID uint16, userData []byte, err error) {
 		return 0, nil, fmt.Errorf("reading TPKT: %w", err)
 	}
 
-	mcsPayload, err := x224.DecodeDataTPDU(resp)
+	mcsPayload, err := c.decodeMCS(resp)
 	if err != nil {
-		return 0, nil, fmt.Errorf("decoding X.224 DT: %w", err)
+		return 0, nil, err
 	}
 
 	return mcs.DecodeSendDataIndication(c.logMcs, mcsPayload)
@@ -1208,15 +1226,9 @@ func (c *Client) readDecryptedPDU() (channelID uint16, payload []byte, err error
 		}
 
 		// Slow-path TPKT packet
-		mcsPayload, err := x224.DecodeDataTPDU(data)
+		mcsPayload, err := c.decodeMCS(data)
 		if err != nil {
-			return 0, nil, fmt.Errorf("decoding X.224 DT: %w", err)
-		}
-
-		// Check for MCS Disconnect Provider Ultimatum before assuming SDI.
-		if mcs.PDUType(mcsPayload) == mcs.DomainMCSPDUDisconnectProviderUltimatum {
-			reason, _ := mcs.DecodeDisconnectProviderUltimatum(c.logMcs, mcsPayload)
-			return 0, nil, fmt.Errorf("%w: MCS Disconnect Provider Ultimatum (reason=%d)", ErrDisconnected, reason)
+			return 0, nil, err
 		}
 
 		channelID, userData, err := mcs.DecodeSendDataIndication(c.logMcs, mcsPayload)
@@ -1417,14 +1429,14 @@ func (c *Client) handleCapabilitiesExchange() error {
 			ErrCapabilitiesFailed, channelID, c.ioChannelID)
 	}
 
-	hdr, rest, err := pdu.DecodeShareControlHeader(c.logPdu, userData)
+	control, _, rest, err := c.decodeSharePDU(userData)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrCapabilitiesFailed, err)
 	}
 
-	if hdr.PDUType != pdu.TypeDemandActive {
+	if control != pdu.TypeDemandActive {
 		return fmt.Errorf("%w: expected Demand Active (0x%04X), got 0x%04X",
-			ErrCapabilitiesFailed, pdu.TypeDemandActive, hdr.PDUType)
+			ErrCapabilitiesFailed, pdu.TypeDemandActive, control)
 	}
 
 	da, err := pdu.DecodeDemandActive(c.logPdu, rest)
@@ -1648,24 +1660,40 @@ func (c *Client) readFinalizationPDU() (uint8, error) {
 		c.handleVirtualChannelData(channelID, userData)
 		return 0, nil
 	}
-	_, rest, err := pdu.DecodeShareControlHeader(c.logPdu, userData)
+	_, kind, _, err := c.decodeSharePDU(userData)
+	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "finalization PDU", slog.Int("pduType2", int(kind)))
+	return kind, err
+}
+
+// decodeSharePDU recognizes redirects and server disconnects both during
+// activation and on an active desktop. A Share Data PDU retains its type
+// even if the compressed payload cannot be expanded.
+func (c *Client) decodeSharePDU(data []byte) (control uint16, kind uint8, payload []byte, err error) {
+	sc, rest, err := pdu.DecodeShareControlHeader(c.logPdu, data)
 	if err != nil {
-		return 0, err
+		return 0, 0, nil, err
+	}
+	switch sc.PDUType & 0x000F {
+	case pdu.TypeRedirect & 0x000F:
+		return sc.PDUType, 0, nil, c.redirectError(rest, false)
+	case pdu.TypeEnhancedRedirect & 0x000F:
+		return sc.PDUType, 0, nil, c.redirectError(rest, true)
+	case pdu.TypeData & 0x000F:
+		// Read the inner Share Data header below.
+	default:
+		return sc.PDUType, 0, rest, nil
 	}
 	hdr, payload, err := pdu.DecodeShareDataHeader(c.logPdu, rest)
 	if err != nil {
-		return 0, err
+		return 0, 0, nil, err
 	}
-	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "finalization PDU", slog.Int("pduType2", int(hdr.PDUType2)))
-	// A payload that cannot be expanded is nil, so its error code is
-	// unknown and ignored.
 	payload, _ = c.bulkDecompress(c.logPdu, payload, hdr.CompressedType)
 	if hdr.PDUType2 == pdu.PDUType2SetErrorInfo && len(payload) >= 4 {
 		if code := binary.LittleEndian.Uint32(payload); code != 0 {
-			return 0, fmt.Errorf("server error info: 0x%08X (%s)", code, pdu.ErrorInfoName(code))
+			return 0, 0, nil, fmt.Errorf("%w: server error info: 0x%08X (%s)", ErrDisconnected, code, pdu.ErrorInfoName(code))
 		}
 	}
-	return hdr.PDUType2, nil
+	return sc.PDUType, hdr.PDUType2, payload, nil
 }
 
 // receiveLoop reads server PDUs in a background goroutine and dispatches them.
@@ -1700,15 +1728,15 @@ func (c *Client) receiveLoop() {
 // returns an error when the server ends the session; malformed packets
 // are logged and skipped.
 func (c *Client) handleSlowPathPacket(data []byte) error {
-	mcsPayload, err := x224.DecodeDataTPDU(data)
+	mcsPayload, err := c.decodeMCS(data)
 	if err != nil {
+		if errors.Is(err, ErrDisconnected) {
+			return err
+		}
 		c.logX224.LogAttrs(context.Background(), slog.LevelWarn, "receiveLoop: bad X.224 DT", slog.Any("err", err))
 		return nil
 	}
 	switch mcs.PDUType(mcsPayload) {
-	case mcs.DomainMCSPDUDisconnectProviderUltimatum:
-		reason, _ := mcs.DecodeDisconnectProviderUltimatum(c.logMcs, mcsPayload)
-		return fmt.Errorf("%w: MCS Disconnect Provider Ultimatum (reason=%d)", ErrDisconnected, reason)
 	case mcs.DomainMCSPDUSendDataIndication:
 		channelID, userData, err := mcs.DecodeSendDataIndication(c.logMcs, mcsPayload)
 		if err != nil {
@@ -1723,7 +1751,7 @@ func (c *Client) handleSlowPathPacket(data []byte) error {
 			c.handleVirtualChannelData(channelID, userData)
 			return nil
 		}
-		c.handleSlowPathPDU(userData)
+		return c.handleSlowPathPDU(userData)
 	default:
 		c.logMcs.LogAttrs(context.Background(), slog.LevelWarn, "receiveLoop: unhandled MCS PDU type", util.Hex2("type", mcs.PDUType(mcsPayload)))
 	}
@@ -1888,6 +1916,12 @@ func (c *Client) clearDrawing() {
 	c.scrBltBuf = nil
 }
 
+// mayReconnect keeps explicit refusals and redirects out of the retry
+// loop, whether they arrived on the old connection or during setup.
+func (c *Client) mayReconnect(err error) bool {
+	return !errors.Is(err, ErrDisconnected) && !errors.Is(err, ErrServerRedirect) && c.mayRetryAuth(err)
+}
+
 // reconnectLoop attempts to re-establish the connection with retries.
 func (c *Client) reconnectLoop() {
 	limit := c.opts.MaxReconnectAttempts
@@ -1903,7 +1937,7 @@ func (c *Client) reconnectLoop() {
 		}
 		c.resetForReconnect()
 		if err := c.Connect(); err != nil {
-			if c.lifetime.Err() != nil {
+			if c.lifetime.Err() != nil || !c.mayReconnect(err) {
 				c.finishReconnect(err)
 				return
 			}
@@ -1931,9 +1965,12 @@ func (c *Client) finishReconnect(err error) {
 	}
 	if err != nil {
 		c.closed = true
+		c.closeDone()
 	}
 	c.closeMu.Unlock()
 	if err != nil {
+		c.setState(StateDisconnected)
+		c.closeHandlers()
 		if fn := loadCallback(c, &c.onDisconnect); fn != nil {
 			fn(err)
 		}
@@ -1983,8 +2020,7 @@ func (c *Client) handleDisconnect(err error) {
 	// Close done to stop receiveLoop, keepAliveLoop, heartbeatLoop.
 	close(c.done)
 
-	// Server-initiated disconnect (logoff, admin kick) — don't reconnect.
-	if c.opts.AutoReconnect && !errors.Is(err, ErrDisconnected) {
+	if c.opts.AutoReconnect && c.mayReconnect(err) {
 		c.reconnecting = true
 		c.closeMu.Unlock()
 		if fn := loadCallback(c, &c.onReconnecting); fn != nil {
@@ -1994,6 +2030,14 @@ func (c *Client) handleDisconnect(err error) {
 	} else {
 		c.closed = true
 		c.closeMu.Unlock()
+		c.setState(StateDisconnected)
+		c.closeTransport()
+		// Only the heartbeat runs outside the reader. Interrupt its
+		// socket before waiting for any pending dispatch to finish.
+		if errors.Is(err, ErrHeartbeatTimeout) {
+			c.waitForReceiver()
+		}
+		c.closeHandlers()
 		if fn := loadCallback(c, &c.onDisconnect); fn != nil {
 			fn(err)
 		}
@@ -2020,53 +2064,27 @@ func (c *Client) decryptSlowPath(data []byte) []byte {
 	return rest
 }
 
-// handleSlowPathPDU decodes a Share Control + Share Data PDU and dispatches
-// on the inner pduType2. data has already been decrypted by decryptSlowPath.
-func (c *Client) handleSlowPathPDU(data []byte) {
+// handleSlowPathPDU dispatches decrypted updates on the I/O channel.
+// Return terminal events to the receive loop so it stops reading.
+func (c *Client) handleSlowPathPDU(data []byte) error {
 	if data == nil {
-		return
+		return nil
 	}
-
-	scHdr, rest, err := pdu.DecodeShareControlHeader(c.logPdu, data)
+	control, kind, payload, err := c.decodeSharePDU(data)
 	if err != nil {
-		c.logPdu.LogAttrs(context.Background(), slog.LevelWarn, "receiveLoop: bad share control header", slog.Any("err", err))
-		return
+		if errors.Is(err, ErrServerRedirect) || errors.Is(err, ErrDisconnected) {
+			return err
+		}
+		c.logPdu.LogAttrs(context.Background(), slog.LevelWarn, "receiveLoop: bad share PDU", slog.Any("err", err))
+		return nil
 	}
-
-	// Match on low 4 bits (PDU type) ignoring version in high bits
-	switch scHdr.PDUType & 0x000F {
-	case pdu.TypeDeactivateAll & 0x000F:
-		c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "received Deactivate All PDU")
-		// Server reactivation: re-run capabilities exchange + finalization.
-		// This happens during RDPEDISP resize AND during normal login on legacy servers
-		// (e.g. Windows Server 2003 reactivates after initial desktop draw).
-		c.handleReactivation()
-		return
-	case pdu.TypeRedirect & 0x000F:
-		c.handleRedirectPDU(rest, false)
-		return
-	case pdu.TypeEnhancedRedirect & 0x000F:
-		c.handleRedirectPDU(rest, true)
-		return
-	case pdu.TypeData & 0x000F:
-		// fall through to share data handling below
-	default:
-		return
+	if control&0x000F == pdu.TypeDeactivateAll&0x000F {
+		return c.handleReactivation()
 	}
-
-	sdHdr, payload, err := pdu.DecodeShareDataHeader(c.logPdu, rest)
-	if err != nil {
-		c.logPdu.LogAttrs(context.Background(), slog.LevelWarn, "receiveLoop: bad share data header", slog.Any("err", err))
-		return
+	if payload == nil {
+		return nil
 	}
-
-	// MPPC bulk decompression (MS-RDPBCGR 3.1.8.4.2)
-	payload, ok := c.bulkDecompress(c.logPdu, payload, sdHdr.CompressedType)
-	if !ok {
-		return
-	}
-
-	switch sdHdr.PDUType2 {
+	switch kind {
 	case pdu.PDUType2Update:
 		c.handleUpdatePDU(payload)
 	case pdu.PDUType2Pointer:
@@ -2075,16 +2093,8 @@ func (c *Client) handleSlowPathPDU(data []byte) {
 		c.handleSaveSessionInfo(payload)
 	case pdu.PDUType2AutoReconnectStatus:
 		c.logPdu.LogAttrs(context.Background(), slog.LevelWarn, "auto-reconnect using cookie failed")
-	case pdu.PDUType2SetErrorInfo:
-		if len(payload) >= 4 {
-			code := binary.LittleEndian.Uint32(payload[0:4])
-			if code != 0 {
-				c.logPdu.LogAttrs(context.Background(), slog.LevelWarn, "server Set Error Info", util.Hex8("code", code), slog.String("name", pdu.ErrorInfoName(code)))
-			}
-		}
-	default:
-		// Ignore other pduType2 values
 	}
+	return nil
 }
 
 // handleSaveSessionInfo processes TS_SAVE_SESSION_INFO_PDU_DATA
@@ -2147,17 +2157,17 @@ func (c *Client) handleSaveSessionInfo(data []byte) {
 	c.logPdu.LogAttrs(context.Background(), slog.LevelInfo, "saved auto-reconnect cookie", slog.Int("logonID", int(arc.LogonID)))
 }
 
-// handleRedirectPDU parses a Server Redirection PDU and disconnects with
-// a RedirectError so the caller can reconnect to the target server.
-func (c *Client) handleRedirectPDU(data []byte, enhanced bool) {
+// redirectError preserves the target for the caller. Ignore malformed
+// redirects and LB_NOREDIRECT messages as on an active connection.
+func (c *Client) redirectError(data []byte, enhanced bool) error {
 	ri, err := pdu.DecodeRedirectPDU(data, enhanced)
 	if err != nil {
 		c.logPdu.LogAttrs(context.Background(), slog.LevelWarn, "failed to parse redirect PDU", slog.Any("err", err))
-		return
+		return nil
 	}
 	if ri.Server == "" {
 		c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "redirect PDU with LB_NOREDIRECT, ignoring")
-		return
+		return nil
 	}
 	c.logPdu.LogAttrs(context.Background(), slog.LevelInfo, "server redirection",
 		slog.String("server", ri.Server),
@@ -2166,7 +2176,7 @@ func (c *Client) handleRedirectPDU(data []byte, enhanced bool) {
 		slog.Bool("hasLBInfo", len(ri.LoadBalanceInfo) > 0),
 		slog.Bool("hasPassword", len(ri.Password) > 0))
 
-	c.handleDisconnect(&RedirectError{Info: ri})
+	return &RedirectError{Info: ri}
 }
 
 // RedirectError wraps a server redirection with the parsed redirect info.
@@ -2192,7 +2202,7 @@ func (e *RedirectError) Unwrap() error {
 // capability renegotiation.
 // We re-run capabilities exchange + finalization without disconnecting
 // (MS-RDPBCGR 1.3.1.3 Deactivation-Reactivation Sequence).
-func (c *Client) handleReactivation() {
+func (c *Client) handleReactivation() error {
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "reactivation: waiting for new Demand Active")
 
 	// Reset order state and resize framebuffer BEFORE capabilities exchange.
@@ -2213,17 +2223,16 @@ func (c *Client) handleReactivation() {
 	// Read the new Demand Active from the server
 	if err := c.handleCapabilitiesExchange(); err != nil {
 		c.log.LogAttrs(context.Background(), slog.LevelError, "reactivation: capabilities exchange failed", slog.Any("err", err))
-		c.handleDisconnect(err)
-		return
+		return err
 	}
 
 	if err := c.handleFinalization(); err != nil {
 		c.log.LogAttrs(context.Background(), slog.LevelError, "reactivation: finalization failed", slog.Any("err", err))
-		c.handleDisconnect(err)
-		return
+		return err
 	}
 
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "reactivation complete", slog.Int("width", int(c.opts.Width)), slog.Int("height", int(c.opts.Height)))
+	return nil
 }
 
 // sendInputSynchronize sends a TS_INPUT_EVENT with
@@ -3487,9 +3496,10 @@ func (c *Client) OnDynChannel(fn func(name string, ch *dvc.DynChannel)) {
 	c.cbMu.Unlock()
 }
 
-// OnDisconnect sets the callback for disconnection events. With
-// auto-reconnect enabled, this only fires after all attempts are
-// exhausted.
+// OnDisconnect sets the callback for a terminal disconnect. With automatic
+// reconnect enabled it reports exhausted retries, or the original failure
+// if the server ends or redirects the session, credentials are refused,
+// or the certificate verifier rejects the server. Local Close is silent.
 func (c *Client) OnDisconnect(fn func(error)) {
 	c.cbMu.Lock()
 	c.onDisconnect = fn
@@ -3957,6 +3967,16 @@ func (c *Client) RefreshRect(x, y, width, height int) error {
 		pdu.EncodeRefreshRect(clampUint16(x), clampUint16(y), clampUint16(x+width-1), clampUint16(y+height-1)))
 }
 
+// closeDone ends the current connection under closeMu. The previous
+// connection may already have ended while a retry is pending.
+func (c *Client) closeDone() {
+	select {
+	case <-c.done:
+	default:
+		close(c.done)
+	}
+}
+
 // Close stops the client, including any pending or in-progress reconnect.
 // It is safe to call repeatedly and from [Client.OnReconnecting].
 // The reconnect worker finishes cleanup asynchronously. Close returns
@@ -3970,11 +3990,7 @@ func (c *Client) Close() error {
 	}
 	c.closed = true
 	c.cancel()
-	select {
-	case <-c.done: // The previous connection has already ended.
-	default:
-		close(c.done)
-	}
+	c.closeDone()
 	if c.reconnecting {
 		// Interrupt blocked setup reads and writes without touching the
 		// TLS and channel handlers that the worker is still setting up.

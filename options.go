@@ -40,12 +40,12 @@ type Options struct {
 	// CredSSP: negotiation fallback, TLS-only selection, and legacy RDP Security.
 	RequireNLA bool
 	// VerifyPeerCertificate receives the server's raw certificate chain during
-	// the TLS handshake. Returning an error aborts before credentials are sent.
+	// the TLS handshake. Returning an error stops that handshake before
+	// credentials are sent and prevents further probes and automatic retries.
 	VerifyPeerCertificate func(rawCerts [][]byte) error
-	// SingleAuthAttempt stops retrying NLA with other TLS and CredSSP versions
-	// once credentials have reached the server. Each retry can count as a failed
-	// logon, so one wrong password could otherwise lock an account out sooner.
-	// Retries that happen before credentials are sent are unaffected.
+	// SingleAuthAttempt stops version probes and automatic retries when
+	// NLA fails after credentials have reached the server. It still allows
+	// recovery from an earlier network failure or a later session drop.
 	SingleAuthAttempt bool
 
 	// Display
@@ -91,7 +91,7 @@ type Options struct {
 	HeartbeatTimeout time.Duration // Max time without server data before disconnect (default: 10s)
 
 	// Auto-reconnect
-	AutoReconnect        bool // Reconnect automatically on connection loss
+	AutoReconnect        bool // Retry unexpected connection loss. See [Client.OnDisconnect].
 	MaxReconnectAttempts int  // Max reconnect attempts (0 = unlimited)
 
 	// Multi-monitor

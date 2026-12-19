@@ -184,12 +184,12 @@
     "new": "\t\tif code := binary.LittleEndian.Uint32(payload); code != 0 || true {"
   },
   {
-    "name": "Report error info as type 0",
+    "name": "Report every finalization PDU as type 0",
     "file": "client.go",
     "package": ".",
     "run": "^TestFinalization$",
-    "old": "\treturn hdr.PDUType2, nil\n}",
-    "new": "\treturn hdr.PDUType2 &^ 0xff, nil\n}"
+    "old": "\treturn kind, err\n}",
+    "new": "\treturn kind &^ 0xff, err\n}"
   },
   {
     "name": "Read compressed payloads as plain data",
