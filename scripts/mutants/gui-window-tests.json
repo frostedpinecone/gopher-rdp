@@ -510,5 +510,53 @@
     "run": "^TestChildWindow$",
     "old": "s.g.sendMsg(MsgLockKeys, []byte{byte(keys)})",
     "new": "s.g.sendMsg(MsgLockKeys, []byte{byte(keys) & 0x01})"
+  },
+  {
+    "name": "Send shortcut keys in Unicode mode as nothing",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildUnicodeWindow$",
+    "old": "\tshortcut := unicode && shortcutHeld(ebiten.IsKeyPressed)",
+    "new": "\tshortcut := false && unicode && shortcutHeld(ebiten.IsKeyPressed)"
+  },
+  {
+    "name": "Type characters during a shortcut",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildUnicodeWindow$",
+    "old": "\tif unicode && !shortcut {\n\t\tsendChars(",
+    "new": "\tif unicode {\n\t\tsendChars("
+  },
+  {
+    "name": "Drop a shortcut key's late release",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildUnicodeWindow$",
+    "old": "\t\tif !asScancode && !s.shortcutKeys[key] {",
+    "new": "\t\tif !asScancode {"
+  },
+  {
+    "name": "Mark no shortcut keys",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildUnicodeWindow$",
+    "old": "\t\t\ts.shortcutKeys[key] = unicode && !controlKeys[key]\n",
+    "new": "\t\t\ts.shortcutKeys[key] = false && unicode && !controlKeys[key]\n"
+  },
+  {
+    "name": "Keep shortcut keys marked after their release",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildUnicodeWindow$",
+    "old": "\t\t\ts.shortcutKeys[key] = false\n",
+    "new": "\t\t\ts.shortcutKeys[key] = s.shortcutKeys[key]\n"
+  },
+  {
+    "name": "Send no keys as scancodes in scancode mode",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "\t\tasScancode := !unicode || controlKeys[key] || shortcut\n",
+    "new": "\t\tasScancode := false && !unicode || controlKeys[key] || shortcut\n"
   }
 ]

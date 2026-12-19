@@ -16,6 +16,7 @@ import (
 	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/hajimehoshi/ebiten/v2"
 )
 
 // inputRecorder records the input a viewer or the broker sends, one
@@ -296,6 +297,31 @@ func TestSyncLocks(t *testing.T) {
 		sent := s.syncLocks(&r, tick.focused, tick.locks)
 		if got := strings.Join(r.recorded(), ","); got != tick.want || sent != (tick.want != "") {
 			t.Errorf("tick %d: sent %q and reported %t, want %q", i, got, sent, tick.want)
+		}
+	}
+}
+
+// TestShortcutHeld checks which held modifiers make keys shortcuts in
+// Unicode mode: Ctrl, Left Alt and the Windows keys, not Shift and not
+// Right Alt, which is AltGr on many layouts.
+func TestShortcutHeld(t *testing.T) {
+	for _, tt := range []struct {
+		held []ebiten.Key
+		want bool
+	}{
+		{nil, false},
+		{[]ebiten.Key{ebiten.KeyShiftLeft, ebiten.KeyA}, false},
+		{[]ebiten.Key{ebiten.KeyAltRight}, false},
+		{[]ebiten.Key{ebiten.KeyControlLeft}, true},
+		{[]ebiten.Key{ebiten.KeyControlRight}, true},
+		{[]ebiten.Key{ebiten.KeyAltLeft}, true},
+		{[]ebiten.Key{ebiten.KeyMetaLeft}, true},
+		{[]ebiten.Key{ebiten.KeyMetaRight}, true},
+		{[]ebiten.Key{ebiten.KeyAltRight, ebiten.KeyControlLeft}, true},
+	} {
+		pressed := func(k ebiten.Key) bool { return slices.Contains(tt.held, k) }
+		if got := shortcutHeld(pressed); got != tt.want {
+			t.Errorf("with %v held, shortcutHeld = %t, want %t", tt.held, got, tt.want)
 		}
 	}
 }

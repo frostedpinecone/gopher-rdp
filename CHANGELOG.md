@@ -416,6 +416,11 @@
   changed. Before, every session started with them all off, so the
   numpad moved the cursor instead of typing digits. The new
   `SendLockKeys` sends the states.
+- In Unicode mode the desktop viewer sends keys pressed with Ctrl, Left
+  Alt or the Windows key as keys, as the browser viewer does, so
+  shortcuts such as Ctrl+C, Ctrl+Z and Alt+F reach the session. Before,
+  only the modifier went. Right Alt, AltGr on many layouts, still types
+  characters.
 
 ## Inherited upstream history
 

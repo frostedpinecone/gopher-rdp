@@ -62,11 +62,15 @@ type inputState struct {
 	// locksSent reports whether the session has the local lock keys'
 	// states. A reconnect clears it: it turns every toggle key off.
 	locksSent atomic.Bool
+	// shortcutKeys holds the keys that Unicode mode pressed as scancodes
+	// for a shortcut, so that their releases go as scancodes too.
+	shortcutKeys [ebiten.KeyMax + 1]bool
 }
 
 // poll sends one tick's keyboard, mouse and wheel input to sink. In
-// Unicode mode, typed characters go as UTF-16 units and only the keys
-// in controlKeys as scancodes.
+// Unicode mode, typed characters go as UTF-16 units, and only the keys
+// in controlKeys and those pressed with a shortcut modifier as
+// scancodes.
 func (s *inputState) poll(sink inputSink, mode rdp.KeyboardMode) {
 	// Ebitengine reports Caps Lock and Num Lock, not Scroll Lock, which
 	// the session therefore gets as off.
@@ -78,27 +82,53 @@ func (s *inputState) poll(sink inputSink, mode rdp.KeyboardMode) {
 		locks |= rdp.NumLock
 	}
 	synced := s.syncLocks(sink, ebiten.IsFocused(), locks)
-	if mode == rdp.KeyboardUnicode {
+	unicode := mode == rdp.KeyboardUnicode
+	shortcut := unicode && shortcutHeld(ebiten.IsKeyPressed)
+	// A shortcut's keys go as scancodes. The Windows key on X11 and
+	// Option, Left Alt, on macOS still let characters through, which
+	// would type them twice.
+	if unicode && !shortcut {
 		sendChars(sink, ebiten.AppendInputChars(nil))
 	}
 	// Pause has no scancode and no release of its own; see [rdp.Client.SendPause].
 	if inpututil.IsKeyJustPressed(ebiten.KeyPause) {
 		sink.pause()
 	}
+	s.pollKeys(sink, unicode, shortcut, synced)
+	s.pollMouse(sink, synced)
+}
+
+// pollKeys sends key presses and releases as scancodes: every key's in
+// scancode mode, unicode false. In Unicode mode it sends those of the
+// keys in controlKeys, and while a shortcut modifier is held those of
+// every key, whose release then goes as a scancode too. After the lock
+// keys' Synchronize event, synced, it presses the held keys again.
+func (s *inputState) pollKeys(sink inputSink, unicode, shortcut, synced bool) {
 	for key, entry := range keyMap {
-		if mode == rdp.KeyboardUnicode && !controlKeys[key] {
+		asScancode := !unicode || controlKeys[key] || shortcut
+		if !asScancode && !s.shortcutKeys[key] {
 			continue
 		}
-		// The lock keys' Synchronize event released every key: press
-		// the held ones again.
-		if ticks := inpututil.KeyPressDuration(key); keyRepeats(ticks) || synced && ticks > 0 {
+		if ticks := inpututil.KeyPressDuration(key); asScancode && (keyRepeats(ticks) || synced && ticks > 0) {
 			sink.key(entry.scancode, true, entry.extended)
+			s.shortcutKeys[key] = unicode && !controlKeys[key]
 		}
 		if inpututil.IsKeyJustReleased(key) {
 			sink.key(entry.scancode, false, entry.extended)
+			s.shortcutKeys[key] = false
 		}
 	}
-	s.pollMouse(sink, synced)
+}
+
+// shortcutHeld reports whether a modifier that makes keys shortcuts
+// instead of text is held: Ctrl, Left Alt or a Windows key. pressed
+// reports a key's state, as [ebiten.IsKeyPressed] does. Right Alt is
+// AltGr on many layouts, which types characters, so it does not count;
+// GLFW reports AltGr on Windows as Right Alt alone, without the Left
+// Ctrl that Windows adds.
+func shortcutHeld(pressed func(ebiten.Key) bool) bool {
+	return pressed(ebiten.KeyControlLeft) || pressed(ebiten.KeyControlRight) ||
+		pressed(ebiten.KeyAltLeft) || pressed(ebiten.KeyMetaLeft) || pressed(ebiten.KeyMetaRight)
 }
 
 // syncLocks sends the local lock keys' states when the session lacks

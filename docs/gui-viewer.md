@@ -100,7 +100,11 @@ files. Repeating it can overwrite images with the same names.
 ## Input and audio
 
 Use `-keyboard unicode` when the local layout should determine typed
-characters. Use `-audio-out` for playback. The CLI rejects `-audio-in`
+characters. While Ctrl, Left Alt or the Windows key is held, keys go to
+the session as keys instead, so shortcuts such as Ctrl+C, Ctrl+Z and
+Alt+F work. Right Alt is AltGr on many layouts, which types characters
+such as `@` and `€`, so keys pressed with it stay characters: use Left
+Alt for Alt shortcuts. Use `-audio-out` for playback. The CLI rejects `-audio-in`
 with `-gui`. Use the [web viewer](web-viewer.md) for a microphone or camera.
 
 On Linux, the viewer grabs the keyboard while one of its windows has the

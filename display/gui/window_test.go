@@ -117,7 +117,42 @@ func TestChildUnicodeWindow(t *testing.T) {
 		c.expect(MsgUnicodeInput, le16(unit, 0))
 		c.expect(MsgUnicodeInput, le16(unit, 0x8000))
 	}
+	checkShortcuts(c)
 	checkDisconnect(c)
+}
+
+// checkShortcuts presses keys with Ctrl, Left Alt and the Windows key
+// held in a Unicode mode window: they go as scancodes, and a key's
+// release goes as one even after Ctrl's. Right Alt, AltGr on many
+// layouts, leaves keys to the character path; on Xvfb's US layout it
+// is Alt, so E types nothing. Each expectation takes keyboard and
+// Unicode messages in order, so a character typed besides fails it.
+func checkShortcuts(c *windowChild) {
+	c.t.Helper()
+	keys := []byte{MsgKeyboard, MsgUnicodeInput}
+	keyMsg := func(scancode, flags uint16) childMessage { return childMessage{MsgKeyboard, le16(scancode, flags)} }
+	hold := func(keys ...string) {
+		for _, k := range keys {
+			action, key, _ := strings.Cut(k, " ")
+			c.run(action, key)
+			time.Sleep(inputHold)
+		}
+	}
+	// Keycode 37 is Left Ctrl, 64 Left Alt and 108 Right Alt.
+	hold("keydown 37", "keydown a", "keyup a", "keyup 37")
+	c.expectInOrder(keys, keyMsg(0x1D, 0), keyMsg(0x1E, 0), keyMsg(0x1E, 0x8000), keyMsg(0x1D, 0x8000))
+	hold("keydown 37", "keydown a", "keyup 37", "keyup a")
+	c.expectInOrder(keys, keyMsg(0x1D, 0), keyMsg(0x1E, 0), keyMsg(0x1D, 0x8000), keyMsg(0x1E, 0x8000))
+	hold("keydown 64", "keydown e", "keyup e", "keyup 64")
+	c.expectInOrder(keys, keyMsg(0x38, 0), keyMsg(0x12, 0), keyMsg(0x12, 0x8000), keyMsg(0x38, 0x8000))
+	// X11 types E with the Windows key held; the window drops it.
+	hold("keydown Super_L", "keydown e", "keyup e", "keyup Super_L")
+	c.expectInOrder(keys, keyMsg(0x5B, 0x0100), keyMsg(0x12, 0), keyMsg(0x12, 0x8000), keyMsg(0x5B, 0x8100))
+	// A typed after its shortcuts goes as a character, with no scancode
+	// release left over from them.
+	hold("keydown 108", "keydown e", "keyup e", "keyup 108", "keydown a", "keyup a")
+	c.expectInOrder(keys, keyMsg(0x38, 0x0100), keyMsg(0x38, 0x8100),
+		childMessage{MsgUnicodeInput, le16('a', 0)}, childMessage{MsgUnicodeInput, le16('a', 0x8000)})
 }
 
 // requireWindowTest skips the test unless window tests are enabled and
@@ -541,24 +576,46 @@ func (c *windowChild) sendBitmap(x, y, w, h uint16, rgba []byte) {
 // poll returns the payload of the child's next message of the given
 // kind, skipping other kinds, or an error if none arrives in time.
 func (c *windowChild) poll(kind byte) ([]byte, error) {
+	m, err := c.pollKinds(kind)
+	return m.payload, err
+}
+
+// pollKinds returns the child's next message of one of kinds, skipping
+// the others.
+func (c *windowChild) pollKinds(kinds ...byte) (childMessage, error) {
 	timer := time.NewTimer(msgTimeout)
 	defer timer.Stop()
 	for {
 		select {
 		case m, ok := <-c.messages:
 			if !ok {
-				return nil, fmt.Errorf("child exited while waiting for "+
-					"message %d", kind)
+				return childMessage{}, fmt.Errorf("child exited while waiting for "+
+					"message %v", kinds)
 			}
-			if m.kind == kind {
-				return m.payload, nil
+			if slices.Contains(kinds, m.kind) {
+				return m, nil
 			}
 			if m.kind == MsgChildDisconnect {
-				return nil, fmt.Errorf("child requested a disconnect while waiting for message %d", kind)
+				return childMessage{}, fmt.Errorf("child requested a disconnect while waiting for message %v", kinds)
 			}
 			c.t.Logf("skipped message %d: %x", m.kind, m.payload)
 		case <-timer.C:
-			return nil, fmt.Errorf("no message %d within %v", kind, msgTimeout)
+			return childMessage{}, fmt.Errorf("no message %v within %v", kinds, msgTimeout)
+		}
+	}
+}
+
+// expectInOrder checks that the child's next messages of kinds are
+// want, in order; it skips messages of other kinds.
+func (c *windowChild) expectInOrder(kinds []byte, want ...childMessage) {
+	c.t.Helper()
+	for i, w := range want {
+		got, err := c.pollKinds(kinds...)
+		if err != nil {
+			c.t.Fatalf("message %d of %d: %v", i+1, len(want), err)
+		}
+		if got.kind != w.kind || !bytes.Equal(got.payload, w.payload) {
+			c.t.Fatalf("message %d of %d: got %d %x, want %d %x", i+1, len(want), got.kind, got.payload, w.kind, w.payload)
 		}
 	}
 }

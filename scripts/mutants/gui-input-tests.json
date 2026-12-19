@@ -262,5 +262,53 @@
     "run": "^TestBrokerResendsLocks$",
     "old": "\t\tif prevReconnected != nil {",
     "new": "\t\tif false && prevReconnected != nil {"
+  },
+  {
+    "name": "Make no shortcut of Left Ctrl",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestShortcutHeld$",
+    "old": "return pressed(ebiten.KeyControlLeft) || pressed(ebiten.KeyControlRight) ||",
+    "new": "return false && pressed(ebiten.KeyControlLeft) || pressed(ebiten.KeyControlRight) ||"
+  },
+  {
+    "name": "Make no shortcut of Right Ctrl",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestShortcutHeld$",
+    "old": "pressed(ebiten.KeyControlLeft) || pressed(ebiten.KeyControlRight) ||",
+    "new": "pressed(ebiten.KeyControlLeft) || false && pressed(ebiten.KeyControlRight) ||"
+  },
+  {
+    "name": "Make no shortcut of Left Alt",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestShortcutHeld$",
+    "old": "\t\tpressed(ebiten.KeyAltLeft) || pressed(ebiten.KeyMetaLeft)",
+    "new": "\t\tfalse && pressed(ebiten.KeyAltLeft) || pressed(ebiten.KeyMetaLeft)"
+  },
+  {
+    "name": "Make no shortcut of the left Windows key",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestShortcutHeld$",
+    "old": "|| pressed(ebiten.KeyMetaLeft) ||",
+    "new": "|| false && pressed(ebiten.KeyMetaLeft) ||"
+  },
+  {
+    "name": "Make no shortcut of the right Windows key",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestShortcutHeld$",
+    "old": "|| pressed(ebiten.KeyMetaRight)\n",
+    "new": "|| false && pressed(ebiten.KeyMetaRight)\n"
+  },
+  {
+    "name": "Take AltGr for Alt",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestShortcutHeld$",
+    "old": "|| pressed(ebiten.KeyMetaRight)\n",
+    "new": "|| pressed(ebiten.KeyMetaRight) || pressed(ebiten.KeyAltRight)\n"
   }
 ]
