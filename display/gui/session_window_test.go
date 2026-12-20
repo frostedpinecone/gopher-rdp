@@ -41,6 +41,9 @@ const (
 	// msgSessionMouseX carries one back or forward button event, as
 	// MsgMouseX does.
 	msgSessionMouseX byte = 0x56
+	// msgSessionPointer, sent to the viewer, gives it an opaque 16×16
+	// pointer shape, as a session's pointer update does.
+	msgSessionPointer byte = 0x57
 )
 
 // TestForwardKeyboard checks that the broker keeps the release and
@@ -155,7 +158,8 @@ func (r *readyGame) Update() error {
 // TestSessionWindow and returns the exit status. Its client never
 // connects; key events go to stdout instead of a server. Closing its
 // stdin marks the session disconnected, as a failed connection does,
-// and a msgSessionReconnect on it runs the reconnected callback.
+// a msgSessionReconnect on it runs the reconnected callback and a
+// msgSessionPointer gives the viewer a pointer shape.
 func runSessionChild(grabKeyboard bool, mode rdp.KeyboardMode) int {
 	opts := &rdp.Options{Host: "session.test", Width: sessionTestW, Height: sessionTestH,
 		NoDPR: true, GrabKeyboard: grabKeyboard, KeyboardMode: mode}
@@ -172,8 +176,11 @@ func runSessionChild(grabKeyboard bool, mode rdp.KeyboardMode) int {
 			if err != nil {
 				break
 			}
-			if kind == msgSessionReconnect {
+			switch kind {
+			case msgSessionReconnect:
 				client.GetOnReconnected()()
+			case msgSessionPointer:
+				g.setPointer(&rdp.PointerUpdate{Type: rdp.PointerShape, Width: 16, Height: 16, Data: opaqueShape(16, 16)})
 			}
 		}
 		g.disconnected.Store(true)

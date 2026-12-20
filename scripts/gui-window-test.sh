@@ -14,7 +14,8 @@
 #   tests connect the viewer to xrdp containers on loopback, and their clipboard checks
 #   need xclip. The desktop's DISPLAY, WAYLAND_DISPLAY and session bus are removed from
 #   the environment, so no window or input reaches the desktop. Needs Go, xvfb-run (with
-#   Xvfb and xauth), timeout, setxkbmap, xdotool and ImageMagick's import.
+#   Xvfb and xauth), timeout, setxkbmap, xdotool, ImageMagick's import and libXfixes, which
+#   the pointer tests load to read the pointer X shows.
 #   The default mode runs go test from the repository root. With --exec, run a
 #   test binary in its package directory, as required by go test -exec.
 #

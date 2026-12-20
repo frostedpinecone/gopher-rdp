@@ -93,7 +93,8 @@ The window tests open a child viewer window, a session viewer and the
 connection form on a private Xvfb display, draw into them and send key,
 mouse and resize events with xdotool. A plain `go test` skips them. They
 need `xvfb-run` with `--auto-display`, Xvfb, xauth, timeout, setxkbmap,
-xdotool and ImageMagick. The [launcher](../scripts/gui-window-test.sh)
+xdotool, ImageMagick and libXfixes, which the pointer tests load to read
+the pointer X shows. The [launcher](../scripts/gui-window-test.sh)
 uses `--wait=0` when available. It gives setxkbmap up to three seconds
 to configure the private display so the viewer receives Ctrl+Alt+F4.
 If setup fails, the tests never start. Extra arguments such as `-v`
@@ -299,8 +300,9 @@ and run it again.
   requests and disconnects in a child viewer window, and typing over
   selections, clicks and double clicks, Ctrl+A, Shift+Tab, retries, the
   success notice and Escape in the connection form. They also check extended
-  keys, F12 forwarding, the pointer, the debounced resize requests and
-  the Right Ctrl+F4 disconnect shortcut in both desktop viewers. Use the [GUI mutation command](#run-a-gui-mutation-case)
+  keys, F12 forwarding, the pointer, the debounced resize requests, the
+  system pointer shown while disconnected and the Right Ctrl+F4
+  disconnect shortcut in both desktop viewers. Use the [GUI mutation command](#run-a-gui-mutation-case)
   below for individual cases.
 - [GUI keyboard grab cases](../scripts/mutants/gui-keyboard-grab-tests.json)
   check how the desktop viewers find their window, grab and release the

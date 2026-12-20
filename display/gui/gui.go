@@ -429,22 +429,26 @@ func (g *game) registerSession() {
 			prevReconnected()
 		}
 	})
-	g.client.OnPointer(func(u *rdp.PointerUpdate) {
-		defer g.lockPaint()()
-		switch u.Type {
-		case rdp.PointerNull:
-			g.cursor = cursor{hidden: true}
-		case rdp.PointerDefault:
-			g.cursor = cursor{}
-		case rdp.PointerShape:
-			w, h := int(u.Width), int(u.Height)
-			if w > 0 && h > 0 && len(u.Data) >= w*h*4 {
-				img := ebiten.NewImage(w, h)
-				img.WritePixels(u.Data)
-				g.cursor = cursor{img: img, hotX: int(u.HotSpotX), hotY: int(u.HotSpotY)}
-			}
+	g.client.OnPointer(g.setPointer)
+}
+
+// setPointer applies the session's pointer update: no pointer, the
+// system pointer, or a shape that the window draws itself.
+func (g *game) setPointer(u *rdp.PointerUpdate) {
+	defer g.lockPaint()()
+	switch u.Type {
+	case rdp.PointerNull:
+		g.cursor = cursor{hidden: true}
+	case rdp.PointerDefault:
+		g.cursor = cursor{}
+	case rdp.PointerShape:
+		w, h := int(u.Width), int(u.Height)
+		if w > 0 && h > 0 && len(u.Data) >= w*h*4 {
+			img := ebiten.NewImage(w, h)
+			img.WritePixels(u.Data)
+			g.cursor = cursor{img: img, hotX: int(u.HotSpotX), hotY: int(u.HotSpotY)}
 		}
-	})
+	}
 }
 
 // registerClipboard bridges the remote clipboard to the local one.
@@ -624,6 +628,8 @@ func (g *game) Draw(screen *ebiten.Image) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.disconnected.Load() {
+		// The session's pointer may have hidden the system one.
+		ebiten.SetCursorMode(ebiten.CursorModeVisible)
 		drawDigitalOverlay(screen, "Disconnected")
 		return
 	}

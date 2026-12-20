@@ -411,6 +411,8 @@ func (g *childGame) Draw(screen *ebiten.Image) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.disconnected.Load() {
+		// The session's pointer may have hidden the system one.
+		ebiten.SetCursorMode(ebiten.CursorModeVisible)
 		drawDigitalOverlay(screen, "Disconnected")
 		return
 	}

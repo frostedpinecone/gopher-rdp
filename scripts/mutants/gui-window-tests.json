@@ -646,5 +646,21 @@
     "run": "^TestChildWindow$",
     "old": "s.g.sendMsg(MsgMouseX, EncodeMouse(x, y, flags))",
     "new": "s.g.sendMsg(MsgMouse, EncodeMouse(x, y, flags))"
+  },
+  {
+    "name": "Keep the single window's system pointer hidden while disconnected",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionPointerWindow$",
+    "old": "\t\t// The session's pointer may have hidden the system one.\n\t\tebiten.SetCursorMode(ebiten.CursorModeVisible)\n",
+    "new": "\t\t// The session's pointer may have hidden the system one.\n"
+  },
+  {
+    "name": "Keep a child window's system pointer hidden while disconnected",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildPointerWindow$",
+    "old": "\t\t// The session's pointer may have hidden the system one.\n\t\tebiten.SetCursorMode(ebiten.CursorModeVisible)\n",
+    "new": "\t\t// The session's pointer may have hidden the system one.\n"
   }
 ]

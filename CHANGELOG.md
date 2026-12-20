@@ -488,6 +488,9 @@
   pixels whose alpha is 0 as opaque, so xrdp sessions showed a black
   square around cursors with alpha. A 32-bit pointer without any alpha
   still shows its pixels opaque, as before.
+- The desktop viewers show the system pointer over the “Disconnected”
+  notice. Before, after the session had shown its own pointer, the
+  pointer stayed hidden in the window until the session was back.
 - `just test-xrdp` tests the client against xrdp in a Docker image built
   from the repository, checking what the server's X session received.
   The compatibility guide records what works against xrdp and that it
