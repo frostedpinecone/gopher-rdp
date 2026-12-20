@@ -24,7 +24,10 @@ backend has only been compiled.
 Serial and parallel ports are tested on Linux. On macOS a serial port's
 settings use Linux system calls, so changing its speed, line control or
 flow control is expected to fail there, while reading and writing work;
-this has not been tried on macOS.
+this has not been tried on macOS. A serial port follows the read and
+write timeouts the server sets: on Linux the client times reads and
+writes itself, with the same code on macOS, not tried there; on Windows
+it hands them to the serial driver, which has only been compiled.
 
 ## Viewer capabilities
 

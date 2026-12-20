@@ -559,6 +559,16 @@
   it are handled as on an active desktop, also in a reactivation and a
   reconnect. Drawing callbacks can therefore run before `Connect`
   returns.
+- A redirected serial port follows the read and write timeouts the
+  server sets: a read ends when its total limit or the gap between bytes
+  passes, with `STATUS_TIMEOUT` and the bytes that arrived, returns at
+  once in the immediate mode, or on its first byte in the mode that asks
+  for that, and a write ends at its limit. Before, the client stored the
+  timeouts and ignored them, so a read could wait indefinitely or return
+  early. A short buffer, or a read interval, multiplier and constant all
+  set to `MAXULONG`, is refused with `STATUS_INVALID_PARAMETER`. On
+  Windows the serial driver applies the timeouts; that path has only been
+  compiled.
 - `just test-xrdp` tests the client against xrdp in a Docker image built
   from the repository, checking what the server's X session received.
   The compatibility guide records what works against xrdp and that it

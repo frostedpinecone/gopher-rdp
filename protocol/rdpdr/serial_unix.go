@@ -5,8 +5,11 @@ package rdpdr
 import (
 	"encoding/binary"
 	"errors"
+	"io"
 	"math"
+	"os"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -140,14 +143,107 @@ func updateTermios(fd int, change func(*syscall.Termios)) error {
 }
 
 // openPort opens the serial device without making it the controlling
-// terminal and sets it to raw 9600 8N1. Caller holds s.mu.
+// terminal and sets it to raw 9600 8N1. The descriptor stays
+// non-blocking and is owned by a file in Go's poller, so that reads and
+// writes can wait with deadlines. Caller holds s.mu.
 func (s *SerialDevice) openPort() (uintptr, error) {
-	fd, err := openBlocking(s.path, syscall.O_RDWR|syscall.O_NOCTTY)
+	fd, err := syscall.Open(s.path, syscall.O_RDWR|syscall.O_NOCTTY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return fd, err
+		return invalidPortHandle, err
 	}
-	resetTermios(int(fd))
-	return fd, nil
+	resetTermios(fd)
+	s.file = os.NewFile(uintptr(fd), s.path)
+	return uintptr(fd), nil
+}
+
+// applyTimeouts accepts any timeouts: timedRead and timedWrite follow
+// them.
+func applyTimeouts(uintptr, serialTimeouts) error { return nil }
+
+// timedRead reads into buf as the server's timeouts say, and before it
+// has set any, returns what arrives once at least one byte has.
+func (s *SerialDevice) timedRead(fd uintptr, buf []byte) (int, uint32) {
+	s.mu.Lock()
+	f, t, set := s.file, parseTimeouts(s.timeouts), s.timeoutsSet
+	s.mu.Unlock()
+	if f == nil {
+		return 0, StatusUnsuccessful
+	}
+	plan := readPlan{firstByte: true}
+	if set {
+		plan = t.readPlan(length32(buf))
+	}
+	if plan.immediate {
+		n, err := syscall.Read(int(fd), buf)
+		switch {
+		case errors.Is(err, syscall.EAGAIN):
+			return 0, StatusSuccess
+		case err != nil:
+			return 0, StatusUnsuccessful
+		}
+		return max(n, 0), StatusSuccess
+	}
+	return readWithin(f, buf, plan)
+}
+
+// readWithin reads into buf until it is full, a limit of plan passes, or,
+// with firstByte, anything has arrived. A passed limit completes the read
+// with STATUS_TIMEOUT and the bytes read so far, as the Windows serial
+// driver does.
+func readWithin(f *os.File, buf []byte, plan readPlan) (int, uint32) {
+	var total time.Time
+	if plan.total > 0 {
+		total = time.Now().Add(plan.total)
+	}
+	got := 0
+	for got < len(buf) {
+		deadline := total
+		if next := time.Now().Add(plan.interval); got > 0 && plan.interval > 0 && (deadline.IsZero() || next.Before(deadline)) {
+			deadline = next
+		}
+		if err := f.SetReadDeadline(deadline); err != nil {
+			return got, StatusUnsuccessful
+		}
+		n, err := f.Read(buf[got:])
+		got += n
+		switch {
+		case errors.Is(err, os.ErrDeadlineExceeded):
+			return got, StatusTimeout
+		case errors.Is(err, io.EOF):
+			return got, StatusSuccess
+		case err != nil && got == 0:
+			return 0, StatusUnsuccessful
+		case err != nil || plan.firstByte:
+			return got, StatusSuccess
+		}
+	}
+	return got, StatusSuccess
+}
+
+// timedWrite writes data within the server's write limit, if it set one,
+// and completes a write the limit cut short with STATUS_TIMEOUT.
+func (s *SerialDevice) timedWrite(_ uintptr, data []byte) (int, uint32) {
+	s.mu.Lock()
+	f, t, set := s.file, parseTimeouts(s.timeouts), s.timeoutsSet
+	s.mu.Unlock()
+	if f == nil {
+		return 0, StatusUnsuccessful
+	}
+	var deadline time.Time
+	if limit := t.writeLimit(length32(data)); set && limit > 0 {
+		deadline = time.Now().Add(limit)
+	}
+	if err := f.SetWriteDeadline(deadline); err != nil {
+		return 0, StatusUnsuccessful
+	}
+	n, err := f.Write(data)
+	switch {
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		return n, StatusTimeout
+	case err != nil && n == 0:
+		return 0, StatusUnsuccessful
+	}
+	return n, StatusSuccess
 }
 
 // resetTermios sets the terminal to 9600/8N1 raw mode, reading at least
@@ -236,7 +332,7 @@ func (s *SerialDevice) signalIOCTL(h *Handler, req *IORequest, ioctl uint32, inp
 	case ioctlSerialGetDTRRTS:
 		s.ioctlGetDTRRTS(h, req, fd)
 	case ioctlSerialImmediateChar:
-		s.ioctlImmediateChar(h, req, input, fd)
+		s.ioctlImmediateChar(h, req, input)
 	default:
 		return false
 	}
@@ -618,11 +714,18 @@ func queueBytes(n int) uint32 {
 }
 
 // ioctlImmediateChar sends one character ahead of any queued data.
-func (s *SerialDevice) ioctlImmediateChar(h *Handler, req *IORequest, input []byte, fd int) {
+func (s *SerialDevice) ioctlImmediateChar(h *Handler, req *IORequest, input []byte) {
 	if len(input) == 0 {
 		replyZeroed(h, req, StatusSuccess, lengthField)
 		return
 	}
-	_, err := syscall.Write(fd, input[:1])
+	s.mu.Lock()
+	f := s.file
+	s.mu.Unlock()
+	if f == nil {
+		replyZeroed(h, req, StatusInvalidDeviceRequest, lengthField)
+		return
+	}
+	_, err := f.Write(input[:1])
 	replyResult(h, req, err)
 }

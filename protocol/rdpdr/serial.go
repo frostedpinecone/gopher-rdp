@@ -9,6 +9,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log/slog"
+	"math"
+	"time"
 )
 
 // Serial IOCTL codes (MS-RDPESP 2.2.2, derived from ntddser.h). The
@@ -66,10 +68,65 @@ const (
 // serialState is what the GET IOCTLs of a SerialDevice return from the
 // device rather than the port, guarded by the port's mu.
 type serialState struct {
-	waitMask uint32
-	timeouts [20]byte // SERIAL_TIMEOUTS (5 x uint32)
-	chars    [6]byte  // SERIAL_CHARS
-	handflow [16]byte // SERIAL_HANDFLOW
+	waitMask    uint32
+	timeouts    [20]byte // SERIAL_TIMEOUTS (5 x uint32)
+	timeoutsSet bool     // the server set timeouts, which reads and writes then follow
+	chars       [6]byte  // SERIAL_CHARS
+	handflow    [16]byte // SERIAL_HANDFLOW
+}
+
+// serialTimeouts holds SERIAL_TIMEOUTS (ntddser.h): each field is in
+// milliseconds, and MAXULONG has meanings of its own.
+type serialTimeouts struct {
+	readInterval, readMultiplier, readConstant uint32
+	writeMultiplier, writeConstant             uint32
+}
+
+// parseTimeouts reads SERIAL_TIMEOUTS from its 20 bytes.
+func parseTimeouts(b [20]byte) serialTimeouts {
+	field := func(i int) uint32 { return binary.LittleEndian.Uint32(b[4*i:]) }
+	return serialTimeouts{field(0), field(1), field(2), field(3), field(4)}
+}
+
+// readPlan is how a read waits under SERIAL_TIMEOUTS.
+type readPlan struct {
+	immediate bool          // return what has arrived, without waiting
+	firstByte bool          // return as soon as anything has arrived
+	total     time.Duration // limit for the whole read, 0 for none
+	interval  time.Duration // limit between bytes once one has arrived, 0 for none
+}
+
+// readPlan returns how a read of length bytes waits: at once with a
+// MAXULONG interval and no total limit; until the first byte, for at most
+// the constant, with a MAXULONG interval and multiplier; otherwise for the
+// multiplier times length plus the constant, and for the interval between
+// bytes, where 0 turns either limit off.
+func (t serialTimeouts) readPlan(length uint32) readPlan {
+	switch {
+	case t.readInterval == math.MaxUint32 && t.readMultiplier == 0 && t.readConstant == 0:
+		return readPlan{immediate: true}
+	case t.readInterval == math.MaxUint32 && t.readMultiplier == math.MaxUint32 &&
+		t.readConstant > 0 && t.readConstant < math.MaxUint32:
+		return readPlan{firstByte: true, total: millis(uint64(t.readConstant))}
+	}
+	plan := readPlan{total: millis(uint64(t.readMultiplier)*uint64(length) + uint64(t.readConstant))}
+	if t.readInterval != math.MaxUint32 {
+		plan.interval = millis(uint64(t.readInterval))
+	}
+	return plan
+}
+
+// writeLimit returns the limit for writing length bytes, 0 for none.
+func (t serialTimeouts) writeLimit(length uint32) time.Duration {
+	return millis(uint64(t.writeMultiplier)*uint64(length) + uint64(t.writeConstant))
+}
+
+// millis returns ms milliseconds, at most the longest Duration.
+func millis(ms uint64) time.Duration {
+	if ms > math.MaxInt64/uint64(time.Millisecond) {
+		return math.MaxInt64
+	}
+	return time.Duration(ms) * time.Millisecond
 }
 
 // NewSerialDevice creates a new serial port device.
@@ -88,9 +145,9 @@ func (s *SerialDevice) HandleIRP(h *Handler, req *IORequest) {
 	case IrpClose:
 		s.close(h, req)
 	case IrpRead:
-		s.read(h, req)
+		s.read(h, req, s.timedRead)
 	case IrpWrite:
-		s.write(h, req)
+		s.write(h, req, s.timedWrite)
 	case IrpDeviceControl:
 		s.handleDeviceControl(h, req)
 	default:
@@ -125,7 +182,7 @@ func (s *SerialDevice) handleDeviceControl(h *Handler, req *IORequest) {
 		replyZeroed(h, req, StatusInvalidDeviceRequest, lengthField)
 		return
 	}
-	if !s.stateIOCTL(h, req, ioctl, input) && !s.portIOCTL(h, req, ioctl, input, fd) {
+	if !s.stateIOCTL(h, req, ioctl, input, fd) && !s.portIOCTL(h, req, ioctl, input, fd) {
 		s.log.LogAttrs(context.Background(), slog.LevelWarn, "unsupported serial IOCTL",
 			slog.String("ioctl", fmt.Sprintf("0x%08X", ioctl)))
 		replyZeroed(h, req, StatusSuccess, lengthField)
@@ -133,11 +190,12 @@ func (s *SerialDevice) handleDeviceControl(h *Handler, req *IORequest) {
 }
 
 // stateIOCTL answers the IOCTLs that only store or return the device's
-// own state, and returns false for any other.
-func (s *SerialDevice) stateIOCTL(h *Handler, req *IORequest, ioctl uint32, input []byte) bool {
+// own state, and the timeouts, which the platform also applies to fd. It
+// returns false for any other.
+func (s *SerialDevice) stateIOCTL(h *Handler, req *IORequest, ioctl uint32, input []byte, fd uintptr) bool {
 	switch ioctl {
 	case ioctlSerialSetTimeouts:
-		s.ioctlSetTimeouts(h, req, input)
+		s.ioctlSetTimeouts(h, req, input, fd)
 	case ioctlSerialGetTimeouts:
 		s.ioctlGetTimeouts(h, req)
 	case ioctlSerialGetWaitMask:
@@ -172,19 +230,37 @@ func (s *SerialDevice) resetState() {
 	defer s.mu.Unlock()
 	s.waitMask = 0
 	s.timeouts = [20]byte{}
+	s.timeoutsSet = false
 	s.chars = [6]byte{}
 	s.handflow = [16]byte{}
 }
 
 // Shared IOCTL handlers — no platform-specific code.
 
-// ioctlSetTimeouts stores the serial timeouts internally.
-func (s *SerialDevice) ioctlSetTimeouts(h *Handler, req *IORequest, input []byte) {
-	if len(input) >= 20 {
-		s.mu.Lock()
-		copy(s.timeouts[:], input[:20])
-		s.mu.Unlock()
+// ioctlSetTimeouts applies the serial timeouts to the port and stores
+// them for reads, writes and GET_TIMEOUTS. Like the Windows serial
+// driver, it refuses a short buffer and a MAXULONG read interval,
+// multiplier and constant together; a port that refuses the timeouts
+// keeps the earlier ones.
+func (s *SerialDevice) ioctlSetTimeouts(h *Handler, req *IORequest, input []byte, fd uintptr) {
+	if len(input) < 20 {
+		replyZeroed(h, req, StatusInvalidParameter, lengthField)
+		return
 	}
+	raw := [20]byte(input[:20])
+	t := parseTimeouts(raw)
+	if t.readInterval == math.MaxUint32 && t.readMultiplier == math.MaxUint32 && t.readConstant == math.MaxUint32 {
+		replyZeroed(h, req, StatusInvalidParameter, lengthField)
+		return
+	}
+	if err := applyTimeouts(fd, t); err != nil {
+		s.log.LogAttrs(context.Background(), slog.LevelWarn, "serial timeouts refused", slog.Any("err", err))
+		replyResult(h, req, err)
+		return
+	}
+	s.mu.Lock()
+	s.timeouts, s.timeoutsSet = raw, true
+	s.mu.Unlock()
 	replyZeroed(h, req, StatusSuccess, lengthField)
 }
 

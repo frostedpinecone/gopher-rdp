@@ -173,9 +173,68 @@ func (s *SerialDevice) openPort() (uintptr, error) {
 	}
 	// Best effort: a port that refuses keeps its own settings.
 	_ = updateDCB(handle, (*dcb).reset)
-	_ = setCommTimeoutsWin(handle, &commTimeouts{ReadIntervalTimeout: math.MaxUint32})
+	if s.timeoutsSet {
+		_ = applyTimeouts(uintptr(handle), parseTimeouts(s.timeouts))
+	} else {
+		_ = setCommTimeoutsWin(handle, &openTimeouts)
+	}
 	s.dtrRts = serialDTRState | serialRTSState
 	return uintptr(handle), nil
+}
+
+// openTimeouts make a read return what has arrived at once, until the
+// server sets its own.
+var openTimeouts = commTimeouts{ReadIntervalTimeout: math.MaxUint32}
+
+// applyTimeouts sets the port's native timeouts, whose fields are those
+// of SERIAL_TIMEOUTS.
+func applyTimeouts(fd uintptr, t serialTimeouts) error {
+	return setCommTimeoutsWin(syscall.Handle(fd), &commTimeouts{
+		ReadIntervalTimeout:         t.readInterval,
+		ReadTotalTimeoutMultiplier:  t.readMultiplier,
+		ReadTotalTimeoutConstant:    t.readConstant,
+		WriteTotalTimeoutMultiplier: t.writeMultiplier,
+		WriteTotalTimeoutConstant:   t.writeConstant,
+	})
+}
+
+// timedRead reads with the port's native timeouts. Windows completes a
+// read they cut short as a success, so a short read under timeouts the
+// server set, other than an immediate one or one that returns on its
+// first byte, is reported with STATUS_TIMEOUT, as the serial driver
+// reports it.
+func (s *SerialDevice) timedRead(fd uintptr, buf []byte) (int, uint32) {
+	s.mu.Lock()
+	t, set := parseTimeouts(s.timeouts), s.timeoutsSet
+	s.mu.Unlock()
+	n, status := readOnce(fd, buf)
+	if status != StatusSuccess || !set || n == len(buf) {
+		return n, status
+	}
+	if plan := t.readPlan(length32(buf)); plan.immediate || plan.firstByte && n > 0 {
+		return n, StatusSuccess
+	}
+	return n, StatusTimeout
+}
+
+// timedWrite writes with the port's native timeouts. Under a write limit
+// the server set, a short write is the limit passing: it is not retried
+// and is reported with STATUS_TIMEOUT.
+func (s *SerialDevice) timedWrite(fd uintptr, data []byte) (int, uint32) {
+	s.mu.Lock()
+	t, set := parseTimeouts(s.timeouts), s.timeoutsSet
+	s.mu.Unlock()
+	if !set || t.writeLimit(length32(data)) == 0 {
+		return writeAll(fd, data)
+	}
+	n, err := portWrite(fd, data)
+	switch {
+	case err != nil && n <= 0:
+		return 0, StatusUnsuccessful
+	case n < len(data):
+		return max(n, 0), StatusTimeout
+	}
+	return n, StatusSuccess
 }
 
 // portIOCTL answers the IOCTLs that read or change the port, and returns
@@ -383,6 +442,7 @@ func (s *SerialDevice) ioctlGetCommStatus(h *Handler, req *IORequest, handle sys
 // ioctlResetDevice sets the port back to 9600 8N1 and clears the stored state.
 func (s *SerialDevice) ioctlResetDevice(h *Handler, req *IORequest, handle syscall.Handle) {
 	_ = updateDCB(handle, (*dcb).reset) // best effort, as when the port opens
+	_ = setCommTimeoutsWin(handle, &openTimeouts)
 	s.resetState()
 	s.mu.Lock()
 	s.dtrRts = serialDTRState | serialRTSState

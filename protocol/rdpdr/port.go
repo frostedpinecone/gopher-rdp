@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"log/slog"
+	"os"
 	"sync"
 )
 
@@ -18,7 +19,8 @@ type port struct {
 	path string // e.g. "/dev/ttyUSB0" or "COM3"
 	log  *slog.Logger
 	mu   sync.Mutex
-	fd   uintptr // platform handle, invalidPortHandle when closed
+	fd   uintptr  // platform handle, invalidPortHandle when closed
+	file *os.File // owns fd when set, so that reads and writes can wait with deadlines
 }
 
 // newPort returns a closed port.
@@ -62,13 +64,19 @@ func (p *port) create(h *Handler, req *IORequest, open func() (uintptr, error)) 
 // Close closes the port's handle if it is open, logging a failure.
 func (p *port) Close() {
 	p.mu.Lock()
-	fd := p.fd
-	p.fd = invalidPortHandle
+	fd, file := p.fd, p.file
+	p.fd, p.file = invalidPortHandle, nil
 	p.mu.Unlock()
 	if fd == invalidPortHandle {
 		return
 	}
-	if err := portClose(fd); err != nil {
+	var err error
+	if file != nil {
+		err = file.Close()
+	} else {
+		err = portClose(fd)
+	}
+	if err != nil {
 		p.log.LogAttrs(context.Background(), slog.LevelWarn, "port close failed", slog.Any("err", err))
 		return
 	}
@@ -83,9 +91,11 @@ func (p *port) close(h *Handler, req *IORequest) {
 
 // read answers IRP_MJ_READ: DR_READ_REQ's Length, Offset and 20 bytes of
 // padding (MS-RDPEFS 2.2.1.4.3); a port ignores the offset. Reads of more
-// than maxReadSize are refused before a buffer is reserved. The read
-// runs in a goroutine, since a port can wait for data indefinitely.
-func (p *port) read(h *Handler, req *IORequest) {
+// than maxReadSize are refused before a buffer is reserved. readFn reads
+// into the buffer and returns the bytes read and the completion status;
+// the read runs in a goroutine, since a port can wait for data
+// indefinitely.
+func (p *port) read(h *Handler, req *IORequest, readFn func(fd uintptr, buf []byte) (int, uint32)) {
 	if len(req.Payload) < 32 {
 		replyZeroed(h, req, StatusInvalidParameter, lengthField)
 		return
@@ -102,22 +112,21 @@ func (p *port) read(h *Handler, req *IORequest) {
 	}
 	go func() {
 		buf := make([]byte, 4+int(length))
-		n, err := portRead(fd, buf[4:])
-		if err != nil && n <= 0 {
-			replyZeroed(h, req, StatusUnsuccessful, lengthField)
+		n, status := readFn(fd, buf[4:])
+		if status != StatusSuccess && status != StatusTimeout {
+			replyZeroed(h, req, status, lengthField)
 			return
 		}
-		n = max(n, 0)
 		binary.LittleEndian.PutUint32(buf[0:4], length32(buf[4:4+n]))
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, buf[:4+n])
+		h.sendIOCompletion(req.DeviceID, req.CompletionID, status, buf[:4+n])
 	}()
 }
 
 // write answers IRP_MJ_WRITE: DR_WRITE_REQ's Length, Offset, 20 bytes of
 // padding and the data (MS-RDPEFS 2.2.1.4.4). It writes at most Length
-// bytes of the data that arrived, retrying partial writes, and answers
-// with the number written.
-func (p *port) write(h *Handler, req *IORequest) {
+// bytes of the data that arrived with writeFn, which returns the number
+// written and the completion status, and answers with that number.
+func (p *port) write(h *Handler, req *IORequest, writeFn func(fd uintptr, data []byte) (int, uint32)) {
 	if len(req.Payload) < 32 {
 		replyZeroed(h, req, StatusInvalidParameter, lengthAndPadding)
 		return
@@ -132,18 +141,37 @@ func (p *port) write(h *Handler, req *IORequest) {
 		replyZeroed(h, req, StatusInvalidDeviceRequest, lengthAndPadding)
 		return
 	}
+	written, status := writeFn(fd, data)
+	if status != StatusSuccess && status != StatusTimeout {
+		replyZeroed(h, req, status, lengthAndPadding)
+		return
+	}
+	h.sendIOCompletion(req.DeviceID, req.CompletionID, status,
+		append(binary.LittleEndian.AppendUint32(nil, length32(data[:written])), 0))
+}
+
+// readOnce reads what has arrived, waiting for at least one byte.
+func readOnce(fd uintptr, buf []byte) (int, uint32) {
+	n, err := portRead(fd, buf)
+	if err != nil && n <= 0 {
+		return 0, StatusUnsuccessful
+	}
+	return max(n, 0), StatusSuccess
+}
+
+// writeAll writes data, retrying partial writes, and fails only when it
+// wrote nothing.
+func writeAll(fd uintptr, data []byte) (int, uint32) {
 	written := 0
 	for written < len(data) {
 		n, err := portWrite(fd, data[written:])
 		if err != nil || n <= 0 {
 			if written == 0 {
-				replyZeroed(h, req, StatusUnsuccessful, lengthAndPadding)
-				return
+				return 0, StatusUnsuccessful
 			}
 			break
 		}
 		written += n
 	}
-	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess,
-		append(binary.LittleEndian.AppendUint32(nil, length32(data[:written])), 0))
+	return written, StatusSuccess
 }

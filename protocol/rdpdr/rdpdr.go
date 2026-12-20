@@ -122,6 +122,7 @@ const (
 // NTSTATUS codes (subset used by MS-RDPEFS)
 const (
 	StatusSuccess              uint32 = 0x00000000
+	StatusTimeout              uint32 = 0x00000102
 	StatusNoMoreFiles          uint32 = 0x80000006
 	StatusAccessDenied         uint32 = 0xC0000022
 	StatusObjectNameInvalid    uint32 = 0xC0000033

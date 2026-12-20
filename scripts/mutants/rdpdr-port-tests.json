@@ -188,8 +188,8 @@
     "file": "protocol/rdpdr/serial_unix.go",
     "package": "./protocol/rdpdr",
     "run": "^TestSerialIOCTLs$",
-    "old": "\t_, err := syscall.Write(fd, input[:1])",
-    "new": "\t_, err := syscall.Write(fd, []byte{'B'})"
+    "old": "\t_, err := f.Write(input[:1])",
+    "new": "\t_, err := f.Write([]byte{'B'})"
   },
   {
     "name": "Map SERIAL_CHARS to the DCB as before",
@@ -246,5 +246,85 @@
     "run": "^TestDCBReset$",
     "old": "\td.Flags = dcbBinary | dtrControlEnable<<dcbDtrControlShift | rtsControlEnable<<dcbRtsControlShift",
     "new": "\td.Flags = dcbBinary | dtrControlEnable<<dcbDtrControlShift"
+  },
+  {
+    "name": "Ignore the total read limit",
+    "file": "protocol/rdpdr/serial.go",
+    "package": "./protocol/rdpdr",
+    "run": "^(TestSerialReadTotalTimeout|TestSerialReadPartialInput|TestSerialReadIntervalTimeout|TestSerialImmediateRead|TestSerialReadFirstByte|TestSerialReadWithoutLimits|TestSerialWriteTimeout|TestSerialTimeoutsRefused)$",
+    "old": "\tplan := readPlan{total: millis(uint64(t.readMultiplier)*uint64(length) + uint64(t.readConstant))}",
+    "new": "\tplan := readPlan{total: 0 * millis(uint64(t.readMultiplier)*uint64(length)+uint64(t.readConstant))}"
+  },
+  {
+    "name": "Ignore the limit between bytes",
+    "file": "protocol/rdpdr/serial.go",
+    "package": "./protocol/rdpdr",
+    "run": "^(TestSerialReadTotalTimeout|TestSerialReadPartialInput|TestSerialReadIntervalTimeout|TestSerialImmediateRead|TestSerialReadFirstByte|TestSerialReadWithoutLimits|TestSerialWriteTimeout|TestSerialTimeoutsRefused)$",
+    "old": "\t\tplan.interval = millis(uint64(t.readInterval))",
+    "new": "\t\tplan.interval = 0 * millis(uint64(t.readInterval))"
+  },
+  {
+    "name": "Wait in the immediate mode",
+    "file": "protocol/rdpdr/serial.go",
+    "package": "./protocol/rdpdr",
+    "run": "^(TestSerialReadTotalTimeout|TestSerialReadPartialInput|TestSerialReadIntervalTimeout|TestSerialImmediateRead|TestSerialReadFirstByte|TestSerialReadWithoutLimits|TestSerialWriteTimeout|TestSerialTimeoutsRefused)$",
+    "old": "\tcase t.readInterval == math.MaxUint32 && t.readMultiplier == 0 && t.readConstant == 0:",
+    "new": "\tcase false && t.readInterval == math.MaxUint32 && t.readMultiplier == 0 && t.readConstant == 0:"
+  },
+  {
+    "name": "Wait past the first byte",
+    "file": "protocol/rdpdr/serial.go",
+    "package": "./protocol/rdpdr",
+    "run": "^(TestSerialReadTotalTimeout|TestSerialReadPartialInput|TestSerialReadIntervalTimeout|TestSerialImmediateRead|TestSerialReadFirstByte|TestSerialReadWithoutLimits|TestSerialWriteTimeout|TestSerialTimeoutsRefused)$",
+    "old": "\t\treturn readPlan{firstByte: true, total: millis(uint64(t.readConstant))}",
+    "new": "\t\treturn readPlan{total: millis(uint64(t.readConstant))}"
+  },
+  {
+    "name": "Accept a short timeouts buffer",
+    "file": "protocol/rdpdr/serial.go",
+    "package": "./protocol/rdpdr",
+    "run": "^(TestSerialReadTotalTimeout|TestSerialReadPartialInput|TestSerialReadIntervalTimeout|TestSerialImmediateRead|TestSerialReadFirstByte|TestSerialReadWithoutLimits|TestSerialWriteTimeout|TestSerialTimeoutsRefused)$",
+    "old": "\tif len(input) < 20 {\n\t\treplyZeroed(h, req, StatusInvalidParameter, lengthField)",
+    "new": "\tif len(input) < 16 {\n\t\treplyZeroed(h, req, StatusInvalidParameter, lengthField)"
+  },
+  {
+    "name": "Accept MAXULONG read timeouts",
+    "file": "protocol/rdpdr/serial.go",
+    "package": "./protocol/rdpdr",
+    "run": "^(TestSerialReadTotalTimeout|TestSerialReadPartialInput|TestSerialReadIntervalTimeout|TestSerialImmediateRead|TestSerialReadFirstByte|TestSerialReadWithoutLimits|TestSerialWriteTimeout|TestSerialTimeoutsRefused)$",
+    "old": "\tif t.readInterval == math.MaxUint32 && t.readMultiplier == math.MaxUint32 && t.readConstant == math.MaxUint32 {",
+    "new": "\tif false && t.readInterval == math.MaxUint32 && t.readMultiplier == math.MaxUint32 && t.readConstant == math.MaxUint32 {"
+  },
+  {
+    "name": "Report a cut-short read as success",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^(TestSerialReadTotalTimeout|TestSerialReadPartialInput|TestSerialReadIntervalTimeout|TestSerialImmediateRead|TestSerialReadFirstByte|TestSerialReadWithoutLimits|TestSerialWriteTimeout|TestSerialTimeoutsRefused)$",
+    "old": "\t\tcase errors.Is(err, os.ErrDeadlineExceeded):\n\t\t\treturn got, StatusTimeout",
+    "new": "\t\tcase errors.Is(err, os.ErrDeadlineExceeded):\n\t\t\treturn got, StatusSuccess"
+  },
+  {
+    "name": "Apply the gap before the first byte",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^(TestSerialReadTotalTimeout|TestSerialReadPartialInput|TestSerialReadIntervalTimeout|TestSerialImmediateRead|TestSerialReadFirstByte|TestSerialReadWithoutLimits|TestSerialWriteTimeout|TestSerialTimeoutsRefused)$",
+    "old": "got > 0 && plan.interval > 0 &&",
+    "new": "plan.interval > 0 &&"
+  },
+  {
+    "name": "Write without the limit",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^(TestSerialReadTotalTimeout|TestSerialReadPartialInput|TestSerialReadIntervalTimeout|TestSerialImmediateRead|TestSerialReadFirstByte|TestSerialReadWithoutLimits|TestSerialWriteTimeout|TestSerialTimeoutsRefused)$",
+    "old": "\tif limit := t.writeLimit(length32(data)); set && limit > 0 {",
+    "new": "\tif limit := t.writeLimit(length32(data)); false && set && limit > 0 {"
+  },
+  {
+    "name": "Return a read on its first byte without a plan saying so",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^(TestSerialReadTotalTimeout|TestSerialReadPartialInput|TestSerialReadIntervalTimeout|TestSerialImmediateRead|TestSerialReadFirstByte|TestSerialReadWithoutLimits|TestSerialWriteTimeout|TestSerialTimeoutsRefused)$",
+    "old": "\t\tcase err != nil || plan.firstByte:\n",
+    "new": "\t\tcase true:\n"
   }
 ]

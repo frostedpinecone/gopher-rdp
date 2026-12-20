@@ -25,9 +25,9 @@ func (p *ParallelDevice) HandleIRP(h *Handler, req *IORequest) {
 	case IrpClose:
 		p.close(h, req)
 	case IrpRead:
-		p.read(h, req)
+		p.read(h, req, readOnce)
 	case IrpWrite:
-		p.write(h, req)
+		p.write(h, req, writeAll)
 	case IrpDeviceControl:
 		// No IOCTLs: success with no output.
 		replyZeroed(h, req, StatusSuccess, lengthField)
