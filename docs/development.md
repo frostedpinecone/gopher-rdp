@@ -141,8 +141,18 @@ and xorgxrdp in a Docker image built from
 logs the key and button events X receives, and the tests read that log
 and run `xclip` and `xset` in the session through `docker exec`. They
 check drawing, key symbols with the US and Slovenian layouts, Pause,
-the lock keys, the clipboard both ways, the wheel's directions and the
-back and forward buttons. Each
+the lock keys, the clipboard's text both ways, an image copied in the
+session, the wheel's directions and the back and forward buttons.
+The recipe then runs the web viewer's page in headless Chromium and the
+desktop viewer on Xvfb against containers of their own, through the
+page and window tests' launchers
+([xrdp_browser_test.go](../display/web/xrdp_browser_test.go) and
+[xrdp_window_test.go](../display/gui/xrdp_window_test.go)), so it also
+needs Chromium, the window tests' tools and xclip, which the desktop
+viewer uses for the clipboard. Through both viewers they check drags,
+the ISO and AltGr keys, the numpad and lock keys, Unicode mode, the
+wheel, the back and forward buttons, 20 pastes in a row, copies from
+the session and that a new viewer leaves the session's copy alone. Each
 test runs its own container on a random loopback port, with a random
 password and caps of 1 GiB and two CPUs, and removes it afterwards. The
 recipe builds the image first, which downloads Debian packages; set
@@ -371,9 +381,18 @@ and run it again.
   it the tests skip.
 - [xrdp cases](../scripts/mutants/xrdp-tests.json) plant faults in the
   client's drawing, key, Pause, lock key, wheel, back and forward button
-  and clipboard code that
+  and clipboard text and image code that
   the xrdp tests must catch. Run them with `GOPHER_RDP_XRDP=1` once
   `just test-xrdp` has built the image.
+- [xrdp page cases](../scripts/mutants/xrdp-page-tests.json) and
+  [xrdp window cases](../scripts/mutants/xrdp-window-tests.json) plant
+  faults in the web viewer's page and in the desktop viewer that the
+  viewers' tests against xrdp must catch: drag moves, the ISO key, the
+  lock keys, Unicode mode and the desktop viewer's clipboard, both ways
+  and across a reconnect. Run the page cases with
+  `GOPHER_RDP_XRDP=1` and `GOPHER_RDP_BROWSER` set, and the window
+  cases with `GOPHER_RDP_XRDP=1` through the
+  [GUI mutation command](#run-a-gui-mutation-case).
 - [Session cases](../scripts/mutants/client-session-tests.json) check
   the two completion channels, callback order and cleanup after failed
   attempts. The [local peer](../client_session_test.go) sends a distinct

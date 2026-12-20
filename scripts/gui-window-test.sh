@@ -10,7 +10,9 @@
 #   xvfb-run. They open a child viewer, a session viewer and the connection form on that
 #   private X display, draw into them, and send key, mouse and resize events with xdotool.
 #   The form test's connection attempts go to a stand-in that never opens a network
-#   connection. The desktop's DISPLAY, WAYLAND_DISPLAY and session bus are removed from
+#   connection. With GOPHER_RDP_XRDP=1, as `just test-xrdp` sets, the TestXrdp...Window
+#   tests connect the viewer to xrdp containers on loopback, and their clipboard checks
+#   need xclip. The desktop's DISPLAY, WAYLAND_DISPLAY and session bus are removed from
 #   the environment, so no window or input reaches the desktop. Needs Go, xvfb-run (with
 #   Xvfb and xauth), timeout, setxkbmap, xdotool and ImageMagick's import.
 #   The default mode runs go test from the repository root. With --exec, run a

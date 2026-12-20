@@ -473,6 +473,12 @@
   from the repository, checking what the server's X session received.
   The compatibility guide records what works against xrdp and that it
   offers no NLA.
+- `just test-xrdp` also runs the browser viewer in headless Chromium and
+  the desktop viewer on Xvfb against xrdp, and needs xclip for the
+  desktop viewer's clipboard. The compatibility guide records what xrdp
+  loses: the lock keys the desktop viewer gives as it connects,
+  characters outside the US layout in Unicode mode, and its clipboard
+  for a new connection.
 
 ## Inherited upstream history
 

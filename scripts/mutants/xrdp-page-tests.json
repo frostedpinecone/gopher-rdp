@@ -1,0 +1,26 @@
+[
+  {
+    "name": "Send drag moves with the button's flag",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestXrdpPage$",
+    "old": "    sendPointer(lastX, lastY, 0x0800); // PTRFLAGS_MOVE",
+    "new": "    sendPointer(lastX, lastY, 0x0800 | (heldButtons.size ? 0x1000 : 0)); // PTRFLAGS_MOVE"
+  },
+  {
+    "name": "Send the ISO key as Z",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestXrdpPage$",
+    "old": "\"IntlBackslash\": 0x56,",
+    "new": "\"IntlBackslash\": 0x2C,"
+  },
+  {
+    "name": "Give the session Num Lock as off",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestXrdpPage$",
+    "old": "(e.getModifierState(\"NumLock\") ? 0x02 : 0) |",
+    "new": "(e.getModifierState(\"NumLock\") ? 0x00 : 0) |"
+  }
+]

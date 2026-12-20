@@ -70,5 +70,13 @@
     "run": "^TestXrdpWheel$",
     "old": "InputFlagMouseHWheel uint16 = 0x0100",
     "new": "InputFlagMouseHWheel uint16 = 0x0200"
+  },
+  {
+    "name": "Read a 32-bit image's unused byte as alpha",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": ".",
+    "run": "^TestXrdpClipboardImage$",
+    "old": "\tif d.alphaMask {\n\t\treturn true\n\t}\n\tfor y := range d.height {",
+    "new": "\tif true {\n\t\treturn true\n\t}\n\tfor y := range d.height {"
   }
 ]

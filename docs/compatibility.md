@@ -57,9 +57,27 @@ xrdp 0.10.1 offers TLS and Standard RDP Security but no NLA, so a
 program that sets the library's `RequireNLA` cannot sign in to it. Against xrdp 0.10.1
 and xorgxrdp 0.10.2 on Debian 13, drawing, keyboard input with X
 layouts, Pause, the lock keys, the clipboard's text both ways, the
-wheel and the back and forward buttons work (`just test-xrdp`). xorgxrdp holds back the first wheel click
-after the vertical scroll direction changes and sends it with a later
-click, so a single click that reverses the direction does nothing.
+wheel and the back and forward buttons work, through the library and
+through both viewers (`just test-xrdp`); an image copied in the session
+reaches the library and the desktop viewer's local clipboard. Some of
+xrdp's behaviour limits what reaches the session:
+
+- xorgxrdp holds back the first wheel click after the vertical scroll
+  direction changes and sends it with a later click, so a single click
+  that reverses the direction does nothing.
+- xrdp loses input that arrives before it has joined the connection to
+  the session's X server: about a second for a new session, and up to a
+  few hundred milliseconds when connecting to a running one. The local
+  Caps Lock and Num Lock that the desktop viewer gives the session as it
+  connects are lost that way, so the session keeps its own until they
+  are pressed in the viewer. The browser viewer gives them with the
+  first key press or click, which comes later.
+- In Unicode mode, xrdp types a character only if the keyboard layout
+  the client announces, always US English, has it: it drops characters
+  such as č and é, emoji and text from input methods.
+- xrdp does not offer its clipboard to a new connection: text copied in
+  the session before a viewer connects reaches the local clipboard only
+  when it is copied again.
 
 ## What has been tested
 

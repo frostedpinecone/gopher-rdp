@@ -71,6 +71,12 @@ func TestMain(m *testing.M) {
 	case "succeed":
 		os.Exit(runFormChild(true))
 	}
+	switch os.Getenv(windowXrdpEnv) {
+	case "scancode":
+		os.Exit(runXrdpChild(rdp.KeyboardScancode))
+	case "unicode":
+		os.Exit(runXrdpChild(rdp.KeyboardUnicode))
+	}
 	switch os.Getenv(windowSessionEnv) {
 	case "1":
 		os.Exit(runSessionChild(false, rdp.KeyboardScancode))
@@ -518,9 +524,9 @@ func startWindowChild(t *testing.T, grabKeyboard bool, mode rdp.KeyboardMode) *w
 }
 
 // startTestProcess starts this test binary with the given NAME=value
-// setting and reads the messages it writes to stdout. Cleanup stops the
+// settings and reads the messages it writes to stdout. Cleanup stops the
 // process and logs its output if the test failed.
-func startTestProcess(t *testing.T, setting string) *windowChild {
+func startTestProcess(t *testing.T, settings ...string) *windowChild {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -539,7 +545,7 @@ func startTestProcess(t *testing.T, setting string) *windowChild {
 	defer logFile.Close()
 
 	cmd := exec.CommandContext(t.Context(), exe)
-	cmd.Env = append(os.Environ(), setting,
+	cmd.Env = append(append(os.Environ(), settings...),
 		"GOPHER_RDP_LOG_LEVEL=info", "HOME="+dir,
 		"XDG_RUNTIME_DIR="+runtimeDir,
 		"DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null")
@@ -750,13 +756,23 @@ func (c *windowChild) findWindow(title string) string {
 }
 
 // checkClass fails the test unless the window's X11 class and instance
-// names are both gopher-rdp. xdotool matches one field per search.
+// names are both gopher-rdp. xdotool matches one field per search, and
+// a search fails while no window matches; it can also crash after
+// "XGetWindowProperty failed!", probably when a window goes away as it
+// reads it, so a failed search is tried again until msgTimeout.
 func (c *windowChild) checkClass(pid, window string) {
 	c.t.Helper()
+	deadline := time.Now().Add(msgTimeout)
 	for _, field := range []string{"--class", "--classname"} {
-		out, err := c.xdotool("search", "--all", "--pid", pid, field, "^gopher-rdp$")
-		if err != nil || !slices.Contains(strings.Fields(out), window) {
-			c.t.Fatalf("window %s does not match %s gopher-rdp: %v", window, field, err)
+		for {
+			out, err := c.xdotool("search", "--all", "--pid", pid, field, "^gopher-rdp$")
+			if err == nil && slices.Contains(strings.Fields(out), window) {
+				break
+			}
+			if err == nil || time.Now().After(deadline) {
+				c.t.Fatalf("window %s does not match %s gopher-rdp: %v", window, field, err)
+			}
+			time.Sleep(50 * time.Millisecond)
 		}
 	}
 }

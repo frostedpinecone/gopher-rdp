@@ -1,0 +1,58 @@
+[
+  {
+    "name": "Send the ISO key as Z",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestXrdpSessionWindow$",
+    "old": "ebiten.KeyIntlBackslash:  {0x56, false},",
+    "new": "ebiten.KeyIntlBackslash:  {0x2C, false},"
+  },
+  {
+    "name": "Send pointer moves with the left button's flag",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestXrdpSessionWindow$",
+    "old": "\t\tsink.mouse(x, y, pdu.PtrFlagsMove)\n",
+    "new": "\t\tsink.mouse(x, y, pdu.PtrFlagsMove|pdu.PtrFlagsButton1)\n"
+  },
+  {
+    "name": "Send typed characters as keys in Unicode mode",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestXrdpUnicodeWindow$",
+    "old": "\tunicode := mode == rdp.KeyboardUnicode\n",
+    "new": "\tunicode := false\n"
+  },
+  {
+    "name": "Paste without offering the new local copy",
+    "file": "display/gui/clipboard.go",
+    "package": "./display/gui",
+    "run": "^TestXrdpClipboardWindow$",
+    "old": "func (s *clipboardSync) beforePaste() {\n\ts.syncLocal()\n",
+    "new": "func (s *clipboardSync) beforePaste() {\n"
+  },
+  {
+    "name": "Drop the text the session copies",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestXrdpClipboardWindow$",
+    "old": "\t\tg.clip.writeRemoteText(text)\n",
+    "new": "\t\t_ = text\n"
+  },
+  {
+    "name": "Drop the image the session copies",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestXrdpClipboardWindow$",
+    "old": "\t\tg.clip.writeRemoteImage(pngData)\n",
+    "new": "\t\t_ = pngData\n"
+  },
+  {
+    "name": "Offer text the client does not hold",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./display/gui",
+    "run": "^TestXrdpClipboardWindow$",
+    "old": "if h.enabled && h.localText != \"\" {",
+    "new": "if h.enabled {"
+  }
+]

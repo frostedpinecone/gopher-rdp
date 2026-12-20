@@ -1,17 +1,16 @@
 package rdp
 
 import (
+	"bytes"
 	"fmt"
-	"slices"
+	"image/color"
+	"image/png"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/frostedpinecone/gopher-rdp/internal/xrdptest"
 )
-
-// xrdpWait bounds the waits for the xrdp session to act on input.
-const xrdpWait = 10 * time.Second
 
 // xrdpClient signs the test user in to an xrdp container at 800x600 and
 // waits for the test session. setup sets callbacks before the client
@@ -37,44 +36,6 @@ func xrdpClient(t *testing.T, s *xrdptest.Server, setup func(*Client)) *Client {
 	return c
 }
 
-// eventually polls check until it returns "" or xrdpWait passes, and then
-// fails the test with check's last report.
-func eventually(t *testing.T, check func() string) {
-	t.Helper()
-	deadline := time.Now().Add(xrdpWait)
-	for {
-		report := check()
-		if report == "" {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal(report)
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
-// pressNames returns the session's key and button presses as strings.
-func pressNames(s *xrdptest.Server) []string {
-	presses := s.Presses()
-	names := make([]string, 0, len(presses))
-	for _, e := range presses {
-		names = append(names, e.String())
-	}
-	return names
-}
-
-// expectPresses waits until the session has received exactly want.
-func expectPresses(t *testing.T, s *xrdptest.Server, want ...string) {
-	t.Helper()
-	eventually(t, func() string {
-		if got := pressNames(s); !slices.Equal(got, want) {
-			return "the session received " + strings.Join(got, ", ") + "; want " + strings.Join(want, ", ")
-		}
-		return ""
-	})
-}
-
 // tap presses and releases a scancode.
 func tap(t *testing.T, c *Client, scancode uint16) {
 	t.Helper()
@@ -91,7 +52,7 @@ func tap(t *testing.T, c *Client, scancode uint16) {
 func TestXrdpDraws(t *testing.T) {
 	s := xrdptest.Start(t)
 	c := xrdpClient(t, s, nil)
-	eventually(t, func() string {
+	xrdptest.Eventually(t, func() string {
 		pix, w, h := c.FramebufferTopDown()
 		if w != 800 || h != 600 {
 			return "no 800x600 framebuffer yet"
@@ -113,7 +74,7 @@ func TestXrdpKeyboard(t *testing.T) {
 	c := xrdpClient(t, s, nil)
 	tap(t, c, 0x1E)
 	tap(t, c, 0x56)
-	expectPresses(t, s, "key a", "key less")
+	s.ExpectPresses("key a", "key less")
 
 	s.ClearPresses()
 	s.MustExec("setxkbmap si")
@@ -135,7 +96,7 @@ func TestXrdpKeyboard(t *testing.T) {
 	if err := c.SendPause(); err != nil {
 		t.Fatal(err)
 	}
-	expectPresses(t, s, "key less", "key Shift_L", "key greater", "key ISO_Level3_Shift", "key bar", "key Pause")
+	s.ExpectPresses("key less", "key Shift_L", "key greater", "key ISO_Level3_Shift", "key bar", "key Pause")
 }
 
 // TestXrdpLockKeys sends the lock keys' states and checks X's indicators.
@@ -153,7 +114,7 @@ func TestXrdpLockKeys(t *testing.T) {
 		if err := c.SendLockKeys(tt.keys); err != nil {
 			t.Fatal(err)
 		}
-		eventually(t, func() string {
+		xrdptest.Eventually(t, func() string {
 			out := s.MustExec("xset q")
 			if !strings.Contains(out, "Caps Lock:   "+tt.caps) || !strings.Contains(out, "Num Lock:    "+tt.num) {
 				return fmt.Sprintf("after lock keys %#x xset reports:\n%s", byte(tt.keys), out)
@@ -180,22 +141,59 @@ func TestXrdpClipboard(t *testing.T) {
 	if err := c.SetClipboard("from gopher-rdp, žabe"); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, func() string {
-		out, err := s.Exec("xclip -selection clipboard -o")
+	xrdptest.Eventually(t, func() string {
+		out, err := s.Clipboard()
 		if err != nil || out != "from gopher-rdp, žabe" {
 			return "xclip in the session read " + out
 		}
 		return ""
 	})
 
-	s.MustExec("printf %s 'from xrdp, čebela' | xclip -selection clipboard -i >/dev/null 2>&1")
+	s.Copy("from xrdp, čebela")
 	select {
 	case text := <-texts:
 		if text != "from xrdp, čebela" {
 			t.Errorf("the client received %q from the session", text)
 		}
-	case <-time.After(xrdpWait):
+	case <-time.After(xrdptest.Wait):
 		t.Fatal("the session's copy did not reach the client")
+	}
+}
+
+// TestXrdpClipboardImage copies a BMP in the session whose pixels' fourth
+// bytes are 0, as Windows' screenshots are: it reaches the client as an
+// opaque PNG of the same color.
+func TestXrdpClipboardImage(t *testing.T) {
+	s := xrdptest.Start(t)
+	images := make(chan []byte, 2)
+	xrdpClient(t, s, func(c *Client) {
+		c.OnClipboardImage(func(data []byte) { images <- data })
+		c.OnClipboardUpdate(func(_, hasImage bool) {
+			if hasImage {
+				_ = c.RequestClipboardImage()
+			}
+		})
+	})
+	want := color.RGBA{0x20, 0x80, 0xE0, 0xFF}
+	s.CopyImage(xrdptest.BMP(4, 3, want))
+	select {
+	case data := <-images:
+		img, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b := img.Bounds(); b.Dx() != 4 || b.Dy() != 3 {
+			t.Fatalf("the image is %v, want 4x3", b)
+		}
+		for y := range 3 {
+			for x := range 4 {
+				if got := color.RGBAModel.Convert(img.At(x, y)); got != want {
+					t.Fatalf("pixel (%d, %d) is %v, want %v", x, y, got, want)
+				}
+			}
+		}
+	case <-time.After(xrdptest.Wait):
+		t.Fatal("the session's image did not reach the client")
 	}
 }
 
@@ -229,7 +227,7 @@ func TestXrdpWheel(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			expectPresses(t, s, tt.want...)
+			s.ExpectPresses(tt.want...)
 		})
 	}
 }
@@ -249,5 +247,5 @@ func TestXrdpBackForward(t *testing.T) {
 			}
 		}
 	}
-	expectPresses(t, s, "button 8", "button 9")
+	s.ExpectPresses("button 8", "button 9")
 }

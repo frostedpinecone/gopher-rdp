@@ -12,12 +12,16 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"image/color"
 	"net"
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -36,6 +40,9 @@ const User = "rdptest"
 // readyTimeout bounds the waits for the server to listen and for the
 // session to start.
 const readyTimeout = 30 * time.Second
+
+// Wait bounds the waits for the session to act on input.
+const Wait = 10 * time.Second
 
 // Server is a running xrdp container, removed when the test ends.
 type Server struct {
@@ -169,55 +176,174 @@ var keyPress = regexp.MustCompile(`keycode (\d+) \(keysym 0x[0-9a-f]+, ([^)]+)\)
 // buttonPress matches xev's button line, as in "state 0x0, button 4,".
 var buttonPress = regexp.MustCompile(`button (\d+),`)
 
-// Event is one key or button press the session received.
+// position matches the pointer's position on the session's screen on
+// xev's line for an event, as in "time 1234, (98,48), root:(100,50),";
+// the first pair is in the event window, inside its border.
+var position = regexp.MustCompile(`root:\((-?\d+),(-?\d+)\)`)
+
+// Event is one key or button event the session received.
 type Event struct {
-	Keycode int    // X keycode, 0 for a button
-	Keysym  string // the key symbol's name, such as "less"
-	Button  int    // X button, 0 for a key
+	Keycode  int    // X keycode, 0 for a button
+	Keysym   string // the key symbol's name, such as "less"
+	Button   int    // X button, 0 for a key
+	Released bool   // a release, which Presses leaves out
+	X, Y     int    // the pointer's position on the session's screen
 }
 
-// String formats the event as "key less" or "button 4".
+// String formats the event as "key less", "button 4" or, for a release,
+// "release button 1".
 func (e Event) String() string {
+	name := "key " + e.Keysym
 	if e.Button != 0 {
-		return fmt.Sprintf("button %d", e.Button)
+		name = fmt.Sprintf("button %d", e.Button)
 	}
-	return "key " + e.Keysym
+	if e.Released {
+		return "release " + name
+	}
+	return name
+}
+
+// Events returns the key and button presses and releases the session's
+// event window received so far, in order.
+func (s *Server) Events() []Event {
+	s.t.Helper()
+	log := s.MustExec("cat /tmp/xev.log")
+	var events []Event
+	var e *Event
+	for line := range strings.SplitSeq(log, "\n") {
+		switch {
+		case strings.HasPrefix(line, "KeyPress"), strings.HasPrefix(line, "ButtonPress"):
+			e = &Event{}
+			continue
+		case strings.HasPrefix(line, "KeyRelease"), strings.HasPrefix(line, "ButtonRelease"):
+			e = &Event{Released: true}
+			continue
+		}
+		if e == nil {
+			continue
+		}
+		if m := position.FindStringSubmatch(line); m != nil {
+			e.X, _ = strconv.Atoi(m[1])
+			e.Y, _ = strconv.Atoi(m[2])
+		}
+		if m := keyPress.FindStringSubmatch(line); m != nil {
+			e.Keycode, _ = strconv.Atoi(m[1])
+			e.Keysym = m[2]
+		} else if m := buttonPress.FindStringSubmatch(line); m != nil {
+			e.Button, _ = strconv.Atoi(m[1])
+		} else {
+			continue
+		}
+		events = append(events, *e)
+		e = nil
+	}
+	return events
 }
 
 // Presses returns the key and button presses the session's event window
 // received so far, in order; releases are left out.
 func (s *Server) Presses() []Event {
 	s.t.Helper()
-	log := s.MustExec("cat /tmp/xev.log")
-	var events []Event
-	press := false
-	for line := range strings.SplitSeq(log, "\n") {
-		switch {
-		case strings.HasPrefix(line, "KeyPress"), strings.HasPrefix(line, "ButtonPress"):
-			press = true
-			continue
-		case strings.HasPrefix(line, "KeyRelease"), strings.HasPrefix(line, "ButtonRelease"):
-			press = false
-			continue
-		}
-		if !press {
-			continue
-		}
-		if m := keyPress.FindStringSubmatch(line); m != nil {
-			code, _ := strconv.Atoi(m[1])
-			events = append(events, Event{Keycode: code, Keysym: m[2]})
-			press = false
-		} else if m := buttonPress.FindStringSubmatch(line); m != nil {
-			button, _ := strconv.Atoi(m[1])
-			events = append(events, Event{Button: button})
-			press = false
+	var presses []Event
+	for _, e := range s.Events() {
+		if !e.Released {
+			presses = append(presses, e)
 		}
 	}
-	return events
+	return presses
+}
+
+// PressNames returns the session's key and button presses as strings.
+func (s *Server) PressNames() []string {
+	s.t.Helper()
+	presses := s.Presses()
+	names := make([]string, 0, len(presses))
+	for _, e := range presses {
+		names = append(names, e.String())
+	}
+	return names
+}
+
+// ExpectPresses waits until the session has received exactly want, in
+// the form of [Event.String].
+func (s *Server) ExpectPresses(want ...string) {
+	s.t.Helper()
+	Eventually(s.t, func() string {
+		if got := s.PressNames(); !slices.Equal(got, want) {
+			return "the session received " + strings.Join(got, ", ") + "; want " + strings.Join(want, ", ")
+		}
+		return ""
+	})
 }
 
 // ClearPresses empties the session's event log.
 func (s *Server) ClearPresses() {
 	s.t.Helper()
 	s.MustExec(": > /tmp/xev.log")
+}
+
+// Clipboard returns the text xclip reads from the session's clipboard.
+func (s *Server) Clipboard() (string, error) {
+	return s.Exec("xclip -selection clipboard -o")
+}
+
+// Copy puts text on the session's clipboard with xclip, which keeps
+// running in the session to serve it.
+func (s *Server) Copy(text string) {
+	s.t.Helper()
+	s.MustExec("printf %s " + shellQuote(text) + " | xclip -selection clipboard -i >/dev/null 2>&1")
+}
+
+// CopyImage puts a BMP file on the session's clipboard with xclip, as
+// image/bmp, which xrdp offers the client as an image.
+func (s *Server) CopyImage(bmp []byte) {
+	s.t.Helper()
+	s.MustExec("printf %s " + base64.StdEncoding.EncodeToString(bmp) +
+		" | base64 -d > /tmp/copy.bmp && xclip -selection clipboard -t image/bmp -i /tmp/copy.bmp >/dev/null 2>&1")
+}
+
+// BMP returns a w×h BMP file of one color with 32 bits a pixel and no
+// alpha channel: each pixel's fourth byte is 0, as in the screenshots
+// Windows copies.
+func BMP(w, h uint16, c color.RGBA) []byte {
+	size := uint32(w) * uint32(h) * 4
+	pixels := make([]byte, 0, size)
+	for range int(w) * int(h) {
+		pixels = append(pixels, c.B, c.G, c.R, 0)
+	}
+	header := binary.LittleEndian.AppendUint16(nil, 0x4D42) // "BM"
+	header = binary.LittleEndian.AppendUint32(header, 54+size)
+	header = binary.LittleEndian.AppendUint32(header, 0)
+	header = binary.LittleEndian.AppendUint32(header, 54) // the pixels' offset
+	header = binary.LittleEndian.AppendUint32(header, 40) // BITMAPINFOHEADER
+	header = binary.LittleEndian.AppendUint32(header, uint32(w))
+	header = binary.LittleEndian.AppendUint32(header, uint32(h))
+	header = binary.LittleEndian.AppendUint16(header, 1)  // planes
+	header = binary.LittleEndian.AppendUint16(header, 32) // bits a pixel
+	header = binary.LittleEndian.AppendUint32(header, 0)  // BI_RGB
+	header = binary.LittleEndian.AppendUint32(header, size)
+	header = append(header, make([]byte, 16)...) // resolution and palette
+	return append(header, pixels...)
+}
+
+// shellQuote quotes text as one word for sh.
+func shellQuote(text string) string {
+	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
+}
+
+// Eventually polls check until it returns "" or Wait passes, and then
+// fails the test with check's last report.
+func Eventually(tb testing.TB, check func() string) {
+	tb.Helper()
+	deadline := time.Now().Add(Wait)
+	for {
+		report := check()
+		if report == "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			tb.Fatal(report)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
