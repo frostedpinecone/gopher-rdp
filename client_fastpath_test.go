@@ -5,10 +5,12 @@ import (
 	"encoding/binary"
 	"log/slog"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 	"github.com/frostedpinecone/gopher-rdp/protocol/fastpath"
+	"github.com/frostedpinecone/gopher-rdp/protocol/orders"
 )
 
 // discardLogger drops every record.
@@ -192,5 +194,46 @@ func TestHandleFastPathPDU_BufferReuse(t *testing.T) {
 	}
 	if !bytes.Equal(got[1].pixels, pixels2) {
 		t.Errorf("second data = %X, want %X", got[1].pixels, pixels2)
+	}
+}
+
+// TestFastPathPaint checks that a fast-path packet makes one paint
+// around all its updates, in order, although the bitmap and order
+// handlers inside it bracket their own, and that a slow-path update
+// still makes a paint of its own. Once OnBeginPaint is cleared, no
+// OnEndPaint comes without its begin: a viewer unlocks there.
+func TestFastPathPaint(t *testing.T) {
+	c := newDrawFixture(t, 8, 8).c
+	c.logFp = discardLogger
+	var events []string
+	c.OnBeginPaint(func() { events = append(events, "begin") })
+	c.OnBitmap(func(u *BitmapUpdate) { events = append(events, "x="+strconv.Itoa(u.X)) })
+	c.OnEndPaint(func() { events = append(events, "end") })
+
+	bitmap := func(x uint16) []byte {
+		return buildUpdate(fastpath.FragSingle, rdptest.BitmapPayload(x, 0, []byte{1, 2}))
+	}
+	// One OpaqueRect: standard, type change, seven fields, then the
+	// 2×1 rectangle at x=4 and its colour.
+	rect := []byte{1, 0, 0x09, orders.OrderOpaqueRect, 0x7f, 4, 0, 0, 0, 2, 0, 1, 0, 0x10, 0x20, 0x30}
+	order := binary.LittleEndian.AppendUint16([]byte{fastpath.UpdateOrders}, uint16(len(rect)))
+	order = append(order, rect...)
+
+	for _, step := range []struct {
+		name string
+		run  func()
+		want []string
+	}{
+		{"two bitmaps", func() { c.handleFastPathPDU(0, slices.Concat(bitmap(0), bitmap(1))) }, []string{"begin", "x=0", "x=1", "end"}},
+		{"order and bitmap", func() { c.handleFastPathPDU(0, slices.Concat(order, bitmap(2))) }, []string{"begin", "x=4", "x=2", "end"}},
+		{"next packet", func() { c.handleFastPathPDU(0, bitmap(3)) }, []string{"begin", "x=3", "end"}},
+		{"slow path", func() { c.handleUpdatePDU(rdptest.BitmapPayload(5, 0, []byte{1, 2})) }, []string{"begin", "x=5", "end"}},
+		{"without begin", func() { c.OnBeginPaint(nil); c.handleFastPathPDU(0, bitmap(6)) }, []string{"x=6"}},
+	} {
+		events = nil
+		step.run()
+		if !slices.Equal(events, step.want) {
+			t.Errorf("%s: got %v, want %v", step.name, events, step.want)
+		}
 	}
 }

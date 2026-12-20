@@ -505,6 +505,11 @@
   `OnPointer` now says that a cached pointer comes as the update its
   shape came in, and the single-window viewer reuses that update's image
   instead of making a new one each time.
+- All the updates of a fast-path packet now come between one
+  `OnBeginPaint` and one `OnEndPaint`. In a packet with more than one
+  bitmap or order update, the first update ended the packet's paint and
+  each later one made its own, so the browser viewer sent the packet as
+  several frames and the desktop viewers could show it half drawn.
 - `just test-xrdp` tests the client against xrdp in a Docker image built
   from the repository, checking what the server's X session received.
   The compatibility guide records what works against xrdp and that it

@@ -182,5 +182,45 @@
     "run": "^TestPointerCacheBound$",
     "old": "\t\t\tslog.Int(\"cacheIndex\", int(pu.CacheIndex)), slog.Int(\"cacheSize\", len(c.pointerCache)))\n\t\treturn\n",
     "new": "\t\t\tslog.Int(\"cacheIndex\", int(pu.CacheIndex)), slog.Int(\"cacheSize\", len(c.pointerCache)))\n\t\tif fn := loadCallback(c, &c.onPointer); fn != nil {\n\t\t\tfn(&PointerUpdate{Type: PointerShape, CacheIndex: pu.CacheIndex})\n\t\t}\n\t\treturn\n"
+  },
+  {
+    "name": "Let a nested end close the paint",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestFastPathPaint$",
+    "old": "\tif c.paintDepth > 0 || !c.paintOpen {\n",
+    "new": "\tif !c.paintOpen {\n"
+  },
+  {
+    "name": "Call OnBeginPaint for a nested begin",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestFastPathPaint$",
+    "old": "\tif c.paintDepth > 1 {\n\t\treturn\n\t}\n",
+    "new": "\tif false && c.paintDepth > 1 {\n\t\treturn\n\t}\n"
+  },
+  {
+    "name": "Leave the depth raised after a paint",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestFastPathPaint$",
+    "old": "\tc.paintDepth--\n",
+    "new": "\n"
+  },
+  {
+    "name": "Keep the paint open after it ends",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestFastPathPaint$",
+    "old": "\tc.paintOpen = false\n\tif fn := loadCallback(c, &c.onEndPaint)",
+    "new": "\tif fn := loadCallback(c, &c.onEndPaint)"
+  },
+  {
+    "name": "Mark a paint open without OnBeginPaint",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestFastPathPaint$",
+    "old": "\tif fn := loadCallback(c, &c.onBeginPaint); fn != nil {\n\t\tc.paintOpen = true\n",
+    "new": "\tc.paintOpen = true\n\tif fn := loadCallback(c, &c.onBeginPaint); fn != nil {\n"
   }
 ]

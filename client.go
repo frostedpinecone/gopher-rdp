@@ -287,7 +287,8 @@ type Client struct {
 	onH264Frame       func(*egfx.H264Frame) // H.264 pass-through callback
 	onBeginPaint      func()                // called before batch of display updates
 	onEndPaint        func()                // called after batch of display updates
-	painting          bool                  // true while inside beginPaint/endPaint (reentrant guard)
+	paintDepth        int                   // nesting depth of beginPaint calls
+	paintOpen         bool                  // the outermost beginPaint called onBeginPaint
 	onPointer         func(*PointerUpdate)
 	onResize          func(width, height int)
 	onDisconnect      func(error)
@@ -3558,9 +3559,9 @@ func (c *Client) OnH264Frame(fn func(*egfx.H264Frame)) {
 }
 
 // OnBeginPaint sets the callback invoked before a batch of display updates
-// (EGFX frame flush, fast-path bitmap/order batch, or slow-path update).
-// The display can acquire a lock here so that all per-rect bitmap callbacks
-// within the batch are applied atomically.
+// (an EGFX frame flush, every update of a fast-path packet, or a slow-path
+// bitmap or order update). The display can acquire a lock here so that all
+// per-rect bitmap callbacks within the batch are applied atomically.
 func (c *Client) OnBeginPaint(fn func()) {
 	c.cbMu.Lock()
 	c.onBeginPaint = fn
@@ -3575,22 +3576,30 @@ func (c *Client) OnEndPaint(fn func()) {
 	c.cbMu.Unlock()
 }
 
-// beginPaint calls the OnBeginPaint callback if not already inside a paint.
-// Reentrant-safe: nested calls (e.g. EGFX inside a fast-path PDU) are no-ops.
+// beginPaint calls the OnBeginPaint callback unless a paint is already
+// open. Nested calls, such as the bitmap and order handlers inside a
+// fast-path PDU, only count, so that the outermost endPaint closes it.
 func (c *Client) beginPaint() {
-	if fn := loadCallback(c, &c.onBeginPaint); !c.painting && fn != nil {
-		c.painting = true
+	c.paintDepth++
+	if c.paintDepth > 1 {
+		return
+	}
+	if fn := loadCallback(c, &c.onBeginPaint); fn != nil {
+		c.paintOpen = true
 		fn()
 	}
 }
 
-// endPaint calls the OnEndPaint callback if this is the outermost paint.
+// endPaint calls the OnEndPaint callback when it matches the outermost
+// beginPaint and that call opened a paint.
 func (c *Client) endPaint() {
-	if c.painting {
-		c.painting = false
-		if fn := loadCallback(c, &c.onEndPaint); fn != nil {
-			fn()
-		}
+	c.paintDepth--
+	if c.paintDepth > 0 || !c.paintOpen {
+		return
+	}
+	c.paintOpen = false
+	if fn := loadCallback(c, &c.onEndPaint); fn != nil {
+		fn()
 	}
 }
 
