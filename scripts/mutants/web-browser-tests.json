@@ -422,5 +422,21 @@
     "run": "^TestPageBackForward$",
     "old": "    // forward on those two buttons.\n    e.preventDefault();\n",
     "new": "    // forward on those two buttons.\n"
+  },
+  {
+    "name": "Halve the pointer hotspot on a high-DPI screen",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageCursorHotspot$",
+    "old": "canvas.style.cursor = \"url(\" + url + \") \" + hotX + \" \" + hotY + \", auto\";",
+    "new": "canvas.style.cursor = \"url(\" + url + \") \" + Math.round(hotX / dpr) + \" \" + Math.round(hotY / dpr) + \", auto\";"
+  },
+  {
+    "name": "Cache the pointer hotspot halved on a high-DPI screen",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageCursorHotspot$",
+    "old": "cursorCache[idx] = {url: url, hotX: hotX, hotY: hotY};",
+    "new": "cursorCache[idx] = {url: url, hotX: Math.round(hotX / dpr), hotY: Math.round(hotY / dpr)};"
   }
 ]

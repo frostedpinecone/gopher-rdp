@@ -309,19 +309,20 @@ func audioFrame(s *rdpsnd.AudioSample, log *slog.Logger) []byte {
 	return binaryFrame(buf)
 }
 
-// sendCursorMsg writes a cursor update WS message under the write mutex.
-func sendCursorMsg(conn *wsConn, cm *rdp.PointerUpdate) error {
+// cursorMessage encodes a pointer update as the page's cursor message,
+// or returns nil for an update type the page does not know.
+func cursorMessage(cm *rdp.PointerUpdate) []byte {
 	switch cm.Type {
 	case rdp.PointerNull:
-		return writeWSFrame(conn, []byte{wsMsgCursor, cursorNull})
+		return []byte{wsMsgCursor, cursorNull}
 	case rdp.PointerDefault:
-		return writeWSFrame(conn, []byte{wsMsgCursor, cursorDefault})
+		return []byte{wsMsgCursor, cursorDefault}
 	case rdp.PointerCached:
 		var buf [4]byte
 		buf[0] = wsMsgCursor
 		buf[1] = cursorCached
 		binary.LittleEndian.PutUint16(buf[2:4], cm.CacheIndex)
-		return writeWSFrame(conn, buf[:])
+		return buf[:]
 	case rdp.PointerShape:
 		hdrLen := 2 + 2 + 2 + 2 + 2 + 2
 		msg := make([]byte, hdrLen+len(cm.Data))
@@ -333,7 +334,7 @@ func sendCursorMsg(conn *wsConn, cm *rdp.PointerUpdate) error {
 		binary.LittleEndian.PutUint16(msg[8:10], cm.Width)
 		binary.LittleEndian.PutUint16(msg[10:12], cm.Height)
 		copy(msg[12:], cm.Data)
-		return writeWSFrame(conn, msg)
+		return msg
 	}
 	return nil
 }

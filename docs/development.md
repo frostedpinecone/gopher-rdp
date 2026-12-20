@@ -376,7 +376,8 @@ and run it again.
   Pause and Break, wheel steps in proportion, the back and forward
   buttons without the browser going back, emoji and composed text in
   Unicode mode, pasted text only when it changed, and sends the lock keys
-  when it should, pressing held keys and buttons again after them. Run
+  when it should, pressing held keys and buttons again after them; and
+  that it gives the pointer's hotspot in the image's own pixels. Run
   the list with `GOPHER_RDP_BROWSER` set to a Chromium binary; without
   it the tests skip.
 - [xrdp cases](../scripts/mutants/xrdp-tests.json) plant faults in the
@@ -527,8 +528,8 @@ and run it again.
   sideways turns, which fail quietly on a server without them.
 - [Viewer cases](../scripts/mutants/web-viewer-tests.json) check microphone
   conversion, clipboard image ownership and waits for the server to take
-  an offer, keyboard, Pause, lock key and wheel events, display sizes and
-  frame encoding.
+  an offer, keyboard, Pause, lock key and wheel events, display sizes,
+  frame encoding and that a full pointer queue keeps the newest update.
 
 In a disposable copy, run the named package with the case's `run` filter.
 Confirm the test passes first. Replace `old` with `new` once in `file`,

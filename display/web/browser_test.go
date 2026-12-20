@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	rdp "github.com/frostedpinecone/gopher-rdp"
 )
 
 // The TestPage tests load the viewer page in headless Chromium and drive
@@ -686,6 +688,58 @@ func TestPageBackForward(t *testing.T) {
 	expect("the held back button", []byte{0x0A, 40, 0, 30, 0, 0x01, 0x80})
 	page.eval("window.dispatchEvent(new Event('blur'))", nil)
 	expect("the back button's release on focus loss", []byte{0x0A, 40, 0, 30, 0, 0x01, 0x00})
+}
+
+// TestPageCursorHotspot gives the page a pointer shape on a screen with a
+// device pixel ratio of 2, then the default pointer and the shape again
+// from the page's cache. Each time the canvas's cursor names the shape's
+// own hotspot: CSS reads it in the image's pixels.
+func TestPageCursorHotspot(t *testing.T) {
+	page := openBrowser(t)
+	v := serveViewerPage(t)
+	page.call("Emulation.setDeviceMetricsOverride", map[string]any{
+		"width": 640, "height": 480, "deviceScaleFactor": 2, "mobile": false,
+	})
+	page.call("Page.navigate", map[string]any{"url": v.url + "/?w=320&h=240&kb=scancode"})
+	v.next(t, 0x0D) // the renderer report the page sends on open
+	var ratio float64
+	page.eval("window.devicePixelRatio", &ratio)
+	if ratio != 2 {
+		t.Fatalf("the page's devicePixelRatio is %v, want 2", ratio)
+	}
+
+	const w, h = 32, 32
+	pixels := make([]byte, w*h*4)
+	for i := 3; i < len(pixels); i += 4 {
+		pixels[i] = 0xFF // opaque black
+	}
+	v.out <- cursorMessage(&rdp.PointerUpdate{
+		Type: rdp.PointerShape, CacheIndex: 3, HotSpotX: 12, HotSpotY: 21, Width: w, Height: h, Data: pixels,
+	})
+	expectCursor(t, page, " 12 21, auto")
+	v.out <- cursorMessage(&rdp.PointerUpdate{Type: rdp.PointerDefault})
+	expectCursor(t, page, "default")
+	v.out <- cursorMessage(&rdp.PointerUpdate{Type: rdp.PointerCached, CacheIndex: 3})
+	expectCursor(t, page, " 12 21, auto")
+}
+
+// expectCursor waits until the canvas's CSS cursor ends with want after
+// its image's url(...), or is want when it has no image.
+func expectCursor(t *testing.T, page *browserPage, want string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var cursor string
+		page.eval("document.querySelector('canvas').style.cursor", &cursor)
+		got := cursor[strings.LastIndex(cursor, ")")+1:]
+		if got == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the canvas's cursor ends with %q, want %q", got, want)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // waitFor waits until a JavaScript expression in the page is true.

@@ -382,5 +382,13 @@
     "run": "^TestClipboardPasteWaitsForAck$",
     "old": "\tif err := client.SetClipboardImage(pngData); err != nil {\n\t\treturn err\n\t}\n\t_ = client.WaitClipboardAck(clipboardAckTimeout)\n",
     "new": "\tif err := client.SetClipboardImage(pngData); err != nil {\n\t\treturn err\n\t}\n"
+  },
+  {
+    "name": "Drop the newest pointer update when the queue is full",
+    "file": "display/web/session.go",
+    "package": "./display/web",
+    "run": "^TestCursorQueueKeepsNewest$",
+    "old": "\tselect {\n\tcase <-s.cursorCh:\n\tdefault:\n\t}\n",
+    "new": ""
   }
 ]

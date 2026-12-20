@@ -469,6 +469,11 @@
   the local clipboard: the client keeps a copy the session reports before
   `OnClipboardUpdate` is set, which the desktop viewers set once
   connected, and reports it when the callback is set.
+- On a high-DPI screen the browser viewer's pointer points where it
+  shows: the page gave the browser the hotspot divided by the device
+  pixel ratio, so an I-beam or crosshair clicked up and left of its
+  centre. When pointer updates queue up behind a slow connection, the
+  page now ends on the session's newest pointer instead of dropping it.
 - `just test-xrdp` tests the client against xrdp in a Docker image built
   from the repository, checking what the server's X session received.
   The compatibility guide records what works against xrdp and that it

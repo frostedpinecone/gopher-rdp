@@ -840,17 +840,15 @@
         var cdata = buf.subarray(12);
         if (cdata.length < cw * ch * 4) return;
 
-        var cssHotX = Math.round(hotX / dpr);
-        var cssHotY = Math.round(hotY / dpr);
-
-        // Create PNG via canvas
+        // Create PNG via canvas. CSS reads the hotspot in the image's
+        // own pixels, whatever the device pixel ratio.
         cursorCanvas.width = cw;
         cursorCanvas.height = ch;
         var cimg = new ImageData(new Uint8ClampedArray(cdata.buffer, cdata.byteOffset, cw * ch * 4), cw, ch);
         cursorCtx.putImageData(cimg, 0, 0);
         var url = cursorCanvas.toDataURL("image/png");
-        cursorCache[idx] = {url: url, hotX: cssHotX, hotY: cssHotY};
-        canvas.style.cursor = "url(" + url + ") " + cssHotX + " " + cssHotY + ", auto";
+        cursorCache[idx] = {url: url, hotX: hotX, hotY: hotY};
+        canvas.style.cursor = "url(" + url + ") " + hotX + " " + hotY + ", auto";
       } else if (subtype === 0x03) {
         // Cached: [0x02][0x03][idx:u16]
         if (buf.length < 4) return;

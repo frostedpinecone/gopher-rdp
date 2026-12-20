@@ -35,12 +35,7 @@ func newMonitorSession(conn *wsConn, log *slog.Logger, bufMs int) *monitorSessio
 // registerMedia forwards cursor, clipboard and sound to all active tabs.
 func registerMedia(client *rdp.Client, log *slog.Logger, broadcast func(func(*monitorSession))) {
 	client.OnPointer(func(u *rdp.PointerUpdate) {
-		broadcast(func(s *monitorSession) {
-			select {
-			case s.cursorCh <- *u:
-			default:
-			}
-		})
+		broadcast(func(s *monitorSession) { s.queueCursor(*u) })
 	})
 
 	client.OnClipboardUpdate(requestClipboardText(client, log))
@@ -74,6 +69,26 @@ func (s *monitorSession) queueBitmaps(batch []bitmapMsg) {
 		if s.dropped%100 < len(batch) {
 			s.log.Warn("dropped bitmap updates", "count", s.dropped)
 		}
+	}
+}
+
+// queueCursor queues a pointer update for the tab. Each update replaces
+// the pointer, so when the queue is full the oldest goes and the newest
+// stays, and the page ends on the session's pointer. The client's receive
+// goroutine is the only sender, so the second send finds room.
+func (s *monitorSession) queueCursor(u rdp.PointerUpdate) {
+	select {
+	case s.cursorCh <- u:
+		return
+	default:
+	}
+	select {
+	case <-s.cursorCh:
+	default:
+	}
+	select {
+	case s.cursorCh <- u:
+	default:
 	}
 }
 
@@ -134,7 +149,9 @@ func (s *monitorSession) sendUpdates() {
 			err = frames.writeBatch(s.conn, batch)
 		case cursor := <-s.cursorCh:
 			operation = "cursor"
-			err = sendCursorMsg(s.conn, &cursor)
+			if msg := cursorMessage(&cursor); msg != nil {
+				err = writeWSFrame(s.conn, msg)
+			}
 		case text := <-s.clipCh:
 			operation = "clipboard"
 			err = writeWSFrame(s.conn, append([]byte{wsMsgClipboard}, text...))
