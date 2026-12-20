@@ -582,6 +582,14 @@
   resize before reading the server's reply, also when that reply never
   came, so a refresh a viewer asked for went to the old share. With the
   graphics pipeline open, its ResetGraphics still sets the size.
+- A browser tab that connects to a server choosing another desktop size
+  takes that size before its first frame and asks for a redraw of the
+  whole desktop. It kept the size it asked for, so the server drew past
+  its canvas.
+- The multi-monitor browser viewer no longer hangs while its first tab
+  connects. It held its lock during the connection, and a callback the
+  client made meanwhile, such as drawing that arrived before the Font
+  Map or a desktop size the server chose, waited for that lock.
 - `just test-xrdp` tests the client against xrdp in a Docker image built
   from the repository, checking what the server's X session received.
   The compatibility guide records what works against xrdp and that it

@@ -217,8 +217,9 @@ func clientUntilKey(t *testing.T, s *rdptest.Session) ([][]byte, []uint16) {
 }
 
 // tabReady waits for the redraw the viewer requests once the tab's
-// callbacks are in place; a frame or status sent sooner can be lost.
-func tabReady(t *testing.T, s *rdptest.Session) {
+// callbacks are in place, and returns its Refresh Rect body; a frame or
+// status sent sooner can be lost.
+func tabReady(t *testing.T, s *rdptest.Session) []byte {
 	t.Helper()
 	if err := s.Raw.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		t.Fatal(err)
@@ -228,8 +229,8 @@ func tabReady(t *testing.T, s *rdptest.Session) {
 		if err != nil {
 			t.Fatalf("waiting for the tab's redraw: %v", err)
 		}
-		if pduType2, _, ok := shareData(packet); ok && pduType2 == 33 {
-			return
+		if pduType2, body, ok := shareData(packet); ok && pduType2 == 33 {
+			return body
 		}
 	}
 }
@@ -239,6 +240,46 @@ func writeServer(t *testing.T, conn *tls.Conn, message []byte) {
 	t.Helper()
 	if _, err := conn.Write(message); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestTabServerSize connects a 320×240 tab to a server that offers
+// 640×480, and as a control to one that keeps the size. The tab hears a
+// size the server chose before the first frame, and the redraw the
+// viewer requests covers the server's whole desktop.
+func TestTabServerSize(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		offer bool // the server offers w×h
+		w, h  uint16
+	}{
+		{"server size", true, 640, 480},
+		{"requested size", false, 320, 240},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var srv *rdptest.Server
+			if tc.offer {
+				srv = rdptest.ListenDesktop(t, tc.w, tc.h)
+			} else {
+				srv = rdptest.Listen(t)
+			}
+			tab, _ := openTab(t, srv, &observer{})
+			session := srv.Next(t, 10*time.Second)
+			refresh := tabReady(t, session)
+			// numberOfAreas and padding, then an inclusive rectangle.
+			want := binary.LittleEndian.AppendUint16(binary.LittleEndian.AppendUint16([]byte{1, 0, 0, 0, 0, 0, 0, 0}, tc.w-1), tc.h-1)
+			if !slices.Equal(refresh, want) {
+				t.Errorf("the viewer asked for a redraw of %v, want %v", refresh, want)
+			}
+			writeServer(t, session.TLS, rdptest.Frame(0, 0, 1))
+			if tc.w != 320 {
+				msg := nextMessage(t, tab, wsMsgResize, wsMsgBitmap)
+				if got := []uint16{binary.LittleEndian.Uint16(msg[1:]), binary.LittleEndian.Uint16(msg[3:])}; !slices.Equal(got, []uint16{tc.w, tc.h}) {
+					t.Errorf("tab resized to %v, want %dx%d", got, tc.w, tc.h)
+				}
+			}
+			nextMessage(t, tab, wsMsgBitmap, wsMsgResize)
+		})
 	}
 }
 

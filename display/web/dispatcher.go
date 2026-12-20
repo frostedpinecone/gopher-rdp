@@ -30,6 +30,10 @@ type MonitorRect struct {
 // auto-detect monitors trigger ResizeMulti to update the topology. The
 // tabs stay attached while the client recovers a lost connection.
 type Dispatcher struct {
+	// attachMu serializes attaching monitors, whose first one connects
+	// the client. The connection runs outside mu: the client's
+	// callbacks take mu, and some run before Connect returns.
+	attachMu sync.Mutex
 	mu       sync.Mutex
 	monitors []MonitorRect
 	sessions []*monitorSession // indexed by monitor, nil if disconnected
@@ -118,19 +122,20 @@ func (d *Dispatcher) Close() {
 	})
 }
 
-// registerCallbacks routes RDP events to the active monitor sessions.
-func (d *Dispatcher) registerCallbacks() {
-	registerPaint(d.client, d.routeBitmaps, nil, d.log)
-	registerMedia(d.client, d.log, d.broadcast)
+// registerCallbacks routes client's events to the active monitor
+// sessions.
+func (d *Dispatcher) registerCallbacks(client *rdp.Client) {
+	registerPaint(client, d.routeBitmaps, nil, d.log)
+	registerMedia(client, d.log, d.broadcast)
 	// Audio input callbacks — silence fill is handled by the client layer.
-	d.client.OnAudioInputOpen(func(f audin.AudioFormat) {
+	client.OnAudioInputOpen(func(f audin.AudioFormat) {
 		d.notifyViewers(func(b browserControls) { b.startAudioInput(f) })
 	})
-	d.client.OnAudioInputClose(func() {
+	client.OnAudioInputClose(func() {
 		d.notifyViewers(browserControls.stopAudioInput)
 	})
 
-	d.client.OnResize(func(newW, newH int) {
+	client.OnResize(func(newW, newH int) {
 		d.notifyViewers(func(b browserControls) { b.resize(newW, newH) })
 	})
 }
@@ -188,23 +193,25 @@ func (d *Dispatcher) Attach(monitorIndex int, conn *wsConn, w, h int) error {
 		return fmt.Errorf("invalid monitor index %d", monitorIndex)
 	}
 
+	d.attachMu.Lock()
+	client, err := d.prepareMonitor(monitorIndex, w, h)
+	if err != nil {
+		d.attachMu.Unlock()
+		return err
+	}
+	s := newMonitorSession(conn, d.log.With("monitor", monitorIndex), d.audioInBufMs())
+	s.dispatcher, s.index = d, monitorIndex
 	d.mu.Lock()
 	if d.closed {
 		d.mu.Unlock()
+		d.attachMu.Unlock()
 		return net.ErrClosed
 	}
-
-	if err := d.prepareMonitor(monitorIndex, w, h); err != nil {
-		d.mu.Unlock()
-		return err
-	}
 	monRect := d.monitors[monitorIndex]
-	s := newMonitorSession(conn, d.log.With("monitor", monitorIndex), d.audioInBufMs())
-	s.dispatcher, s.index = d, monitorIndex
 	old := d.sessions[monitorIndex]
 	d.sessions[monitorIndex] = s
-	client := d.client
 	d.mu.Unlock()
+	d.attachMu.Unlock()
 	if old != nil {
 		old.conn.shutdown(old.log, false)
 	}
@@ -231,47 +238,81 @@ func (d *Dispatcher) Attach(monitorIndex int, conn *wsConn, w, h int) error {
 	return nil
 }
 
-// prepareMonitor starts the first connection or resolves an additional
-// monitor. The caller holds d.mu.
-func (d *Dispatcher) prepareMonitor(index, w, h int) error {
+// prepareMonitor resolves the monitor's size, changing the layout of a
+// connected client or connecting the first time, and returns the
+// client. The caller holds d.attachMu.
+func (d *Dispatcher) prepareMonitor(index, w, h int) (*rdp.Client, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return nil, net.ErrClosed
+	}
 	mon := d.monitors[index]
 	if mon.Width != 0 {
 		if d.client != nil {
-			return nil
+			return d.client, nil
 		}
 		w, h = mon.Width, mon.Height
 	}
 	layout, err := d.monitorLayout(index, w, h)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if d.client != nil {
-		return d.resizeTopology(d.client, layout)
+		return d.client, d.resizeTopology(d.client, layout)
 	}
+	d.mu.Unlock()
+	client, err := d.connect(layout)
+	d.mu.Lock()
+	return client, err
+}
+
+// connect creates the client for layout and connects it without holding
+// d.mu, which its callbacks take. Close interrupts the connection. The
+// caller holds d.attachMu.
+func (d *Dispatcher) connect(layout desktopLayout) (*rdp.Client, error) {
 	cfg := *d.opts
 	cfg.Width, cfg.Height = layout.width, layout.height
 	cfg.Monitors = layout.configs()
 	client, err := rdp.NewClient(&cfg)
 	if err != nil {
-		return fmt.Errorf("create RDP client: %w", err)
+		return nil, fmt.Errorf("create RDP client: %w", err)
 	}
-	d.client = client
 	if d.watch != nil {
 		d.watch(client)
 	}
-	d.registerCallbacks()
+	d.registerCallbacks(client)
 	watchRecovery(client, d.notifyViewers, redrawDesktop(client, d.log))
-	if err := client.Connect(); err != nil {
-		d.client = nil
-		return fmt.Errorf("RDP connect: %w", err)
+	d.mu.Lock()
+	closed := d.closed
+	if !closed {
+		d.client = client
 	}
+	d.mu.Unlock()
+	if closed {
+		return nil, net.ErrClosed
+	}
+	if err := client.Connect(); err != nil {
+		d.mu.Lock()
+		d.client = nil
+		d.mu.Unlock()
+		return nil, fmt.Errorf("RDP connect: %w", err)
+	}
+	d.mu.Lock()
 	copy(d.monitors, layout.rects)
+	d.mu.Unlock()
 	d.log.Info("RDP connected", "width", cfg.Width, "height", cfg.Height)
+	// The monitor rectangles stay as announced: a server that ignored
+	// the layout leaves no way to place them on its desktop.
+	if w, h := client.FramebufferDims(); w != int(layout.width) || h != int(layout.height) {
+		d.log.Warn("server chose another desktop size than the monitor layout",
+			"width", w, "height", h, "layoutWidth", layout.width, "layoutHeight", layout.height)
+	}
 	go func() {
 		<-client.SessionDone()
 		d.Close()
 	}()
-	return nil
+	return client, nil
 }
 
 // desktopLayout keeps the total screen size and primary-relative positions.

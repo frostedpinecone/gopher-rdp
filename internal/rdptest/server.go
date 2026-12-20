@@ -15,6 +15,7 @@ import (
 type Server struct {
 	ln      net.Listener
 	cert    tls.Certificate
+	demand  []byte // the Demand Active each handshake sends
 	results chan result
 	done    chan struct{}
 	wg      sync.WaitGroup
@@ -41,13 +42,28 @@ type result struct {
 }
 
 // Listen starts a server on 127.0.0.1 that runs until the test ends.
+// Its Demand Active offers no desktop size, so a client keeps the one it
+// asked for.
 func Listen(tb testing.TB) *Server {
+	tb.Helper()
+	return listen(tb, DemandActive())
+}
+
+// ListenDesktop starts a server like [Listen] whose Demand Active offers
+// a width×height desktop, as a server that chooses its own size does.
+func ListenDesktop(tb testing.TB, width, height uint16) *Server {
+	tb.Helper()
+	return listen(tb, DesktopDemandActive(width, height, 32))
+}
+
+// listen starts a server whose handshakes send demand.
+func listen(tb testing.TB, demand []byte) *Server {
 	tb.Helper()
 	ln, err := (&net.ListenConfig{}).Listen(tb.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		tb.Fatal(err)
 	}
-	s := &Server{ln: ln, cert: Certificate(tb), results: make(chan result, 8), done: make(chan struct{})}
+	s := &Server{ln: ln, cert: Certificate(tb), demand: demand, results: make(chan result, 8), done: make(chan struct{})}
 	s.wg.Go(s.accept)
 	tb.Cleanup(s.close)
 	return s
@@ -96,7 +112,7 @@ func (s *Server) accept() {
 // serve completes one connection's handshake and finalization and
 // reports the outcome to [Server.Next].
 func (s *Server) serve(conn net.Conn) {
-	server, connectInitial, err := handshake(conn, s.cert)
+	server, connectInitial, err := handshake(conn, s.cert, s.demand)
 	if err == nil {
 		_, err = server.Write(FontMap())
 	}

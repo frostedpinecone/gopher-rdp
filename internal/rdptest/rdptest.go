@@ -333,16 +333,17 @@ func signed32(b []byte) int {
 // ends finalization, and leaves conn's 20-second deadline in place.
 func Handshake(tb testing.TB, conn net.Conn) *tls.Conn {
 	tb.Helper()
-	server, _, err := handshake(conn, Certificate(tb))
+	server, _, err := handshake(conn, Certificate(tb), DemandActive())
 	if err != nil {
 		tb.Fatal(err)
 	}
 	return server
 }
 
-// handshake runs [Handshake]'s sequence and returns the TLS connection,
-// the client's Connect Initial and the first error.
-func handshake(conn net.Conn, cert tls.Certificate) (*tls.Conn, []byte, error) {
+// handshake runs [Handshake]'s sequence with demand as the Demand Active
+// and returns the TLS connection, the client's Connect Initial and the
+// first error.
+func handshake(conn net.Conn, cert tls.Certificate, demand []byte) (*tls.Conn, []byte, error) {
 	if err := conn.SetDeadline(time.Now().Add(handshakeTime)); err != nil {
 		return nil, nil, err
 	}
@@ -361,8 +362,8 @@ func handshake(conn net.Conn, cert tls.Certificate) (*tls.Conn, []byte, error) {
 		read  int // client messages to read first
 		write [][]byte
 	}{
-		{1, [][]byte{validClient(), DemandActive()}}, // after Client Info
-		{4, [][]byte{Synchronize(), Cooperate()}},    // after Confirm Active, Synchronize and two Controls
+		{1, [][]byte{validClient(), demand}},      // after Client Info
+		{4, [][]byte{Synchronize(), Cooperate()}}, // after Confirm Active, Synchronize and two Controls
 		{2, nil}, // Input Synchronize and Font List
 	}
 	for _, step := range steps {

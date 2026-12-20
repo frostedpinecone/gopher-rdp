@@ -148,8 +148,8 @@
     "file": "display/web/dispatcher.go",
     "package": "./display/web",
     "run": "^(TestMonitorsSurviveRDPDrop|TestMonitorsEndDuringRetry)$",
-    "old": "\tif d.watch != nil {\n\t\td.watch(client)\n\t}\n\td.registerCallbacks()\n\twatchRecovery(client, d.notifyViewers, redrawDesktop(client, d.log))\n",
-    "new": "\twatchRecovery(client, d.notifyViewers, redrawDesktop(client, d.log))\n\tif d.watch != nil {\n\t\td.watch(client)\n\t}\n\td.registerCallbacks()\n"
+    "old": "\tif d.watch != nil {\n\t\td.watch(client)\n\t}\n\td.registerCallbacks(client)\n\twatchRecovery(client, d.notifyViewers, redrawDesktop(client, d.log))\n",
+    "new": "\twatchRecovery(client, d.notifyViewers, redrawDesktop(client, d.log))\n\tif d.watch != nil {\n\t\td.watch(client)\n\t}\n\td.registerCallbacks(client)\n"
   },
   {
     "name": "Let the single tab's watcher replace its recovery callbacks",
@@ -190,5 +190,45 @@
     "run": "^(TestMonitorsEndDuringRetry|TestMonitorsEndCloseControl)$",
     "old": "\t\tconn.shutdown(d.Log(), false)\n\t\td.Close()\n\t})",
     "new": "\t\tconn.shutdown(d.Log(), false)\n\t})"
+  },
+  {
+    "name": "Keep the tab's size when the server chose another",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^TestTabServerSize$",
+    "old": "\tif fw, fh := client.FramebufferDims(); fw > 0 && fh > 0 && (fw != width || fh != height) {",
+    "new": "\tif fw, fh := client.FramebufferDims(); false && fw > 0 && fh > 0 && (fw != width || fh != height) {"
+  },
+  {
+    "name": "Redraw only the size the tab asked for",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^TestTabServerSize$",
+    "old": "\t\twidth, height = fw, fh\n\t\ts.resize(width, height)\n",
+    "new": "\t\ts.resize(fw, fh)\n"
+  },
+  {
+    "name": "Resize the tab even when the size matches",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^TestTabServerSize$",
+    "old": "fw > 0 && fh > 0 && (fw != width || fh != height) {",
+    "new": "fw > 0 && fh > 0 {"
+  },
+  {
+    "name": "Connect while holding the dispatcher lock",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^(TestMonitorsServerSize|TestMonitorsEarlyPaint)$",
+    "old": "\tif err := client.Connect(); err != nil {\n\t\td.mu.Lock()\n\t\td.client = nil\n",
+    "new": "\td.mu.Lock()\n\terr = client.Connect()\n\td.mu.Unlock()\n\tif err != nil {\n\t\td.mu.Lock()\n\t\td.client = nil\n"
+  },
+  {
+    "name": "Connect the client of a closed dispatcher",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestMonitorsCloseBeforeConnect$",
+    "old": "\tif closed {\n\t\treturn nil, net.ErrClosed\n\t}\n",
+    "new": "\tif false && closed {\n\t\treturn nil, net.ErrClosed\n\t}\n"
   }
 ]

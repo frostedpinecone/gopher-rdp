@@ -260,6 +260,12 @@ func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *s
 		s.h264Ch = make(chan []byte, 64)
 	}
 	tab.session.Store(s)
+	// The server can choose another desktop size than the tab asked for:
+	// the tab takes it before the first frame.
+	if fw, fh := client.FramebufferDims(); fw > 0 && fh > 0 && (fw != width || fh != height) {
+		width, height = fw, fh
+		s.resize(width, height)
+	}
 	registerPaint(client, s.queueBitmaps, s.h264Ch, log)
 	registerMedia(client, log, func(send func(*monitorSession)) { send(s) })
 	client.OnAudioInputOpen(s.startAudioInput)

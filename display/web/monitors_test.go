@@ -96,6 +96,104 @@ func clientUntilMouse(t *testing.T, s *rdptest.Session) (int, int) {
 	}
 }
 
+// TestMonitorsServerSize attaches the first monitor's 320×240 tab to a
+// server that offers 640×480, which reports the size while the client
+// connects. Connecting must not wait on the dispatcher's lock, which
+// the callbacks take: the tab asks for its redraw and draws a frame.
+func TestMonitorsServerSize(t *testing.T) {
+	srv := rdptest.ListenDesktop(t, 640, 480)
+	v := openMonitors(t, srv)
+	tab := v.attach(t, 0, 320, 240)
+	session := srv.Next(t, 10*time.Second)
+	tabReady(t, session)
+	writeServer(t, session.TLS, rdptest.Frame(0, 0, 1))
+	if x, y := nextBitmapAt(t, tab); x != 0 || y != 0 {
+		t.Errorf("tab drew at (%d, %d), want the origin", x, y)
+	}
+}
+
+// TestMonitorsEarlyPaint attaches the first monitor's tab to a server
+// that draws before its Font Map, which the dispatcher's paint callback
+// handles while the client connects. Connecting must not wait on the
+// dispatcher's lock: the tab asks for its redraw and draws a frame.
+func TestMonitorsEarlyPaint(t *testing.T) {
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	tcp, ok := ln.(*net.TCPListener)
+	if !ok {
+		t.Fatalf("listener is a %T", ln)
+	}
+	if err := tcp.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	addr, ok := tcp.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("listener address is a %T", tcp.Addr())
+	}
+	opts := rdp.DefaultOptions()
+	opts.Host, opts.Port, opts.HeartbeatTimeout = "127.0.0.1", addr.Port, 0
+	d := NewDispatcher(opts, []MonitorRect{{Index: 0, Primary: true}}, slog.New(slog.DiscardHandler),
+		rdp.KeyboardScancode, nil)
+	// A dispatcher stuck on its own lock would block Close for ever.
+	t.Cleanup(func() {
+		closed := make(chan struct{})
+		go func() {
+			d.Close()
+			close(closed)
+		}()
+		select {
+		case <-closed:
+		case <-time.After(5 * time.Second):
+			t.Error("closing the dispatcher hung")
+		}
+	})
+	viewer := httptest.NewServer(NewMultiMonitorHandler(d))
+	t.Cleanup(viewer.Close)
+	tab := dialWebSocket(t, viewer.URL, "/ws?monitor=0&w=320&h=240")
+	t.Cleanup(func() { _ = tab.Close() })
+	raw, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	server := rdptest.Handshake(t, raw)
+	writeServer(t, server, rdptest.Frame(1, 1, 1))
+	writeServer(t, server, rdptest.FontMap())
+	tabReady(t, &rdptest.Session{TLS: server, Raw: raw})
+	writeServer(t, server, rdptest.Frame(5, 7, 2))
+	if x, y := nextBitmapAt(t, tab); x != 5 || y != 7 {
+		t.Errorf("tab drew at (%d, %d), want (5, 7)", x, y)
+	}
+}
+
+// TestMonitorsCloseBeforeConnect closes the dispatcher after it created
+// the client and before it connects it. The first tab is refused and
+// the client never connects.
+func TestMonitorsCloseBeforeConnect(t *testing.T) {
+	srv := rdptest.Listen(t)
+	var d *Dispatcher
+	var client *rdp.Client
+	d = NewDispatcher(recoveryOptions(srv), []MonitorRect{{Index: 0, Primary: true}}, slog.New(slog.DiscardHandler),
+		rdp.KeyboardScancode, func(c *rdp.Client) {
+			client = c
+			d.Close()
+		})
+	t.Cleanup(func() {
+		if client != nil {
+			_ = client.Close()
+		}
+	})
+	if err := d.Attach(0, nil, 320, 240); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("attaching to a closed dispatcher: %v, want %v", err, net.ErrClosed)
+	}
+	if client == nil || client.State() == rdp.StateConnected {
+		t.Errorf("the closed dispatcher connected its client %v", client)
+	}
+}
+
 // TestMonitorsSurviveRDPDrop attaches a second monitor after the first
 // connection, which, without a display channel, reconnects with the new
 // layout. It then drops the connection: both tabs hear the loss and the

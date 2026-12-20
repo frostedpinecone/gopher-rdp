@@ -62,7 +62,19 @@ func dialWebSocket(t *testing.T, serverURL, path string) net.Conn {
 		t.Fatalf("Sec-WebSocket-Accept = %q, want %q", gotAccept, wantAccept)
 	}
 
-	return conn
+	return bufferedConn{conn, br}
+}
+
+// bufferedConn reads through the reader that parsed the upgrade
+// response, which can already hold the first frames the server sent.
+type bufferedConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+// Read reads the buffered bytes first, then the connection.
+func (c bufferedConn) Read(p []byte) (int, error) {
+	return c.r.Read(p)
 }
 
 // First bytes of a final client frame: text and binary.
