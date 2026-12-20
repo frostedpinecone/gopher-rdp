@@ -2,6 +2,7 @@ package rdp
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/asn1"
 	"encoding/binary"
@@ -9,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,16 +36,17 @@ type attempt struct {
 
 // fakeServer answers X.224 requests by policy and completes TLS with a
 // self-signed certificate, up to TLS 1.2 for a TLS-only session. For
-// NLA it reads one TSRequest and hangs up, or refuses the credentials
-// at attempt rejectAt. A session that reaches MCS gets an invalid
-// reply, so Connect fails there.
+// NLA it reads one TSRequest and hangs up, waits with stallCredSSP, or
+// refuses the credentials at attempt rejectAt. A session that reaches
+// MCS gets an invalid reply, so Connect fails there.
 type fakeServer struct {
-	t        *testing.T
-	ln       net.Listener
-	cert     tls.Certificate
-	policy   func(requested uint32) (selected uint32, ok bool)
-	stallTLS bool // never answer the TLS handshake
-	rejectAt int  // CredSSP attempt, from 1, that gets STATUS_LOGON_FAILURE
+	t            *testing.T
+	ln           net.Listener
+	cert         tls.Certificate
+	policy       func(requested uint32) (selected uint32, ok bool)
+	stallTLS     bool // never answer the TLS handshake
+	stallCredSSP bool // wait after the first TSRequest instead of hanging up
+	rejectAt     int  // CredSSP attempt, from 1, that gets STATUS_LOGON_FAILURE
 
 	mu       sync.Mutex
 	attempts []attempt
@@ -159,6 +163,10 @@ func (s *fakeServer) handle(conn net.Conn) attempt {
 		return a
 	}
 	a.credssp = tsRequestVersion(server)
+	if s.stallCredSSP {
+		a.closed = waitClosed(server)
+		return a
+	}
 	s.mu.Lock()
 	s.credssp++
 	reject := s.credssp == s.rejectAt
@@ -433,5 +441,294 @@ func TestConnectTLSTimeout(t *testing.T) {
 	}
 	if got := s.seen(); len(got) != 1 || !got[0].closed {
 		t.Fatalf("attempts %v", got)
+	}
+}
+
+// setupDialer dials real connections for a client and wraps each in a
+// setupConn. While the client is in the state stallIn, it drops what
+// the server sends, as if the server had gone quiet there. The client
+// reads nothing in the zero state, so that state leaves reads alone.
+type setupDialer struct {
+	client  *Client
+	stallIn ConnectionState
+	stalled chan struct{} // closed when the first read is dropped
+	once    sync.Once
+	refuse  func(time.Time) bool // deadlines SetDeadline fails, if set
+
+	mu    sync.Mutex
+	conns []*setupConn
+}
+
+// setupConn is one connection a setupDialer made. It records whether
+// the client closed it.
+type setupConn struct {
+	net.Conn
+	dialer *setupDialer
+	closed atomic.Bool
+}
+
+// newSetupDialer makes c dial through a new setupDialer.
+func newSetupDialer(c *Client, stallIn ConnectionState) *setupDialer {
+	d := &setupDialer{client: c, stallIn: stallIn, stalled: make(chan struct{})}
+	c.dialContext = d.dial
+	return d
+}
+
+// dial opens a TCP connection and wraps it.
+func (d *setupDialer) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	s := &setupConn{Conn: conn, dialer: d}
+	d.mu.Lock()
+	d.conns = append(d.conns, s)
+	d.mu.Unlock()
+	return s, nil
+}
+
+// open returns the indexes of the connections the client left open.
+func (d *setupDialer) open() []int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var open []int
+	for i, conn := range d.conns {
+		if !conn.closed.Load() {
+			open = append(open, i)
+		}
+	}
+	return open
+}
+
+// Read drops what the server sends while the client is in the state
+// stallIn, until the connection fails.
+func (s *setupConn) Read(p []byte) (int, error) {
+	d := s.dialer
+	if d.client.State() != d.stallIn {
+		return s.Conn.Read(p)
+	}
+	d.once.Do(func() { close(d.stalled) })
+	for {
+		if _, err := s.Conn.Read(p); err != nil {
+			return 0, err
+		}
+	}
+}
+
+// SetDeadline fails for the deadlines the dialer refuses.
+func (s *setupConn) SetDeadline(deadline time.Time) error {
+	if refuse := s.dialer.refuse; refuse != nil && refuse(deadline) {
+		return errDeadlineRefused
+	}
+	return s.Conn.SetDeadline(deadline)
+}
+
+// errDeadlineRefused is the error setupConn's SetDeadline fails with.
+var errDeadlineRefused = errors.New("deadline refused")
+
+// Close records that the client closed the connection.
+func (s *setupConn) Close() error {
+	s.closed.Store(true)
+	return s.Conn.Close()
+}
+
+// setupClient returns a client for a server on a loopback port, with a
+// setup limit of half a second.
+func setupClient(t *testing.T, port int) *Client {
+	t.Helper()
+	opts := DefaultOptions()
+	opts.Host, opts.Port = "127.0.0.1", port
+	opts.HeartbeatTimeout = 0
+	c, err := NewClient(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.setupLimit = 500 * time.Millisecond
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+// connectStalled runs Connect, which must fail with a timeout within
+// two seconds after the setup limit. A Connect still waiting then is
+// closed, so that a missing limit fails the test quickly.
+func connectStalled(t *testing.T, c *Client) {
+	t.Helper()
+	result := make(chan error, 1)
+	go func() { result <- c.Connect() }()
+	select {
+	case err := <-result:
+		if !errors.Is(err, os.ErrDeadlineExceeded) && !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Connect returned %v, want a timeout", err)
+		}
+	case <-time.After(c.setupLimit + 2*time.Second):
+		state := c.State()
+		_ = c.Close()
+		<-result
+		t.Errorf("Connect still waiting in %v two seconds after the setup limit", state)
+	}
+}
+
+// TestConnectSetupDeadline makes the server go quiet in each phase of
+// setup that waits for it, on a first connection and on a reconnect.
+// Connect gives up with a timeout once the setup limit has passed and
+// closes every connection it made. The fake server sends the Demand
+// Active with the license, so the capabilities phase never waits alone.
+func TestConnectSetupDeadline(t *testing.T) {
+	srv := rdptest.Listen(t)
+	for _, phase := range []ConnectionState{
+		StateX224Negotiation, StateTLSHandshake, StateMCSConnect, StateLicensing, StateFinalization,
+	} {
+		for _, reconnecting := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%v/reconnecting=%t", phase, reconnecting), func(t *testing.T) {
+				c := setupClient(t, srv.Port())
+				c.reconnecting = reconnecting
+				d := newSetupDialer(c, phase)
+				connectStalled(t, c)
+				select {
+				case <-d.stalled:
+				default:
+					t.Errorf("the client never waited in %v", phase)
+				}
+				if open := d.open(); len(open) > 0 {
+					t.Errorf("connections %v left open", open)
+				}
+			})
+		}
+	}
+}
+
+// TestConnectCredSSPDeadline gives up on a server that never answers
+// the first TSRequest, on a first connection and on a reconnect, and
+// closes every connection.
+func TestConnectCredSSPDeadline(t *testing.T) {
+	for _, reconnecting := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reconnecting=%t", reconnecting), func(t *testing.T) {
+			s := newFakeServer(t, nlaPolicy)
+			s.stallCredSSP = true
+			c := s.client(t, nil)
+			c.setupLimit = 500 * time.Millisecond
+			c.reconnecting = reconnecting
+			d := newSetupDialer(c, StateDisconnected)
+			connectStalled(t, c)
+			if got := s.seen(); len(got) == 0 || got[0].credssp == 0 {
+				t.Errorf("attempts %v, want a TSRequest first", got)
+			}
+			if open := d.open(); len(open) > 0 {
+				t.Errorf("connections %v left open", open)
+			}
+		})
+	}
+}
+
+// TestConnectDialDeadline gives up on a dial that never ends once the
+// setup limit has passed, before the dial's own limit.
+func TestConnectDialDeadline(t *testing.T) {
+	for _, reconnecting := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reconnecting=%t", reconnecting), func(t *testing.T) {
+			c := setupClient(t, 3389)
+			c.reconnecting = reconnecting
+			c.dialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			connectStalled(t, c)
+		})
+	}
+}
+
+// TestConnectCloseDuringSetup closes the client while the server is
+// quiet during setup, long before the setup limit. Connect returns at
+// once and closes its connection.
+func TestConnectCloseDuringSetup(t *testing.T) {
+	srv := rdptest.Listen(t)
+	c := setupClient(t, srv.Port())
+	c.setupLimit = time.Minute
+	d := newSetupDialer(c, StateMCSConnect)
+	result := make(chan error, 1)
+	go func() { result <- c.Connect() }()
+	select {
+	case <-d.stalled:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the client never reached MCS; state %v", c.State())
+	}
+	_ = c.Close() // always nil
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Error("Connect succeeded after Close")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Connect still waiting after Close")
+	}
+	if open := d.open(); len(open) > 0 {
+		t.Errorf("connections %v left open", open)
+	}
+}
+
+// TestSessionOutlivesSetupLimit keeps a connected session past its
+// setup limit: a frame the server sends after the limit still arrives.
+// A reconnect after the limit has a limit of its own and succeeds.
+func TestSessionOutlivesSetupLimit(t *testing.T) {
+	srv := rdptest.Listen(t)
+	c := setupClient(t, srv.Port())
+	c.opts.AutoReconnect = true
+	reconnected := make(chan struct{}, 1)
+	c.OnReconnected(func() { reconnected <- struct{}{} })
+	frames := make(chan byte, 4)
+	c.OnBitmap(func(u *BitmapUpdate) {
+		select {
+		case frames <- u.Data[0]:
+		default:
+		}
+	})
+	if err := c.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	s := srv.Next(t, 10*time.Second)
+	time.Sleep(2 * c.setupLimit)
+	if _, err := s.TLS.Write(rdptest.Frame(1, 2, 0x5a)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-frames:
+		if got != 0x5a {
+			t.Errorf("client drew a frame starting %#x, want 0x5a", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("no frame after the setup limit; state %v", c.State())
+	}
+	if err := s.Raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	srv.Next(t, 10*time.Second)
+	select {
+	case <-reconnected:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("no reconnect after the setup limit; state %v", c.State())
+	}
+}
+
+// TestConnectDeadlineRefused fails a connection whose setup deadline
+// cannot be set, or cannot be cleared once setup ends, and closes it.
+func TestConnectDeadlineRefused(t *testing.T) {
+	srv := rdptest.Listen(t)
+	for _, tc := range []struct {
+		name   string
+		refuse func(time.Time) bool
+	}{
+		{"set", func(deadline time.Time) bool { return !deadline.IsZero() }},
+		{"clear", time.Time.IsZero},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := setupClient(t, srv.Port())
+			d := newSetupDialer(c, StateDisconnected)
+			d.refuse = tc.refuse
+			if err := c.Connect(); !errors.Is(err, errDeadlineRefused) {
+				t.Errorf("Connect returned %v, want the refused deadline", err)
+			}
+			if open := d.open(); len(open) > 0 {
+				t.Errorf("connections %v left open", open)
+			}
+		})
 	}
 }

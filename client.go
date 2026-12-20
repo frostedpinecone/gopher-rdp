@@ -166,6 +166,8 @@ type Client struct {
 	tlsMaxVersion    uint16        // override for TLS version probing; 0 = default
 	credsspVersion   int           // CredSSP version to advertise; 0 = use MaxCredSSPVersion
 	setupTimeout     time.Duration // limit for dialing and for the TLS handshake
+	setupLimit       time.Duration // limit for a whole connection attempt
+	setupDeadline    time.Time     // when the current attempt gives up
 
 	// MCS/GCC parameters
 	userChannelID   uint16
@@ -346,6 +348,7 @@ func NewClient(opts *Options) (*Client, error) {
 		cancel:       cancel,
 		dialContext:  (&net.Dialer{}).DialContext,
 		setupTimeout: defaultSetupTimeout,
+		setupLimit:   defaultSetupLimit,
 		log:          opts.Logger.With("component", "RDP"),
 		logTpkt:      opts.Logger.With("component", "TPKT"),
 		logNla:       opts.Logger.With("component", "NLA"),
@@ -363,8 +366,9 @@ func NewClient(opts *Options) (*Client, error) {
 	}, nil
 }
 
-// Connect dials the server and blocks through session negotiation.
-// On success the client receives updates in the background.
+// Connect dials the server and blocks through session negotiation, for
+// at most a minute. On success the client receives updates in the
+// background.
 // An initial failure ends the session and is returned directly.
 func (c *Client) Connect() error {
 	c.closeMu.Lock()
@@ -374,6 +378,7 @@ func (c *Client) Connect() error {
 	}
 	c.setState(StateConnecting)
 	c.closeMu.Unlock()
+	c.setupDeadline = time.Now().Add(c.setupLimit)
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "connecting",
 		slog.String("addr", net.JoinHostPort(c.opts.Host, strconv.Itoa(c.opts.Port))))
 	if err := c.redial(); err != nil {
@@ -388,6 +393,11 @@ func (c *Client) Connect() error {
 		c.abortConnect()
 		return err
 	}
+	// The session outlives the setup deadline.
+	if err := c.conn.SetDeadline(time.Time{}); err != nil {
+		c.abortConnect()
+		return fmt.Errorf("%w: %w", ErrConnectionFailed, err)
+	}
 	return c.startSession()
 }
 
@@ -401,20 +411,33 @@ var (
 // defaultSetupTimeout limits dialing and the TLS handshake.
 const defaultSetupTimeout = 10 * time.Second
 
+// defaultSetupLimit bounds a whole connection attempt, from dialing to
+// the end of finalization, with room for a slow domain controller or
+// license server and for the version probes.
+const defaultSetupLimit = time.Minute
+
 // redial replaces the connection with a new TCP connection to the
 // server. The old one, if any, is closed; the server has usually closed
-// it already.
+// it already. The new one carries the attempt's setup deadline.
 func (c *Client) redial() error {
 	if c.conn != nil {
 		c.logCloseError(c.conn.Close())
 	}
-	ctx, cancel := context.WithTimeout(c.lifetime, c.setupTimeout)
+	deadline := time.Now().Add(c.setupTimeout)
+	if c.setupDeadline.Before(deadline) {
+		deadline = c.setupDeadline
+	}
+	ctx, cancel := context.WithDeadline(c.lifetime, deadline)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	conn, err := c.dialContext(ctx, "tcp", net.JoinHostPort(c.opts.Host, strconv.Itoa(c.opts.Port)))
 	if err != nil {
+		return err
+	}
+	if err := conn.SetDeadline(c.setupDeadline); err != nil {
+		c.logCloseError(conn.Close())
 		return err
 	}
 	// Close may have canceled a dial just as it succeeded.

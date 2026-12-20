@@ -515,6 +515,12 @@
   `Dispatcher.Close`. Before, an application serving it kept the
   connection and its handler until the page left. The command-line
   viewer exits when its session ends, so it was not affected.
+- `Connect` gives up when the whole connection setup takes longer than
+  a minute, and each automatic reconnect attempt gets a minute of its
+  own. Only dialing and the TLS handshake had limits, so a server that
+  went quiet during X.224 negotiation, CredSSP, MCS, licensing or
+  finalization kept `Connect`, or a reconnect, waiting until the server
+  closed the connection.
 - `just test-xrdp` tests the client against xrdp in a Docker image built
   from the repository, checking what the server's X session received.
   The compatibility guide records what works against xrdp and that it

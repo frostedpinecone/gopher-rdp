@@ -20,8 +20,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestCloseDuringReconnectDial$",
-    "old": "ctx, cancel := context.WithTimeout(c.lifetime, c.setupTimeout)\n\tdefer cancel()\n\tif err := ctx.Err()",
-    "new": "ctx, cancel := context.WithTimeout(context.Background(), c.setupTimeout)\n\tdefer cancel()\n\tif err := ctx.Err()"
+    "old": "ctx, cancel := context.WithDeadline(c.lifetime, deadline)\n\tdefer cancel()\n\tif err := ctx.Err()",
+    "new": "ctx, cancel := context.WithDeadline(context.Background(), deadline)\n\tdefer cancel()\n\tif err := ctx.Err()"
   },
   {
     "name": "Leave a late dial result open",

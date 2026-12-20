@@ -60,7 +60,11 @@ shutdown. It uses a placeholder host and no credentials.
    capability negotiation. Keep callbacks brief and copy borrowed data
    before handing it to another goroutine.
 4. Call `Connect`. It returns an error on failure. Opening the TCP
-   connection and the TLS handshake each give up after 10 seconds. On
+   connection and the TLS handshake each give up after 10 seconds, and
+   the whole setup, up to the end of finalization, after a minute; each
+   automatic reconnect gets a minute of its own. Running out of time ends
+   the attempt with an error that matches `os.ErrDeadlineExceeded`, or
+   `context.DeadlineExceeded` when the dial or TLS limit ran out. On
    success the client processes incoming data in the background. Use
    `State` for diagnostics.
 5. Wait on `<-client.SessionDone()` to keep your application running

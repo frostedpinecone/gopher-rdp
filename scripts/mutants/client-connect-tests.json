@@ -4,8 +4,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
-    "old": "if c.conn != nil {\n\t\tc.logCloseError(c.conn.Close())\n\t}\n\tctx, cancel",
-    "new": "if false && c.conn != nil {\n\t\tc.logCloseError(c.conn.Close())\n\t}\n\tctx, cancel"
+    "old": "if c.conn != nil {\n\t\tc.logCloseError(c.conn.Close())\n\t}\n\tdeadline :=",
+    "new": "if false && c.conn != nil {\n\t\tc.logCloseError(c.conn.Close())\n\t}\n\tdeadline :="
   },
   {
     "name": "Close TCP under TLS without close_notify",
@@ -166,5 +166,53 @@
     "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
     "old": "\tc.closeTransport()\n\tc.log.LogAttrs(context.Background(), slog.LevelInfo, \"connection closed\")",
     "new": "\tif c.conn != nil {\n\t\tc.logCloseError(c.conn.Close())\n\t}\n\tc.log.LogAttrs(context.Background(), slog.LevelInfo, \"connection closed\")"
+  },
+  {
+    "name": "Leave new connections without the setup deadline",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectSetupDeadline|TestConnectCredSSPDeadline|TestConnectDialDeadline|TestConnectCloseDuringSetup|TestSessionOutlivesSetupLimit|TestConnectDeadlineRefused)$",
+    "old": "\tif err := conn.SetDeadline(c.setupDeadline); err != nil {\n",
+    "new": "\tif err := conn.SetDeadline(time.Time{}); err != nil {\n"
+  },
+  {
+    "name": "Dial without the setup deadline",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectSetupDeadline|TestConnectCredSSPDeadline|TestConnectDialDeadline|TestConnectCloseDuringSetup|TestSessionOutlivesSetupLimit|TestConnectDeadlineRefused)$",
+    "old": "\tif c.setupDeadline.Before(deadline) {\n",
+    "new": "\tif false && c.setupDeadline.Before(deadline) {\n"
+  },
+  {
+    "name": "Keep the setup deadline on the session",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectSetupDeadline|TestConnectCredSSPDeadline|TestConnectDialDeadline|TestConnectCloseDuringSetup|TestSessionOutlivesSetupLimit|TestConnectDeadlineRefused)$",
+    "old": "\tif err := c.conn.SetDeadline(time.Time{}); err != nil {\n",
+    "new": "\tif err := c.conn.SetDeadline(c.setupDeadline); err != nil {\n"
+  },
+  {
+    "name": "Give every attempt the first attempt's deadline",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectSetupDeadline|TestConnectCredSSPDeadline|TestConnectDialDeadline|TestConnectCloseDuringSetup|TestSessionOutlivesSetupLimit|TestConnectDeadlineRefused)$",
+    "old": "\tc.setupDeadline = time.Now().Add(c.setupLimit)\n",
+    "new": "\tif c.setupDeadline.IsZero() {\n\t\tc.setupDeadline = time.Now().Add(c.setupLimit)\n\t}\n"
+  },
+  {
+    "name": "Keep a connection whose deadline was refused",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectSetupDeadline|TestConnectCredSSPDeadline|TestConnectDialDeadline|TestConnectCloseDuringSetup|TestSessionOutlivesSetupLimit|TestConnectDeadlineRefused)$",
+    "old": "\tif err := conn.SetDeadline(c.setupDeadline); err != nil {\n\t\tc.logCloseError(conn.Close())\n",
+    "new": "\tif err := conn.SetDeadline(c.setupDeadline); err != nil {\n"
+  },
+  {
+    "name": "Start the session when clearing the deadline fails",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestConnectSetupDeadline|TestConnectCredSSPDeadline|TestConnectDialDeadline|TestConnectCloseDuringSetup|TestSessionOutlivesSetupLimit|TestConnectDeadlineRefused)$",
+    "old": "\tif err := c.conn.SetDeadline(time.Time{}); err != nil {\n",
+    "new": "\tif err := c.conn.SetDeadline(time.Time{}); false && err != nil {\n"
   }
 ]
