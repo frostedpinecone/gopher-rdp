@@ -76,8 +76,8 @@
     "file": "protocol/dvc/dvc.go",
     "package": "./protocol/dvc",
     "run": "^TestConcurrentFragments$",
-    "old": "h.sendMu.Lock()\n\tdefer h.sendMu.Unlock()\n\tif size > chunk {",
-    "new": "if size > chunk {"
+    "old": "\th.sendMu.Lock()\n\tdefer h.sendMu.Unlock()\n\treturn h.sendLocked(channelID, data)",
+    "new": "\treturn h.sendLocked(channelID, data)"
   },
   {
     "name": "Truncate a channel ID to 8 bits",
@@ -230,5 +230,29 @@
     "run": "^TestDataLength$",
     "old": "if offset < 3 || offset > len(data) {",
     "new": "if offset > len(data) {"
+  },
+  {
+    "name": "Send on a closed channel's ID",
+    "file": "protocol/dvc/dvc.go",
+    "package": ".",
+    "run": "^(TestDisplayChannelClose|TestDisplaySendWaitingDuringClose)$",
+    "old": "\tif !open {\n\t\treturn ErrChannelClosed\n\t}\n",
+    "new": "\tif false && !open {\n\t\treturn ErrChannelClosed\n\t}\n"
+  },
+  {
+    "name": "Check a channel's ownership before taking the send lock",
+    "file": "protocol/dvc/dvc.go",
+    "package": ".",
+    "run": "^(TestDisplayChannelClose|TestDisplaySendWaitingDuringClose)$",
+    "old": "\th.sendMu.Lock()\n\tdefer h.sendMu.Unlock()\n\th.mu.Lock()\n\topen := h.channels[ch.ID] == ch\n\th.mu.Unlock()\n\tif !open {\n\t\treturn ErrChannelClosed\n\t}\n\treturn h.sendLocked(ch.ID, data)",
+    "new": "\th.mu.Lock()\n\topen := h.channels[ch.ID] == ch\n\th.mu.Unlock()\n\tif !open {\n\t\treturn ErrChannelClosed\n\t}\n\th.sendMu.Lock()\n\tdefer h.sendMu.Unlock()\n\treturn h.sendLocked(ch.ID, data)"
+  },
+  {
+    "name": "Own a channel by its ID alone",
+    "file": "protocol/dvc/dvc.go",
+    "package": ".",
+    "run": "^(TestDisplayChannelClose|TestDisplaySendWaitingDuringClose)$",
+    "old": "\topen := h.channels[ch.ID] == ch\n",
+    "new": "\topen := h.channels[ch.ID] != nil\n"
   }
 ]

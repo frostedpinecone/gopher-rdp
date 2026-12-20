@@ -180,8 +180,8 @@
     "file": "channels.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
-    "old": "\t\tc.flushPendingResize()\n",
-    "new": "\t\t_ = 0\n"
+    "old": "\tcontrol.OnReady(func() { c.flushPendingResize(control) })\n",
+    "new": "\tcontrol.OnReady(func() { _ = control })\n"
   },
   {
     "name": "Keep a flushed layout queued",
@@ -196,16 +196,16 @@
     "file": "channels.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
-    "old": "\t\tif err := c.dispHandler.ResizeMulti(monitors); err != nil {",
-    "new": "\t\tif err := c.dispHandler.ResizeMulti(monitors[:1]); err != nil {"
+    "old": "\t\tif err := control.ResizeMulti(monitors); err != nil {",
+    "new": "\t\tif err := control.ResizeMulti(monitors[:1]); err != nil {"
   },
   {
     "name": "Drop the session scale from a queued resize",
     "file": "channels.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
-    "old": "\tif c.opts.DesktopScaleFactor > 0 {\n\t\tresizeErr = c.dispHandler.ResizeWithDPI(",
-    "new": "\tif false && c.opts.DesktopScaleFactor > 0 {\n\t\tresizeErr = c.dispHandler.ResizeWithDPI("
+    "old": "\tif c.opts.DesktopScaleFactor > 0 {\n\t\tresizeErr = control.ResizeWithDPI(",
+    "new": "\tif false && c.opts.DesktopScaleFactor > 0 {\n\t\tresizeErr = control.ResizeWithDPI("
   },
   {
     "name": "Flush a zero queued size",
@@ -382,5 +382,29 @@
     "run": "^TestGraphicsChannelWorker$",
     "old": "\t\tgfx.ProcessPDU(data)\n",
     "new": "\t\tloadHandler(c, &c.egfxHandler).ProcessPDU(data)\n"
+  },
+  {
+    "name": "Leave the display handler after its channel closes",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestDisplayChannelClose|TestDisplaySendWaitingDuringClose)$",
+    "old": "\t\tif c.dispHandler == control {\n",
+    "new": "\t\tif false && c.dispHandler == control {\n"
+  },
+  {
+    "name": "Clear any display handler on a display channel's close",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestDisplayChannelClose|TestDisplaySendWaitingDuringClose)$",
+    "old": "\t\tif c.dispHandler == control {\n",
+    "new": "\t\tif c.dispHandler != nil {\n"
+  },
+  {
+    "name": "Send display PDUs by channel ID",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestDisplayChannelClose|TestDisplaySendWaitingDuringClose)$",
+    "old": "\t\treturn mgr.SendOn(ch, data)\n",
+    "new": "\t\treturn mgr.SendData(ch.ID, data)\n"
   }
 ]

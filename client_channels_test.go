@@ -8,15 +8,19 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"runtime"
 	"runtime/pprof"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
 	"github.com/frostedpinecone/gopher-rdp/protocol/dvc"
 	"github.com/frostedpinecone/gopher-rdp/protocol/egfx"
+	"github.com/frostedpinecone/gopher-rdp/protocol/tpkt"
 	"github.com/frostedpinecone/gopher-rdp/protocol/urbdrc"
 )
 
@@ -524,4 +528,135 @@ func TestGraphicsChannelWorker(t *testing.T) {
 			previous = gfx
 		}
 	})
+}
+
+// dvcData reports whether packet carries DVC data for channel id: the
+// Data header follows the TPKT, X.224, MCS and static channel headers.
+func dvcData(packet []byte, id byte) bool {
+	return len(packet) > 24 && packet[22] == dvc.CmdData<<4 && packet[23] == id
+}
+
+// TestDisplayChannelClose closes display control after a resize, gives
+// its ID to ECHO, and resizes again. The resize queues and writes
+// nothing, the old handler refuses to send, and a reopened display
+// control channel sends the queued size once its capabilities arrive.
+// A late close of an older display channel keeps the newer handler.
+func TestDisplayChannelClose(t *testing.T) {
+	const display = "Microsoft::Windows::RDS::DisplayControl"
+	s := newDynamicSession(t, nil)
+	defer s.c.closeHandlers()
+	s.c.setState(StateConnected)
+	s.c.connectedAt = time.Now() // within the grace period, a resize waits for display control
+	s.create(5, display)
+	s.send(slices.Concat([]byte{dvc.CmdData << 4, 5}, displayCaps()))
+	before := len(s.conn.packets)
+	if err := s.c.Resize(800, 600); err != nil || len(s.conn.packets) != before+1 || !dvcData(s.conn.packets[before], 5) {
+		t.Fatalf("resize on open display control: %v, %d packets", err, len(s.conn.packets)-before)
+	}
+	old := s.c.dispHandler
+
+	s.send([]byte{dvc.CmdClose << 4, 5})
+	if s.c.dispHandler != nil {
+		t.Error("display handler left in place after its channel closed")
+	}
+	if code, _ := s.create(5, "ECHO"); code != 0 {
+		t.Fatalf("ECHO on channel 5 returned %#x", code)
+	}
+	before = len(s.conn.packets)
+	if err := s.c.Resize(1024, 768); err != nil {
+		t.Errorf("resize after close: %v", err)
+	}
+	if err := old.Resize(640, 480); !errors.Is(err, dvc.ErrChannelClosed) {
+		t.Errorf("old handler's resize returned %v, want dvc.ErrChannelClosed", err)
+	}
+	if n := len(s.conn.packets) - before; n != 0 {
+		t.Fatalf("%d packets written after display control closed", n)
+	}
+
+	s.create(6, display)
+	got := s.send(slices.Concat([]byte{dvc.CmdData << 4, 6}, displayCaps()))
+	if len(got) != 1 || !dvcData(got[0], 6) {
+		t.Fatalf("reopened display control sent %d packets", len(got))
+	}
+	if width := binary.LittleEndian.Uint32(got[0][24+28:]); width != 1024 {
+		t.Errorf("reopened display control sent width %d, want the queued 1024", width)
+	}
+
+	s.create(9, display)
+	newest := s.c.dispHandler
+	s.send([]byte{dvc.CmdClose << 4, 6})
+	if s.c.dispHandler != newest || newest == nil {
+		t.Error("closing an older display channel dropped the newer one's handler")
+	}
+}
+
+// heldWriter holds the first write until release closes, after closing
+// writing.
+type heldWriter struct {
+	*packetCapture
+	writing, release chan struct{}
+	once             sync.Once
+}
+
+// Write holds the first call and records every packet.
+func (w *heldWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() {
+		close(w.writing)
+		<-w.release
+	})
+	return w.packetCapture.Write(p)
+}
+
+// waitInSendOn waits until a goroutine waits for the DVC send lock in
+// SendOn.
+func waitInSendOn(t *testing.T) {
+	t.Helper()
+	buf := make([]byte, 1<<20)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		stacks := buf[:runtime.Stack(buf, true)]
+		for g := range bytes.SplitSeq(stacks, []byte("\n\n")) {
+			if bytes.Contains(g, []byte("dvc.(*Handler).SendOn(")) && bytes.Contains(g, []byte("sync.(*Mutex).Lock")) {
+				return
+			}
+		}
+	}
+	t.Fatal("no send waited for the DVC send lock")
+}
+
+// TestDisplaySendWaitingDuringClose holds another channel's write while
+// an old display resize waits for the DVC send lock, then closes display
+// control. Once the write finishes, the waiting resize is refused and
+// writes nothing to the closed channel's ID.
+func TestDisplaySendWaitingDuringClose(t *testing.T) {
+	s := newDynamicSession(t, nil)
+	defer s.c.closeHandlers()
+	s.c.setState(StateConnected)
+	s.create(5, "Microsoft::Windows::RDS::DisplayControl")
+	s.send(slices.Concat([]byte{dvc.CmdData << 4, 5}, displayCaps()))
+	s.create(7, "ECHO")
+	old := s.c.dispHandler
+
+	held := &heldWriter{packetCapture: s.conn, writing: make(chan struct{}), release: make(chan struct{})}
+	s.c.tpktConn = tpkt.NewConn(held, discardLogger)
+	sent := make(chan error, 1)
+	go func() { sent <- s.c.dvc.SendData(7, []byte("held")) }()
+	<-held.writing
+	resized := make(chan error, 1)
+	go func() { resized <- old.Resize(640, 480) }()
+	waitInSendOn(t)
+
+	s.send([]byte{dvc.CmdClose << 4, 5})
+	before := len(s.conn.packets)
+	close(held.release)
+	if err := <-sent; err != nil {
+		t.Fatalf("held write: %v", err)
+	}
+	if err := <-resized; !errors.Is(err, dvc.ErrChannelClosed) {
+		t.Errorf("waiting resize returned %v, want dvc.ErrChannelClosed", err)
+	}
+	for i, p := range s.conn.packets[before:] {
+		if dvcData(p, 5) {
+			t.Errorf("packet %d wrote to channel 5 after it closed", before+i)
+		}
+	}
 }

@@ -149,34 +149,35 @@ func (c *Client) openDynamicChannel(name string, ch *dvc.DynChannel) {
 }
 
 // openDisplayChannel handles MS-RDPEDISP. A resize queued before the
-// server's capabilities arrive is sent once they do.
+// server's capabilities arrive is sent once they do. The handler sends
+// only on this channel, and closing the channel retires it, so a resize
+// after the close cannot reach a later channel that reuses the ID.
 func (c *Client) openDisplayChannel(ch *dvc.DynChannel) {
-	storeHandler(c, &c.dispHandler, disp.NewHandler(func(data []byte) error {
-		return c.dvc.SendData(ch.ID, data)
-	}, c.opts.Logger.With("component", "DISP")))
-	ch.SetHandler(func(data []byte) {
-		if c.dispHandler == nil {
-			return
+	mgr := c.dvc
+	control := disp.NewHandler(func(data []byte) error {
+		return mgr.SendOn(ch, data)
+	}, c.opts.Logger.With("component", "DISP"))
+	ch.SetHandler(control.ProcessPDU)
+	control.OnReady(func() { c.flushPendingResize(control) })
+	ch.OnClose(func() {
+		c.handlerMu.Lock()
+		if c.dispHandler == control {
+			c.dispHandler = nil
 		}
-		c.dispHandler.ProcessPDU(data)
+		c.handlerMu.Unlock()
 	})
-	c.dispHandler.OnReady(func() {
-		if c.dispHandler == nil {
-			return
-		}
-		c.flushPendingResize()
-	})
+	storeHandler(c, &c.dispHandler, control)
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "display control channel opened", slog.Int("id", int(ch.ID)))
 }
 
 // flushPendingResize sends the multi-monitor layout or single size that
 // Resize or ResizeMulti queued while the display channel was not ready.
-func (c *Client) flushPendingResize() {
+func (c *Client) flushPendingResize(control *disp.Handler) {
 	if c.pendingMonitors != nil {
 		monitors := c.pendingMonitors
 		c.pendingMonitors = nil
 		c.log.LogAttrs(context.Background(), slog.LevelDebug, "flushing queued multi-monitor resize", slog.Int("monitors", len(monitors)))
-		if err := c.dispHandler.ResizeMulti(monitors); err != nil {
+		if err := control.ResizeMulti(monitors); err != nil {
 			c.log.LogAttrs(context.Background(), slog.LevelError, "queued multi-monitor resize failed", slog.Any("err", err))
 		}
 		return
@@ -188,9 +189,9 @@ func (c *Client) flushPendingResize() {
 	c.log.LogAttrs(context.Background(), slog.LevelDebug, "flushing queued resize", slog.Int("width", int(w)), slog.Int("height", int(h)))
 	var resizeErr error
 	if c.opts.DesktopScaleFactor > 0 {
-		resizeErr = c.dispHandler.ResizeWithDPI(uint32(w), uint32(h), c.opts.DesktopScaleFactor, c.opts.DeviceScaleFactor)
+		resizeErr = control.ResizeWithDPI(uint32(w), uint32(h), c.opts.DesktopScaleFactor, c.opts.DeviceScaleFactor)
 	} else {
-		resizeErr = c.dispHandler.Resize(uint32(w), uint32(h))
+		resizeErr = control.Resize(uint32(w), uint32(h))
 	}
 	if resizeErr != nil {
 		c.log.LogAttrs(context.Background(), slog.LevelError, "queued resize failed", slog.Any("err", resizeErr))

@@ -4234,7 +4234,7 @@ func (c *Client) takePendingResize() (uint16, uint16) {
 // resizeAfterGrace applies a resize queued during dispGracePeriod when the
 // DISP channel never opened. If it did open, its OnReady flush owns the resize.
 func (c *Client) resizeAfterGrace() {
-	if c.State() != StateConnected || c.dispHandler != nil {
+	if c.State() != StateConnected || loadHandler(c, &c.dispHandler) != nil {
 		return
 	}
 	if w, h := c.takePendingResize(); w > 0 && h > 0 {

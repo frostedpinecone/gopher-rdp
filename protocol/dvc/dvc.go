@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -133,10 +134,38 @@ func (h *Handler) ProcessPDU(data []byte) {
 	}
 }
 
+// ErrChannelClosed reports a send on a channel the server has closed, or
+// whose ID now belongs to another channel.
+var ErrChannelClosed = errors.New("dvc: channel closed")
+
 // SendData sends data on a dynamic channel.
 // If the DVC PDU exceeds the SVC chunk size, it uses CmdDataFirst/CmdData
 // fragmentation so each SVC PDU contains a single complete chunk.
 func (h *Handler) SendData(channelID uint32, data []byte) error {
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
+	return h.sendLocked(channelID, data)
+}
+
+// SendOn sends data on ch while ch is still the open channel with its ID,
+// and returns [ErrChannelClosed] otherwise. It checks under the send lock,
+// which a Create Response also takes, so a sender holding a closed
+// channel cannot write to a later channel that reuses the ID.
+func (h *Handler) SendOn(ch *DynChannel, data []byte) error {
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
+	h.mu.Lock()
+	open := h.channels[ch.ID] == ch
+	h.mu.Unlock()
+	if !open {
+		return ErrChannelClosed
+	}
+	return h.sendLocked(ch.ID, data)
+}
+
+// sendLocked writes data on channelID in as many chunks as it needs. The
+// caller holds sendMu.
+func (h *Handler) sendLocked(channelID uint32, data []byte) error {
 	size := len(data)
 	if int64(size) > math.MaxUint32 {
 		return fmt.Errorf("dvc: message too large: %d bytes", size)
@@ -145,8 +174,6 @@ func (h *Handler) SendData(channelID uint32, data []byte) error {
 	header := 1 + channelIDLen(cbID)
 	chunk := h.maxPDUPayload - header
 
-	h.sendMu.Lock()
-	defer h.sendMu.Unlock()
 	if size > chunk {
 		// The first fragment also carries the full message length.
 		total := uint32(size)

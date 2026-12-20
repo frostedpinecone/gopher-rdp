@@ -534,6 +534,14 @@
   now waits for an acknowledgement being written and writes no queued
   one after it returns, so an old acknowledgement cannot reach a channel
   that reuses the ID.
+- Closing the display control channel drops its handler. A `Resize`
+  afterwards queues during the first five seconds of a session; later,
+  and for `ResizeMulti`, the client resizes by reconnecting, as without
+  display control. Before, the client kept sending layouts on the closed
+  channel's ID, and once the server gave that ID to another channel, such
+  as ECHO, a resize wrote its layout there and reported success. The new
+  `dvc.Handler.SendOn` sends only while a channel still owns its ID and
+  returns `dvc.ErrChannelClosed` otherwise.
 - `just test-xrdp` tests the client against xrdp in a Docker image built
   from the repository, checking what the server's X session received.
   The compatibility guide records what works against xrdp and that it
