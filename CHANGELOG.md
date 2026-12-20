@@ -550,6 +550,15 @@
   capture running. `rdpecam.Handler.DevChannelClosed` replaces
   `RemoveDevSendFn`, and the device channel sends through
   `dvc.Handler.SendOn`.
+- Drawing the server sends between the client's Font List and its Font
+  Map stays on screen. The client threw away slow-path updates in that
+  interval, and drew fast-path ones into no framebuffer, since it made
+  the framebuffer only once finalization had ended, so the first screen
+  could stay black until the server redrew it. The framebuffer and the
+  drawing caches now exist before finalization, and slow-path updates in
+  it are handled as on an active desktop, also in a reactivation and a
+  reconnect. Drawing callbacks can therefore run before `Connect`
+  returns.
 - `just test-xrdp` tests the client against xrdp in a Docker image built
   from the repository, checking what the server's X session received.
   The compatibility guide records what works against xrdp and that it

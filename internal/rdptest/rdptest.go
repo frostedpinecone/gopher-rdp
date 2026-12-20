@@ -230,6 +230,30 @@ func validClient() []byte {
 	return SendData(IOChannel, message)
 }
 
+// DeactivateAll builds the server's Deactivate All PDU, which starts a
+// reactivation.
+func DeactivateAll() []byte {
+	return SendData(IOChannel, []byte{13, 0, 0x16, 0, 0xea, 3, 1, 2, 3, 4, 1, 0, 0})
+}
+
+// Reactivate runs a reactivation on an established session: the
+// Deactivate All and a Demand Active, the server's Synchronize and
+// Cooperate once the client has sent its Confirm Active, Synchronize
+// and two Controls, then the messages in beforeFontMap and the Font Map
+// once it has sent its Input Synchronize and Font List.
+func Reactivate(tb testing.TB, server io.ReadWriter, beforeFontMap ...[]byte) {
+	tb.Helper()
+	if err := exchange(server, 0, DeactivateAll(), demandActive()); err != nil {
+		tb.Fatal(err)
+	}
+	if err := exchange(server, 4, Synchronize(), Cooperate()); err != nil {
+		tb.Fatal(err)
+	}
+	if err := exchange(server, 2, append(slices.Clone(beforeFontMap), FontMap())...); err != nil {
+		tb.Fatal(err)
+	}
+}
+
 // demandActive is a Demand Active PDU with no optional capabilities.
 func demandActive() []byte {
 	return SendData(IOChannel, []byte{22, 0, 0x11, 0, 0xea, 3, 1, 2, 3, 4, 0, 0, 4, 0, 0, 0, 0, 0, 5, 6, 7, 8})

@@ -92,8 +92,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestServerEndsSession$/^finalizing$/^redirect$",
-    "old": "_, kind, _, err := c.decodeSharePDU(userData)",
-    "new": "_, kind, _, err := c.decodeSharePDU(userData)\n\tif errors.Is(err, ErrServerRedirect) {\n\t\terr = nil\n\t}"
+    "old": "_, kind, payload, err := c.decodeSharePDU(userData)",
+    "new": "_, kind, payload, err := c.decodeSharePDU(userData)\n\tif errors.Is(err, ErrServerRedirect) {\n\t\terr = nil\n\t}"
   },
   {
     "name": "Lose the active connection's terminal error",

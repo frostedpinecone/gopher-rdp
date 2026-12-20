@@ -57,8 +57,10 @@ shutdown. It uses a placeholder host and no credentials.
 2. Call `rdp.NewClient(opts)` and handle validation errors. Arrange to call
    `Close` when finished.
 3. Register handlers before `Connect`. In particular, `OnH264Frame` affects
-   capability negotiation. Keep callbacks brief and copy borrowed data
-   before handing it to another goroutine.
+   capability negotiation. Drawing callbacks can run before `Connect`
+   returns: the server may draw before the Font Map that ends
+   finalization. Keep callbacks brief and copy borrowed data before
+   handing it to another goroutine.
 4. Call `Connect`. It returns an error on failure. Opening the TCP
    connection and the TLS handshake each give up after 10 seconds, and
    the whole setup, up to the end of finalization, after a minute; each

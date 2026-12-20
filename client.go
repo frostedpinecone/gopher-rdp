@@ -599,7 +599,7 @@ func (c *Client) joinSession() error {
 		{StateSecurityExchange, c.sendClientInfo},
 		{StateLicensing, c.handleLicensing},
 		{StateCapabilities, c.handleCapabilitiesExchange},
-		{StateFinalization, c.handleFinalization},
+		{StateFinalization, c.finalizeConnection},
 	} {
 		c.setState(step.state)
 		if err := step.run(); err != nil {
@@ -609,13 +609,22 @@ func (c *Client) joinSession() error {
 	return nil
 }
 
-// startSession prepares the drawing state and starts the receive loop
-// and, when enabled, the heartbeat.
-func (c *Client) startSession() error {
-	c.framebuf = NewFramebuffer(int(c.opts.Width), int(c.opts.Height))
+// finalizeConnection prepares the drawing state at the size the
+// capabilities exchange agreed, then runs finalization. The server may
+// draw as soon as it has the Font List, before the Font Map that ends
+// finalization, so the framebuffer and caches must exist by then.
+func (c *Client) finalizeConnection() error {
+	framebuf := NewFramebuffer(int(c.opts.Width), int(c.opts.Height))
+	c.framebufMu.Lock()
+	c.framebuf = framebuf
+	c.framebufMu.Unlock()
 	c.bitmapCache.Init([orders.NumBitmapCaches]int{600, 600, 2048, 4096, 2048})
 	c.desktopSaveBuf = new(orders.DesktopSaveCache)
+	return c.handleFinalization()
+}
 
+// startSession starts the receive loop and, when enabled, the heartbeat.
+func (c *Client) startSession() error {
 	c.closeMu.Lock()
 	if c.closed {
 		c.closeMu.Unlock()
@@ -1735,10 +1744,12 @@ func (c *Client) awaitFinalization(step string, done func(pduType2 uint8) bool) 
 }
 
 // readFinalizationPDU reads one server PDU and returns its Share Data
-// type. Virtual channel data goes to its handler and returns type 0. A
-// Set Error Info PDU with a nonzero code is an error. The type is read
-// from the uncompressed header, so it is known even when the payload
-// uses bulk compression that the client cannot expand.
+// type. Virtual channel data goes to its handler and returns type 0, and
+// drawing and other Share Data PDUs are dispatched as on an active
+// desktop, in the order they arrive. A Set Error Info PDU with a nonzero
+// code is an error. The type is read from the uncompressed header, so it
+// is known even when the payload uses bulk compression that the client
+// cannot expand.
 func (c *Client) readFinalizationPDU() (uint8, error) {
 	channelID, userData, err := c.readDecryptedPDU()
 	if err != nil {
@@ -1748,8 +1759,11 @@ func (c *Client) readFinalizationPDU() (uint8, error) {
 		c.handleVirtualChannelData(channelID, userData)
 		return 0, nil
 	}
-	_, kind, _, err := c.decodeSharePDU(userData)
+	_, kind, payload, err := c.decodeSharePDU(userData)
 	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "finalization PDU", slog.Int("pduType2", int(kind)))
+	if err == nil && payload != nil {
+		c.dispatchShareData(kind, payload)
+	}
 	return kind, err
 }
 
@@ -2214,6 +2228,14 @@ func (c *Client) handleSlowPathPDU(data []byte) error {
 	if payload == nil {
 		return nil
 	}
+	c.dispatchShareData(kind, payload)
+	return nil
+}
+
+// dispatchShareData handles the Share Data PDUs that draw, set the
+// pointer or carry session information, on an active desktop and during
+// finalization alike.
+func (c *Client) dispatchShareData(kind uint8, payload []byte) {
 	switch kind {
 	case pdu.PDUType2Update:
 		c.handleUpdatePDU(payload)
@@ -2224,7 +2246,6 @@ func (c *Client) handleSlowPathPDU(data []byte) error {
 	case pdu.PDUType2AutoReconnectStatus:
 		c.logPdu.LogAttrs(context.Background(), slog.LevelWarn, "auto-reconnect using cookie failed")
 	}
-	return nil
 }
 
 // handleSaveSessionInfo processes TS_SAVE_SESSION_INFO_PDU_DATA

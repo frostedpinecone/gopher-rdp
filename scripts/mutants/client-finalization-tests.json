@@ -206,5 +206,21 @@
     "run": "^TestFinalization$",
     "old": "\tif err := c.sendSync(0); err != nil {\n",
     "new": "\tif err := c.sendSync(CapsLock); err != nil {\n"
+  },
+  {
+    "name": "Discard Share Data during finalization",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestDrawingDuringFinalization$",
+    "old": "\tif err == nil && payload != nil {\n\t\tc.dispatchShareData(kind, payload)\n",
+    "new": "\tif false && err == nil && payload != nil {\n\t\tc.dispatchShareData(kind, payload)\n"
+  },
+  {
+    "name": "Create the framebuffer after finalization",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestDrawingDuringFinalization$",
+    "old": "\tframebuf := NewFramebuffer(int(c.opts.Width), int(c.opts.Height))\n\tc.framebufMu.Lock()\n\tc.framebuf = framebuf\n\tc.framebufMu.Unlock()\n\tc.bitmapCache.Init([orders.NumBitmapCaches]int{600, 600, 2048, 4096, 2048})\n\tc.desktopSaveBuf = new(orders.DesktopSaveCache)\n\treturn c.handleFinalization()\n",
+    "new": "\terr := c.handleFinalization()\n\tframebuf := NewFramebuffer(int(c.opts.Width), int(c.opts.Height))\n\tc.framebufMu.Lock()\n\tc.framebuf = framebuf\n\tc.framebufMu.Unlock()\n\tc.bitmapCache.Init([orders.NumBitmapCaches]int{600, 600, 2048, 4096, 2048})\n\tc.desktopSaveBuf = new(orders.DesktopSaveCache)\n\treturn err\n"
   }
 ]

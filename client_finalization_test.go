@@ -1,6 +1,8 @@
 package rdp
 
 import (
+	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -9,10 +11,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
+	"github.com/frostedpinecone/gopher-rdp/protocol/fastpath"
 	"github.com/frostedpinecone/gopher-rdp/protocol/mcs"
 	"github.com/frostedpinecone/gopher-rdp/protocol/mppc"
+	"github.com/frostedpinecone/gopher-rdp/protocol/orders"
 	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 	"github.com/frostedpinecone/gopher-rdp/protocol/tpkt"
 	"github.com/frostedpinecone/gopher-rdp/protocol/x224"
@@ -182,6 +187,126 @@ func TestFinalization(t *testing.T) {
 			}
 			if want := slices.Contains(tc.events, "< channel"); want != slices.Equal(delivered, []string{"hi"}) {
 				t.Fatalf("channel messages %q", delivered)
+			}
+		})
+	}
+}
+
+// activationDrawing is the drawing a server may send before its Font
+// Map: two 16-bit pixels from a bitmap update and a 2×1 rectangle from
+// an OpaqueRect order, each on the slow path and the fast path.
+func activationDrawing() []serverPacket {
+	bitmap := rdptest.BitmapPayload(0, 0, []byte{0, 0xf8, 0xe0, 7})
+	rect := []byte{0x09, orders.OrderOpaqueRect, 0x7f, 0, 0, 0, 0, 2, 0, 1, 0, 0x00, 0xf8, 0x00}
+	slowOrders := slices.Concat(binary.LittleEndian.AppendUint16(nil, pdu.UpdateOrders), []byte{0, 0, 1, 0, 0, 0}, rect)
+	fastOrders := slices.Concat([]byte{fastpath.UpdateOrders}, binary.LittleEndian.AppendUint16(nil, uint16(2+len(rect))), []byte{1, 0}, rect)
+	fastPacket := func(update []byte) []byte { return append([]byte{0, byte(2 + len(update))}, update...) }
+	return []serverPacket{
+		{"slow bitmap", rdptest.ShareData(pdu.PDUType2Update, 0, bitmap)},
+		{"fast bitmap", fastPacket(buildUpdate(fastpath.FragSingle, bitmap))},
+		{"slow order", rdptest.ShareData(pdu.PDUType2Update, 0, slowOrders)},
+		{"fast order", fastPacket(fastOrders)},
+	}
+}
+
+// drawDuringActivation connects a client over an in-memory connection
+// and has the server send data after the Font Map, or before it on the
+// first connection, in a reactivation or in a reconnect, as when says.
+// It returns the first two pixels of the framebuffer and how many
+// bitmap callbacks ran.
+func drawDuringActivation(t *testing.T, data []byte, when string) (pixels []byte, calls int) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		conns := make(chan net.Conn, 2)
+		var peers [2]net.Conn
+		for i := range peers {
+			conn, peer := net.Pipe()
+			conns <- conn
+			peers[i] = peer
+			defer peer.Close()
+		}
+		opts := DefaultOptions()
+		opts.Host, opts.HeartbeatTimeout, opts.AutoReconnect = "example.invalid", 0, when == "reconnect"
+		opts.Width, opts.Height, opts.Depth = 640, 480, 16
+		c, err := NewClient(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		c.dialContext = func(context.Context, string, string) (net.Conn, error) {
+			select {
+			case conn := <-conns:
+				return conn, nil
+			default:
+				return nil, io.EOF
+			}
+		}
+		c.OnBitmap(func(*BitmapUpdate) { calls++ })
+		reconnected := make(chan struct{}, 1)
+		c.OnReconnected(func() { reconnected <- struct{}{} })
+		result := make(chan error, 1)
+		go func() { result <- c.Connect() }()
+		write := func(server io.Writer, messages ...[]byte) {
+			for _, m := range messages {
+				if _, err := server.Write(m); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		server := rdptest.Handshake(t, peers[0])
+		if when == "before" {
+			write(server, data)
+		}
+		write(server, rdptest.FontMap())
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+		switch when {
+		case "after":
+			write(server, data)
+		case "reactivation":
+			rdptest.Reactivate(t, server, data)
+		case "reconnect":
+			if err := peers[0].Close(); err != nil {
+				t.Fatal(err)
+			}
+			write(rdptest.Handshake(t, peers[1]), data, rdptest.FontMap())
+			<-reconnected
+		}
+		synctest.Wait()
+		framebuf, w, h := c.FramebufferTopDown()
+		if w != 640 || h != 480 || len(framebuf) < 8 {
+			t.Fatalf("framebuffer %dx%d with %d bytes, want 640x480", w, h, len(framebuf))
+		}
+		pixels = slices.Clone(framebuf[:8])
+	})
+	return pixels, calls
+}
+
+// TestDrawingDuringFinalization sends each kind of drawing before the
+// Font Map that ends finalization, on the first connection, in a
+// reactivation and in a reconnect. Each draws once, as it does after the
+// Font Map, and its pixels stay in the framebuffer.
+func TestDrawingDuringFinalization(t *testing.T) {
+	for _, wire := range activationDrawing() {
+		t.Run(wire.name, func(t *testing.T) {
+			var want []byte
+			t.Run("after", func(t *testing.T) {
+				var calls int
+				want, calls = drawDuringActivation(t, wire.data, "after")
+				if calls != 1 || want[0]|want[1]|want[2] == 0 || want[4]|want[5]|want[6] == 0 {
+					t.Fatalf("drawing after the Font Map: %d callbacks, pixels %x", calls, want)
+				}
+			})
+			if want == nil {
+				return
+			}
+			for _, when := range []string{"before", "reactivation", "reconnect"} {
+				t.Run(when, func(t *testing.T) {
+					if got, calls := drawDuringActivation(t, wire.data, when); calls != 1 || !bytes.Equal(got, want) {
+						t.Errorf("%d callbacks and pixels %x, want one and %x as after the Font Map", calls, got, want)
+					}
+				})
 			}
 		})
 	}
