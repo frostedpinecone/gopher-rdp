@@ -54,7 +54,9 @@ func goldenDigest(bpp int) string {
 
 // TestConvertMasksGolden pins convertMasksToRGBA's output for every
 // depth to what the code produced on 2026-12-19 before it was split
-// into steps.
+// into steps. The 32-bit digest is from 2026-12-20, when alpha-0 pixels
+// of pointers with an alpha channel became transparent; applying the
+// old rule to them gave the old digest back.
 func TestConvertMasksGolden(t *testing.T) {
 	want := map[int]string{
 		1:  "1a860c79c06d96e5e9dda9068b01d8d8cbff7119ca26d1b35425c23079dbfbe2",
@@ -63,7 +65,7 @@ func TestConvertMasksGolden(t *testing.T) {
 		15: "34a8ee220915fa92335c3712ead72a320191fdd50557fcff3594b36507f649cd",
 		16: "0440480b7e769700188418d41d48bdba800efa4c1181c79b77f41ad37d967682",
 		24: "0fc93fcf47141c7e8fea9fcddca2086bc1d019c25a715b8c567a762d20ad1e64",
-		32: "ae85dfb2ca1e4e64ff1d3ba8efc8882759739747de4e51ca16385211f6b6cd6b",
+		32: "2d8f331e154ccf70516e4c1038e5c71408ea6e0f699de2215679c0595a000ffd",
 	}
 	for _, bpp := range goldenBpps {
 		if got := goldenDigest(bpp); got != want[bpp] {
@@ -180,5 +182,36 @@ func TestHotSpotClamp(t *testing.T) {
 				t.Errorf("hot spot (%d, %d), %v; want (%d, %d)", pu.HotSpotX, pu.HotSpotY, err, tt.wantX, tt.wantY)
 			}
 		})
+	}
+}
+
+// TestPointerAlphaChannel decodes two 3×1 32-bit new pointers. One has an
+// alpha channel: its alpha-0 pixel is transparent and the others keep
+// their alpha. The other has none, all its alpha bytes being 0: a pixel
+// with the AND bit clear is opaque, and one with it set transparent.
+func TestPointerAlphaChannel(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		xor  []byte // BGRA
+		and  byte   // the AND row's first byte, pixel 0 in its top bit
+		want []byte // RGBA
+	}{
+		{
+			"alpha channel", []byte{0x10, 0x20, 0x30, 0, 0, 0, 0xFF, 0xFF, 0, 0, 0, 0x80}, 0x00,
+			[]byte{0x30, 0x20, 0x10, 0, 0xFF, 0, 0, 0xFF, 0, 0, 0, 0x80},
+		},
+		{
+			"no alpha channel", []byte{0x10, 0x20, 0x30, 0, 0, 0, 0xFF, 0, 0, 0, 0, 0}, 0x20,
+			[]byte{0x30, 0x20, 0x10, 0xFF, 0xFF, 0, 0, 0xFF, 0, 0, 0, 0},
+		},
+	} {
+		data := slices.Concat([]byte{32, 0}, encodeColor(3, 1, tc.xor, []byte{tc.and, 0}))
+		pu, _, err := DecodeNewPointer(slog.Default(), nil, data)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if !slices.Equal(pu.Data, tc.want) {
+			t.Errorf("%s: pixels %x, want %x", tc.name, pu.Data, tc.want)
+		}
 	}
 }

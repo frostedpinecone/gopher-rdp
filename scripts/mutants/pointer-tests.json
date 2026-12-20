@@ -115,8 +115,8 @@
     "name": "Keep a zero 32bpp alpha",
     "file": "protocol/pointer/pointer.go",
     "package": "./protocol/pointer",
-    "old": "\t\tif a == 0 {\n\t\t\ta = 0xFF",
-    "new": "\t\tif false && a == 0 {\n\t\t\ta = 0xFF"
+    "old": "\t\tif a == 0 && !alpha {\n\t\t\ta = 0xFF",
+    "new": "\t\tif false && a == 0 && !alpha {\n\t\t\ta = 0xFF"
   },
   {
     "name": "Swap red and blue at 24bpp",
@@ -164,8 +164,8 @@
     "name": "Treat missing AND bits as opaque",
     "file": "protocol/pointer/pointer.go",
     "package": "./protocol/pointer",
-    "old": "maskBit(andRow, x, 1))",
-    "new": "maskBit(andRow, x, 0))"
+    "old": "maskBit(andRow, x, 1), alpha)",
+    "new": "maskBit(andRow, x, 0), alpha)"
   },
   {
     "name": "Read 1bpp masks bottom-up",
@@ -238,5 +238,21 @@
     "run": "^TestSlowPathPointerTypes$",
     "old": "\tMsgPtrCached uint16 = 0x0007\n\t// MsgPtrNew is TS_PTRMSGTYPE_POINTER, a new pointer update.\n\tMsgPtrNew uint16 = 0x0008\n",
     "new": "\tMsgPtrCached uint16 = 0x0008\n\t// MsgPtrNew is TS_PTRMSGTYPE_POINTER, a new pointer update.\n\tMsgPtrNew uint16 = 0x0007\n"
+  },
+  {
+    "name": "Draw alpha-0 pixels opaque in pointers with alpha",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "run": "^TestPointerAlphaChannel$",
+    "old": "\t\tif a == 0 && !alpha {\n",
+    "new": "\t\tif a == 0 {\n"
+  },
+  {
+    "name": "Treat every 32-bit pointer as having alpha",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "run": "^TestPointerAlphaChannel$",
+    "old": "\talpha := bpp == 32 && hasAlpha(xorMask, w, h)\n",
+    "new": "\talpha := bpp == 32\n"
   }
 ]

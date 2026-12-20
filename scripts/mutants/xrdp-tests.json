@@ -78,5 +78,13 @@
     "run": "^TestXrdpClipboardImage$",
     "old": "\tif d.alphaMask {\n\t\treturn true\n\t}\n\tfor y := range d.height {",
     "new": "\tif true {\n\t\treturn true\n\t}\n\tfor y := range d.height {"
+  },
+  {
+    "name": "Draw alpha-0 pointer pixels opaque",
+    "file": "protocol/pointer/pointer.go",
+    "package": ".",
+    "run": "^TestXrdpPointerAlpha$",
+    "old": "\t\tif a == 0 && !alpha {\n",
+    "new": "\t\tif a == 0 {\n"
   }
 ]

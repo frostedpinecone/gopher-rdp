@@ -182,7 +182,9 @@ func maskLengths(data []byte, large bool) (andLen, xorLen uint64) {
 // screen, so we render these as opaque black and then paint a 1-pixel white
 // halo into surrounding transparent pixels. This keeps cursors like the
 // Windows I-beam visible on both light and dark backgrounds.
-// 32bpp special: when AND=0 and XOR alpha != 0, use XOR alpha directly.
+// 32bpp: a pointer with any non-zero alpha byte has an alpha channel, and
+// its pixels take their alpha as given, so alpha 0 is transparent; in one
+// whose alpha bytes are all 0, a pixel with AND=0 is opaque.
 // Pixels past the end of a mask are transparent.
 func convertMasksToRGBA(buf []byte, w, h, bpp int, xorMask, andMask []byte) (rgba []byte, outBuf []byte) {
 	needed := w * h * 4
@@ -196,10 +198,11 @@ func convertMasksToRGBA(buf []byte, w, h, bpp int, xorMask, andMask []byte) (rgb
 	invertMask := make([]bool, w*h)
 	hasInvert := false
 	layout := newMaskLayout(w, h, bpp)
+	alpha := bpp == 32 && hasAlpha(xorMask, w, h)
 	for y := range h {
 		andRow, xorRow := layout.rows(y, andMask, xorMask)
 		for x := range w {
-			px, invert := convertPixel(bpp, xorRow, x, maskBit(andRow, x, 1))
+			px, invert := convertPixel(bpp, xorRow, x, maskBit(andRow, x, 1), alpha)
 			copy(rgba[(y*w+x)*4:], px[:])
 			invertMask[y*w+x] = invert
 			hasInvert = hasInvert || invert
@@ -209,6 +212,18 @@ func convertMasksToRGBA(buf []byte, w, h, bpp int, xorMask, andMask []byte) (rgb
 		addHalo(rgba, invertMask, w, h)
 	}
 	return rgba, buf
+}
+
+// hasAlpha reports whether a w×h 32-bit XOR mask has an alpha channel:
+// whether any of its alpha bytes is not 0. Its rows need no padding.
+func hasAlpha(xorMask []byte, w, h int) bool {
+	n := min(len(xorMask), w*h*4)
+	for i := 3; i < n; i += 4 {
+		if xorMask[i] != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // maskLayout says where each screen row's mask data starts: the AND and
@@ -263,12 +278,13 @@ func maskBit(row []byte, x int, missing byte) byte {
 }
 
 // convertPixel returns the RGBA color of pixel x of an XOR row and
-// whether it is an XOR-invert pixel. Depths other than 1, 16, 24 and
-// 32, and pixels past the end of the row, are transparent.
-func convertPixel(bpp int, xorRow []byte, x int, andBit byte) (rgba [4]byte, invert bool) {
+// whether it is an XOR-invert pixel; alpha says whether a 32-bit
+// pointer has an alpha channel. Depths other than 1, 16, 24 and 32, and
+// pixels past the end of the row, are transparent.
+func convertPixel(bpp int, xorRow []byte, x int, andBit byte, alpha bool) (rgba [4]byte, invert bool) {
 	switch {
 	case bpp == 32 && x*4+3 < len(xorRow):
-		return pixel32(xorRow[x*4:x*4+4], andBit), false
+		return pixel32(xorRow[x*4:x*4+4], andBit, alpha), false
 	case bpp == 24 && x*3+2 < len(xorRow):
 		r, g, b := xorRow[x*3+2], xorRow[x*3+1], xorRow[x*3]
 		return maskedPixel(r, g, b, r == 0 && g == 0 && b == 0, andBit)
@@ -283,13 +299,14 @@ func convertPixel(bpp int, xorRow []byte, x int, andBit byte) (rgba [4]byte, inv
 }
 
 // pixel32 converts a BGRA pixel. With the AND bit clear it takes the
-// pixel's alpha, or opaque when that is 0; with the bit set the pixel
-// keeps its color but is transparent.
-func pixel32(bgra []byte, andBit byte) [4]byte {
+// pixel's alpha, or opaque when that is 0 in a pointer without an alpha
+// channel; with the bit set the pixel keeps its color but is
+// transparent.
+func pixel32(bgra []byte, andBit byte, alpha bool) [4]byte {
 	a := byte(0)
 	if andBit == 0 {
 		a = bgra[3]
-		if a == 0 {
+		if a == 0 && !alpha {
 			a = 0xFF
 		}
 	}

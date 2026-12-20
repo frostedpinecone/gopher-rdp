@@ -139,10 +139,12 @@ The xrdp tests sign the library's client in to a real RDP server: xrdp
 and xorgxrdp in a Docker image built from
 [internal/xrdptest/docker](../internal/xrdptest/docker). Its test session
 logs the key and button events X receives, and the tests read that log
-and run `xclip` and `xset` in the session through `docker exec`. They
+and run `xclip`, `xset` and `xsetroot` in the session through
+`docker exec`. They
 check drawing, key symbols with the US and Slovenian layouts, Pause,
 the lock keys, the clipboard's text both ways, an image copied in the
-session, the wheel's directions and the back and forward buttons.
+session, the wheel's directions, the back and forward buttons and the
+transparency of a cursor with alpha.
 The recipe then runs the web viewer's page in headless Chromium and the
 desktop viewer on Xvfb against containers of their own, through the
 page and window tests' launchers
@@ -381,8 +383,8 @@ and run it again.
   the list with `GOPHER_RDP_BROWSER` set to a Chromium binary; without
   it the tests skip.
 - [xrdp cases](../scripts/mutants/xrdp-tests.json) plant faults in the
-  client's drawing, key, Pause, lock key, wheel, back and forward button
-  and clipboard text and image code that
+  client's drawing, key, Pause, lock key, wheel, back and forward button,
+  clipboard text and image and pointer transparency code that
   the xrdp tests must catch. Run them with `GOPHER_RDP_XRDP=1` once
   `just test-xrdp` has built the image.
 - [xrdp page cases](../scripts/mutants/xrdp-page-tests.json) and
@@ -461,7 +463,7 @@ and run it again.
   [pointer decoders](../protocol/pointer/convert_test.go)' size limits,
   mask lengths and hot spot, and every step of the mask conversion
   against hashes of its output for each depth, taken before it was split
-  into steps, and the client's
+  into steps, 32-bit pointers with and without alpha, and the client's
   [slow-path pointer types](../client_receive_test.go).
   [FuzzDecodePointer](../protocol/pointer/pointer_fuzz_test.go)
   checks the size, data and hot spot of every pointer that decodes.

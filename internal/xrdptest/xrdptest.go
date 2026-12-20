@@ -326,6 +326,33 @@ func BMP(w, h uint16, c color.RGBA) []byte {
 	return append(header, pixels...)
 }
 
+// Xcursor returns an Xcursor file with one size×size image of ARGB
+// pixels, row by row, whose hotspot is at (hotX, hotY) (Xcursor(3)).
+func Xcursor(size, hotX, hotY uint32, argb []uint32) []byte {
+	const imageType = 0xfffd0002
+	b := []byte("Xcur")
+	for _, v := range []uint32{
+		16, 0x10000, 1, // header size, version and one table entry
+		imageType, size, 28, // the entry: type, nominal size, position
+		36, imageType, size, 1, size, size, hotX, hotY, 0, // the image's header
+	} {
+		b = binary.LittleEndian.AppendUint32(b, v)
+	}
+	for _, p := range argb {
+		b = binary.LittleEndian.AppendUint32(b, p)
+	}
+	return b
+}
+
+// SetRootCursor makes an Xcursor file of a nominal size the cursor of
+// the session's root window, which shows outside the event log's
+// window.
+func (s *Server) SetRootCursor(xcursor []byte, size int) {
+	s.t.Helper()
+	s.MustExec("printf %s " + base64.StdEncoding.EncodeToString(xcursor) +
+		" | base64 -d > /tmp/cursor.xcur && xsetroot -xcf /tmp/cursor.xcur " + strconv.Itoa(size))
+}
+
 // shellQuote quotes text as one word for sh.
 func shellQuote(text string) string {
 	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"

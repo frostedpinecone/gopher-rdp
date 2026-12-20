@@ -68,7 +68,8 @@ and xorgxrdp 0.10.2 on Debian 13, drawing, keyboard input with X
 layouts, Pause, the lock keys, the clipboard's text both ways, the
 wheel and the back and forward buttons work, through the library and
 through both viewers (`just test-xrdp`); an image copied in the session
-reaches the library and the desktop viewer's local clipboard. Some of
+reaches the library and the desktop viewer's local clipboard, and a
+cursor with alpha reaches the library with its transparency. Some of
 xrdp's behaviour limits what reaches the session:
 
 - xorgxrdp holds back the first wheel click after the vertical scroll

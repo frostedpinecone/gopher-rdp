@@ -483,6 +483,11 @@
   fast-path output.
   `protocol/pointer` no longer copies the fast-path update codes
   (`UpdatePtr*`); use package `fastpath`'s.
+- Pointers with an alpha channel keep their transparent pixels
+  transparent in both viewers. The client drew a 32-bit pointer's
+  pixels whose alpha is 0 as opaque, so xrdp sessions showed a black
+  square around cursors with alpha. A 32-bit pointer without any alpha
+  still shows its pixels opaque, as before.
 - `just test-xrdp` tests the client against xrdp in a Docker image built
   from the repository, checking what the server's X session received.
   The compatibility guide records what works against xrdp and that it

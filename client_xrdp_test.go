@@ -249,3 +249,60 @@ func TestXrdpBackForward(t *testing.T) {
 	}
 	s.ExpectPresses("button 8", "button 9")
 }
+
+// TestXrdpPointerAlpha sets an ARGB cursor of opaque white, red and black
+// squares and a half-transparent black one on the session's root window
+// and moves the pointer over it. xrdp 0.10.1 sends it as a 32-bit pointer
+// with an AND mask of zeros, and its transparent pixels, inside the
+// cursor's 16×16 and around it in the larger shape xrdp sends, must stay
+// transparent.
+func TestXrdpPointerAlpha(t *testing.T) {
+	s := xrdptest.Start(t)
+	shapes := make(chan PointerUpdate, 16)
+	c := xrdpClient(t, s, func(c *Client) {
+		c.OnPointer(func(u *PointerUpdate) {
+			// The session's other cursors have other hotspots.
+			if u.Type == PointerShape && u.HotSpotX == 1 && u.HotSpotY == 2 {
+				shapes <- *u
+			}
+		})
+	})
+	squares := []uint32{0xFFFFFFFF, 0xFFFF0000, 0x80000000, 0xFF000000}
+	argb := make([]uint32, 16*16)
+	for y := range 8 {
+		for x := range 8 {
+			argb[y*16+x] = squares[y/4*2+x/4]
+		}
+	}
+	s.SetRootCursor(xrdptest.Xcursor(16, 1, 2, argb), 16)
+	if err := c.SendMouse(600, 450, 0x0800); err != nil { // PTRFLAGS_MOVE, off the event log's window
+		t.Fatal(err)
+	}
+	var u PointerUpdate
+	select {
+	case u = <-shapes:
+	case <-time.After(xrdptest.Wait):
+		t.Fatal("no pointer with the cursor's hotspot came")
+	}
+	w, h := int(u.Width), int(u.Height)
+	if w <= 20 || h <= 20 {
+		t.Fatalf("the pointer is %dx%d, want it larger than the cursor's 16x16, as xrdp sent it", w, h)
+	}
+	for _, p := range []struct {
+		x, y int
+		want [4]byte // RGBA
+		what string
+	}{
+		{1, 1, [4]byte{0xFF, 0xFF, 0xFF, 0xFF}, "opaque white"},
+		{5, 1, [4]byte{0xFF, 0, 0, 0xFF}, "opaque red"},
+		{1, 5, [4]byte{0, 0, 0, 0x80}, "half-transparent black"},
+		{5, 5, [4]byte{0, 0, 0, 0xFF}, "opaque black"},
+		{12, 12, [4]byte{}, "transparent, in the cursor"},
+		{20, 20, [4]byte{}, "transparent, around the cursor"},
+	} {
+		i := (p.y*w + p.x) * 4
+		if got := [4]byte(u.Data[i : i+4]); got != p.want {
+			t.Errorf("pixel (%d, %d), %s, is %x, want %x", p.x, p.y, p.what, got, p.want)
+		}
+	}
+}
