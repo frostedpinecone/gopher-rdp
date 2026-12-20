@@ -243,7 +243,7 @@ func DeactivateAll() []byte {
 // once it has sent its Input Synchronize and Font List.
 func Reactivate(tb testing.TB, server io.ReadWriter, beforeFontMap ...[]byte) {
 	tb.Helper()
-	if err := exchange(server, 0, DeactivateAll(), demandActive()); err != nil {
+	if err := exchange(server, 0, DeactivateAll(), DemandActive()); err != nil {
 		tb.Fatal(err)
 	}
 	if err := exchange(server, 4, Synchronize(), Cooperate()); err != nil {
@@ -254,8 +254,8 @@ func Reactivate(tb testing.TB, server io.ReadWriter, beforeFontMap ...[]byte) {
 	}
 }
 
-// demandActive is a Demand Active PDU with no optional capabilities.
-func demandActive() []byte {
+// DemandActive builds a Demand Active PDU with no optional capabilities.
+func DemandActive() []byte {
 	return SendData(IOChannel, []byte{22, 0, 0x11, 0, 0xea, 3, 1, 2, 3, 4, 0, 0, 4, 0, 0, 0, 0, 0, 5, 6, 7, 8})
 }
 
@@ -344,7 +344,7 @@ func handshake(conn net.Conn, cert tls.Certificate) (*tls.Conn, []byte, error) {
 		read  int // client messages to read first
 		write [][]byte
 	}{
-		{1, [][]byte{validClient(), demandActive()}}, // after Client Info
+		{1, [][]byte{validClient(), DemandActive()}}, // after Client Info
 		{4, [][]byte{Synchronize(), Cooperate()}},    // after Confirm Active, Synchronize and two Controls
 		{2, nil}, // Input Synchronize and Font List
 	}

@@ -569,6 +569,11 @@
   set to `MAXULONG`, is refused with `STATUS_INVALID_PARAMETER`. On
   Windows the serial driver applies the timeouts; that path has only been
   compiled.
+- Packets the server sends during a reactivation, such as the one a
+  resize through display control starts, now count for the heartbeat.
+  The client read them without resetting its clock, so a reactivation
+  that took longer than the heartbeat timeout ended the session, or
+  started a reconnect, just after it completed.
 - `just test-xrdp` tests the client against xrdp in a Docker image built
   from the repository, checking what the server's X session received.
   The compatibility guide records what works against xrdp and that it

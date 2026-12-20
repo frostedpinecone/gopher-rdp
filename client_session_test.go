@@ -487,3 +487,64 @@ func TestSessionBlockedReader(t *testing.T) {
 		})
 	}
 }
+
+// TestHeartbeatDuringReactivation sends a reactivation, or as a control
+// five frames, three seconds apart under a ten-second heartbeat: the
+// Deactivate All at 0 s, then the Demand Active, Synchronize, Cooperate
+// and Font Map. The session is still connected four seconds after the
+// last packet. A server that goes silent after the Demand Active, or
+// after the Font Map, still times out.
+func TestHeartbeatDuringReactivation(t *testing.T) {
+	reactivation := [][]byte{rdptest.DeactivateAll(), rdptest.DemandActive(), rdptest.Synchronize(), rdptest.Cooperate(), rdptest.FontMap()}
+	for _, tc := range []struct {
+		name      string
+		packets   [][]byte
+		silence   time.Duration
+		connected bool
+	}{
+		{"frames", slices.Repeat([][]byte{rdptest.Frame(0, 0, 1)}, 5), 4 * time.Second, true},
+		{"reactivation", reactivation, 4 * time.Second, true},
+		{"silent during reactivation", reactivation[:2], 16 * time.Second, false},
+		{"silent after reactivation", reactivation, 16 * time.Second, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				opts := DefaultOptions()
+				opts.Host, opts.HeartbeatTimeout, opts.Logger = "example.invalid", 10*time.Second, discardLogger
+				c, err := NewClient(opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer c.Close()
+				conn, peer := net.Pipe()
+				defer peer.Close()
+				if err := peer.SetDeadline(time.Now().Add(time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+				go func() { _, _ = io.Copy(io.Discard, peer) }()
+				c.conn, c.tpktConn = conn, tpkt.NewConn(conn, discardLogger)
+				c.userChannelID, c.ioChannelID = 1006, rdptest.IOChannel
+				if err := c.startSession(); err != nil {
+					t.Fatal(err)
+				}
+				for i, packet := range tc.packets {
+					if i > 0 {
+						time.Sleep(3 * time.Second)
+					}
+					if _, err := peer.Write(packet); err != nil {
+						t.Fatal(err)
+					}
+					synctest.Wait()
+				}
+				time.Sleep(tc.silence)
+				synctest.Wait()
+				if connected := c.State() == StateConnected; connected != tc.connected {
+					t.Errorf("%v after the last packet: connected %t, want %t; cause %v", tc.silence, connected, tc.connected, c.DisconnectCause())
+				}
+				if !tc.connected && !errors.Is(c.DisconnectCause(), ErrHeartbeatTimeout) {
+					t.Errorf("session ended with %v, want the heartbeat timeout", c.DisconnectCause())
+				}
+			})
+		})
+	}
+}

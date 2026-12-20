@@ -166,5 +166,13 @@
     "run": "^TestSessionBlockedReader$",
     "old": "\t\t\t\tc.waitForReceiver()\n\t\t\t\tc.closeHandlers()",
     "new": "\t\t\t\tc.waitForReceiver()"
+  },
+  {
+    "name": "Leave reactivation reads out of the heartbeat",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHeartbeatDuringReactivation$",
+    "old": "\t\t// for the heartbeat too.\n\t\tc.lastReceived.Store(time.Now().UnixNano())\n",
+    "new": "\t\t// for the heartbeat too.\n"
   }
 ]

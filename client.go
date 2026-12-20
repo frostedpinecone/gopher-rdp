@@ -1291,6 +1291,9 @@ func (c *Client) readDecryptedPDU() (channelID uint16, payload []byte, err error
 		if err != nil {
 			return 0, nil, fmt.Errorf("reading packet: %w", err)
 		}
+		// Reactivation reads here, not in receiveLoop: its packets count
+		// for the heartbeat too.
+		c.lastReceived.Store(time.Now().UnixNano())
 
 		if pktType == tpkt.PacketFastPath {
 			// Dispatch fast-path update inline (same as receiveLoop)
