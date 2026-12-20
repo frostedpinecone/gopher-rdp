@@ -134,5 +134,13 @@
     "run": "^TestHandlerAccessDuringReconnect$/^CameraHandler$",
     "old": "\treturn loadHandler(c, &c.rdpecamHandler)",
     "new": "\treturn c.rdpecamHandler"
+  },
+  {
+    "name": "Clear the framebuffer without the lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestFramebufferDuringReset$",
+    "old": "\tc.framebufMu.Lock()\n\tc.framebuf = nil\n\tc.framebufMu.Unlock()\n",
+    "new": "\tc.framebuf = nil\n"
   }
 ]

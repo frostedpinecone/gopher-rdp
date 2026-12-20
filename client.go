@@ -2058,7 +2058,10 @@ func (c *Client) clearDrawing() {
 	c.orderState = orders.InitialState()
 	c.glyphCache = orders.GlyphCache{}
 	c.pointerCache = [caps.PointerCacheSize]*PointerUpdate{}
+	// Viewers read the screen from other goroutines under framebufMu.
+	c.framebufMu.Lock()
 	c.framebuf = nil
+	c.framebufMu.Unlock()
 	c.bitmapCache.Reset()
 	c.brushCache.Reset()
 	c.scrBltBuf = nil

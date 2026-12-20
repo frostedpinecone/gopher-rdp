@@ -582,6 +582,9 @@
   resize before reading the server's reply, also when that reply never
   came, so a refresh a viewer asked for went to the old share. With the
   graphics pipeline open, its ResetGraphics still sets the size.
+- Reading the screen from a viewer while the client reconnects no longer
+  races with the reconnect clearing it. `FramebufferDims` and the
+  top-down copies see the whole old screen or none.
 - The display channel gets the latest resize requested before it was
   ready. A request made as its capabilities arrived could be dropped,
   and a queued layout went out instead of a later single size.

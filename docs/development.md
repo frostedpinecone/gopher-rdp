@@ -446,10 +446,12 @@ and run it again.
   checks that any key that decodes can encrypt the client random.
 - [Handler lock cases](../scripts/mutants/handler-race-tests.json) check
   that every public method using a channel handler reads it under the
-  lock that connection setup and reconnects write it under. The
-  [test](../client_handlers_race_test.go) builds only with the race
-  detector: run the list with `GOFLAGS=-race`, and the test with
-  `just race`.
+  lock that connection setup and reconnects write it under, and that a
+  reconnect clears the framebuffer under the lock screen reads take. The
+  [handler](../client_handlers_race_test.go) and
+  [framebuffer](../client_framebuffer_race_test.go) tests build only with
+  the race detector: run the list with `GOFLAGS=-race`, and the tests
+  with `just race`.
 - [Licensing cases](../scripts/mutants/client-licensing-tests.json) check
   the MS-RDPELE handshake against [a license server](../client_licensing_test.go)
   with an RSA key: the encrypted pre-master secret, the name blob types,
