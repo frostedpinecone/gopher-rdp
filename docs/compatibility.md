@@ -53,12 +53,20 @@ leaves it out, so the client sends it again and checks the server's own.
 Earlier builds stopped at that answer with
 `ntlm seal: MAC verification failed`, even with the correct password.
 
+xrdp 0.10.1 offers TLS and Standard RDP Security but no NLA, so a
+program that sets the library's `RequireNLA` cannot sign in to it. Against xrdp 0.10.1
+and xorgxrdp 0.10.2 on Debian 13, drawing, keyboard input with X
+layouts, Pause, the lock keys, the clipboard's text both ways and the
+wheel work (`just test-xrdp`). xorgxrdp holds back the first wheel click
+after the vertical scroll direction changes and sends it with a later
+click, so a single click that reverses the direction does nothing.
+
 ## What has been tested
 
 Build checks cover Linux and Windows amd64 web and GUI clients, plus the
 macOS amd64 and arm64 web clients. Linux loopback checks cover loading the viewer
 and monitor selection pages. `just smoke-nla` signs in to FreeRDP's
-shadow server on 127.0.0.1. These checks do not
+shadow server on 127.0.0.1, and `just test-xrdp` to xrdp in Docker. These checks do not
 establish live Windows server compatibility, media quality or successful
 physical device forwarding.
 

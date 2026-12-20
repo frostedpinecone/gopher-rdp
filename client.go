@@ -3512,7 +3512,9 @@ func storeHandler[T any](c *Client, field *T, handler T) {
 	c.handlerMu.Unlock()
 }
 
-// OnBitmap sets the callback for bitmap updates
+// OnBitmap sets the callback for bitmap updates. The client draws bitmap
+// updates and drawing orders into its framebuffer only while a callback
+// is set, so set one to read the screen with FramebufferTopDown.
 func (c *Client) OnBitmap(fn func(*BitmapUpdate)) {
 	c.cbMu.Lock()
 	c.onBitmap = fn
@@ -4344,7 +4346,8 @@ func (c *Client) CloseWithCause(cause error) error {
 }
 
 // FramebufferTopDown copies the framebuffer into a top-down RGBA slice.
-// It returns nil and zero dimensions if no framebuffer exists.
+// It returns nil and zero dimensions if no framebuffer exists. Updates
+// reach the framebuffer only while an OnBitmap callback is set.
 func (c *Client) FramebufferTopDown() (pix []byte, w, h int) {
 	c.framebufMu.RLock()
 	defer c.framebufMu.RUnlock()

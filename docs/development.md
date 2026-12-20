@@ -134,6 +134,24 @@ or `PATH`, and each run gets a private profile and home; a plain
 just test-browser
 ```
 
+The xrdp tests sign the library's client in to a real RDP server: xrdp
+and xorgxrdp in a Docker image built from
+[internal/xrdptest/docker](../internal/xrdptest/docker). Its test session
+logs the key and button events X receives, and the tests read that log
+and run `xclip` and `xset` in the session through `docker exec`. They
+check drawing, key symbols with the US and Slovenian layouts, Pause,
+the lock keys, the clipboard both ways and the wheel's directions. Each
+test runs its own container on a random loopback port, with a random
+password and caps of 1 GiB and two CPUs, and removes it afterwards. The
+recipe builds the image first, which downloads Debian packages; set
+`GOPHER_RDP_DOCKER_BUILD` to another build command, for example one that
+caps the build's memory. A plain `go test` skips these tests. Extra
+arguments such as `-v` go to `go test`.
+
+```bash
+just test-xrdp
+```
+
 The form smoke test runs the desktop client against FreeRDP's shadow
 server on 127.0.0.1. It checks that the form reports a refused connection
 and then turns into the session. It needs Xvfb, xdotool, ImageMagick and
@@ -335,6 +353,10 @@ and run it again.
   when it should, pressing held keys and buttons again after them. Run
   the list with `GOPHER_RDP_BROWSER` set to a Chromium binary; without
   it the tests skip.
+- [xrdp cases](../scripts/mutants/xrdp-tests.json) plant faults in the
+  client's drawing, key, Pause, lock key, wheel and clipboard code that
+  the xrdp tests must catch. Run them with `GOPHER_RDP_XRDP=1` once
+  `just test-xrdp` has built the image.
 - [Session cases](../scripts/mutants/client-session-tests.json) check
   the two completion channels, callback order and cleanup after failed
   attempts. The [local peer](../client_session_test.go) sends a distinct

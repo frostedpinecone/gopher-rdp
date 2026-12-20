@@ -1,0 +1,223 @@
+// Package xrdptest starts an xrdp server in a Docker container for tests
+// that need a real RDP server. The image, built from the docker folder by
+// `just test-xrdp`, signs the test user straight into an X session that
+// logs the key and button events it receives, so that tests can check
+// what the server made of the client's input; [Server.Exec] runs
+// commands in that session, such as xclip.
+//
+// [Start] skips the test unless GOPHER_RDP_XRDP is 1.
+package xrdptest
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// EnableEnv names the environment variable that turns the tests on.
+const EnableEnv = "GOPHER_RDP_XRDP"
+
+// Image is the image's name, which `just test-xrdp` builds.
+const Image = "gopher-rdp-xrdp-test"
+
+// User is the test account the image creates.
+const User = "rdptest"
+
+// readyTimeout bounds the waits for the server to listen and for the
+// session to start.
+const readyTimeout = 30 * time.Second
+
+// Server is a running xrdp container, removed when the test ends.
+type Server struct {
+	t        *testing.T
+	name     string
+	Host     string
+	Port     int
+	Password string
+}
+
+// Start runs the image in a container capped at 1 GiB of memory and two
+// CPUs, publishes its RDP port on a random loopback port, gives the test
+// user a random password and waits until the port accepts connections.
+func Start(t *testing.T) *Server {
+	t.Helper()
+	if os.Getenv(EnableEnv) != "1" {
+		t.Skipf("set %s=1, as just test-xrdp does, to test against xrdp", EnableEnv)
+	}
+	s := &Server{t: t, name: "gopher-rdp-xrdp-" + randomHex(t, 6), Password: randomHex(t, 12)}
+	s.docker("run", "--detach", "--name", s.name, "--memory", "1g", "--memory-swap", "1g", "--cpus", "2",
+		"--env", "RDP_PASSWORD="+s.Password, "--publish", "127.0.0.1::3389", Image)
+	t.Cleanup(func() {
+		if t.Failed() {
+			logs, _ := s.output(context.Background(), "exec", s.name, "sh", "-c", "tail -n 40 /var/log/xrdp*.log")
+			t.Logf("xrdp's logs:\n%s", logs)
+		}
+		if out, err := s.output(context.Background(), "rm", "--force", "--volumes", s.name); err != nil {
+			t.Errorf("removing the xrdp container: %v: %s", err, out)
+		}
+	})
+	host, port, err := net.SplitHostPort(strings.TrimSpace(s.docker("port", s.name, "3389/tcp")))
+	if err != nil {
+		t.Fatalf("xrdp's published port: %v", err)
+	}
+	s.Host = host
+	if s.Port, err = strconv.Atoi(port); err != nil {
+		t.Fatalf("xrdp's published port: %v", err)
+	}
+	s.waitListening()
+	return s
+}
+
+// randomHex returns n random bytes in hex.
+func randomHex(t *testing.T, n int) string {
+	t.Helper()
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+// docker runs a docker command and fails the test if it fails.
+func (s *Server) docker(args ...string) string {
+	s.t.Helper()
+	out, err := s.output(s.t.Context(), args...)
+	if err != nil {
+		s.t.Fatalf("docker %s: %v: %s", args[0], err, out)
+	}
+	return out
+}
+
+// output runs a docker command and returns its combined output.
+func (s *Server) output(ctx context.Context, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, readyTimeout)
+	defer cancel()
+	var out bytes.Buffer
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	return out.String(), err
+}
+
+// listening matches the kernel's line for a socket listening (state 0A)
+// on port 3389 (0D3D), in /proc/net/tcp or tcp6.
+const listening = `grep -q ':0D3D [0-9A-F]*:0000 0A' /proc/net/tcp /proc/net/tcp6`
+
+// waitListening waits until xrdp listens in the container. Docker's port
+// proxy accepts connections before then, and resets them.
+func (s *Server) waitListening() {
+	s.t.Helper()
+	deadline := time.Now().Add(readyTimeout)
+	for {
+		if _, err := s.output(s.t.Context(), "exec", s.name, "sh", "-c", listening); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			s.t.Fatalf("xrdp did not listen within %v", readyTimeout)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// WaitSession waits until a client's sign-in has started the test
+// session and its event window has the focus.
+func (s *Server) WaitSession() {
+	s.t.Helper()
+	deadline := time.Now().Add(readyTimeout)
+	for {
+		if _, err := s.output(s.t.Context(), "exec", "--user", User, s.name, "test", "-s", "/tmp/session.env"); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			s.t.Fatalf("the xrdp session did not start within %v", readyTimeout)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// Exec runs a shell script as the test user in the session, with its
+// DISPLAY and XAUTHORITY, and returns its output.
+func (s *Server) Exec(script string) (string, error) {
+	return s.output(s.t.Context(), "exec", "--user", User, s.name, "sh", "-c",
+		". /tmp/session.env && export DISPLAY XAUTHORITY && "+script)
+}
+
+// MustExec runs Exec and fails the test if the script fails.
+func (s *Server) MustExec(script string) string {
+	s.t.Helper()
+	out, err := s.Exec(script)
+	if err != nil {
+		s.t.Fatalf("%s: %v: %s", script, err, out)
+	}
+	return out
+}
+
+// keyPress matches the line of xev's KeyPress report that names the key
+// symbol, as in "state 0x0, keycode 38 (keysym 0x61, a), same_screen YES".
+var keyPress = regexp.MustCompile(`keycode (\d+) \(keysym 0x[0-9a-f]+, ([^)]+)\)`)
+
+// buttonPress matches xev's button line, as in "state 0x0, button 4,".
+var buttonPress = regexp.MustCompile(`button (\d+),`)
+
+// Event is one key or button press the session received.
+type Event struct {
+	Keycode int    // X keycode, 0 for a button
+	Keysym  string // the key symbol's name, such as "less"
+	Button  int    // X button, 0 for a key
+}
+
+// String formats the event as "key less" or "button 4".
+func (e Event) String() string {
+	if e.Button != 0 {
+		return fmt.Sprintf("button %d", e.Button)
+	}
+	return "key " + e.Keysym
+}
+
+// Presses returns the key and button presses the session's event window
+// received so far, in order; releases are left out.
+func (s *Server) Presses() []Event {
+	s.t.Helper()
+	log := s.MustExec("cat /tmp/xev.log")
+	var events []Event
+	press := false
+	for line := range strings.SplitSeq(log, "\n") {
+		switch {
+		case strings.HasPrefix(line, "KeyPress"), strings.HasPrefix(line, "ButtonPress"):
+			press = true
+			continue
+		case strings.HasPrefix(line, "KeyRelease"), strings.HasPrefix(line, "ButtonRelease"):
+			press = false
+			continue
+		}
+		if !press {
+			continue
+		}
+		if m := keyPress.FindStringSubmatch(line); m != nil {
+			code, _ := strconv.Atoi(m[1])
+			events = append(events, Event{Keycode: code, Keysym: m[2]})
+			press = false
+		} else if m := buttonPress.FindStringSubmatch(line); m != nil {
+			button, _ := strconv.Atoi(m[1])
+			events = append(events, Event{Button: button})
+			press = false
+		}
+	}
+	return events
+}
+
+// ClearPresses empties the session's event log.
+func (s *Server) ClearPresses() {
+	s.t.Helper()
+	s.MustExec(": > /tmp/xev.log")
+}

@@ -1,0 +1,58 @@
+[
+  {
+    "name": "Draw no cached bitmap",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestXrdpDraws$",
+    "old": "\t\tc.executeMemBlt(&state.MemBlt)\n",
+    "new": "\t\t_ = state.MemBlt\n"
+  },
+  {
+    "name": "Send keys without the extended flag",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestXrdpKeyboard$",
+    "old": "\tif extended {\n\t\tflags |= pdu.KbdFlagsExtended\n\t}\n\tif !pressed {\n\t\tflags |= pdu.KbdFlagsRelease\n\t}\n\t// Stack-allocated",
+    "new": "\tif false && extended {\n\t\tflags |= pdu.KbdFlagsExtended\n\t}\n\tif !pressed {\n\t\tflags |= pdu.KbdFlagsRelease\n\t}\n\t// Stack-allocated"
+  },
+  {
+    "name": "Send Pause without its 0xE1 prefix",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestXrdpKeyboard$",
+    "old": "payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsExtended1)\n",
+    "new": "payload = pdu.AppendScancodeEvent(payload, ctrl, 0*pdu.KbdFlagsExtended1)\n"
+  },
+  {
+    "name": "Send the lock keys without Caps Lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestXrdpLockKeys$",
+    "old": "pdu.AppendSyncEvent(payload, uint32(keys))",
+    "new": "pdu.AppendSyncEvent(payload, uint32(keys)&^0x04)"
+  },
+  {
+    "name": "Turn the wheel down as up",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestXrdpWheel$",
+    "old": "\t\tflags |= pdu.PtrFlagsWheelNegative | (0x100 - wheelDelta)\n",
+    "new": "\t\tflags |= 0 * pdu.PtrFlagsWheelNegative | wheelDelta\n"
+  },
+  {
+    "name": "Turn the wheel sideways as up and down",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestXrdpWheel$",
+    "old": "\t\tflags = pdu.PtrFlagsHWheel\n",
+    "new": "\t\tflags = pdu.PtrFlagsWheel\n"
+  },
+  {
+    "name": "Send clipboard text as Latin-1",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": ".",
+    "run": "^TestXrdpClipboard$",
+    "old": "\ts = strings.ReplaceAll(s, \"\\n\", \"\\r\\n\")\n\tu16 := utf16.Encode([]rune(s))\n",
+    "new": "\ts = strings.ReplaceAll(s, \"\\n\", \"\\r\\n\")\n\tu16 := utf16.Encode([]rune(strings.Map(func(r rune) rune { return r & 0xff }, s)))\n"
+  }
+]

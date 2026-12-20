@@ -457,6 +457,10 @@
   the local clipboard: the client keeps a copy the session reports before
   `OnClipboardUpdate` is set, which the desktop viewers set once
   connected, and reports it when the callback is set.
+- `just test-xrdp` tests the client against xrdp in a Docker image built
+  from the repository, checking what the server's X session received.
+  The compatibility guide records what works against xrdp and that it
+  offers no NLA.
 
 ## Inherited upstream history
 

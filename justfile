@@ -161,6 +161,13 @@ test-window *flags:
 test-browser *flags:
     browser="${GOPHER_RDP_BROWSER:-$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)}"; [ -n "$browser" ] || { echo "test-browser: set GOPHER_RDP_BROWSER or put chromium on PATH" >&2; exit 1; }; GOPHER_RDP_BROWSER="$browser" go test -count=1 -run '^TestPage' "$@" ./display/web
 
+# Build the xrdp test server's image and run the tests against it in Docker; GOPHER_RDP_DOCKER_BUILD replaces the build command, and flags such as -v go to go test.
+[group('verification')]
+[positional-arguments]
+test-xrdp *flags:
+    ${GOPHER_RDP_DOCKER_BUILD:-docker build} -t gopher-rdp-xrdp-test internal/xrdptest/docker
+    GOPHER_RDP_XRDP=1 go test -count=1 -run '^TestXrdp' "$@" .
+
 # Run the smart card backend's tests against the installed pcscd, started privately under bubblewrap; flags such as -v go to go test.
 [group('verification')]
 [linux]
