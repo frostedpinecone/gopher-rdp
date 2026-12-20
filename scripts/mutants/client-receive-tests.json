@@ -174,5 +174,13 @@
     "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
     "old": "\t\t\tif err := c.handleSlowPathPacket(data); err != nil {\n\t\t\t\tc.handleDisconnect(err)\n\t\t\t\treturn",
     "new": "\t\t\tif err := c.handleSlowPathPacket(data); err != nil {\n\t\t\t\treturn"
+  },
+  {
+    "name": "Pass pointers past the advertised cache on to the viewers",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestPointerCacheBound$",
+    "old": "\t\t\tslog.Int(\"cacheIndex\", int(pu.CacheIndex)), slog.Int(\"cacheSize\", len(c.pointerCache)))\n\t\treturn\n",
+    "new": "\t\t\tslog.Int(\"cacheIndex\", int(pu.CacheIndex)), slog.Int(\"cacheSize\", len(c.pointerCache)))\n\t\tif fn := loadCallback(c, &c.onPointer); fn != nil {\n\t\t\tfn(&PointerUpdate{Type: PointerShape, CacheIndex: pu.CacheIndex})\n\t\t}\n\t\treturn\n"
   }
 ]

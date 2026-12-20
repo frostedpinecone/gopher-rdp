@@ -302,7 +302,8 @@ and run it again.
   success notice and Escape in the connection form. They also check extended
   keys, F12 forwarding, the pointer, the debounced resize requests, the
   system pointer shown while disconnected, the pixels drawn for a
-  pointer with clear pixels and the Right Ctrl+F4
+  pointer with clear pixels, cached pointers' images and the bound of a
+  child's pointer cache, and the Right Ctrl+F4
   disconnect shortcut in both desktop viewers. Use the [GUI mutation command](#run-a-gui-mutation-case)
   below for individual cases.
 - [GUI keyboard grab cases](../scripts/mutants/gui-keyboard-grab-tests.json)
@@ -412,7 +413,8 @@ and run it again.
   checks which Share Data messages signal a server disconnect.
 - [Receive path cases](../scripts/mutants/client-receive-tests.json)
   check static virtual channel reassembly and its limits, bulk
-  compression, fast-path fragments and the receive loop's dispatch.
+  compression, fast-path fragments, the receive loop's dispatch and the
+  pointer cache's bound.
 - [Channel setup cases](../scripts/mutants/client-channels-tests.json)
   check the static channels the client requests and which handler takes
   each dynamic channel. [The tests](../client_channels_test.go) run

@@ -368,11 +368,11 @@
     "new": ""
   },
   {
-    "name": "clearDrawing: drop c.pointerCache = [128]*PointerUpdate{}",
+    "name": "clearDrawing: drop c.pointerCache = [caps.PointerCacheSize]*PointerUpdate{}",
     "file": "client.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
-    "old": "\tc.pointerCache = [128]*PointerUpdate{}\n",
+    "old": "\tc.pointerCache = [caps.PointerCacheSize]*PointerUpdate{}\n",
     "new": ""
   },
   {

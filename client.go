@@ -269,8 +269,8 @@ type Client struct {
 	desktopSaveBuf *orders.DesktopSaveCache // desktop save cache for SaveBitmap orders
 
 	// Pointer (cursor) cache and conversion buffer
-	pointerCache [128]*PointerUpdate // matches advertised cache size
-	pointerBuf   []byte              // reusable RGBA conversion buffer
+	pointerCache [caps.PointerCacheSize]*PointerUpdate // the size the client advertises
+	pointerBuf   []byte                                // reusable RGBA conversion buffer
 
 	// Virtual channel reassembly (chunked VC data from server)
 	vcReassembly      map[uint16]channelMessage // channelID → unfinished message
@@ -1984,7 +1984,7 @@ func (c *Client) clearDrawing() {
 	c.mppcDecomp = mppc.Decompressor{}
 	c.orderState = orders.InitialState()
 	c.glyphCache = orders.GlyphCache{}
-	c.pointerCache = [128]*PointerUpdate{}
+	c.pointerCache = [caps.PointerCacheSize]*PointerUpdate{}
 	c.framebuf = nil
 	c.bitmapCache.Reset()
 	c.brushCache.Reset()
@@ -3049,8 +3049,15 @@ func (c *Client) handlePointerCached(data []byte) {
 }
 
 // cacheAndNotifyPointer stores an owned copy of the pointer RGBA data in the
-// cache (since pointerBuf is reused) and notifies the callback.
+// cache (since pointerBuf is reused) and notifies the callback. It drops a
+// shape whose cache index is past the cache the client advertised, so
+// that no viewer caches more pointers than that.
 func (c *Client) cacheAndNotifyPointer(pu *pointer.Update) {
+	if int(pu.CacheIndex) >= len(c.pointerCache) {
+		c.logPtr.LogAttrs(context.Background(), slog.LevelWarn, "pointer cache index past the advertised cache",
+			slog.Int("cacheIndex", int(pu.CacheIndex)), slog.Int("cacheSize", len(c.pointerCache)))
+		return
+	}
 	update := &PointerUpdate{
 		Type:       PointerShape,
 		CacheIndex: pu.CacheIndex,
@@ -3061,10 +3068,7 @@ func (c *Client) cacheAndNotifyPointer(pu *pointer.Update) {
 		Data:       make([]byte, len(pu.Data)),
 	}
 	copy(update.Data, pu.Data)
-
-	if int(pu.CacheIndex) < len(c.pointerCache) {
-		c.pointerCache[pu.CacheIndex] = update
-	}
+	c.pointerCache[pu.CacheIndex] = update
 	if fn := loadCallback(c, &c.onPointer); fn != nil {
 		fn(update)
 	}
@@ -3590,7 +3594,10 @@ func (c *Client) endPaint() {
 	}
 }
 
-// OnPointer sets the callback for pointer (cursor) updates
+// OnPointer sets the callback for pointer (cursor) updates. Shapes use
+// cache indexes below [caps.PointerCacheSize]. A cached pointer comes as
+// the update its shape first came in, so a viewer can reuse what it made
+// from it; the update must not be changed.
 func (c *Client) OnPointer(fn func(*PointerUpdate)) {
 	c.cbMu.Lock()
 	c.onPointer = fn

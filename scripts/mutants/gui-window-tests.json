@@ -678,5 +678,29 @@
     "run": "^TestChildPointerPixelsWindow$",
     "old": "cursorImage(w, h, rgba)",
     "new": "ebiten.NewImageFromImage(&image.RGBA{Pix: rgba[:w*h*4], Stride: w * 4, Rect: image.Rect(0, 0, w, h)})"
+  },
+  {
+    "name": "Make a new image for a repeated pointer",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionPointerReuseWindow$",
+    "old": "\t\tif i < len(g.pointers) && g.pointers[i].update == u {\n",
+    "new": "\t\tif false && i < len(g.pointers) && g.pointers[i].update == u {\n"
+  },
+  {
+    "name": "Reuse a pointer's image for any update at its index",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionPointerReuseWindow$",
+    "old": "\t\tif i < len(g.pointers) && g.pointers[i].update == u {\n",
+    "new": "\t\tif i < len(g.pointers) && g.pointers[i].update != nil {\n"
+  },
+  {
+    "name": "Cache a child's pointers past the advertised cache",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildPointerCacheWindow$",
+    "old": "\t\tif i := int(le.Uint16(payload[1:3])); i < len(g.cursorCache) {\n",
+    "new": "\t\tif i := int(le.Uint16(payload[1:3])); true {\n"
   }
 ]

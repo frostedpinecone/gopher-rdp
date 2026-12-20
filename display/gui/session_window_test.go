@@ -46,6 +46,12 @@ const (
 	// as [EncodeCursorShape] does, gives it to the viewer as a session's
 	// pointer update does.
 	msgSessionPointer byte = 0x57
+	// msgSessionPointerAgain, sent to the viewer, gives it the last
+	// pointer update again, as the client repeats a cached pointer.
+	msgSessionPointerAgain byte = 0x58
+	// msgSessionPointerImage answers each pointer message with [1] when
+	// the window's pointer image stayed the same, else [0].
+	msgSessionPointerImage byte = 0x59
 )
 
 // TestForwardKeyboard checks that the broker keeps the release and
@@ -160,8 +166,9 @@ func (r *readyGame) Update() error {
 // TestSessionWindow and returns the exit status. Its client never
 // connects; key events go to stdout instead of a server. Closing its
 // stdin marks the session disconnected, as a failed connection does,
-// a msgSessionReconnect on it runs the reconnected callback and a
-// msgSessionPointer gives the viewer a pointer shape.
+// a msgSessionReconnect on it runs the reconnected callback, and a
+// msgSessionPointer gives the viewer a pointer shape, which a
+// msgSessionPointerAgain repeats.
 func runSessionChild(grabKeyboard bool, mode rdp.KeyboardMode) int {
 	opts := &rdp.Options{Host: "session.test", Width: sessionTestW, Height: sessionTestH,
 		NoDPR: true, GrabKeyboard: grabKeyboard, KeyboardMode: mode}
@@ -171,8 +178,10 @@ func runSessionChild(grabKeyboard bool, mode rdp.KeyboardMode) int {
 		return 1
 	}
 	g := newGame(client, opts, sessionTestW, sessionTestH)
-	g.input = &stdoutSink{}
+	sink := &stdoutSink{}
+	g.input = sink
 	go func() {
+		var last *rdp.PointerUpdate
 		for {
 			kind, payload, err := ReadMsg(os.Stdin, nil)
 			if err != nil {
@@ -182,7 +191,10 @@ func runSessionChild(grabKeyboard bool, mode rdp.KeyboardMode) int {
 			case msgSessionReconnect:
 				client.GetOnReconnected()()
 			case msgSessionPointer:
-				g.setPointer(sessionPointer(payload))
+				last = sessionPointer(payload)
+				sink.write(msgSessionPointerImage, pointerImageKept(g, last))
+			case msgSessionPointerAgain:
+				sink.write(msgSessionPointerImage, pointerImageKept(g, last))
 			}
 		}
 		g.disconnected.Store(true)
@@ -212,6 +224,21 @@ func sessionPointer(p []byte) *rdp.PointerUpdate {
 		Type: rdp.PointerShape, CacheIndex: le.Uint16(p[1:]), HotSpotX: le.Uint16(p[3:]), HotSpotY: le.Uint16(p[5:]),
 		Width: le.Uint16(p[7:]), Height: le.Uint16(p[9:]), Data: p[11:],
 	}
+}
+
+// pointerImageKept gives the viewer a pointer update and returns the
+// msgSessionPointerImage payload saying whether its pointer image stayed.
+func pointerImageKept(g *game, u *rdp.PointerUpdate) []byte {
+	g.mu.Lock()
+	before := g.cursor.img
+	g.mu.Unlock()
+	g.setPointer(u)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.cursor.img == before {
+		return []byte{1}
+	}
+	return []byte{0}
 }
 
 // TestSessionWindow presses keys in a single-window session viewer and

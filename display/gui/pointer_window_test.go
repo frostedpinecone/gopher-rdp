@@ -11,6 +11,7 @@ import (
 
 	"github.com/ebitengine/purego"
 	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/protocol/caps"
 )
 
 // xfixesCursorImage lays out libXfixes' XFixesCursorImage up to its
@@ -185,5 +186,53 @@ func TestChildPointerPixelsWindow(t *testing.T) {
 	c := startWindowChild(t, false, rdp.KeyboardScancode)
 	c.focus()
 	c.checkPointerPixels(image.Pt(windowW, windowH), func(shape []byte) { c.send(MsgCursor, shape) })
+	c.disconnect(false)
+}
+
+// TestSessionPointerReuseWindow gives the single-window viewer a pointer
+// shape, the same update again, as the client repeats a cached pointer,
+// and a new update of the same shape and cache index: only the repeat
+// keeps the pointer image. It runs only through scripts/gui-window-test.sh.
+func TestSessionPointerReuseWindow(t *testing.T) {
+	requireWindowTest(t)
+	c := startTestProcess(t, windowSessionEnv+"=1")
+	c.window = c.findWindow(`^gopher-rdp$`)
+	if _, err := c.poll(msgSessionReady); err != nil {
+		c.t.Fatal(err)
+	}
+	shape := EncodeCursorShape(3, 0, 0, 16, 16, opaqueShape(16, 16))
+	for _, step := range []struct {
+		kind    byte
+		payload []byte
+		kept    byte
+	}{
+		{msgSessionPointer, shape, 0},
+		{msgSessionPointerAgain, nil, 1},
+		{msgSessionPointer, shape, 0},
+	} {
+		c.send(step.kind, step.payload)
+		c.expect(msgSessionPointerImage, []byte{step.kept})
+	}
+	c.disconnect(false)
+}
+
+// TestChildPointerCacheWindow gives a child window shapes under the last
+// cache index the client advertises and the next one, then cached
+// updates of both: the first comes back, and the second, never cached,
+// leaves it shown. A bitmap drawn after them shows the child handled
+// them. It runs only through scripts/gui-window-test.sh.
+func TestChildPointerCacheWindow(t *testing.T) {
+	requireWindowTest(t)
+	c := startWindowChild(t, false, rdp.KeyboardScancode)
+	c.focus()
+	c.run("mousemove", "--window", c.window, "100", "100")
+	const last = caps.PointerCacheSize - 1
+	red := color.NRGBA{0xFF, 0, 0, 0xFF}
+	c.send(MsgCursor, EncodeCursorShape(last, 0, 0, 16, 16, solid(16, 16, red)))
+	c.send(MsgCursor, EncodeCursorShape(last+1, 0, 0, 16, 16, solid(16, 16, green)))
+	c.send(MsgCursor, EncodeCursorCached(last))
+	c.send(MsgCursor, EncodeCursorCached(last+1))
+	c.sendBitmap(200, 120, 40, 30, solid(40, 30, blue))
+	c.waitPixels(image.Pt(windowW, windowH), []pixelWant{{104, 104, red}, {200, 120, blue}})
 	c.disconnect(false)
 }

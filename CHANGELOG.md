@@ -498,6 +498,13 @@
   Ebitengine straight-alpha pixels, which it reads as premultiplied, so
   a transparent pixel's colour still showed, and half-transparent
   coloured pixels came out too bright.
+- The client drops a pointer shape whose cache index is past the 20
+  entries it gives the server for its pointer caches, now
+  `caps.PointerCacheSize`. Before, a server could make a multi-monitor
+  viewer's windows keep one pointer image for each of 65,536 indexes.
+  `OnPointer` now says that a cached pointer comes as the update its
+  shape came in, and the single-window viewer reuses that update's image
+  instead of making a new one each time.
 - `just test-xrdp` tests the client against xrdp in a Docker image built
   from the repository, checking what the server's X session received.
   The compatibility guide records what works against xrdp and that it

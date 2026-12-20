@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
+	"github.com/frostedpinecone/gopher-rdp/protocol/caps"
 	"github.com/frostedpinecone/gopher-rdp/protocol/fastpath"
 	"github.com/frostedpinecone/gopher-rdp/protocol/mcs"
 	"github.com/frostedpinecone/gopher-rdp/protocol/mppc"
@@ -200,6 +201,43 @@ func TestSlowPathPointerTypes(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("OnPointer saw %+v, want %+v", got, want)
+	}
+}
+
+// TestPointerCacheBound sends new pointers under the last cache index the
+// client advertises, the next one and the largest, then a cached update
+// of the first two: only the first shape is reported and cached, and the
+// cached update past the cache is reported as a miss.
+func TestPointerCacheBound(t *testing.T) {
+	const last = uint16(caps.PointerCacheSize - 1)
+	type seen struct {
+		kind  byte
+		index uint16
+	}
+	var got []seen
+	c := &Client{logPdu: discardLogger, logPtr: discardLogger}
+	c.OnPointer(func(u *PointerUpdate) { got = append(got, seen{u.Type, u.CacheIndex}) })
+	depth := binary.LittleEndian.AppendUint16(nil, 24) // xorBpp
+	for _, step := range []struct {
+		messageType uint16
+		data        []byte
+	}{
+		{0x0008, slices.Concat(depth, pointerShape(last, 0, 0, false))},   // new
+		{0x0008, slices.Concat(depth, pointerShape(last+1, 0, 0, false))}, // new
+		{0x0008, slices.Concat(depth, pointerShape(0xFFFF, 0, 0, false))}, // new
+		{0x0007, binary.LittleEndian.AppendUint16(nil, last)},             // cached
+		{0x0007, binary.LittleEndian.AppendUint16(nil, last+1)},           // cached
+	} {
+		if err := c.handleSlowPathPDU(slowPathPointer(step.messageType, step.data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []seen{{PointerShape, last}, {PointerShape, last}, {PointerCached, last + 1}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("OnPointer saw %+v, want %+v", got, want)
+	}
+	if c.pointerCache[last] == nil {
+		t.Fatalf("the client's cache has no pointer at index %d", last)
 	}
 }
 

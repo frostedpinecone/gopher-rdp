@@ -17,6 +17,7 @@ import (
 	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/protocol/caps"
 	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
 
@@ -40,7 +41,7 @@ type childGame struct {
 
 	input       inputState
 	cursor      cursor
-	cursorCache map[uint16]*cursor
+	cursorCache [caps.PointerCacheSize]*cursor // by cache index
 	resizing    resizeWatch
 	audio       childAudio
 	clip        *clipboardSync
@@ -115,7 +116,6 @@ func RunChild() error {
 		width:        width,
 		height:       height,
 		rgbaBuf:      make([]byte, width*height*4),
-		cursorCache:  make(map[uint16]*cursor),
 		stdout:       os.Stdout,
 		initialW:     width,
 		initialH:     height,
@@ -216,8 +216,9 @@ func (g *childGame) handleBitmap(payload []byte) {
 	writeRect(g.screen, image.Rect(ix, iy, ix+iw, iy+ih), pix)
 }
 
-// handleCursor changes the pointer to a new shape, which it caches, to
-// a cached one or to the system or no pointer.
+// handleCursor changes the pointer to a new shape, which it caches when
+// its index is within the cache the client advertises, to a cached one
+// or to the system or no pointer.
 func (g *childGame) handleCursor(payload []byte) {
 	if len(payload) < 1 {
 		return
@@ -239,15 +240,17 @@ func (g *childGame) handleCursor(payload []byte) {
 		if w <= 0 || h <= 0 || len(rgba) < w*h*4 {
 			return
 		}
-		c := &cursor{img: cursorImage(w, h, rgba), hotX: int(le.Uint16(payload[3:5])), hotY: int(le.Uint16(payload[5:7]))}
-		g.cursorCache[le.Uint16(payload[1:3])] = c
-		g.cursor = *c
+		c := cursor{img: cursorImage(w, h, rgba), hotX: int(le.Uint16(payload[3:5])), hotY: int(le.Uint16(payload[5:7]))}
+		if i := int(le.Uint16(payload[1:3])); i < len(g.cursorCache) {
+			g.cursorCache[i] = &c
+		}
+		g.cursor = c
 	case CursorCached:
 		if len(payload) < 3 {
 			return
 		}
-		if c, ok := g.cursorCache[binary.LittleEndian.Uint16(payload[1:3])]; ok {
-			g.cursor = *c
+		if i := int(binary.LittleEndian.Uint16(payload[1:3])); i < len(g.cursorCache) && g.cursorCache[i] != nil {
+			g.cursor = *g.cursorCache[i]
 		}
 	}
 }

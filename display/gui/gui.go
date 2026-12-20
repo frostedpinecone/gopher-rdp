@@ -16,6 +16,7 @@ import (
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
 	"github.com/frostedpinecone/gopher-rdp/display"
+	"github.com/frostedpinecone/gopher-rdp/protocol/caps"
 	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
 	"github.com/frostedpinecone/gopher-rdp/util"
 
@@ -216,6 +217,10 @@ type game struct {
 	resizing      resizeWatch
 	clip          *clipboardSync
 	clipNeedsSync atomic.Bool // a reconnect asks for the local clipboard
+
+	// pointers keeps the cursor made for each cached pointer shape by
+	// its cache index, with the update the shape came in.
+	pointers [caps.PointerCacheSize]cachedPointer
 
 	// Disconnect detection
 	disconnected atomic.Bool
@@ -432,8 +437,16 @@ func (g *game) registerSession() {
 	g.client.OnPointer(g.setPointer)
 }
 
+// cachedPointer is a pointer shape's update and the cursor made from it.
+type cachedPointer struct {
+	update *rdp.PointerUpdate
+	cursor cursor
+}
+
 // setPointer applies the session's pointer update: no pointer, the
-// system pointer, or a shape that the window draws itself.
+// system pointer, or a shape that the window draws itself. The client
+// repeats a cached pointer as the update its shape came in, which then
+// reuses the image made for it.
 func (g *game) setPointer(u *rdp.PointerUpdate) {
 	defer g.lockPaint()()
 	switch u.Type {
@@ -442,9 +455,17 @@ func (g *game) setPointer(u *rdp.PointerUpdate) {
 	case rdp.PointerDefault:
 		g.cursor = cursor{}
 	case rdp.PointerShape:
+		i := int(u.CacheIndex)
+		if i < len(g.pointers) && g.pointers[i].update == u {
+			g.cursor = g.pointers[i].cursor
+			return
+		}
 		w, h := int(u.Width), int(u.Height)
 		if w > 0 && h > 0 && len(u.Data) >= w*h*4 {
 			g.cursor = cursor{img: cursorImage(w, h, u.Data), hotX: int(u.HotSpotX), hotY: int(u.HotSpotY)}
+			if i < len(g.pointers) {
+				g.pointers[i] = cachedPointer{update: u, cursor: g.cursor}
+			}
 		}
 	}
 }

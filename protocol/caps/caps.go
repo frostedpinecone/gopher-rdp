@@ -158,12 +158,16 @@ func putBitmapCacheV2(buf []byte, off int) {
 	// Caches 3-4: unused (0, already zeroed)
 }
 
+// PointerCacheSize is the number of entries the client gives the server
+// for its color and new pointer caches: their cache indexes are below it.
+const PointerCacheSize = 20
+
 // putPointer sets the color and monochrome pointer cache sizes.
 func putPointer(buf []byte, off int) {
 	putCapHeader(buf, off, TypePointer, pointerSize)
-	binary.LittleEndian.PutUint16(buf[off+4:], 1)  // colorPointerFlag
-	binary.LittleEndian.PutUint16(buf[off+6:], 20) // colorPointerCacheSize
-	binary.LittleEndian.PutUint16(buf[off+8:], 20) // pointerCacheSize
+	binary.LittleEndian.PutUint16(buf[off+4:], 1)                // colorPointerFlag
+	binary.LittleEndian.PutUint16(buf[off+6:], PointerCacheSize) // colorPointerCacheSize
+	binary.LittleEndian.PutUint16(buf[off+8:], PointerCacheSize) // pointerCacheSize
 }
 
 // Input capability flags (MS-RDPBCGR 2.2.7.1.6) that either side sets
