@@ -582,6 +582,11 @@
   resize before reading the server's reply, also when that reply never
   came, so a refresh a viewer asked for went to the old share. With the
   graphics pipeline open, its ResetGraphics still sets the size.
+- The display channel gets the latest resize requested before it was
+  ready. A request made as its capabilities arrived could be dropped,
+  and a queued layout went out instead of a later single size.
+  `Resize` now also replaces a layout saved by `ResizeMulti`, so a
+  reconnect no longer announces the old monitors.
 - A browser tab that connects to a server choosing another desktop size
   takes that size before its first frame and asks for a redraw of the
   whole desktop. It kept the size it asked for, so the server drew past

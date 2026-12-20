@@ -170,32 +170,21 @@ func (c *Client) openDisplayChannel(ch *dvc.DynChannel) {
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "display control channel opened", slog.Int("id", int(ch.ID)))
 }
 
-// flushPendingResize sends the multi-monitor layout or single size that
-// Resize or ResizeMulti queued while the display channel was not ready.
+// flushPendingResize sends the layout or single size that Resize or
+// ResizeMulti last queued while the display channel was not ready. It
+// holds resizeMu while sending, so a resize requested meanwhile goes out
+// after it.
 func (c *Client) flushPendingResize(control *disp.Handler) {
-	if c.pendingMonitors != nil {
-		monitors := c.pendingMonitors
-		c.pendingMonitors = nil
-		c.log.LogAttrs(context.Background(), slog.LevelDebug, "flushing queued multi-monitor resize", slog.Int("monitors", len(monitors)))
-		if err := control.ResizeMulti(monitors); err != nil {
-			c.log.LogAttrs(context.Background(), slog.LevelError, "queued multi-monitor resize failed", slog.Any("err", err))
-		}
+	c.resizeMu.Lock()
+	defer c.resizeMu.Unlock()
+	req := c.pendingResize
+	c.pendingResize = resizeRequest{}
+	if !req.pending() {
 		return
 	}
-	w, h := c.takePendingResize()
-	if w == 0 || h == 0 {
-		return
-	}
-	c.log.LogAttrs(context.Background(), slog.LevelDebug, "flushing queued resize", slog.Int("width", int(w)), slog.Int("height", int(h)))
-	var resizeErr error
-	if c.opts.DesktopScaleFactor > 0 {
-		resizeErr = control.ResizeWithDPI(uint32(w), uint32(h), c.opts.DesktopScaleFactor, c.opts.DeviceScaleFactor)
-	} else {
-		resizeErr = control.Resize(uint32(w), uint32(h))
-	}
-	if resizeErr != nil {
-		c.log.LogAttrs(context.Background(), slog.LevelError, "queued resize failed", slog.Any("err", resizeErr))
-	}
+	c.log.LogAttrs(context.Background(), slog.LevelDebug, "flushing queued resize",
+		slog.Int("width", int(req.width)), slog.Int("height", int(req.height)), slog.Int("monitors", len(req.monitors)))
+	_ = c.sendResize(control, req) // sendResize logs a failure
 }
 
 // openGraphicsChannel handles the RDPGFX graphics pipeline

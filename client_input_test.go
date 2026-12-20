@@ -187,8 +187,8 @@ func TestResizeStoresRequestedSize(t *testing.T) {
 		if err := c.Resize(tc.w, tc.h); err != nil {
 			t.Fatal(err)
 		}
-		if w, h := c.takePendingResize(); int(w) != tc.wantW || int(h) != tc.wantH {
-			t.Fatalf("queued %dx%d for Resize(%d, %d)", w, h, tc.w, tc.h)
+		if r := c.takePendingResize(); int(r.width) != tc.wantW || int(r.height) != tc.wantH {
+			t.Fatalf("queued %dx%d for Resize(%d, %d)", r.width, r.height, tc.w, tc.h)
 		}
 
 		// So is the size queued while the channel awaits its capabilities.
@@ -197,8 +197,8 @@ func TestResizeStoresRequestedSize(t *testing.T) {
 		if err := c.Resize(tc.w, tc.h); err != nil {
 			t.Fatal(err)
 		}
-		if w, h := c.takePendingResize(); int(w) != tc.wantW || int(h) != tc.wantH {
-			t.Fatalf("queued %dx%d before capabilities for Resize(%d, %d)", w, h, tc.w, tc.h)
+		if r := c.takePendingResize(); int(r.width) != tc.wantW || int(r.height) != tc.wantH {
+			t.Fatalf("queued %dx%d before capabilities for Resize(%d, %d)", r.width, r.height, tc.w, tc.h)
 		}
 	}
 }
@@ -225,9 +225,9 @@ func TestResizeMultiBounds(t *testing.T) {
 		t.Fatal("ResizeMulti changed the caller's monitors")
 	}
 	monitors[1].Left = 5000
-	queued := c.pendingMonitors[0]
-	if c.pendingMonitors[1].Left != -1280 || queued.DesktopScaleFactor != 150 || queued.DeviceScaleFactor != 140 {
-		t.Fatalf("queued layout %+v", c.pendingMonitors)
+	queued := c.pendingResize.monitors[0]
+	if c.pendingResize.monitors[1].Left != -1280 || queued.DesktopScaleFactor != 150 || queued.DeviceScaleFactor != 140 {
+		t.Fatalf("queued layout %+v", c.pendingResize.monitors)
 	}
 
 	wide := make([]disp.MonitorLayout, 9)

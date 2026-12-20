@@ -216,14 +216,6 @@
     "new": ""
   },
   {
-    "name": "clearConnection: drop c.pendingMonitors = nil",
-    "file": "client.go",
-    "package": ".",
-    "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
-    "old": "\tc.pendingMonitors = nil\n",
-    "new": ""
-  },
-  {
     "name": "clearConnection: drop c.serverCore = nil",
     "file": "client.go",
     "package": ".",

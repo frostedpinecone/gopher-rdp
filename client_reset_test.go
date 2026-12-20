@@ -99,8 +99,7 @@ func newLiveSession(t *testing.T) *liveSession {
 	c.shareID.Store(0x10000)
 	c.serverCaps = 1 << 26
 	c.vcReassembly, c.vcReassemblyTotal = map[uint16]channelMessage{1004: {total: 9}}, 9
-	c.pendingResizeW, c.pendingResizeH = 1024, 768
-	c.pendingMonitors = []disp.MonitorLayout{{Width: 1024, Height: 768}}
+	c.pendingResize = resizeRequest{width: 1024, height: 768, monitors: []disp.MonitorLayout{{Width: 1024, Height: 768}}}
 	c.arcCookie, c.clientRandom = s.cookie, [32]byte{1}
 	c.OnBitmap(func(*BitmapUpdate) {})
 
@@ -158,7 +157,7 @@ func TestResetForReconnect(t *testing.T) {
 			"server data":      c.serverCore == nil && c.serverSec == nil,
 			"share":            c.shareID.Load() == 0 && c.serverCaps == 0,
 			"reassembly":       c.vcReassembly == nil && c.vcReassemblyTotal == 0,
-			"pending resize":   c.pendingResizeW == 0 && c.pendingResizeH == 0 && c.pendingMonitors == nil,
+			"pending resize":   !c.pendingResize.pending(),
 			"dvc":              c.dvc == nil, "clipboard": c.clipHandler == nil, "display": c.dispHandler == nil,
 			"audio": c.rdpsndHandler == nil && c.audinHandler == nil, "graphics": c.egfxHandler == nil,
 			"camera": c.rdpecamHandler == nil, "devices": c.rdpdrHandler == nil, "USB": c.urbdrcHandler == nil,

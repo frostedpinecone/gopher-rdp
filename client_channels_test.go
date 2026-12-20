@@ -6,11 +6,13 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net"
 	"runtime"
 	"runtime/pprof"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -278,8 +280,8 @@ func TestDisplayChannelFlushesQueuedResize(t *testing.T) {
 				t.Fatal(err)
 			}
 			replies := s.send(slices.Concat([]byte{dvc.CmdData << 4, 5}, displayCaps()))
-			if s.c.pendingMonitors != nil || len(replies) != min(tc.monitors, 1) {
-				t.Fatalf("%d replies to the capabilities, layout still queued: %v", len(replies), s.c.pendingMonitors != nil)
+			if s.c.pendingResize.pending() || len(replies) != min(tc.monitors, 1) {
+				t.Fatalf("%d replies to the capabilities, resize still queued: %v", len(replies), s.c.pendingResize.pending())
 			}
 			if tc.monitors == 0 {
 				return
@@ -296,6 +298,198 @@ func TestDisplayChannelFlushesQueuedResize(t *testing.T) {
 				t.Fatalf("desktop scale %d, want %d", scale, tc.wantScale)
 			}
 		})
+	}
+}
+
+// layoutSent returns the monitor count and the first monitor's width of
+// the display layout in a reply on dynamic channel 5.
+func layoutSent(t *testing.T, reply []byte) (count, width uint32) {
+	t.Helper()
+	_, layout, ok := bytes.Cut(reply, []byte{dvc.CmdData << 4, 5})
+	if !ok || len(layout) < 16+40 {
+		t.Fatalf("reply %x holds no monitor layout", reply)
+	}
+	return binary.LittleEndian.Uint32(layout[12:]), binary.LittleEndian.Uint32(layout[16+12:])
+}
+
+// logHook is a log handler that runs fn at each message containing
+// message, to act at the moment the code under test logs it.
+type logHook struct {
+	slog.Handler
+	message string
+	fn      func()
+	calls   int
+}
+
+// Enabled reports every level, so that Handle sees debug messages.
+func (h *logHook) Enabled(context.Context, slog.Level) bool { return true }
+
+// Handle runs fn at a matching message.
+func (h *logHook) Handle(_ context.Context, r slog.Record) error {
+	if strings.Contains(r.Message, h.message) {
+		h.calls++
+		h.fn()
+	}
+	return nil
+}
+
+// TestResizeWhileCapabilitiesArrive delivers the display channel's
+// capabilities when Resize or ResizeMulti logs that it is queuing its
+// request, the moment at which the readiness check and the queue once
+// came apart. The request reaches the server once and nothing stays
+// queued.
+func TestResizeWhileCapabilitiesArrive(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		resize   func(*Client) error
+		monitors uint32
+	}{
+		{"single", func(c *Client) error { return c.Resize(640, 480) }, 1},
+		{"layout", func(c *Client) error {
+			return c.ResizeMulti([]disp.MonitorLayout{
+				{Flags: disp.MonitorLayoutPrimary, Width: 640, Height: 480},
+				{Left: 640, Width: 640, Height: 480},
+			})
+		}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newDynamicSession(t, nil)
+			s.c.setState(StateConnected)
+			s.create(5, disp.ChannelName)
+			h := &logHook{Handler: slog.DiscardHandler, message: "not ready, queuing", fn: func() {
+				s.send(slices.Concat([]byte{dvc.CmdData << 4, 5}, displayCaps()))
+			}}
+			s.c.log = slog.New(h)
+			before := len(s.conn.packets)
+			if err := tc.resize(s.c); err != nil {
+				t.Fatal(err)
+			}
+			sent := s.conn.packets[before:]
+			if h.calls != 1 || !s.c.dispHandler.Ready() {
+				t.Fatalf("the capabilities arrived %d times while queuing", h.calls)
+			}
+			if len(sent) != 1 || s.c.pendingResize.pending() {
+				t.Fatalf("sent %d layouts, still queued: %t", len(sent), s.c.pendingResize.pending())
+			}
+			if count, _ := layoutSent(t, sent[0]); count != tc.monitors {
+				t.Errorf("sent %d monitors, want %d", count, tc.monitors)
+			}
+		})
+	}
+}
+
+// TestResizeLatestQueued queues a two-monitor layout and a single size,
+// in both orders, before the display channel is ready. Its capabilities
+// send only the later request, and the session keeps that request's
+// size and monitors for a reconnect.
+func TestResizeLatestQueued(t *testing.T) {
+	layout := func(c *Client) error {
+		return c.ResizeMulti([]disp.MonitorLayout{
+			{Flags: disp.MonitorLayoutPrimary, Width: 640, Height: 480},
+			{Left: 640, Width: 640, Height: 480},
+		})
+	}
+	single := func(c *Client) error { return c.Resize(900, 600) }
+	for _, tc := range []struct {
+		name            string
+		first, second   func(*Client) error
+		monitors, width uint32
+		saved           int // monitors a reconnect announces
+		w, h            uint16
+	}{
+		{"layout then single", layout, single, 1, 900, 0, 900, 600},
+		{"single then layout", single, layout, 2, 640, 2, 1280, 480},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newDynamicSession(t, nil)
+			s.c.setState(StateConnected)
+			s.create(5, disp.ChannelName)
+			if err := tc.first(s.c); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.second(s.c); err != nil {
+				t.Fatal(err)
+			}
+			replies := s.send(slices.Concat([]byte{dvc.CmdData << 4, 5}, displayCaps()))
+			if len(replies) != 1 || s.c.pendingResize.pending() {
+				t.Fatalf("sent %d layouts, still queued: %t", len(replies), s.c.pendingResize.pending())
+			}
+			if count, width := layoutSent(t, replies[0]); count != tc.monitors || width != tc.width {
+				t.Errorf("sent %d monitors, the first %d wide; want %d, %d wide", count, width, tc.monitors, tc.width)
+			}
+			if o := s.c.opts; len(o.Monitors) != tc.saved || o.Width != tc.w || o.Height != tc.h {
+				t.Errorf("saved %dx%d with %d monitors, want %dx%d with %d", o.Width, o.Height, len(o.Monitors), tc.w, tc.h, tc.saved)
+			}
+		})
+	}
+}
+
+// TestResizeBeforeFlush requests 900×600 once the display channel has
+// its capabilities, while a queued 640×480 waits for the flush that
+// follows them. The newer request is sent, and the flush sends nothing
+// after it.
+func TestResizeBeforeFlush(t *testing.T) {
+	c, _ := connectedClient(t)
+	var sent []uint32
+	// The handler logs the capabilities between storing them and
+	// calling its OnReady function.
+	h := &logHook{Handler: slog.DiscardHandler, message: "server caps", fn: func() {
+		if err := c.Resize(900, 600); err != nil {
+			t.Error(err)
+		}
+	}}
+	control := disp.NewHandler(func(data []byte) error {
+		sent = append(sent, binary.LittleEndian.Uint32(data[16+12:]))
+		return nil
+	}, slog.New(h))
+	c.dispHandler = control
+	control.OnReady(func() { c.flushPendingResize(control) })
+	if err := c.Resize(640, 480); err != nil {
+		t.Fatal(err)
+	}
+	control.ProcessPDU(displayCaps())
+	if h.calls != 1 || !slices.Equal(sent, []uint32{900}) {
+		t.Errorf("sent widths %v after %d capabilities, want only 900", sent, h.calls)
+	}
+}
+
+// TestResizeDuringFlush requests 900×600 while the flush of a queued
+// 640×480 is still writing. The newer request goes out after it, so the
+// server ends at the size asked for last.
+func TestResizeDuringFlush(t *testing.T) {
+	c, _ := connectedClient(t)
+	writing, release := make(chan struct{}), make(chan struct{})
+	sent := make(chan uint32, 2)
+	control := disp.NewHandler(func(data []byte) error {
+		w := binary.LittleEndian.Uint32(data[16+12:]) // the first monitor's width
+		if w == 640 {
+			close(writing)
+			<-release
+		}
+		sent <- w
+		return nil
+	}, discardLogger)
+	c.dispHandler = control
+	control.OnReady(func() { c.flushPendingResize(control) })
+	if err := c.Resize(640, 480); err != nil {
+		t.Fatal(err)
+	}
+	go control.ProcessPDU(displayCaps())
+	<-writing
+	done := make(chan error, 1)
+	go func() { done <- c.Resize(900, 600) }()
+	select {
+	case w := <-sent:
+		close(release)
+		t.Fatalf("sent %d wide while the queued resize was still being written", w)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := []uint32{<-sent, <-sent}; !slices.Equal(got, []uint32{640, 900}) {
+		t.Errorf("sent widths %v, want 640 then 900", got)
 	}
 }
 

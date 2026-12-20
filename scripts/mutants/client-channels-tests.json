@@ -184,36 +184,36 @@
     "new": "\tcontrol.OnReady(func() { _ = control })\n"
   },
   {
-    "name": "Keep a flushed layout queued",
+    "name": "Keep a flushed resize queued",
     "file": "channels.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
-    "old": "\t\tmonitors := c.pendingMonitors\n\t\tc.pendingMonitors = nil\n",
-    "new": "\t\tmonitors := c.pendingMonitors\n"
+    "old": "\treq := c.pendingResize\n\tc.pendingResize = resizeRequest{}\n\tif !req.pending() {",
+    "new": "\treq := c.pendingResize\n\tif !req.pending() {"
   },
   {
     "name": "Send a queued layout as one monitor",
-    "file": "channels.go",
+    "file": "client.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
-    "old": "\t\tif err := control.ResizeMulti(monitors); err != nil {",
-    "new": "\t\tif err := control.ResizeMulti(monitors[:1]); err != nil {"
+    "old": "\t\terr = control.ResizeMulti(req.monitors)\n",
+    "new": "\t\terr = control.ResizeMulti(req.monitors[:1])\n"
   },
   {
     "name": "Drop the session scale from a queued resize",
-    "file": "channels.go",
+    "file": "client.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
-    "old": "\tif c.opts.DesktopScaleFactor > 0 {\n\t\tresizeErr = control.ResizeWithDPI(",
-    "new": "\tif false && c.opts.DesktopScaleFactor > 0 {\n\t\tresizeErr = control.ResizeWithDPI("
+    "old": "\tcase c.opts.DesktopScaleFactor > 0:\n\t\terr = control.ResizeWithDPI(",
+    "new": "\tcase false && c.opts.DesktopScaleFactor > 0:\n\t\terr = control.ResizeWithDPI("
   },
   {
-    "name": "Flush a zero queued size",
+    "name": "Flush when nothing is queued",
     "file": "channels.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
-    "old": "\tif w == 0 || h == 0 {\n\t\treturn\n\t}\n\tc.log.LogAttrs(context.Background(), slog.LevelDebug, \"flushing queued resize\"",
-    "new": "\tif false && (w == 0 || h == 0) {\n\t\treturn\n\t}\n\tc.log.LogAttrs(context.Background(), slog.LevelDebug, \"flushing queued resize\""
+    "old": "\tif !req.pending() {\n\t\treturn\n\t}\n",
+    "new": "\tif false && !req.pending() {\n\t\treturn\n\t}\n"
   },
   {
     "name": "Advertise no graphics capabilities",
@@ -422,5 +422,45 @@
     "run": "^(TestCameraChannelClose|TestCameraSendWaitingDuringClose)$",
     "old": "\tc.rdpecamHandler.SetDevSendFn(devID, func(data []byte) error {\n\t\treturn mgr.SendOn(ch, data)",
     "new": "\tc.rdpecamHandler.SetDevSendFn(devID, func(data []byte) error {\n\t\treturn mgr.SendData(ch.ID, data)"
+  },
+  {
+    "name": "Leave a gap between the readiness check and the queue",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestResizeWhileCapabilitiesArrive$",
+    "old": "\t\tc.pendingResize = req\n\t\tc.resizeMu.Unlock()\n\t\tif control == nil {",
+    "new": "\t\tc.resizeMu.Unlock()\n\t\tc.log.LogAttrs(context.Background(), slog.LevelDebug, \"display channel not ready, queuing resize\")\n\t\tc.resizeMu.Lock()\n\t\tc.pendingResize = req\n\t\tc.resizeMu.Unlock()\n\t\tif control == nil {"
+  },
+  {
+    "name": "Let a single size keep a queued layout",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestResizeLatestQueued$",
+    "old": "\t\tc.pendingResize = req\n\t\tc.resizeMu.Unlock()\n\t\tif control == nil {",
+    "new": "\t\tif req.monitors != nil || c.pendingResize.monitors == nil {\n\t\t\tc.pendingResize = req\n\t\t}\n\t\tc.resizeMu.Unlock()\n\t\tif control == nil {"
+  },
+  {
+    "name": "Keep the monitors of an earlier layout",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestResizeLatestQueued$",
+    "old": "\tc.opts.Monitors = nil\n\tif req.monitors != nil {",
+    "new": "\tif req.monitors != nil {"
+  },
+  {
+    "name": "Keep a queued request that a direct send supersedes",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestResizeBeforeFlush$",
+    "old": "\tc.pendingResize = resizeRequest{} // this request supersedes it\n",
+    "new": ""
+  },
+  {
+    "name": "Flush outside the queue lock",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestResizeDuringFlush$",
+    "old": "\tc.resizeMu.Lock()\n\tdefer c.resizeMu.Unlock()\n\treq := c.pendingResize\n\tc.pendingResize = resizeRequest{}\n",
+    "new": "\tc.resizeMu.Lock()\n\treq := c.pendingResize\n\tc.pendingResize = resizeRequest{}\n\tc.resizeMu.Unlock()\n"
   }
 ]

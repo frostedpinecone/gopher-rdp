@@ -76,24 +76,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
-    "old": "\tc.opts.Width, c.opts.Height = w, h\n\n\tif control == nil {",
-    "new": "\tc.opts.Width, c.opts.Height = clampUint16(width), h\n\n\tif control == nil {"
-  },
-  {
-    "name": "Queue the size asked for before the channel opens",
-    "file": "client.go",
-    "package": ".",
-    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
-    "old": "first := c.pendingResizeW == 0\n\t\t\tc.pendingResizeW, c.pendingResizeH = w, h",
-    "new": "first := c.pendingResizeW == 0\n\t\t\tc.pendingResizeW, c.pendingResizeH = clampUint16(width), h"
-  },
-  {
-    "name": "Queue the size asked for before capabilities",
-    "file": "client.go",
-    "package": ".",
-    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
-    "old": "\t\tc.resizeMu.Lock()\n\t\tc.pendingResizeW, c.pendingResizeH = w, h\n\t\tc.resizeMu.Unlock()\n\t\treturn nil",
-    "new": "\t\tc.resizeMu.Lock()\n\t\tc.pendingResizeW, c.pendingResizeH = clampUint16(width), h\n\t\tc.resizeMu.Unlock()\n\t\treturn nil"
+    "old": "\treturn c.requestResize(control, resizeRequest{width: w, height: h})",
+    "new": "\t_ = w\n\treturn c.requestResize(control, resizeRequest{width: clampUint16(width), height: h})"
   },
   {
     "name": "Share the caller's monitors",
@@ -164,8 +148,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
-    "old": "err := c.layoutSize(monitors)\n\tif err != nil {\n\t\treturn err\n\t}\n\tc.opts.Width, c.opts.Height = width, height",
-    "new": "err := c.layoutSize(monitors)\n\tif err != nil {\n\t\treturn err\n\t}\n\tc.opts.Width, c.opts.Height = width, height+1"
+    "old": "resizeRequest{width: width, height: height, monitors: monitors}",
+    "new": "resizeRequest{width: width, height: height + 1, monitors: monitors}"
   },
   {
     "name": "Keep odd widths",
@@ -195,8 +179,8 @@
     "name": "Keep the layout from the start for reconnects",
     "file": "client.go",
     "package": ".",
-    "old": "\tc.opts.Monitors = monitorConfigs(monitors)\n",
-    "new": "\t_ = monitorConfigs(monitors)\n",
+    "old": "\t\tc.opts.Monitors = monitorConfigs(req.monitors)\n",
+    "new": "\t\t_ = monitorConfigs(req.monitors)\n",
     "run": "^TestReconnectKeepsMonitorLayout$"
   },
   {
