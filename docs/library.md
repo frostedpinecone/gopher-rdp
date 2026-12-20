@@ -207,6 +207,12 @@ When you request both formats, the client waits for the first reply before
 sending the second request. It keeps one queued request per format. A
 queued call returns immediately and the client logs any later send error.
 Turning sharing off clears the queue and discards the outstanding reply.
+So does offering local data, whose copy is newer than the remote data on
+its way. When the server restarts its clipboard process, as Windows does
+after a lock screen or a UAC prompt, the client forgets the request in
+flight and the queue. A request the server leaves unanswered for 30
+seconds goes with a warning, and the queue with it: a reply names no
+format, so a later one could not be told from the next request's.
 
 The [clipboard handler](../protocol/cliprdr/encoding.go) checks the PNG
 dimensions before decoding pixels. The outgoing bitmap must fit in 64 MiB,

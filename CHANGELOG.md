@@ -446,6 +446,13 @@
 - On Wayland the desktop viewer offers remote text as `text/plain` and
   reads only text from `wl-paste`, needs both `wl-copy` and `wl-paste`,
   and logs a warning when no clipboard helper is installed.
+- Copies made in the session reach the local clipboard again after a
+  Windows lock screen, UAC prompt or clipboard process restart: the
+  client forgets the request the restarted process will not answer, and
+  gives up on any request unanswered for 30 seconds. Before, one lost
+  request held every later copy back for the rest of the session. A
+  local copy also drops remote data still on its way, so that it cannot
+  overwrite the newer copy.
 
 ## Inherited upstream history
 

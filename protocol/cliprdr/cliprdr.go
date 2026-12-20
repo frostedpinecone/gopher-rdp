@@ -14,6 +14,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/frostedpinecone/gopher-rdp/util"
 )
@@ -258,10 +259,19 @@ type Handler struct {
 	pendingFormat      uint32
 	discardPending     bool
 	queued             []uint32
-	onRemoteCopy       func(hasText, hasImage bool)
-	onTextData         func(text string)
-	onImageData        func(pngData []byte)
+	// requestSeq numbers the request in flight; a reset or a new request
+	// changes it, so that an earlier request's timeout does nothing.
+	requestSeq   uint64
+	onRemoteCopy func(hasText, hasImage bool)
+	onTextData   func(text string)
+	onImageData  func(pngData []byte)
 }
+
+// requestTimeout bounds the wait for the server's reply to a format data
+// request, so that a server that never answers one does not hold every
+// later request in the queue. A large image over a slow link needs a
+// generous bound.
+const requestTimeout = 30 * time.Second
 
 // NewHandler creates a cliprdr handler.
 // sendFn writes data to the "cliprdr" static virtual channel.
@@ -289,11 +299,13 @@ func (h *Handler) SetEnabled(enabled bool) {
 	}
 }
 
-// Close marks the handler closed and wakes any WaitFormatList callers.
+// Close marks the handler closed, wakes any WaitFormatList callers and
+// stops waiting for a reply.
 func (h *Handler) Close() {
 	h.mu.Lock()
 	h.closed = true
 	h.wakeListWaitersLocked()
+	h.resetRequestsLocked()
 	h.mu.Unlock()
 }
 
@@ -383,11 +395,15 @@ func (h *Handler) handleCaps(payload []byte) {
 
 // handleMonitorReady negotiates format names, sends the client's
 // capabilities and then the format list for the local clipboard. Lists
-// that the application announces before this wait for it.
+// that the application announces before this wait for it. Windows sends
+// Monitor Ready again on the same connection when its clipboard process
+// restarts, after a lock screen or a UAC prompt; a request in flight
+// then gets no reply, so the handler forgets it and the queue.
 func (h *Handler) handleMonitorReady() {
 	h.listMu.Lock()
 	defer h.listMu.Unlock()
 	h.mu.Lock()
+	h.resetRequestsLocked()
 	caps := h.serverCaps
 	h.useLongFormatNames = caps&CBUseLongFormatNames != 0
 	h.mu.Unlock()
@@ -643,6 +659,10 @@ func (h *Handler) setLocal(text string, pngData []byte) error {
 		return nil
 	}
 	h.localText, h.localImage = text, pngData
+	// Remote data still on its way is older than this copy: drop it, so
+	// that it does not overwrite the copy on the local clipboard.
+	h.queued = nil
+	h.discardPending = h.pendingFormat != 0
 	h.mu.Unlock()
 	return h.announce()
 }
@@ -691,12 +711,45 @@ func (h *Handler) requestFormat(format uint32) error {
 		return nil
 	}
 	h.pendingFormat = format
+	h.startRequestTimerLocked()
 	h.mu.Unlock()
 	if err := h.sendFn(encodeFormatDataRequest(format)); err != nil {
 		h.finishRequest()
 		return err
 	}
 	return nil
+}
+
+// startRequestTimerLocked numbers the request about to go out and starts
+// its timeout. Caller holds h.mu.
+func (h *Handler) startRequestTimerLocked() {
+	h.requestSeq++
+	seq := h.requestSeq
+	time.AfterFunc(requestTimeout, func() { h.requestTimedOut(seq) })
+}
+
+// requestTimedOut gives up on request seq if the server has not answered
+// it. A late reply could not be told from the next request's, which
+// carries no format either, so the queued requests go too; the next
+// remote copy requests its formats afresh.
+func (h *Handler) requestTimedOut(seq uint64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if seq != h.requestSeq {
+		return
+	}
+	h.log.LogAttrs(context.Background(), slog.LevelWarn, "the server did not answer a clipboard request",
+		slog.Int("format", int(h.pendingFormat)), slog.Duration("after", requestTimeout))
+	h.resetRequestsLocked()
+}
+
+// resetRequestsLocked forgets the request in flight, those queued behind
+// it and its timeout. Caller holds h.mu.
+func (h *Handler) resetRequestsLocked() {
+	h.pendingFormat = 0
+	h.discardPending = false
+	h.queued = nil
+	h.requestSeq++
 }
 
 // finishRequest advances the queue even after a failed response or send.
@@ -706,13 +759,14 @@ func (h *Handler) finishRequest() {
 		h.mu.Lock()
 		h.discardPending = false
 		if len(h.queued) == 0 {
-			h.pendingFormat = 0
+			h.resetRequestsLocked()
 			h.mu.Unlock()
 			return
 		}
 		format := h.queued[0]
 		h.queued = h.queued[1:]
 		h.pendingFormat = format
+		h.startRequestTimerLocked()
 		h.mu.Unlock()
 
 		if err := h.sendFn(encodeFormatDataRequest(format)); err != nil {

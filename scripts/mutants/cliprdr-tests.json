@@ -84,8 +84,8 @@
     "file": "protocol/cliprdr/cliprdr.go",
     "package": "./protocol/cliprdr",
     "run": "^TestClipboardDisable$",
-    "old": "h.queued = nil",
-    "new": "_ = h.queued"
+    "old": "\tif !enabled {\n\t\th.queued = nil",
+    "new": "\tif !enabled {\n\t\t_ = h.queued"
   },
   {
     "name": "Deliver a stale reply after enabling",
@@ -100,8 +100,8 @@
     "file": "protocol/cliprdr/cliprdr.go",
     "package": "./protocol/cliprdr",
     "run": "^TestClipboardDisable$",
-    "old": "h.discardPending = false",
-    "new": "h.discardPending = true"
+    "old": "\t\th.discardPending = false\n\t\tif len(h.queued) == 0 {",
+    "new": "\t\th.discardPending = true\n\t\tif len(h.queued) == 0 {"
   },
   {
     "name": "Abandon queued requests after a blocked send fails",
@@ -260,8 +260,8 @@
     "file": "protocol/cliprdr/cliprdr.go",
     "package": "./protocol/cliprdr",
     "run": "^(TestLocalClipboardReplaced|TestRemoteCopyReplacesLocal|TestStateCarriesOver|TestFormatListOrder|TestHandlerHandshake_WithLongFormatNames|TestHandlerSetLocalClipboard)$",
-    "old": "\th.listMu.Lock()\n\tdefer h.listMu.Unlock()\n\th.mu.Lock()\n\tcaps := h.serverCaps",
-    "new": "\th.mu.Lock()\n\tcaps := h.serverCaps"
+    "old": "\th.listMu.Lock()\n\tdefer h.listMu.Unlock()\n\th.mu.Lock()\n\th.resetRequestsLocked()\n\tcaps := h.serverCaps",
+    "new": "\th.mu.Lock()\n\th.resetRequestsLocked()\n\tcaps := h.serverCaps"
   },
   {
     "name": "Send copies' lists in any order",
@@ -486,5 +486,85 @@
     "run": "^TestSetLocalDataOffersBoth$",
     "old": "func (h *Handler) SetLocalData(text string, pngData []byte) error {\n\treturn h.setLocal(text, pngData)",
     "new": "func (h *Handler) SetLocalData(text string, pngData []byte) error {\n\t_ = pngData\n\treturn h.setLocal(text, nil)"
+  },
+  {
+    "name": "Keep requests through a new Monitor Ready",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestRepeatedMonitorReady$",
+    "old": "\th.resetRequestsLocked()\n\tcaps := h.serverCaps",
+    "new": "\tcaps := h.serverCaps"
+  },
+  {
+    "name": "Wait forever for a clipboard reply",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardRequestTimeout$",
+    "old": "time.AfterFunc(requestTimeout, func() { h.requestTimedOut(seq) })",
+    "new": "time.AfterFunc(requestTimeout, func() { _ = seq })"
+  },
+  {
+    "name": "Give up on a clipboard request early",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardRequestTimeout$",
+    "old": "time.AfterFunc(requestTimeout, func()",
+    "new": "time.AfterFunc(requestTimeout/2, func()"
+  },
+  {
+    "name": "Let an earlier timeout reset a newer request",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardRequestTimeout$",
+    "old": "\tif seq != h.requestSeq {\n\t\treturn\n\t}",
+    "new": "\tif false && seq != h.requestSeq {\n\t\treturn\n\t}"
+  },
+  {
+    "name": "Keep the queue through a reset",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^(TestClipboardRequestTimeout|TestRepeatedMonitorReady)$",
+    "old": "\th.queued = nil\n\th.requestSeq++\n",
+    "new": "\th.requestSeq++\n"
+  },
+  {
+    "name": "Number no new clipboard request",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^(TestClipboardRequestTimeout|TestQueuedRequestTimeout)$",
+    "old": "\th.requestSeq++\n\tseq := h.requestSeq\n",
+    "new": "\tseq := h.requestSeq\n"
+  },
+  {
+    "name": "Retire no timeout on a reply",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardRequestTimeout$",
+    "old": "\t\tif len(h.queued) == 0 {\n\t\t\th.resetRequestsLocked()",
+    "new": "\t\tif len(h.queued) == 0 {\n\t\t\th.pendingFormat = 0"
+  },
+  {
+    "name": "Retire no timeout on close",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardRequestTimeout$",
+    "old": "\th.wakeListWaitersLocked()\n\th.resetRequestsLocked()\n\th.mu.Unlock()",
+    "new": "\th.wakeListWaitersLocked()\n\th.mu.Unlock()"
+  },
+  {
+    "name": "Request the queued remote data after a local copy",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestLocalCopyDropsRemoteReply$",
+    "old": "\th.queued = nil\n\th.discardPending = h.pendingFormat != 0\n\th.mu.Unlock()\n\treturn h.announce()",
+    "new": "\th.discardPending = h.pendingFormat != 0\n\th.mu.Unlock()\n\treturn h.announce()"
+  },
+  {
+    "name": "Deliver remote data over a local copy",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestLocalCopyDropsRemoteReply$",
+    "old": "\th.discardPending = h.pendingFormat != 0\n\th.mu.Unlock()\n\treturn h.announce()",
+    "new": "\th.discardPending = false && h.pendingFormat != 0\n\th.mu.Unlock()\n\treturn h.announce()"
   }
 ]

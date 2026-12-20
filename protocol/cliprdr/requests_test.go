@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 )
 
 // requestLog records the format IDs sent over a simulated clipboard channel.
@@ -184,5 +185,171 @@ func TestClipboardDuringSend(t *testing.T) {
 		if !slices.Equal(sent.ids, []uint32{CFUnicodeText, CFDIB}) || h.pendingFormat != CFDIB {
 			t.Fatalf("after text failed, sent %v, pending %d", sent.ids, h.pendingFormat)
 		}
+	})
+}
+
+// TestRepeatedMonitorReady restarts the server's clipboard process with
+// a text request in flight and an image request queued, as a Windows
+// lock screen does: the new Monitor Ready forgets both, so an image
+// request goes out at once and its reply is the image.
+func TestRepeatedMonitorReady(t *testing.T) {
+	var sent requestLog
+	h := NewHandler(sent.send, testLog)
+	var images int
+	h.OnImageData(func([]byte) { images++ })
+	if err := h.RequestRemoteText(); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.RequestRemoteImage(); err != nil {
+		t.Fatal(err)
+	}
+	h.ProcessPDU(encodePDU(CBMonitorReady, 0, nil))
+	if err := h.RequestRemoteImage(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(sent.ids, []uint32{CFUnicodeText, CFDIB}) {
+		t.Fatalf("after the new Monitor Ready, sent %v, want the image request at once", sent.ids)
+	}
+	dib, err := pngToDIB(createTestPNG(t, 2, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.ProcessPDU(encodeFormatDataResponse(true, dib))
+	if images != 1 || !slices.Equal(sent.ids, []uint32{CFUnicodeText, CFDIB}) || h.pendingFormat != 0 {
+		t.Errorf("after the reply, %d images, sent %v, pending %d, want one image and no old request",
+			images, sent.ids, h.pendingFormat)
+	}
+}
+
+// TestClipboardRequestTimeout lets the server leave a request without a
+// reply. The request blocks the next until requestTimeout passes, then
+// it and the queue go, with a warning, and later requests go out at
+// once. An answered request's timeout does nothing: the next request
+// waits its own full time, and no warning follows.
+func TestClipboardRequestTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var sent requestLog
+		var logs bytes.Buffer
+		h := NewHandler(sent.send, slog.New(slog.NewTextHandler(&logs, nil)))
+		warnings := func() int { return strings.Count(logs.String(), "did not answer") }
+		if err := h.RequestRemoteText(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(requestTimeout - time.Second)
+		if err := h.RequestRemoteImage(); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(sent.ids, []uint32{CFUnicodeText}) {
+			t.Fatalf("before the timeout, sent %v, want the text request only", sent.ids)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if err := h.RequestRemoteImage(); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(sent.ids, []uint32{CFUnicodeText, CFDIB}) || warnings() != 1 {
+			t.Fatalf("after the timeout, sent %v and logged %d warnings, want one image request at once and one warning",
+				sent.ids, warnings())
+		}
+
+		// The image's reply comes 10 seconds later; a text request then
+		// waits a full timeout, not what remained of the image's.
+		time.Sleep(10 * time.Second)
+		h.ProcessPDU(encodeFormatDataResponse(false, nil))
+		if err := h.RequestRemoteText(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(requestTimeout - time.Second)
+		synctest.Wait()
+		if err := h.RequestRemoteImage(); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(sent.ids, []uint32{CFUnicodeText, CFDIB, CFUnicodeText}) {
+			t.Errorf("a second before the text's timeout, sent %v, want the image queued", sent.ids)
+		}
+		// The text's reply ends the wait: its timeout passes quietly.
+		h.ProcessPDU(encodeFormatDataResponse(false, nil))
+		h.ProcessPDU(encodeFormatDataResponse(false, nil))
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if warnings() != 1 {
+			t.Errorf("answered requests logged %d warnings in all, want only the first timeout's", warnings())
+		}
+		// Closing the handler, as a disconnect does, ends the wait too.
+		if err := h.RequestRemoteText(); err != nil {
+			t.Fatal(err)
+		}
+		h.Close()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if warnings() != 1 {
+			t.Errorf("a request left at close logged %d warnings in all, want only the first timeout's", warnings())
+		}
+	})
+}
+
+// TestLocalCopyDropsRemoteReply copies locally, text or an image, while
+// a remote copy's text is on its way and its image queued: the text
+// reply is dropped instead of overwriting the local copy, the image is
+// not requested, and later requests go out as usual.
+func TestLocalCopyDropsRemoteReply(t *testing.T) {
+	for name, copyLocal := range map[string]func(*Handler) error{
+		"text":  func(h *Handler) error { return h.SetLocalClipboard("local") },
+		"image": func(h *Handler) error { return h.SetLocalImage(createTestPNG(t, 2, 2)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var sent requestLog
+			h := NewHandler(sent.send, testLog)
+			var texts []string
+			h.OnTextData(func(text string) { texts = append(texts, text) })
+			if err := h.RequestRemoteText(); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.RequestRemoteImage(); err != nil {
+				t.Fatal(err)
+			}
+			if err := copyLocal(h); err != nil {
+				t.Fatal(err)
+			}
+			h.ProcessPDU(encodeFormatDataResponse(true, textToWire("remote")))
+			if len(texts) != 0 || !slices.Equal(sent.ids, []uint32{CFUnicodeText}) {
+				t.Fatalf("the late reply gave texts %q and sent %v, want none and no image request", texts, sent.ids)
+			}
+			if err := h.RequestRemoteText(); err != nil {
+				t.Fatal(err)
+			}
+			h.ProcessPDU(encodeFormatDataResponse(true, textToWire("newer")))
+			if !slices.Equal(texts, []string{"newer"}) {
+				t.Errorf("the next request gave %q, want the newer text", texts)
+			}
+			h.Close()
+		})
+	}
+}
+
+// TestQueuedRequestTimeout answers a request while another waits in the
+// queue: the queued one goes out then and waits its own full timeout,
+// not what remained of the answered one's.
+func TestQueuedRequestTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var sent requestLog
+		h := NewHandler(sent.send, testLog)
+		if err := h.RequestRemoteText(); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.RequestRemoteImage(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Second)
+		h.ProcessPDU(encodeFormatDataResponse(false, nil))
+		time.Sleep(requestTimeout - time.Second) // past the text's timeout
+		synctest.Wait()
+		if err := h.RequestRemoteText(); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(sent.ids, []uint32{CFUnicodeText, CFDIB}) {
+			t.Errorf("a second before the image's timeout, sent %v, want the text queued behind it", sent.ids)
+		}
+		h.Close()
 	})
 }

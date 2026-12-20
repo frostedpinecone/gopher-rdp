@@ -223,8 +223,9 @@ and run it again.
   also check which byte of a 32-bit bitmap is alpha and where its masks
   put the colors, text that ends at its NUL, and the line breaks read
   from the local clipboard. They check that a wait for the server to take
-  an offer ends on its reply, and that one copy offers text and image
-  together.
+  an offer ends on its reply, that one copy offers text and image
+  together, and that a new Monitor Ready, a local copy and a request's
+  timeout each clear the requests that would otherwise wait forever.
 - [Display cases](../scripts/mutants/display-tests.json) cover pixel conversion,
   monitor clipping and WebSocket frames, and the clipboard helpers: the
   Wayland text types, the helpers detected, and the messages that mean
