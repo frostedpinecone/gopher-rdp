@@ -410,6 +410,13 @@ func NewMultiMonitorHandler(d *Dispatcher) http.Handler {
 		if err != nil {
 			return
 		}
+		// Close the socket when the session ends, which also closes the
+		// page where the browser lets it. When the page leaves first,
+		// the Close below ends the session and with it this watcher.
+		go func() {
+			<-d.Done()
+			conn.shutdown(d.Log(), false)
+		}()
 		// Block until the landing page tab is closed (WS disconnect).
 		buf := make([]byte, 64)
 		for {

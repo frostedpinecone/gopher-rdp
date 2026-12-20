@@ -166,5 +166,29 @@
     "run": "^TestWebSessionLog$",
     "old": "opts.KeyboardMode, session.watch)",
     "new": "opts.KeyboardMode, nil)"
+  },
+  {
+    "name": "Leave the control socket open after the session ends",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^(TestMonitorsEndDuringRetry|TestMonitorsEndCloseControl)$",
+    "old": "\t\tgo func() {\n\t\t\t<-d.Done()\n\t\t\tconn.shutdown(d.Log(), false)\n\t\t}()\n",
+    "new": ""
+  },
+  {
+    "name": "Close the control socket without waiting for the session",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^(TestMonitorsEndDuringRetry|TestMonitorsEndCloseControl)$",
+    "old": "\t\t\t<-d.Done()\n\t\t\tconn.shutdown(d.Log(), false)\n",
+    "new": "\t\t\tconn.shutdown(d.Log(), false)\n"
+  },
+  {
+    "name": "Keep the session when the landing page leaves",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^(TestMonitorsEndDuringRetry|TestMonitorsEndCloseControl)$",
+    "old": "\t\tconn.shutdown(d.Log(), false)\n\t\td.Close()\n\t})",
+    "new": "\t\tconn.shutdown(d.Log(), false)\n\t})"
   }
 ]

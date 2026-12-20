@@ -510,6 +510,11 @@
   bitmap or order update, the first update ended the packet's paint and
   each later one made its own, so the browser viewer sent the packet as
   several frames and the desktop viewers could show it half drawn.
+- The multi-monitor web handler closes the landing page's control
+  connection when the session ends, by its disconnect link, a logoff or
+  `Dispatcher.Close`. Before, an application serving it kept the
+  connection and its handler until the page left. The command-line
+  viewer exits when its session ends, so it was not affected.
 - `just test-xrdp` tests the client against xrdp in a Docker image built
   from the repository, checking what the server's X session received.
   The compatibility guide records what works against xrdp and that it

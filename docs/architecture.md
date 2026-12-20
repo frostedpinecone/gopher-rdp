@@ -56,7 +56,8 @@ frames for browser decoding.
 The [GUI broker](../display/gui/broker.go) coordinates child windows.
 The [web dispatcher](../display/web/dispatcher.go) attaches browser tabs
 to monitors in a shared session. All tabs share one Windows login.
-The landing page maintains the control connection.
+The landing page maintains the control connection: closing it ends the
+session, and the handler closes it when the session ends.
 
 Each [viewer tab](../display/web/session.go) has its own output queues.
 The dispatcher clips [paint updates](../display/web/paint.go) to each

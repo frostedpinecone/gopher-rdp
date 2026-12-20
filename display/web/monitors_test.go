@@ -2,7 +2,9 @@ package web
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -13,6 +15,7 @@ import (
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
 	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
+	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 )
 
 // monitorViewer is a two-monitor web viewer of a fake server's desktop.
@@ -189,17 +192,7 @@ func TestMonitorsEndDuringRetry(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, v.url+"/disconnect", nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				resp, err := http.DefaultClient.Do(req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := resp.Body.Close(); err != nil {
-					t.Fatal(err)
-				}
+				openDisconnect(t, v.url)
 			}
 			nextMessage(t, tab, wsMsgDisconnect)
 			select {
@@ -213,5 +206,73 @@ func TestMonitorsEndDuringRetry(t *testing.T) {
 				t.Error("the client's session is still open")
 			}
 		})
+	}
+}
+
+// TestMonitorsEndCloseControl ends a session by the disconnect link, a
+// logoff, Close, and Close while the landing page leaves. The tab is
+// told once, and the server closes the landing page's control
+// connection without waiting for the page to leave.
+func TestMonitorsEndCloseControl(t *testing.T) {
+	for _, how := range []string{"disconnect link", "logoff", "close", "close as the page leaves"} {
+		t.Run(how, func(t *testing.T) {
+			srv := rdptest.Listen(t)
+			v := openMonitors(t, srv)
+			tab := v.attach(t, 0, 320, 240)
+			first := srv.Next(t, 10*time.Second)
+			tabReady(t, first)
+			switch how {
+			case "disconnect link":
+				openDisconnect(t, v.url)
+			case "logoff":
+				writeServer(t, first.TLS, rdptest.ShareData(pdu.PDUType2SetErrorInfo, 0, binary.LittleEndian.AppendUint32(nil, 0x0C)))
+				if err := first.Raw.Close(); err != nil {
+					t.Fatal(err)
+				}
+			case "close":
+				v.dispatcher.Close()
+			default:
+				go func() { _ = v.control.Close() }()
+				v.dispatcher.Close()
+			}
+			nextMessage(t, tab, wsMsgDisconnect)
+			select {
+			case <-v.dispatcher.Done():
+			case <-time.After(10 * time.Second):
+				t.Fatal("the session went on")
+			}
+			expectServerClose(t, tab, "tab")
+			if how != "close as the page leaves" {
+				expectServerClose(t, v.control, "control")
+			}
+		})
+	}
+}
+
+// openDisconnect opens the landing page's disconnect link.
+func openDisconnect(t *testing.T, viewerURL string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, viewerURL+"/disconnect", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// expectServerClose fails unless the server closes conn within ten
+// seconds without sending anything more.
+func expectServerClose(t *testing.T, conn net.Conn, name string) {
+	t.Helper()
+	if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Errorf("the %s connection read %d bytes, %v, want EOF from the server", name, n, err)
 	}
 }
