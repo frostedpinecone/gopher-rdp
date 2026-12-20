@@ -37,6 +37,15 @@ this has not been tried on macOS.
 | Microphone | Browser permission required | CLI rejects this combination | No capture UI |
 | Webcam | Browser capture and H.264 encoding (single-display web only) | No capture UI | No capture UI |
 | Raw USB | Linux backend | Linux backend | Linux backend |
+| Remote pointer shape | Browser cursor | Drawn by the viewer | No display |
+
+Neither viewer follows a pointer the server moves, as Windows' "snap
+to the default button" setting or an application that moves the
+pointer does: a page cannot move the system pointer, and Ebitengine has
+no call for it, so the pointer stays where the local mouse is. The
+native window draws the session's pointer into each frame, because
+Ebitengine offers only its predefined pointer shapes, so the pointer
+can trail the mouse by a frame.
 
 For browser capture, check permission to use the device and support for
 the requested encoder configuration. Browser name alone is insufficient.
