@@ -116,7 +116,7 @@ func TestParseConfigFile(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tt.content), 0644); err != nil {
 				t.Fatal(err)
 			}
-			got, err := parseConfigFile(path)
+			got, _, err := parseConfigFile(path)
 			if err != nil {
 				t.Fatalf("parseConfigFile error: %v", err)
 			}
@@ -129,7 +129,7 @@ func TestParseConfigFile(t *testing.T) {
 
 // TestParseConfigFileMissing reports a missing file.
 func TestParseConfigFileMissing(t *testing.T) {
-	_, err := parseConfigFile("/nonexistent/path.conf")
+	_, _, err := parseConfigFile("/nonexistent/path.conf")
 	if err == nil {
 		t.Fatal("expected error for missing file")
 	}
@@ -142,7 +142,7 @@ func TestParseConfigFileBadBool(t *testing.T) {
 	if err := os.WriteFile(path, []byte("host h\nadmin maybe\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if args, err := parseConfigFile(path); err == nil || !strings.Contains(err.Error(), `flag "admin"`) {
+	if args, _, err := parseConfigFile(path); err == nil || !strings.Contains(err.Error(), `flag "admin"`) {
 		t.Fatalf("parseConfigFile = %q, %v", args, err)
 	}
 }

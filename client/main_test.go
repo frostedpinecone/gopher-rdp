@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/binary"
 	"errors"
 	"flag"
 	"io"
@@ -10,10 +12,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
+	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 )
 
 // runMainEnv makes the test binary run the client's main instead of
@@ -106,30 +112,32 @@ func TestCommandLine(t *testing.T) {
 	if err := os.WriteFile("other.conf", []byte("host h.example\nuser carol\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	exeConf := filepath.Join(exeDir, "gopher-rdp.conf")
 	for _, tc := range []struct {
-		name string
-		conf string // gopher-rdp.conf in the working directory
-		exe  string // gopher-rdp.conf beside the executable
-		args []string
-		want []string
-		code int
+		name   string
+		conf   string // gopher-rdp.conf in the working directory
+		exe    string // gopher-rdp.conf beside the executable
+		args   []string
+		want   []string
+		config string // the config file read
+		code   int
 	}{
-		{"command line only", "", "", []string{"-host", "a", "-gui", "800x600"}, []string{"-host", "a", "-gui=800x600"}, 0},
+		{"command line only", "", "", []string{"-host", "a", "-gui", "800x600"}, []string{"-host", "a", "-gui=800x600"}, "", 0},
 		{"named config", "", "", []string{"-config", "other.conf", "-user", "dave"},
-			[]string{"-host", "h.example", "-user", "carol", "-user", "dave"}, 0},
-		{"named config with equals", "", "", []string{"-config=other.conf"}, []string{"-host", "h.example", "-user", "carol"}, 0},
-		{"config in the working directory", "host w.example\n", "", nil, []string{"-host", "w.example"}, 0},
-		{"config beside the executable wins", "host w.example\n", "host e.example\n", nil, []string{"-host", "e.example"}, 0},
+			[]string{"-host", "h.example", "-user", "carol", "-user", "dave"}, "other.conf", 0},
+		{"named config with equals", "", "", []string{"-config=other.conf"}, []string{"-host", "h.example", "-user", "carol"}, "other.conf", 0},
+		{"config in the working directory", "host w.example\n", "", nil, []string{"-host", "w.example"}, "gopher-rdp.conf", 0},
+		{"config beside the executable wins", "host w.example\n", "host e.example\n", nil, []string{"-host", "e.example"}, exeConf, 0},
 		{"named config wins", "host w.example\n", "host e.example\n", []string{"-config", "other.conf"},
-			[]string{"-host", "h.example", "-user", "carol"}, 0},
-		{"-config without a value", "", "", []string{"-config"}, []string{"-config"}, 0},
-		{"nothing to run", "", "", nil, nil, 1},
-		{"missing config", "", "", []string{"-config", "missing.conf", "-host", "a"}, nil, 1},
-		{"version", "", "", []string{"-host", "a", "-version"}, nil, 0},
-		{"help", "", "", []string{"-usage", "-host", "a"}, nil, 0},
+			[]string{"-host", "h.example", "-user", "carol"}, "other.conf", 0},
+		{"-config without a value", "", "", []string{"-config"}, []string{"-config"}, "", 0},
+		{"nothing to run", "", "", nil, nil, "", 1},
+		{"missing config", "", "", []string{"-config", "missing.conf", "-host", "a"}, nil, "", 1},
+		{"version", "", "", []string{"-host", "a", "-version"}, nil, "", 0},
+		{"help", "", "", []string{"-usage", "-host", "a"}, nil, "", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for path, content := range map[string]string{"gopher-rdp.conf": tc.conf, filepath.Join(exeDir, "gopher-rdp.conf"): tc.exe} {
+			for path, content := range map[string]string{"gopher-rdp.conf": tc.conf, exeConf: tc.exe} {
 				os.Remove(path)
 				if content == "" {
 					continue
@@ -138,9 +146,19 @@ func TestCommandLine(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			got, code := commandLine(append([]string{"gopher-rdp"}, tc.args...), exeDir)
+			got, config, code := commandLine(append([]string{"gopher-rdp"}, tc.args...), exeDir)
 			if tc.want == nil && got != nil || tc.want != nil && !slices.Equal(got, append([]string{"gopher-rdp"}, tc.want...)) || code != tc.code {
 				t.Fatalf("commandLine = %q, %d; want %q, %d", got, code, tc.want, tc.code)
+			}
+			var path string
+			if config != nil {
+				path = config.path
+				if fi, err := os.Stat(path); err != nil || !os.SameFile(config.info, fi) {
+					t.Errorf("config %s kept another file's identity: %v", path, err)
+				}
+			}
+			if path != tc.config {
+				t.Errorf("commandLine read config %q, want %q", path, tc.config)
 			}
 		})
 	}
@@ -484,4 +502,158 @@ func TestProfiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	stop()
+}
+
+// TestOutputCollisions refuses a log file or profile that is the config
+// file the run read, however its name is spelled, and keeps the
+// config's bytes. A config without a host, whose run fails, and one
+// with a host both refuse such an output before connecting, and both
+// write a distinct output, the second during a session that succeeds.
+func TestOutputCollisions(t *testing.T) {
+	srv := rdptest.Listen(t)
+	for _, ending := range []string{"failed", "successful"} {
+		for _, flagName := range []string{"-log-file", "-cpu-profile", "-mem-profile"} {
+			for _, naming := range []string{"same name", "absolute path", "symlink", "hard link", "automatic", "distinct"} {
+				t.Run(ending+"/"+flagName+"/"+naming, func(t *testing.T) {
+					checkOutputCollision(t, srv, ending == "successful", flagName, naming)
+				})
+			}
+		}
+	}
+}
+
+// collisionFiles writes config to a config file in dir and returns the
+// arguments that select it, its path, and an output that names it as
+// naming says, or a distinct file. The automatic config is found in
+// the working directory without -config.
+func collisionFiles(t *testing.T, dir, naming, config string) (args []string, configPath, output string) {
+	t.Helper()
+	name := "source.conf"
+	if naming == "automatic" {
+		name = "gopher-rdp.conf"
+	} else {
+		args = []string{"-config", name}
+	}
+	configPath = filepath.Join(dir, name)
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	switch naming {
+	case "same name":
+		output = name
+	case "automatic":
+		output = "./" + name
+	case "absolute path":
+		output = filepath.Join(dir, "sub", "..", name)
+		err = os.Mkdir(filepath.Join(dir, "sub"), 0o700)
+	case "symlink":
+		output = "alias.conf"
+		err = os.Symlink(name, filepath.Join(dir, output))
+	case "hard link":
+		output = "link.conf"
+		err = os.Link(configPath, filepath.Join(dir, output))
+	default:
+		output = "out.file"
+	}
+	if err != nil {
+		t.Skipf("cannot make the %s: %v", naming, err)
+	}
+	return args, configPath, output
+}
+
+// checkOutputCollision runs the program with one output named as naming
+// says and checks its exit, its message, the config and the output.
+// Only a distinct output with a host connects, to srv, which logs the
+// session off; the others name a closed port, so that a run that
+// failed to refuse its output ends quickly.
+func checkOutputCollision(t *testing.T, srv *rdptest.Server, host bool, flagName, naming string) {
+	t.Helper()
+	dir := t.TempDir()
+	config := "user fixture\n"
+	if host {
+		config = "host 127.0.0.1\n" + config
+	}
+	args, configPath, output := collisionFiles(t, dir, naming, config)
+	distinct := naming == "distinct"
+	port := "1"
+	if distinct && host {
+		port = strconv.Itoa(srv.Port())
+	}
+	if flagName == "-log-file" {
+		args = append(args, "-log")
+	}
+	args = append(args, flagName, output, "-port", port, "-auto-reconnect=false", "-heartbeat", "0")
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), runMainEnv+"=1")
+	var out strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if distinct && host {
+		endSession(t, srv)
+	}
+	err := cmd.Wait()
+	code := 0
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+		code = exitErr.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	want, wantCode := "would overwrite the config file", 1
+	if distinct && host {
+		want, wantCode = "] Disconnected", 0
+	} else if distinct {
+		want = "-host is required"
+	}
+	if code != wantCode || !strings.Contains(out.String(), want) {
+		t.Errorf("exited %d, want %d with %q:\n%s", code, wantCode, want, &out)
+	}
+	if got, err := os.ReadFile(configPath); err != nil || string(got) != config {
+		t.Errorf("config holds %q, %v; want %q", got, err, config)
+	}
+	if fi, err := os.Stat(filepath.Join(dir, output)); distinct && (err != nil || flagName != "-log-file" && fi.Size() == 0) {
+		t.Errorf("distinct output: %v", err)
+	}
+}
+
+// endSession waits for the program's session on srv and logs it off.
+func endSession(t *testing.T, srv *rdptest.Server) {
+	t.Helper()
+	peer := srv.Next(t, 10*time.Second)
+	logoff := rdptest.ShareData(pdu.PDUType2SetErrorInfo, 0, binary.LittleEndian.AppendUint32(nil, 0x0C))
+	if _, err := peer.TLS.Write(logoff); err != nil {
+		t.Fatal(err)
+	}
+	if err := peer.Raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCheckOutputs lets a log file name the config without -log, since
+// nothing is written, and refuses it with -log. Without a config
+// nothing is refused.
+func TestCheckOutputs(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("source.conf", []byte("host h\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat("source.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := &configSource{path: "source.conf", info: info}
+	if err := checkOutputs(parseFlags(t, "-log-file=source.conf"), config); err != nil {
+		t.Errorf("log file without -log refused: %v", err)
+	}
+	if err := checkOutputs(parseFlags(t, "-log", "-log-file=source.conf"), config); err == nil {
+		t.Error("log file with -log over the config allowed")
+	}
+	if err := checkOutputs(parseFlags(t, "-cpu-profile", "source.conf"), nil); err != nil {
+		t.Errorf("profile without a config refused: %v", err)
+	}
 }

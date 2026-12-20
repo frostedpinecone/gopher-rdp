@@ -525,14 +525,30 @@ var isBareBoolFlag = map[string]bool{
 	"no-gfx": true, "no-avc": true, "camera": true,
 }
 
-// parseConfigFile reads a config file and returns synthetic CLI args.
+// configSource is the config file a run read: its path as given and
+// the identity of the file read, which no output may overwrite.
+type configSource struct {
+	path string
+	info os.FileInfo
+}
+
+// parseConfigFile reads a config file and returns synthetic CLI args and
+// the identity of the file it read.
 // Format: key value per line, # comments, blank lines ignored.
-func parseConfigFile(path string) ([]string, error) {
+func parseConfigFile(path string) ([]string, os.FileInfo, error) {
 	// The path comes from the user's own -config flag, or is the default
 	// file beside the executable or in the working directory.
-	data, err := os.ReadFile(path) //nolint:gosec // G703: reading the config file the user named is the point
+	file, err := os.Open(path) //nolint:gosec // G703: reading the config file the user named is the point
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	info, err := file.Stat()
+	var data []byte
+	if err == nil {
+		data, err = io.ReadAll(file)
+	}
+	if err := errors.Join(err, file.Close()); err != nil {
+		return nil, nil, err
 	}
 	var args []string
 	for line := range strings.SplitSeq(string(data), "\n") {
@@ -542,11 +558,11 @@ func parseConfigFile(path string) ([]string, error) {
 		}
 		lineArgs, err := configArgs(key, value)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		args = append(args, lineArgs...)
 	}
-	return args, nil
+	return args, info, nil
 }
 
 // configLine splits a config line into its key and value, after
@@ -728,12 +744,16 @@ func run() int {
 	if exe, err := os.Executable(); err == nil {
 		exeDir = filepath.Dir(exe)
 	}
-	args, code := commandLine(os.Args, exeDir)
+	args, config, code := commandLine(os.Args, exeDir)
 	if args == nil {
 		return code
 	}
 	// CommandLine exits the process itself on a parse error.
 	_ = flag.CommandLine.Parse(args[1:])
+	if err := checkOutputs(f, config); err != nil {
+		cliLogf("Error: %v", err)
+		return 1
+	}
 
 	stopCPUProfile, err := startCPUProfile(f.cpuProfile)
 	if err != nil {
@@ -756,15 +776,15 @@ func run() int {
 
 // commandLine returns the arguments to parse: a config file's options,
 // then the command line's, with the values of optional-value flags
-// joined to them. Without -config it reads gopher-rdp.conf from exeDir,
-// the executable's directory, or the working directory. It returns nil
-// and an exit status when the program should stop: after -version or
-// -help, when nothing is configured, or when the config file cannot be
-// read.
-func commandLine(osArgs []string, exeDir string) ([]string, int) {
+// joined to them, and the config file it read, if any.
+// Without -config it reads gopher-rdp.conf from exeDir, the executable's
+// directory, or the working directory. It returns nil and an exit status
+// when the program should stop: after -version or -help, when nothing is
+// configured, or when the config file cannot be read.
+func commandLine(osArgs []string, exeDir string) ([]string, *configSource, int) {
 	args, configPath, hasCLIArgs, done := scanArgs(osArgs)
 	if done {
-		return nil, 0
+		return nil, nil, 0
 	}
 	if configPath == "" {
 		configPath = findConfigFile(exeDir)
@@ -773,19 +793,46 @@ func commandLine(osArgs []string, exeDir string) ([]string, int) {
 		fmt.Fprintf(os.Stderr, "No config file or CLI options specified.\n")
 		fmt.Fprintf(os.Stderr, "Place gopher-rdp.conf in the current directory, or use -config file, or pass CLI flags.\n")
 		fmt.Fprintf(os.Stderr, "Run with -help for usage.\n")
-		return nil, 1
+		return nil, nil, 1
 	}
+	var config *configSource
 	if configPath != "" {
-		cfgArgs, err := parseConfigFile(configPath)
+		cfgArgs, info, err := parseConfigFile(configPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "config file error: %v\n", err)
-			return nil, 1
+			return nil, nil, 1
 		}
+		config = &configSource{path: configPath, info: info}
 		// Config options come first, so the command line wins for
 		// single-valued flags.
 		args = slices.Concat(args[:1], cfgArgs, args[1:])
 	}
-	return joinOptionalValues(args), 0
+	return joinOptionalValues(args), config, 0
+}
+
+// checkOutputs refuses a log file or profile that is the config file,
+// however its path is spelled, before any is opened. Only the outputs
+// this run writes count: the log file needs -log.
+func checkOutputs(f *cliFlags, config *configSource) error {
+	if config == nil {
+		return nil
+	}
+	outputs := []struct{ flag, path string }{
+		{"-cpu-profile", f.cpuProfile},
+		{"-mem-profile", f.memProfile},
+	}
+	if f.log.set && f.logFile.set {
+		outputs = append(outputs, struct{ flag, path string }{"-log-file", logFileName(f)})
+	}
+	for _, out := range outputs {
+		if out.path == "" {
+			continue
+		}
+		if fi, err := os.Stat(out.path); err == nil && os.SameFile(config.info, fi) {
+			return fmt.Errorf("%s %s would overwrite the config file %s", out.flag, out.path, config.path)
+		}
+	}
+	return nil
 }
 
 // scanArgs handles -version and -help, reporting done, and removes

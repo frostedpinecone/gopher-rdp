@@ -521,6 +521,11 @@
   went quiet during X.224 negotiation, CredSSP, MCS, licensing or
   finalization kept `Connect`, or a reconnect, waiting until the server
   closed the connection.
+- The command-line client refuses a `-log-file`, `-cpu-profile` or
+  `-mem-profile` that is the config file it read, however the path is
+  spelled, including through a link. Before, such a mistyped output
+  emptied the config or replaced it with log lines or profile data, even
+  when startup then failed.
 - `just test-xrdp` tests the client against xrdp in a Docker image built
   from the repository, checking what the server's X session received.
   The compatibility guide records what works against xrdp and that it

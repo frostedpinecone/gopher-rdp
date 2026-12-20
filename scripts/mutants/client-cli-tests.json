@@ -78,14 +78,14 @@
     "name": "Exit with 0 when nothing is configured",
     "file": "client/main.go",
     "package": "./client",
-    "old": "\t\tfmt.Fprintf(os.Stderr, \"Run with -help for usage.\\n\")\n\t\treturn nil, 1",
-    "new": "\t\tfmt.Fprintf(os.Stderr, \"Run with -help for usage.\\n\")\n\t\treturn nil, 0"
+    "old": "\t\tfmt.Fprintf(os.Stderr, \"Run with -help for usage.\\n\")\n\t\treturn nil, nil, 1",
+    "new": "\t\tfmt.Fprintf(os.Stderr, \"Run with -help for usage.\\n\")\n\t\treturn nil, nil, 0"
   },
   {
     "name": "Run without a readable config",
     "file": "client/main.go",
     "package": "./client",
-    "old": "\t\t\tfmt.Fprintf(os.Stderr, \"config file error: %v\\n\", err)\n\t\t\treturn nil, 1",
+    "old": "\t\t\tfmt.Fprintf(os.Stderr, \"config file error: %v\\n\", err)\n\t\t\treturn nil, nil, 1",
     "new": "\t\t\tfmt.Fprintf(os.Stderr, \"config file error: %v\\n\", err)\n\t\t\t_ = 1"
   },
   {
@@ -654,5 +654,53 @@
     "package": "./client",
     "old": "\tif url, ok := strings.CutPrefix(rest, \"ipp=\"); ok {",
     "new": "\tif url, ok := strings.CutPrefix(rest, \"ipp=\"); ok && false {"
+  },
+  {
+    "name": "Open outputs without checking the config",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^(TestOutputCollisions|TestCheckOutputs|TestCommandLine|TestRun)$",
+    "old": "\tif err := checkOutputs(f, config); err != nil {\n",
+    "new": "\tif err := checkOutputs(f, config); false && err != nil {\n"
+  },
+  {
+    "name": "Compare outputs with the config by name",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^(TestOutputCollisions|TestCheckOutputs|TestCommandLine|TestRun)$",
+    "old": "err == nil && os.SameFile(config.info, fi) {",
+    "new": "err == nil && config.info != nil && fi != nil && out.path == config.path {"
+  },
+  {
+    "name": "Leave the log file out of the check",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^(TestOutputCollisions|TestCheckOutputs|TestCommandLine|TestRun)$",
+    "old": "\tif f.log.set && f.logFile.set {\n\t\toutputs = append(",
+    "new": "\tif false && f.log.set && f.logFile.set {\n\t\toutputs = append("
+  },
+  {
+    "name": "Check the log file without -log",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^(TestOutputCollisions|TestCheckOutputs|TestCommandLine|TestRun)$",
+    "old": "\tif f.log.set && f.logFile.set {\n\t\toutputs = append(",
+    "new": "\tif f.logFile.set {\n\t\toutputs = append("
+  },
+  {
+    "name": "Check outputs without a config",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^(TestOutputCollisions|TestCheckOutputs|TestCommandLine|TestRun)$",
+    "old": "func checkOutputs(f *cliFlags, config *configSource) error {\n\tif config == nil {",
+    "new": "func checkOutputs(f *cliFlags, config *configSource) error {\n\tif false && config == nil {"
+  },
+  {
+    "name": "Forget which config was read",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^(TestOutputCollisions|TestCheckOutputs|TestCommandLine|TestRun)$",
+    "old": "\treturn joinOptionalValues(args), config, 0\n",
+    "new": "\t_ = config\n\treturn joinOptionalValues(args), nil, 0\n"
   }
 ]
