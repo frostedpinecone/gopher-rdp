@@ -222,5 +222,21 @@
     "package": "./protocol/pointer",
     "old": "\tif cap(buf) < needed {",
     "new": "\tif true || cap(buf) < needed {"
+  },
+  {
+    "name": "Swap the slow-path system and position types",
+    "file": "protocol/pointer/pointer.go",
+    "package": ".",
+    "run": "^TestSlowPathPointerTypes$",
+    "old": "\tMsgPtrSystem uint16 = 0x0001\n\t// MsgPtrPosition is TS_PTRMSGTYPE_POSITION, a pointer position\n\t// update.\n\tMsgPtrPosition uint16 = 0x0003\n",
+    "new": "\tMsgPtrSystem uint16 = 0x0003\n\t// MsgPtrPosition is TS_PTRMSGTYPE_POSITION, a pointer position\n\t// update.\n\tMsgPtrPosition uint16 = 0x0001\n"
+  },
+  {
+    "name": "Swap the slow-path cached and new pointer types",
+    "file": "protocol/pointer/pointer.go",
+    "package": ".",
+    "run": "^TestSlowPathPointerTypes$",
+    "old": "\tMsgPtrCached uint16 = 0x0007\n\t// MsgPtrNew is TS_PTRMSGTYPE_POINTER, a new pointer update.\n\tMsgPtrNew uint16 = 0x0008\n",
+    "new": "\tMsgPtrCached uint16 = 0x0008\n\t// MsgPtrNew is TS_PTRMSGTYPE_POINTER, a new pointer update.\n\tMsgPtrNew uint16 = 0x0007\n"
   }
 ]

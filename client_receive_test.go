@@ -133,6 +133,76 @@ func TestSlowPathUnsupportedCompression(t *testing.T) {
 	}
 }
 
+// slowPathPointer builds a slow-path Server Pointer Update PDU with a
+// message type and its pointer data.
+func slowPathPointer(messageType uint16, data []byte) []byte {
+	payload := binary.LittleEndian.AppendUint16(nil, messageType)
+	payload = append(payload, 0, 0) // pad2Octets
+	return rdptest.SharePDU(pdu.PDUType2Pointer, 0, append(payload, data...))
+}
+
+// pointerShape returns the fields of a 2×2 24-bit pointer of opaque
+// black pixels that follow its color depth: cache index, hotspot, size,
+// mask lengths, 32-bit for a large pointer, and masks.
+func pointerShape(index, hotX, hotY uint16, large bool) []byte {
+	b := binary.LittleEndian.AppendUint16(nil, index)
+	for _, v := range []uint16{hotX, hotY, 2, 2} {
+		b = binary.LittleEndian.AppendUint16(b, v)
+	}
+	if large {
+		b = binary.LittleEndian.AppendUint32(b, 4)  // lengthAndMask
+		b = binary.LittleEndian.AppendUint32(b, 12) // lengthXorMask
+	} else {
+		b = binary.LittleEndian.AppendUint16(b, 4)
+		b = binary.LittleEndian.AppendUint16(b, 12)
+	}
+	// Two XOR rows of two black pixels, each padded to 6 bytes, then two
+	// AND rows of 2 bytes, all clear: opaque.
+	return append(b, make([]byte, 16)...)
+}
+
+// TestSlowPathPointerTypes sends a slow-path pointer update of each
+// message type, numbered as MS-RDPBCGR 2.2.9.1.1.4 and FreeRDP number
+// them, and checks what OnPointer reports: the shapes of new, color and
+// large pointers, a cached shape, the system pointers, and nothing for a
+// position, at (0, 0) or elsewhere.
+func TestSlowPathPointerTypes(t *testing.T) {
+	type seen struct {
+		kind              byte
+		index, hotX, hotY uint16
+	}
+	var got []seen
+	c := &Client{logPdu: discardLogger, logPtr: discardLogger}
+	c.OnPointer(func(u *PointerUpdate) { got = append(got, seen{u.Type, u.CacheIndex, u.HotSpotX, u.HotSpotY}) })
+	depth := binary.LittleEndian.AppendUint16(nil, 24) // xorBpp
+	for _, step := range []struct {
+		messageType uint16
+		data        []byte
+	}{
+		{0x0008, slices.Concat(depth, pointerShape(5, 1, 0, false))}, // new
+		{0x0006, pointerShape(6, 0, 1, false)},                       // color
+		{0x0009, slices.Concat(depth, pointerShape(7, 1, 1, true))},  // large
+		{0x0007, binary.LittleEndian.AppendUint16(nil, 5)},           // cached
+		// Read as system pointers, the positions would give the
+		// default pointer and then none, the system pointers' reverse.
+		{0x0001, binary.LittleEndian.AppendUint32(nil, 0)},      // system: SYSPTR_NULL
+		{0x0003, []byte{100, 0, 50, 0}},                         // position (100, 50)
+		{0x0001, binary.LittleEndian.AppendUint32(nil, 0x7F00)}, // system: SYSPTR_DEFAULT
+		{0x0003, []byte{0, 0, 0, 0}},                            // position (0, 0)
+	} {
+		if err := c.handleSlowPathPDU(slowPathPointer(step.messageType, step.data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []seen{
+		{PointerShape, 5, 1, 0}, {PointerShape, 6, 0, 1}, {PointerShape, 7, 1, 1},
+		{PointerShape, 5, 1, 0}, {kind: PointerNull}, {kind: PointerDefault},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("OnPointer saw %+v, want %+v", got, want)
+	}
+}
+
 // pointerFragment builds a fast-path pointer-null update fragment, which
 // the client reports whatever data it carries.
 func pointerFragment(frag byte, data []byte) []byte {

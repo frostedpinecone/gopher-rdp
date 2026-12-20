@@ -1,8 +1,9 @@
 // Package pointer decodes RDP pointer (cursor) update PDUs and converts
 // AND/XOR mask data into top-down RGBA pixel buffers.
 //
-// Supports fast-path update codes (0x5–0xC) and slow-path pointer message
-// types (MS-RDPBCGR 2.2.9.1.1.4).
+// It reads the pointer data of fast-path updates, whose codes package
+// fastpath defines, and of slow-path pointer PDUs, whose message types
+// are below (MS-RDPBCGR 2.2.9.1.1.4).
 package pointer
 
 import (
@@ -13,25 +14,24 @@ import (
 	"log/slog"
 )
 
-// Fast-path pointer update codes (bits 0-3 of updateHeader).
+// Slow-path pointer message types (TS_POINTER_PDU messageType field,
+// MS-RDPBCGR 2.2.9.1.1.4). The fast-path update codes are in package
+// fastpath.
 const (
-	UpdatePtrNull     byte = 0x05
-	UpdatePtrDefault  byte = 0x06
-	UpdatePtrPosition byte = 0x08
-	UpdatePtrColor    byte = 0x09
-	UpdatePtrCached   byte = 0x0A
-	UpdatePtrNew      byte = 0x0B
-	UpdatePtrLarge    byte = 0x0C
-)
-
-// Slow-path pointer message types (TS_POINTER_PDU messageType field).
-const (
-	MsgPtrPosition uint16 = 0x0001
-	MsgPtrSystem   uint16 = 0x0003
-	MsgPtrColor    uint16 = 0x0006
-	MsgPtrNew      uint16 = 0x0007
-	MsgPtrCached   uint16 = 0x0008
-	MsgPtrLarge    uint16 = 0x0009
+	// MsgPtrSystem is TS_PTRMSGTYPE_SYSTEM, a system pointer update.
+	MsgPtrSystem uint16 = 0x0001
+	// MsgPtrPosition is TS_PTRMSGTYPE_POSITION, a pointer position
+	// update.
+	MsgPtrPosition uint16 = 0x0003
+	// MsgPtrColor is TS_PTRMSGTYPE_COLOR, a 24-bit color pointer update.
+	MsgPtrColor uint16 = 0x0006
+	// MsgPtrCached is TS_PTRMSGTYPE_CACHED, a cached pointer update.
+	MsgPtrCached uint16 = 0x0007
+	// MsgPtrNew is TS_PTRMSGTYPE_POINTER, a new pointer update.
+	MsgPtrNew uint16 = 0x0008
+	// MsgPtrLarge is a large pointer update. MS-RDPBCGR's table of
+	// slow-path types leaves it out; FreeRDP reads it with this value.
+	MsgPtrLarge uint16 = 0x0009
 )
 
 // System pointer types.

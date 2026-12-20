@@ -474,6 +474,15 @@
   pixel ratio, so an I-beam or crosshair clicked up and left of its
   centre. When pointer updates queue up behind a slow connection, the
   page now ends on the session's newest pointer instead of dropping it.
+- The client reads slow-path pointer updates by the message types
+  MS-RDPBCGR gives them. It swapped the system and position types and
+  the cached and new pointer types, so with a server that sends
+  pointers outside fast-path output the session showed the wrong
+  pointer or none, and a pointer the server moved became the default
+  arrow, or vanished at the top left corner. Windows and xrdp use
+  fast-path output.
+  `protocol/pointer` no longer copies the fast-path update codes
+  (`UpdatePtr*`); use package `fastpath`'s.
 - `just test-xrdp` tests the client against xrdp in a Docker image built
   from the repository, checking what the server's X session received.
   The compatibility guide records what works against xrdp and that it

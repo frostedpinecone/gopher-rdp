@@ -461,7 +461,9 @@ and run it again.
   [pointer decoders](../protocol/pointer/convert_test.go)' size limits,
   mask lengths and hot spot, and every step of the mask conversion
   against hashes of its output for each depth, taken before it was split
-  into steps. [FuzzDecodePointer](../protocol/pointer/pointer_fuzz_test.go)
+  into steps, and the client's
+  [slow-path pointer types](../client_receive_test.go).
+  [FuzzDecodePointer](../protocol/pointer/pointer_fuzz_test.go)
   checks the size, data and hot spot of every pointer that decodes.
 - [Camera redirection cases](../scripts/mutants/rdpecam-tests.json)
   check the [RDPECAM handler](../protocol/rdpecam/rdpecam_test.go)'s
