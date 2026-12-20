@@ -134,5 +134,21 @@
     "run": "^TestCompressedRows$",
     "old": "int(surf.Width)*4, h.codecBuf, rect.Dx()*4",
     "new": "rect.Dx()*4, h.codecBuf, rect.Dx()*4"
+  },
+  {
+    "name": "Return from Close without waiting for the worker",
+    "file": "protocol/egfx/egfx.go",
+    "package": "./protocol/egfx",
+    "run": "^TestCloseWaitsForAcknowledgement$",
+    "old": "\th.closeOnce.Do(func() { close(h.done) })\n\t<-h.stopped\n",
+    "new": "\th.closeOnce.Do(func() { close(h.done) })\n"
+  },
+  {
+    "name": "Write a queued ACK after Close",
+    "file": "protocol/egfx/egfx.go",
+    "package": "./protocol/egfx",
+    "run": "^TestCloseWaitsForAcknowledgement$",
+    "old": "\t\tcase buf := <-h.ackCh:\n\t\t\tselect {\n\t\t\tcase <-h.done:\n\t\t\t\treturn\n",
+    "new": "\t\tcase buf := <-h.ackCh:\n\t\t\tselect {\n\t\t\tcase <-h.done:\n\t\t\t\t_ = 0\n"
   }
 ]

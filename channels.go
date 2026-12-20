@@ -201,42 +201,51 @@ func (c *Client) flushPendingResize() {
 // (MS-RDPEGFX). The client advertises its capabilities once the server
 // has the Create Response.
 func (c *Client) openGraphicsChannel(ch *dvc.DynChannel) {
-	storeHandler(c, &c.egfxHandler, egfx.NewHandler(func(data []byte) error {
+	gfx := egfx.NewHandler(func(data []byte) error {
 		return c.dvc.SendData(ch.ID, data)
-	}, c.opts.Logger.With("component", "EGFX")))
-	c.egfxHandler.SetClearCodecDecoder(clearcodec.New(c.opts.Logger.With("component", "CLEARCODEC")))
-	c.connectGraphicsOutput()
+	}, c.opts.Logger.With("component", "EGFX"))
+	gfx.SetClearCodecDecoder(clearcodec.New(c.opts.Logger.With("component", "CLEARCODEC")))
+	c.connectGraphicsOutput(gfx)
+	c.handlerMu.Lock()
+	old := c.egfxHandler
+	c.egfxHandler = gfx
+	c.handlerMu.Unlock()
+	if old != nil {
+		old.Close() // a second graphics channel replaces the first
+	}
 	ch.SetHandler(func(data []byte) {
-		if c.egfxHandler == nil {
-			return
-		}
 		c.log.LogAttrs(context.Background(), slog.LevelDebug, "RDPGFX DVC data received", slog.Int("len", len(data)))
-		c.egfxHandler.ProcessPDU(data)
+		gfx.ProcessPDU(data)
 	})
 	ch.OnOpen(func() {
-		if c.egfxHandler == nil {
-			return
-		}
 		c.log.LogAttrs(context.Background(), slog.LevelDebug, "RDPGFX channel sending CAPS_ADVERTISE")
-		if err := c.egfxHandler.SendCapsAdvertise(); err != nil {
+		if err := gfx.SendCapsAdvertise(); err != nil {
 			c.log.LogAttrs(context.Background(), slog.LevelError, "failed to send EGFX caps advertise", slog.Any("err", err))
 		} else {
 			c.log.LogAttrs(context.Background(), slog.LevelDebug, "RDPGFX CAPS_ADVERTISE sent successfully")
 		}
+	})
+	ch.OnClose(func() {
+		gfx.Close()
+		c.handlerMu.Lock()
+		if c.egfxHandler == gfx {
+			c.egfxHandler = nil
+		}
+		c.handlerMu.Unlock()
 	})
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "RDPGFX channel opened", slog.Int("id", int(ch.ID)))
 }
 
 // connectGraphicsOutput routes the graphics pipeline's frames, bitmaps,
 // paint brackets and resets to the framebuffer and the callbacks.
-func (c *Client) connectGraphicsOutput() {
+func (c *Client) connectGraphicsOutput(gfx *egfx.Handler) {
 	if loadCallback(c, &c.onH264Frame) != nil && !c.opts.NoAVC {
-		c.egfxHandler.SetAVCEnabled(true)
-		c.egfxHandler.OnH264Frame(func(f *egfx.H264Frame) {
+		gfx.SetAVCEnabled(true)
+		gfx.OnH264Frame(func(f *egfx.H264Frame) {
 			loadCallback(c, &c.onH264Frame)(f)
 		})
 	}
-	c.egfxHandler.OnStridedBitmap(func(_ uint16, x, y, w, h int, data []byte, stride int) {
+	gfx.OnStridedBitmap(func(_ uint16, x, y, w, h int, data []byte, stride int) {
 		if c.framebuf != nil {
 			c.framebuf.WriteRectStridedTopDown(x, y, w, h, data, stride)
 		}
@@ -245,7 +254,7 @@ func (c *Client) connectGraphicsOutput() {
 		}
 	})
 	if loadCallback(c, &c.onBitmap) != nil && loadCallback(c, &c.onStridedBitmap) == nil {
-		c.egfxHandler.OnBitmap(func(_ uint16, x, y, w, h int, data []byte) {
+		gfx.OnBitmap(func(_ uint16, x, y, w, h int, data []byte) {
 			c.egfxBitmapUpdate = BitmapUpdate{
 				X: x, Y: y, Width: w, Height: h,
 				BitsPerPixel: 32, TopDown: true, Data: data,
@@ -255,9 +264,9 @@ func (c *Client) connectGraphicsOutput() {
 			}
 		})
 	}
-	c.egfxHandler.OnBeginPaint(c.beginPaint)
-	c.egfxHandler.OnEndPaint(c.endPaint)
-	c.egfxHandler.OnResetGraphics(func(w, h int) {
+	gfx.OnBeginPaint(c.beginPaint)
+	gfx.OnEndPaint(c.endPaint)
+	gfx.OnResetGraphics(func(w, h int) {
 		c.log.LogAttrs(context.Background(), slog.LevelDebug, "EGFX ResetGraphics callback", slog.Int("width", w), slog.Int("height", h), slog.Bool("hasFramebuf", c.framebuf != nil))
 		c.opts.Width, c.opts.Height = clampUint16(w), clampUint16(h)
 		c.framebufMu.Lock()

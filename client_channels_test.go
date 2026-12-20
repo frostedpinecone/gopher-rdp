@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"runtime/pprof"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -15,6 +16,7 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
 	"github.com/frostedpinecone/gopher-rdp/protocol/dvc"
+	"github.com/frostedpinecone/gopher-rdp/protocol/egfx"
 	"github.com/frostedpinecone/gopher-rdp/protocol/urbdrc"
 )
 
@@ -450,4 +452,76 @@ func TestClipboardUpdateSetLate(t *testing.T) {
 			}
 		})
 	}
+}
+
+// graphicsWorkers counts the graphics pipeline's ACK workers once every
+// goroutine in the bubble has settled.
+func graphicsWorkers(t *testing.T) int {
+	t.Helper()
+	synctest.Wait()
+	var stacks bytes.Buffer
+	if err := pprof.Lookup("goroutine").WriteTo(&stacks, 2); err != nil {
+		t.Fatal(err)
+	}
+	return bytes.Count(stacks.Bytes(), []byte("egfx.(*Handler).ackWorker("))
+}
+
+// TestGraphicsChannelWorker counts the graphics pipeline's ACK workers
+// as its channels open and close. Closing a channel stops its worker and
+// clears its handler, a second channel replaces the first one's, the
+// first channel's data stays with its own handler, a late close of the
+// first leaves the second in place, and cleanup stops the last.
+func TestGraphicsChannelWorker(t *testing.T) {
+	const name = "Microsoft::Windows::RDS::Graphics"
+	synctest.Test(t, func(t *testing.T) {
+		s := newDynamicSession(t, nil)
+		defer s.c.closeHandlers()
+		base := graphicsWorkers(t)
+		var previous *egfx.Handler
+		// One uncompressed ZGFX segment holding a Create Surface PDU for a
+		// 1×1 surface, on the channel given first.
+		surface := func(id byte) func() {
+			return func() { s.send([]byte{0x30, id, 0xe0, 4, 9, 0, 0, 0, 15, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0x20}) }
+		}
+		for _, step := range []struct {
+			name     string
+			run      func()
+			workers  int
+			handler  string // nil, new or same, against the previous step
+			surfaces int    // the current handler's, or -1 not to check
+		}{
+			{"open 7", func() { s.create(7, name) }, 1, "new", -1},
+			{"close 7", func() { s.send([]byte{dvc.CmdClose << 4, 7}) }, 0, "nil", -1},
+			{"open 8", func() { s.create(8, name) }, 1, "new", -1},
+			{"open 9 beside 8", func() { s.create(9, name) }, 1, "new", 0},
+			{"data on 8", surface(8), 1, "same", 0},
+			{"data on 9", surface(9), 1, "same", 1},
+			{"late close of 8", func() { s.send([]byte{dvc.CmdClose << 4, 8}) }, 1, "same", 1},
+			{"close 9", func() { s.send([]byte{dvc.CmdClose << 4, 9}) }, 0, "nil", -1},
+			{"open 10", func() { s.create(10, name) }, 1, "new", -1},
+			{"cleanup", s.c.closeHandlers, 0, "same", -1},
+		} {
+			step.run()
+			if n := graphicsWorkers(t) - base; n != step.workers {
+				t.Errorf("%s: %d workers, want %d", step.name, n, step.workers)
+			}
+			gfx := s.c.egfxHandler
+			var got string
+			switch gfx {
+			case nil:
+				got = "nil"
+			case previous:
+				got = "same"
+			default:
+				got = "new"
+			}
+			if got != step.handler {
+				t.Errorf("%s: handler %s, want %s", step.name, got, step.handler)
+			}
+			if step.surfaces >= 0 && gfx != nil && len(gfx.DumpSurfaces()) != step.surfaces {
+				t.Errorf("%s: handler holds %d surfaces, want %d", step.name, len(gfx.DumpSurfaces()), step.surfaces)
+			}
+			previous = gfx
+		}
+	})
 }

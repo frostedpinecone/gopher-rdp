@@ -11,6 +11,7 @@ import (
 	"image"
 	"log/slog"
 	"math"
+	"sync"
 	"time"
 
 	"github.com/frostedpinecone/gopher-rdp/protocol/internal/bitmap"
@@ -176,8 +177,10 @@ type Handler struct {
 
 	// Asynchronous frame ACK — decouples ACK sending from writeMu
 	// contention so the receive goroutine isn't blocked waiting to write.
-	ackCh chan []byte
-	done  chan struct{} // closed by Close() to stop the ack goroutine
+	ackCh     chan []byte
+	done      chan struct{} // closed by Close() to stop the ack goroutine
+	closeOnce sync.Once
+	stopped   chan struct{} // closed when the ack goroutine returns
 
 	// Reusable buffers
 	decompBuf   []byte // ZGFX decompression output
@@ -198,33 +201,44 @@ func NewHandler(sendFn func([]byte) error, log *slog.Logger) *Handler {
 		progressive: rfx.NewDecoder(log),
 		ackCh:       make(chan []byte, 32),
 		done:        make(chan struct{}),
+		stopped:     make(chan struct{}),
 	}
 	// Send frame ACKs asynchronously — decoupled from writeMu so the
 	// receive goroutine isn't blocked waiting for a write slot.
-	go func() {
-		for {
-			select {
-			case buf := <-h.ackCh:
-				if err := h.sendFn(buf); err != nil {
-					h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send frame ack", slog.Any("err", err))
-					return
-				}
-			case <-h.done:
-				return
-			}
-		}
-	}()
+	go h.ackWorker()
 	return h
 }
 
-// Close stops the background ACK goroutine and releases resources.
-// Must be called when the handler is no longer needed (e.g. on disconnect).
-func (h *Handler) Close() {
-	select {
-	case <-h.done:
-	default:
-		close(h.done)
+// ackWorker writes the queued frame ACKs until Close or a failed write.
+// It drops a queued ACK once Close has run.
+func (h *Handler) ackWorker() {
+	defer close(h.stopped)
+	for {
+		select {
+		case buf := <-h.ackCh:
+			select {
+			case <-h.done:
+				return
+			default:
+			}
+			if err := h.sendFn(buf); err != nil {
+				h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send frame ack", slog.Any("err", err))
+				return
+			}
+		case <-h.done:
+			return
+		}
 	}
+}
+
+// Close stops the background ACK goroutine and releases resources.
+// Must be called when the handler is no longer needed (e.g. on disconnect
+// or when its channel closes). It waits for the goroutine to return,
+// after an ACK being written, so no ACK is written once it returns and
+// none can reach a later channel that reuses the ID.
+func (h *Handler) Close() {
+	h.closeOnce.Do(func() { close(h.done) })
+	<-h.stopped
 }
 
 // SetClearCodecDecoder sets the decoder for CodecClearCodec payloads.

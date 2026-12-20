@@ -526,6 +526,14 @@
   spelled, including through a link. Before, such a mistyped output
   emptied the config or replaced it with log lines or profile data, even
   when startup then failed.
+- Closing the graphics pipeline's dynamic channel stops its worker and
+  drops its handler, and a second graphics channel stops the first
+  one's. Before, each channel the server closed or replaced left a
+  goroutine holding its graphics state until the session ended, and the
+  replaced channel's data went to the new handler. `egfx.Handler.Close`
+  now waits for an acknowledgement being written and writes no queued
+  one after it returns, so an old acknowledgement cannot reach a channel
+  that reuses the ID.
 - `just test-xrdp` tests the client against xrdp in a Docker image built
   from the repository, checking what the server's X session received.
   The compatibility guide records what works against xrdp and that it

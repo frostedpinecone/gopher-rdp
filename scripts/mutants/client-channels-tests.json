@@ -220,7 +220,7 @@
     "file": "channels.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
-    "old": "\t\tif err := c.egfxHandler.SendCapsAdvertise(); err != nil {",
+    "old": "\t\tif err := gfx.SendCapsAdvertise(); err != nil {",
     "new": "\t\tif err := error(nil); err != nil {"
   },
   {
@@ -342,5 +342,45 @@
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
     "old": "\tif cr.Result != 0 {\n\t\treturn nil, nil, nil, fmt.Errorf(\"server returned result %d\", cr.Result)",
     "new": "\tif false && cr.Result != 0 {\n\t\treturn nil, nil, nil, fmt.Errorf(\"server returned result %d\", cr.Result)"
+  },
+  {
+    "name": "Leave the graphics worker running when its channel closes",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestGraphicsChannelWorker$",
+    "old": "\tch.OnClose(func() {\n\t\tgfx.Close()\n",
+    "new": "\tch.OnClose(func() {\n"
+  },
+  {
+    "name": "Keep a closed channel's graphics handler",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestGraphicsChannelWorker$",
+    "old": "\t\tif c.egfxHandler == gfx {\n",
+    "new": "\t\tif false && c.egfxHandler == gfx {\n"
+  },
+  {
+    "name": "Clear the graphics handler on any graphics channel's close",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestGraphicsChannelWorker$",
+    "old": "\t\tif c.egfxHandler == gfx {\n",
+    "new": "\t\tif c.egfxHandler != nil {\n"
+  },
+  {
+    "name": "Keep the replaced graphics handler running",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestGraphicsChannelWorker$",
+    "old": "\tif old != nil {\n\t\told.Close()",
+    "new": "\tif false && old != nil {\n\t\told.Close()"
+  },
+  {
+    "name": "Send a replaced channel's data to the current handler",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestGraphicsChannelWorker$",
+    "old": "\t\tgfx.ProcessPDU(data)\n",
+    "new": "\t\tloadHandler(c, &c.egfxHandler).ProcessPDU(data)\n"
   }
 ]

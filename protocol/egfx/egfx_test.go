@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"log/slog"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -678,5 +679,52 @@ func TestAVC420FrameBatching(t *testing.T) {
 	}
 	if frames[1].NALData[3] != 0x66 {
 		t.Fatalf("frame[1] NAL type = 0x%02X, want 0x66", frames[1].NALData[3])
+	}
+}
+
+// TestCloseWaitsForAcknowledgement holds the worker in one ACK write
+// with another queued. Close waits for that write and the queued ACK is
+// never written, so no ACK can reach a later channel that reuses the ID.
+// The worker sees the queued ACK and Close at once, so it runs 64 times.
+func TestCloseWaitsForAcknowledgement(t *testing.T) {
+	for range 64 {
+		synctest.Test(t, checkCloseDuringWrite)
+	}
+}
+
+// checkCloseDuringWrite runs one Close while an ACK is being written.
+func checkCloseDuringWrite(t *testing.T) {
+	writing, release := make(chan struct{}), make(chan struct{})
+	var sent atomic.Int32
+	h := NewHandler(func([]byte) error {
+		if sent.Add(1) == 1 {
+			close(writing)
+			<-release
+		}
+		return nil
+	}, slog.New(slog.DiscardHandler))
+	h.ackCh <- []byte{1}
+	<-writing
+	h.ackCh <- []byte{2}
+	closed := make(chan struct{})
+	go func() {
+		h.Close()
+		close(closed)
+	}()
+	synctest.Wait()
+	select {
+	case <-closed:
+		t.Error("Close returned while an ACK was being written")
+	default:
+	}
+	close(release)
+	synctest.Wait()
+	select {
+	case <-closed:
+	default:
+		t.Fatal("Close still waiting after the write finished")
+	}
+	if n := sent.Load(); n != 1 {
+		t.Errorf("%d ACKs written, want only the one in progress", n)
 	}
 }
