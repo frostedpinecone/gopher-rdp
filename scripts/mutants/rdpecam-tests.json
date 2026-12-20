@@ -94,8 +94,8 @@
     "name": "Keep frames queued across a stop",
     "file": "protocol/rdpecam/rdpecam.go",
     "package": "./protocol/rdpecam",
-    "old": "\t// Drain sample channel\n\tfor {",
-    "new": "\t// Drain sample channel\n\tgoto drained\n\tfor {"
+    "old": "\th.mu.Unlock()\n\th.dropQueuedFrames()\n\n\th.log.LogAttrs(context.Background(), slog.LevelInfo, \"RDPECAM stop streams\")",
+    "new": "\th.mu.Unlock()\n\n\th.log.LogAttrs(context.Background(), slog.LevelInfo, \"RDPECAM stop streams\")"
   },
   {
     "name": "Stop capture without streaming",
@@ -138,5 +138,61 @@
     "package": "./protocol/rdpecam",
     "old": "\tcase msgActivateDeviceRequest:\n\t\th.sendDevMsg(chID, newDeviceMessage(msgSuccessResponse))",
     "new": "\tcase msgActivateDeviceRequest:\n\t\t_ = chID"
+  },
+  {
+    "name": "Leave a closed channel's requests waiting",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "run": "^(TestDevChannelClosed|TestDevChannelClosedDropsQueuedFrames|TestSampleRequestOnClosedChannel|TestCloseAfterDroppedRequest|TestDevChannelClosedWaitsForNewRequests)$",
+    "old": "\tif w != nil {\n\t\tclose(w.cancel)\n",
+    "new": "\tif false && w != nil {\n\t\tclose(w.cancel)\n"
+  },
+  {
+    "name": "Return before the cancelled requests end",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "run": "^(TestDevChannelClosed|TestDevChannelClosedDropsQueuedFrames|TestSampleRequestOnClosedChannel|TestCloseAfterDroppedRequest|TestDevChannelClosedWaitsForNewRequests)$",
+    "old": "\t\tclose(w.cancel)\n\t\tw.wg.Wait()\n",
+    "new": "\t\tclose(w.cancel)\n"
+  },
+  {
+    "name": "Keep capture when the streaming channel closes",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "run": "^(TestDevChannelClosed|TestDevChannelClosedDropsQueuedFrames|TestSampleRequestOnClosedChannel|TestCloseAfterDroppedRequest|TestDevChannelClosedWaitsForNewRequests)$",
+    "old": "\tstopped := h.streaming && h.streamChID == chID\n",
+    "new": "\tstopped := false && h.streaming && h.streamChID == chID\n"
+  },
+  {
+    "name": "Stop capture when any device channel closes",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "run": "^(TestDevChannelClosed|TestDevChannelClosedDropsQueuedFrames|TestSampleRequestOnClosedChannel|TestCloseAfterDroppedRequest|TestDevChannelClosedWaitsForNewRequests)$",
+    "old": "\tstopped := h.streaming && h.streamChID == chID\n",
+    "new": "\tstopped := h.streaming || h.streamChID == chID\n"
+  },
+  {
+    "name": "Keep the closed stream's queued frames",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "run": "^(TestDevChannelClosed|TestDevChannelClosedDropsQueuedFrames|TestSampleRequestOnClosedChannel|TestCloseAfterDroppedRequest|TestDevChannelClosedWaitsForNewRequests)$",
+    "old": "\th.dropQueuedFrames()\n\th.log.LogAttrs(context.Background(), slog.LevelInfo, \"RDPECAM streaming channel closed\"",
+    "new": "\th.log.LogAttrs(context.Background(), slog.LevelInfo, \"RDPECAM streaming channel closed\""
+  },
+  {
+    "name": "Take a request on a closed channel",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "run": "^(TestDevChannelClosed|TestDevChannelClosedDropsQueuedFrames|TestSampleRequestOnClosedChannel|TestCloseAfterDroppedRequest|TestDevChannelClosedWaitsForNewRequests)$",
+    "old": "\tif w == nil {\n\t\th.mu.Unlock()\n",
+    "new": "\tif false && w == nil {\n\t\th.mu.Unlock()\n"
+  },
+  {
+    "name": "Keep counting a dropped request",
+    "file": "protocol/rdpecam/rdpecam.go",
+    "package": "./protocol/rdpecam",
+    "run": "^(TestDevChannelClosed|TestDevChannelClosedDropsQueuedFrames|TestSampleRequestOnClosedChannel|TestCloseAfterDroppedRequest|TestDevChannelClosedWaitsForNewRequests)$",
+    "old": "\tdefault:\n\t\tw.wg.Done()\n",
+    "new": "\tdefault:\n"
   }
 ]

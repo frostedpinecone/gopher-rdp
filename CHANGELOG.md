@@ -542,6 +542,14 @@
   as ECHO, a resize wrote its layout there and reported success. The new
   `dvc.Handler.SendOn` sends only while a channel still owns its ID and
   returns `dvc.ErrChannelClosed` otherwise.
+- Closing a camera device channel ends the sample requests waiting on
+  it and, when that channel was streaming, stops capture and drops the
+  frames queued for it. Before, a request outlived its channel and took
+  the first frame after the server reopened the camera, so the new
+  request got only the second. Closing another device channel leaves
+  capture running. `rdpecam.Handler.DevChannelClosed` replaces
+  `RemoveDevSendFn`, and the device channel sends through
+  `dvc.Handler.SendOn`.
 - `just test-xrdp` tests the client against xrdp in a Docker image built
   from the repository, checking what the server's X session received.
   The compatibility guide records what works against xrdp and that it

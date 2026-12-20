@@ -377,11 +377,9 @@ func (c *Client) openCameraEnumerator(ch *dvc.DynChannel) {
 // (MS-RDPECAM).
 func (c *Client) openCameraDevice(ch *dvc.DynChannel) {
 	devID := ch.ID
+	mgr := c.dvc
 	c.rdpecamHandler.SetDevSendFn(devID, func(data []byte) error {
-		if c.dvc == nil {
-			return nil
-		}
-		return c.dvc.SendData(devID, data)
+		return mgr.SendOn(ch, data)
 	})
 	ch.SetHandler(func(data []byte) {
 		if c.rdpecamHandler == nil {
@@ -399,7 +397,7 @@ func (c *Client) openCameraDevice(ch *dvc.DynChannel) {
 		if c.rdpecamHandler == nil {
 			return
 		}
-		c.rdpecamHandler.RemoveDevSendFn(devID)
+		c.rdpecamHandler.DevChannelClosed(devID)
 	})
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "RDPECAM device DVC opened", slog.Int("id", int(devID)))
 }

@@ -607,20 +607,20 @@ func (w *heldWriter) Write(p []byte) (int, error) {
 	return w.packetCapture.Write(p)
 }
 
-// waitInSendOn waits until a goroutine waits for the DVC send lock in
-// SendOn.
-func waitInSendOn(t *testing.T) {
+// waitForStack waits until some goroutine's stack holds every frame
+// given, such as a function and the lock it waits for.
+func waitForStack(t *testing.T, frames ...string) {
 	t.Helper()
 	buf := make([]byte, 1<<20)
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 		stacks := buf[:runtime.Stack(buf, true)]
 		for g := range bytes.SplitSeq(stacks, []byte("\n\n")) {
-			if bytes.Contains(g, []byte("dvc.(*Handler).SendOn(")) && bytes.Contains(g, []byte("sync.(*Mutex).Lock")) {
+			if !slices.ContainsFunc(frames, func(f string) bool { return !bytes.Contains(g, []byte(f)) }) {
 				return
 			}
 		}
 	}
-	t.Fatal("no send waited for the DVC send lock")
+	t.Fatalf("no goroutine reached %q", frames)
 }
 
 // TestDisplaySendWaitingDuringClose holds another channel's write while
@@ -643,7 +643,7 @@ func TestDisplaySendWaitingDuringClose(t *testing.T) {
 	<-held.writing
 	resized := make(chan error, 1)
 	go func() { resized <- old.Resize(640, 480) }()
-	waitInSendOn(t)
+	waitForStack(t, "dvc.(*Handler).SendOn(", "sync.(*Mutex).Lock")
 
 	s.send([]byte{dvc.CmdClose << 4, 5})
 	before := len(s.conn.packets)
@@ -657,6 +657,100 @@ func TestDisplaySendWaitingDuringClose(t *testing.T) {
 	for i, p := range s.conn.packets[before:] {
 		if dvcData(p, 5) {
 			t.Errorf("packet %d wrote to channel 5 after it closed", before+i)
+		}
+	}
+}
+
+// cameraStart is a Start Streams Request for 1280×720 at 30 frames a
+// second on device channel id.
+func cameraStart(id byte) []byte {
+	return []byte{0x30, id, 2, 0x0f, 0, 1, 0, 5, 0, 0, 0xd0, 2, 0, 0,
+		30, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}
+}
+
+// cameraRequest delivers a Sample Request on device channel id without
+// reading the capture, which the sample worker may be writing to.
+func (s *dynamicSession) cameraRequest(id byte) {
+	request := string([]byte{0x30, id, 2, 0x11, 0})
+	s.c.handleVirtualChannelData(s.c.staticChannelID("drdynvc"), channelChunk(uint32(len(request)), chunkFirst|chunkLast, request))
+}
+
+// TestCameraChannelClose streams on camera device channel 4 with a
+// sample request waiting, closes it and streams on channel 5. Capture
+// stops once, closing a device channel that is not streaming leaves it
+// running, and the first frame after the reopen reaches channel 5's
+// request rather than the old one.
+func TestCameraChannelClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newDynamicSession(t, nil)
+		defer s.c.closeHandlers()
+		cam := s.c.CameraHandler()
+		var stops int
+		cam.OnStopCapture(func() { stops++ })
+		s.create(4, cam.DeviceID())
+		s.send(cameraStart(4))
+		s.cameraRequest(4)
+		synctest.Wait()
+		s.send([]byte{dvc.CmdClose << 4, 4})
+		if stops != 1 {
+			t.Errorf("closing the streaming channel stopped capture %d times, want once", stops)
+		}
+		s.create(5, cam.DeviceID())
+		s.send(cameraStart(5))
+		s.create(6, cam.DeviceID())
+		s.send([]byte{dvc.CmdClose << 4, 6})
+		if stops != 1 {
+			t.Errorf("closing a channel that was not streaming stopped capture (%d stops)", stops)
+		}
+
+		s.c.SendCameraSample([]byte{0x55})
+		synctest.Wait()
+		before := len(s.conn.packets)
+		s.cameraRequest(5)
+		synctest.Wait()
+		if got := s.conn.packets[before:]; len(got) != 1 || !bytes.HasSuffix(got[0], []byte{0x30, 5, 2, 0x12, 0, 0x55}) {
+			t.Errorf("channel 5's request got %x, want the frame 55", got)
+		}
+	})
+}
+
+// TestCameraSendWaitingDuringClose holds another channel's write while
+// a camera sample waits for the DVC send lock, then closes the camera
+// channel. Once the write finishes, the waiting sample is refused and
+// writes nothing to the closed channel's ID.
+func TestCameraSendWaitingDuringClose(t *testing.T) {
+	s := newDynamicSession(t, nil)
+	defer s.c.closeHandlers()
+	cam := s.c.CameraHandler()
+	s.create(4, cam.DeviceID())
+	s.send(cameraStart(4))
+	s.create(7, "ECHO")
+	s.cameraRequest(4)
+
+	held := &heldWriter{packetCapture: s.conn, writing: make(chan struct{}), release: make(chan struct{})}
+	s.c.tpktConn = tpkt.NewConn(held, discardLogger)
+	sent := make(chan error, 1)
+	go func() { sent <- s.c.dvc.SendData(7, []byte("held")) }()
+	<-held.writing
+	s.c.SendCameraSample([]byte{0x55})
+	waitForStack(t, "dvc.(*Handler).SendOn(", "sync.(*Mutex).Lock")
+
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		closing := string([]byte{dvc.CmdClose << 4, 4})
+		s.c.handleVirtualChannelData(s.c.staticChannelID("drdynvc"), channelChunk(2, chunkFirst|chunkLast, closing))
+	}()
+	waitForStack(t, "rdpecam.(*Handler).DevChannelClosed(")
+	before := len(s.conn.packets)
+	close(held.release)
+	if err := <-sent; err != nil {
+		t.Fatalf("held write: %v", err)
+	}
+	<-closed
+	for i, p := range s.conn.packets[before:] {
+		if dvcData(p, 4) {
+			t.Errorf("packet %d wrote to camera channel 4 after it closed", before+i)
 		}
 	}
 }

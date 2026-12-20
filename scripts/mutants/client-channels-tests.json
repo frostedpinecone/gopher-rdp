@@ -404,7 +404,23 @@
     "file": "channels.go",
     "package": ".",
     "run": "^(TestDisplayChannelClose|TestDisplaySendWaitingDuringClose)$",
-    "old": "\t\treturn mgr.SendOn(ch, data)\n",
-    "new": "\t\treturn mgr.SendData(ch.ID, data)\n"
+    "old": "\tcontrol := disp.NewHandler(func(data []byte) error {\n\t\treturn mgr.SendOn(ch, data)",
+    "new": "\tcontrol := disp.NewHandler(func(data []byte) error {\n\t\treturn mgr.SendData(ch.ID, data)"
+  },
+  {
+    "name": "Leave the camera channel's requests after it closes",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestCameraChannelClose|TestCameraSendWaitingDuringClose)$",
+    "old": "\t\tc.rdpecamHandler.DevChannelClosed(devID)\n",
+    "new": "\t\t_ = devID\n"
+  },
+  {
+    "name": "Send camera PDUs by channel ID",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^(TestCameraChannelClose|TestCameraSendWaitingDuringClose)$",
+    "old": "\tc.rdpecamHandler.SetDevSendFn(devID, func(data []byte) error {\n\t\treturn mgr.SendOn(ch, data)",
+    "new": "\tc.rdpecamHandler.SetDevSendFn(devID, func(data []byte) error {\n\t\treturn mgr.SendData(ch.ID, data)"
   }
 ]

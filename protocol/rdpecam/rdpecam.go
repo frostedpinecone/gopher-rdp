@@ -117,6 +117,7 @@ type Handler struct {
 
 	// Per-device channel
 	devSendFns   map[uint32]func([]byte) error // per DVC channel ID
+	devWaiters   map[uint32]*waiters           // sample requests waiting on each device channel
 	streamChID   uint32                        // DVC channel ID used for streaming (SampleRequest/Response)
 	deviceID     string                        // ASCII device identifier (also used as DVC channel name)
 	deviceName   string                        // human-readable UTF-16 name
@@ -143,6 +144,7 @@ func NewHandler(log *slog.Logger, deviceName string) *Handler {
 		deviceID:   "gopher-rdp-cam0",
 		deviceName: deviceName,
 		devSendFns: make(map[uint32]func([]byte) error),
+		devWaiters: make(map[uint32]*waiters),
 		sampleCh:   make(chan *deviceMessage, 8),
 		pending:    make(chan struct{}, maxPendingSamples),
 		done:       make(chan struct{}),
@@ -179,19 +181,50 @@ func (h *Handler) SetEnumSendFn(fn func([]byte) error) {
 	h.enumSendFn = fn
 }
 
+// waiters tracks the sample requests waiting on one device channel.
+type waiters struct {
+	cancel chan struct{} // closed when the channel closes
+	wg     sync.WaitGroup
+}
+
 // SetDevSendFn registers a send function for a per-device DVC channel.
 // Multiple device channels can be open simultaneously for the same device.
 func (h *Handler) SetDevSendFn(chID uint32, fn func([]byte) error) {
 	h.mu.Lock()
 	h.devSendFns[chID] = fn
+	if h.devWaiters[chID] == nil {
+		h.devWaiters[chID] = &waiters{cancel: make(chan struct{})}
+	}
 	h.mu.Unlock()
 }
 
-// RemoveDevSendFn removes the send function for a closed device channel.
-func (h *Handler) RemoveDevSendFn(chID uint32) {
+// DevChannelClosed retires a device channel the server closed: it drops
+// the channel's send function, ends its waiting sample requests before
+// returning, so none takes a later frame, and when the channel was
+// streaming, drops the queued frames and stops capture. Other device
+// channels keep working.
+func (h *Handler) DevChannelClosed(chID uint32) {
 	h.mu.Lock()
 	delete(h.devSendFns, chID)
+	w := h.devWaiters[chID]
+	delete(h.devWaiters, chID)
+	stopped := h.streaming && h.streamChID == chID
+	if stopped {
+		h.streaming = false
+	}
 	h.mu.Unlock()
+	if w != nil {
+		close(w.cancel)
+		w.wg.Wait()
+	}
+	if !stopped {
+		return
+	}
+	h.dropQueuedFrames()
+	h.log.LogAttrs(context.Background(), slog.LevelInfo, "RDPECAM streaming channel closed", slog.Int("chId", int(chID)))
+	if h.onStopCapture != nil {
+		h.onStopCapture()
+	}
 }
 
 // SendSample queues a copy of an H.264 NAL unit for the next request.
@@ -372,23 +405,25 @@ func (h *Handler) handleStopStreams(chID uint32) {
 	h.mu.Lock()
 	h.streaming = false
 	h.mu.Unlock()
-
-	// Drain sample channel
-	for {
-		select {
-		case msg := <-h.sampleCh:
-			sendBufPool.Put(msg)
-		default:
-			goto drained
-		}
-	}
-drained:
+	h.dropQueuedFrames()
 
 	h.log.LogAttrs(context.Background(), slog.LevelInfo, "RDPECAM stop streams")
 	h.sendDevMsg(chID, newDeviceMessage(msgSuccessResponse))
 
 	if h.onStopCapture != nil {
 		h.onStopCapture()
+	}
+}
+
+// dropQueuedFrames returns the frames no request has taken to the pool.
+func (h *Handler) dropQueuedFrames() {
+	for {
+		select {
+		case msg := <-h.sampleCh:
+			sendBufPool.Put(msg)
+		default:
+			return
+		}
 	}
 }
 
@@ -409,19 +444,31 @@ func (h *Handler) handleSampleRequest(chID uint32, data []byte) {
 	// a SampleResponse (not an error) — sending SampleErrorResponse causes
 	// the server to stop requesting samples entirely.
 	// Run in a goroutine so we don't block the DVC receive loop.
+	h.mu.Lock()
+	w := h.devWaiters[chID]
+	if w == nil {
+		h.mu.Unlock()
+		h.log.LogAttrs(context.Background(), slog.LevelWarn, "RDPECAM sample request on a closed channel", slog.Int("chId", int(chID)))
+		return
+	}
+	w.wg.Add(1)
+	h.mu.Unlock()
 	select {
 	case h.pending <- struct{}{}:
 	default:
+		w.wg.Done()
 		h.log.LogAttrs(context.Background(), slog.LevelWarn, "RDPECAM dropped a sample request: too many waiting",
 			slog.Int("limit", maxPendingSamples))
 		return
 	}
 	go func() {
+		defer w.wg.Done()
 		defer func() { <-h.pending }()
 		select {
 		case msg := <-h.sampleCh:
 			msg.data[2] = streamIdx
 			h.sendDevMsg(chID, msg)
+		case <-w.cancel:
 		case <-h.done:
 		}
 	}()
@@ -435,6 +482,7 @@ func (h *Handler) Stop() {
 	wasStreaming := h.streaming
 	h.streaming = false
 	clear(h.devSendFns)
+	clear(h.devWaiters)
 	h.mu.Unlock()
 
 	if wasStreaming && h.onStopCapture != nil {

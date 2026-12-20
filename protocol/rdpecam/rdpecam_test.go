@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"testing"
 	"testing/synctest"
+	"time"
 )
 
 // testChID is the device channel the tests use.
@@ -411,5 +412,180 @@ func TestStopEndsCapture(t *testing.T) {
 		if want := map[bool]int{false: 0, true: 1}[streaming]; stops != want {
 			t.Errorf("streaming %v: %d stop calls, want %d", streaming, stops, want)
 		}
+	}
+}
+
+// startStreamsOn sends a Start Streams Request on chID.
+func startStreamsOn(h *Handler, chID uint32) {
+	pdu := make([]byte, 2+1+26)
+	pdu[0], pdu[1] = protoVersion, msgStartStreamsRequest
+	mt := MediaType{Format: FormatH264, Width: 640, Height: 480, FPSNum: 15, FPSDenom: 1, PARNum: 1, PARDenom: 1, Flags: 0x01}
+	mt.marshal(pdu[3:29])
+	h.ProcessDevPDU(chID, pdu)
+}
+
+// samples returns the sample responses in sent as their stream index
+// followed by the frame.
+func samples(sent [][]byte) [][]byte {
+	var out [][]byte
+	for _, data := range sent {
+		if len(data) > 2 && data[1] == msgSampleResponse {
+			out = append(out, data[2:])
+		}
+	}
+	return out
+}
+
+// TestDevChannelClosed closes device channels with sample requests
+// waiting. Each frame is sent while no new request exists, so only a
+// request that outlived its channel could take it. Closing a device
+// channel that is not streaming keeps capture and the streaming
+// channel's requests; closing the streaming one stops capture once and
+// drops the queued frames; and a request on a recycled ID gets the first
+// new frame. A cancelled request and the next frame can both be ready at
+// once, so the check runs 64 times.
+func TestDevChannelClosed(t *testing.T) {
+	for range 64 {
+		synctest.Test(t, checkDevChannelClosed)
+	}
+}
+
+// checkDevChannelClosed runs TestDevChannelClosed's steps once.
+func checkDevChannelClosed(t *testing.T) {
+	h := NewHandler(slog.New(slog.DiscardHandler), "Test Camera")
+	t.Cleanup(h.Stop)
+	var stops int
+	h.OnStopCapture(func() { stops++ })
+	var sentA, sentB, sentA2 [][]byte
+	h.SetDevSendFn(4, testSendFn(&sentA))
+	h.SetDevSendFn(5, testSendFn(&sentB))
+	startStreamsOn(h, 4)
+
+	h.ProcessDevPDU(5, []byte{protoVersion, msgSampleRequest, 3})
+	synctest.Wait()
+	h.DevChannelClosed(5)
+	h.SendSample([]byte{0x11})
+	synctest.Wait()
+	h.ProcessDevPDU(4, []byte{protoVersion, msgSampleRequest, 7})
+	synctest.Wait()
+	if got := samples(sentA); len(got) != 1 || !bytes.Equal(got[0], []byte{7, 0x11}) {
+		t.Errorf("streaming channel got %x after another channel closed, want [07 11]", got)
+	}
+	if len(samples(sentB)) != 0 || stops != 0 {
+		t.Errorf("closing a channel that was not streaming sent %d samples and stopped capture %d times", len(samples(sentB)), stops)
+	}
+
+	h.ProcessDevPDU(4, []byte{protoVersion, msgSampleRequest, 8})
+	synctest.Wait()
+	h.DevChannelClosed(4)
+	if stops != 1 {
+		t.Errorf("closing the streaming channel stopped capture %d times, want once", stops)
+	}
+	h.SetDevSendFn(4, testSendFn(&sentA2))
+	startStreamsOn(h, 4)
+	h.SendSample([]byte{0x55})
+	synctest.Wait()
+	h.ProcessDevPDU(4, []byte{protoVersion, msgSampleRequest, 9})
+	synctest.Wait()
+	if got := samples(sentA2); len(got) != 1 || !bytes.Equal(got[0], []byte{9, 0x55}) {
+		t.Errorf("recycled channel got %x, want the new request's [09 55]", got)
+	}
+	if len(samples(sentA)) != 1 || stops != 1 {
+		t.Errorf("old channel sent %d samples and capture stopped %d times", len(samples(sentA)), stops)
+	}
+}
+
+// TestDevChannelClosedDropsQueuedFrames queues a frame on the streaming
+// channel and closes it. A request on the reopened channel gets the
+// first frame sent after it, not the stale one.
+func TestDevChannelClosedDropsQueuedFrames(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := NewHandler(slog.New(slog.DiscardHandler), "Test Camera")
+		t.Cleanup(h.Stop)
+		var sent [][]byte
+		h.SetDevSendFn(6, func([]byte) error { return nil })
+		startStreamsOn(h, 6)
+		h.SendSample([]byte{0x33})
+		h.DevChannelClosed(6)
+		h.SetDevSendFn(6, testSendFn(&sent))
+		startStreamsOn(h, 6)
+		h.ProcessDevPDU(6, []byte{protoVersion, msgSampleRequest, 9})
+		synctest.Wait()
+		h.SendSample([]byte{0x55})
+		synctest.Wait()
+		if got := samples(sent); len(got) != 1 || !bytes.Equal(got[0], []byte{9, 0x55}) {
+			t.Errorf("reopened channel got %x, want [09 55]", got)
+		}
+	})
+}
+
+// TestSampleRequestOnClosedChannel sends a sample request on a device
+// channel that has closed. It is dropped without a panic or a response.
+func TestSampleRequestOnClosedChannel(t *testing.T) {
+	var sent [][]byte
+	h := NewHandler(slog.New(slog.DiscardHandler), "Test Camera")
+	h.SetDevSendFn(4, testSendFn(&sent))
+	h.DevChannelClosed(4)
+	panicked := func() (v any) {
+		defer func() { v = recover() }()
+		h.ProcessDevPDU(4, []byte{protoVersion, msgSampleRequest, 0})
+		return nil
+	}()
+	if panicked != nil {
+		// The handler's lock may still be held, so Stop could hang.
+		t.Fatalf("sample request on a closed channel panicked: %v", panicked)
+	}
+	h.SendSample([]byte{0x11})
+	h.Stop()
+	if len(sent) != 0 {
+		t.Errorf("closed channel sent %x", sent)
+	}
+}
+
+// TestCloseAfterDroppedRequest fills the waiting sample requests past
+// their limit on one channel, so the last is dropped, and closes it.
+// The close returns once the waiting requests end.
+func TestCloseAfterDroppedRequest(t *testing.T) {
+	h := NewHandler(slog.New(slog.DiscardHandler), "Test Camera")
+	t.Cleanup(h.Stop)
+	h.SetDevSendFn(4, func([]byte) error { return nil })
+	for range maxPendingSamples + 1 {
+		h.ProcessDevPDU(4, []byte{protoVersion, msgSampleRequest, 0})
+	}
+	closed := make(chan struct{})
+	go func() {
+		h.DevChannelClosed(4)
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("closing the channel still waits for a dropped request")
+	}
+}
+
+// TestDevChannelClosedWaitsForNewRequests closes a device channel right
+// after a sample request, before its worker may have started waiting,
+// and reopens the ID. A frame sent before the new channel asks for one
+// stays queued: the old request cannot send it through the new channel.
+// Whether the old worker had started varies, so the check runs 64 times.
+func TestDevChannelClosedWaitsForNewRequests(t *testing.T) {
+	for range 64 {
+		synctest.Test(t, func(t *testing.T) {
+			h := NewHandler(slog.New(slog.DiscardHandler), "Test Camera")
+			t.Cleanup(h.Stop)
+			var sent [][]byte
+			h.SetDevSendFn(4, func([]byte) error { return nil })
+			startStreamsOn(h, 4)
+			h.ProcessDevPDU(4, []byte{protoVersion, msgSampleRequest, 7})
+			h.DevChannelClosed(4)
+			h.SetDevSendFn(4, testSendFn(&sent))
+			startStreamsOn(h, 4)
+			h.SendSample([]byte{0x55})
+			synctest.Wait()
+			if got := samples(sent); len(got) != 0 {
+				t.Fatalf("the closed channel's request sent %x through the reopened one", got)
+			}
+		})
 	}
 }
