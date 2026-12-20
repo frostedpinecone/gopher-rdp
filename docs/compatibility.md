@@ -61,6 +61,9 @@ an NLA sign-in. Their first answer repeats the client's `pubKeyAuth` or
 leaves it out, so the client sends it again and checks the server's own.
 Earlier builds stopped at that answer with
 `ntlm seal: MAC verification failed`, even with the correct password.
+KRDP 6.8.4 sends its pointers as 32-bit images without an AND mask,
+which earlier builds showed transparent, or only their white parts in
+the desktop viewer.
 
 xrdp 0.10.1 offers TLS and Standard RDP Security but no NLA, so a
 program that sets the library's `RequireNLA` cannot sign in to it. Against xrdp 0.10.1

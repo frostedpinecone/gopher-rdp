@@ -54,17 +54,18 @@ func goldenDigest(bpp int) string {
 
 // TestConvertMasksGolden pins convertMasksToRGBA's output for every
 // depth to what the code produced on 2026-12-19 before it was split
-// into steps. The 32-bit digest is from 2026-12-20, when alpha-0 pixels
-// of pointers with an alpha channel became transparent; applying the
-// old rule to them gave the old digest back.
+// into steps. On 2026-12-20 alpha-0 pixels of 32-bit pointers with an
+// alpha channel became transparent, and pointers without an AND mask
+// read it as clear; applying the old rules to those gave the old
+// digests back.
 func TestConvertMasksGolden(t *testing.T) {
 	want := map[int]string{
-		1:  "1a860c79c06d96e5e9dda9068b01d8d8cbff7119ca26d1b35425c23079dbfbe2",
+		1:  "6a75b5b86c9c38873e23ea4709d80177d812045685b453ad2427bd52e1ba08e1",
 		4:  "34a8ee220915fa92335c3712ead72a320191fdd50557fcff3594b36507f649cd",
 		8:  "34a8ee220915fa92335c3712ead72a320191fdd50557fcff3594b36507f649cd",
 		15: "34a8ee220915fa92335c3712ead72a320191fdd50557fcff3594b36507f649cd",
-		16: "0440480b7e769700188418d41d48bdba800efa4c1181c79b77f41ad37d967682",
-		24: "0fc93fcf47141c7e8fea9fcddca2086bc1d019c25a715b8c567a762d20ad1e64",
+		16: "994d5652603c719a13b6d1e8d0abdf0b6a6e85de45bca0cda688b785fa267c66",
+		24: "9ffadf724fe9994a62a7b6b29e6b0b5804a6fb260a3816fbcc066adb804ba858",
 		32: "2d8f331e154ccf70516e4c1038e5c71408ea6e0f699de2215679c0595a000ffd",
 	}
 	for _, bpp := range goldenBpps {
@@ -206,6 +207,46 @@ func TestPointerAlphaChannel(t *testing.T) {
 		},
 	} {
 		data := slices.Concat([]byte{32, 0}, encodeColor(3, 1, tc.xor, []byte{tc.and, 0}))
+		pu, _, err := DecodeNewPointer(slog.Default(), nil, data)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if !slices.Equal(pu.Data, tc.want) {
+			t.Errorf("%s: pixels %x, want %x", tc.name, pu.Data, tc.want)
+		}
+	}
+}
+
+// TestPointerWithoutAndMask decodes pointers without an AND mask, as
+// KRDP sends them, whose AND bits read as clear: a 32-bit pointer keeps
+// each pixel's alpha and a 24-bit one is opaque. A short AND mask still
+// leaves the rows past its end transparent: here the 2×2 pointer's top
+// row, which comes last in the bottom-up masks.
+func TestPointerWithoutAndMask(t *testing.T) {
+	white := []byte{0xFF, 0xFF, 0xFF, 0xFF}
+	for _, tc := range []struct {
+		name      string
+		bpp, w, h uint16
+		xor, and  []byte
+		want      []byte // RGBA
+	}{
+		{
+			"32-bit", 32, 4, 1,
+			[]byte{0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0x80}, nil,
+			[]byte{0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0x80},
+		},
+		{
+			"24-bit", 24, 2, 1,
+			[]byte{0, 0, 0, 0xFF, 0xFF, 0xFF}, nil,
+			[]byte{0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF},
+		},
+		{
+			"short mask", 32, 2, 2,
+			slices.Concat(white, white, white, white), []byte{0, 0},
+			[]byte{0xFF, 0xFF, 0xFF, 0, 0xFF, 0xFF, 0xFF, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF},
+		},
+	} {
+		data := slices.Concat(binary.LittleEndian.AppendUint16(nil, tc.bpp), encodeColor(tc.w, tc.h, tc.xor, tc.and))
 		pu, _, err := DecodeNewPointer(slog.Default(), nil, data)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)

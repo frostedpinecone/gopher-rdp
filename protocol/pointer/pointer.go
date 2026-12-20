@@ -185,7 +185,9 @@ func maskLengths(data []byte, large bool) (andLen, xorLen uint64) {
 // 32bpp: a pointer with any non-zero alpha byte has an alpha channel, and
 // its pixels take their alpha as given, so alpha 0 is transparent; in one
 // whose alpha bytes are all 0, a pixel with AND=0 is opaque.
-// Pixels past the end of a mask are transparent.
+// Pixels past the end of a mask are transparent, but a pointer without
+// an AND mask, as KRDP sends, has all its AND bits clear, as FreeRDP
+// reads it.
 func convertMasksToRGBA(buf []byte, w, h, bpp int, xorMask, andMask []byte) (rgba []byte, outBuf []byte) {
 	needed := w * h * 4
 	if cap(buf) < needed {
@@ -199,10 +201,14 @@ func convertMasksToRGBA(buf []byte, w, h, bpp int, xorMask, andMask []byte) (rgb
 	hasInvert := false
 	layout := newMaskLayout(w, h, bpp)
 	alpha := bpp == 32 && hasAlpha(xorMask, w, h)
+	missing := byte(1) // the AND bit past the end of the mask
+	if len(andMask) == 0 {
+		missing = 0
+	}
 	for y := range h {
 		andRow, xorRow := layout.rows(y, andMask, xorMask)
 		for x := range w {
-			px, invert := convertPixel(bpp, xorRow, x, maskBit(andRow, x, 1), alpha)
+			px, invert := convertPixel(bpp, xorRow, x, maskBit(andRow, x, missing), alpha)
 			copy(rgba[(y*w+x)*4:], px[:])
 			invertMask[y*w+x] = invert
 			hasInvert = hasInvert || invert

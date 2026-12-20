@@ -239,9 +239,7 @@ func (g *childGame) handleCursor(payload []byte) {
 		if w <= 0 || h <= 0 || len(rgba) < w*h*4 {
 			return
 		}
-		img := ebiten.NewImage(w, h)
-		img.WritePixels(rgba[:w*h*4])
-		c := &cursor{img: img, hotX: int(le.Uint16(payload[3:5])), hotY: int(le.Uint16(payload[5:7]))}
+		c := &cursor{img: cursorImage(w, h, rgba), hotX: int(le.Uint16(payload[3:5])), hotY: int(le.Uint16(payload[5:7]))}
 		g.cursorCache[le.Uint16(payload[1:3])] = c
 		g.cursor = *c
 	case CursorCached:

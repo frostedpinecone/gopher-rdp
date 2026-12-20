@@ -491,6 +491,13 @@
 - The desktop viewers show the system pointer over the “Disconnected”
   notice. Before, after the session had shown its own pointer, the
   pointer stayed hidden in the window until the session was back.
+- KRDP's pointer shows whole in both viewers. KRDP sends its pointers
+  without an AND mask, which the client read as if every AND bit were
+  set, so every pixel came out transparent: the browser viewer showed
+  no pointer, and the desktop viewers only its white parts. They gave
+  Ebitengine straight-alpha pixels, which it reads as premultiplied, so
+  a transparent pixel's colour still showed, and half-transparent
+  coloured pixels came out too bright.
 - `just test-xrdp` tests the client against xrdp in a Docker image built
   from the repository, checking what the server's X session received.
   The compatibility guide records what works against xrdp and that it

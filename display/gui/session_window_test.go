@@ -3,6 +3,7 @@
 package gui
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -41,8 +42,9 @@ const (
 	// msgSessionMouseX carries one back or forward button event, as
 	// MsgMouseX does.
 	msgSessionMouseX byte = 0x56
-	// msgSessionPointer, sent to the viewer, gives it an opaque 16×16
-	// pointer shape, as a session's pointer update does.
+	// msgSessionPointer, sent to the viewer with a pointer shape encoded
+	// as [EncodeCursorShape] does, gives it to the viewer as a session's
+	// pointer update does.
 	msgSessionPointer byte = 0x57
 )
 
@@ -172,7 +174,7 @@ func runSessionChild(grabKeyboard bool, mode rdp.KeyboardMode) int {
 	g.input = &stdoutSink{}
 	go func() {
 		for {
-			kind, _, err := ReadMsg(os.Stdin, nil)
+			kind, payload, err := ReadMsg(os.Stdin, nil)
 			if err != nil {
 				break
 			}
@@ -180,7 +182,7 @@ func runSessionChild(grabKeyboard bool, mode rdp.KeyboardMode) int {
 			case msgSessionReconnect:
 				client.GetOnReconnected()()
 			case msgSessionPointer:
-				g.setPointer(&rdp.PointerUpdate{Type: rdp.PointerShape, Width: 16, Height: 16, Data: opaqueShape(16, 16)})
+				g.setPointer(sessionPointer(payload))
 			}
 		}
 		g.disconnected.Store(true)
@@ -199,6 +201,16 @@ func runSessionChild(grabKeyboard bool, mode rdp.KeyboardMode) int {
 	default:
 		fmt.Fprintln(os.Stderr, "viewer exited without closing the session")
 		return 1
+	}
+}
+
+// sessionPointer reads a pointer shape encoded as [EncodeCursorShape]
+// does as the update a session sends.
+func sessionPointer(p []byte) *rdp.PointerUpdate {
+	le := binary.LittleEndian
+	return &rdp.PointerUpdate{
+		Type: rdp.PointerShape, CacheIndex: le.Uint16(p[1:]), HotSpotX: le.Uint16(p[3:]), HotSpotY: le.Uint16(p[5:]),
+		Width: le.Uint16(p[7:]), Height: le.Uint16(p[9:]), Data: p[11:],
 	}
 }
 

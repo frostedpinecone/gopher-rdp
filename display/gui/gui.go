@@ -444,9 +444,7 @@ func (g *game) setPointer(u *rdp.PointerUpdate) {
 	case rdp.PointerShape:
 		w, h := int(u.Width), int(u.Height)
 		if w > 0 && h > 0 && len(u.Data) >= w*h*4 {
-			img := ebiten.NewImage(w, h)
-			img.WritePixels(u.Data)
-			g.cursor = cursor{img: img, hotX: int(u.HotSpotX), hotY: int(u.HotSpotY)}
+			g.cursor = cursor{img: cursorImage(w, h, u.Data), hotX: int(u.HotSpotX), hotY: int(u.HotSpotY)}
 		}
 	}
 }
@@ -671,6 +669,14 @@ type cursor struct {
 	img        *ebiten.Image
 	hotX, hotY int
 	hidden     bool
+}
+
+// cursorImage makes the image of a w×h pointer shape from its
+// straight-alpha RGBA pixels. Ebitengine's WritePixels would read them
+// as premultiplied, and a clear pixel that keeps its colour would add
+// it to the screen; NewImageFromImage converts an NRGBA image.
+func cursorImage(w, h int, rgba []byte) *ebiten.Image {
+	return ebiten.NewImageFromImage(&image.NRGBA{Pix: rgba[:w*h*4], Stride: w * 4, Rect: image.Rect(0, 0, w, h)})
 }
 
 // draw shows the pointer on screen and sets the system pointer's mode.

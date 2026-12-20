@@ -301,7 +301,8 @@ and run it again.
   selections, clicks and double clicks, Ctrl+A, Shift+Tab, retries, the
   success notice and Escape in the connection form. They also check extended
   keys, F12 forwarding, the pointer, the debounced resize requests, the
-  system pointer shown while disconnected and the Right Ctrl+F4
+  system pointer shown while disconnected, the pixels drawn for a
+  pointer with clear pixels and the Right Ctrl+F4
   disconnect shortcut in both desktop viewers. Use the [GUI mutation command](#run-a-gui-mutation-case)
   below for individual cases.
 - [GUI keyboard grab cases](../scripts/mutants/gui-keyboard-grab-tests.json)
@@ -465,7 +466,8 @@ and run it again.
   [pointer decoders](../protocol/pointer/convert_test.go)' size limits,
   mask lengths and hot spot, and every step of the mask conversion
   against hashes of its output for each depth, taken before it was split
-  into steps, 32-bit pointers with and without alpha, and the client's
+  into steps, 32-bit pointers with and without alpha, pointers without
+  an AND mask, and the client's
   [slow-path pointer types](../client_receive_test.go).
   [FuzzDecodePointer](../protocol/pointer/pointer_fuzz_test.go)
   checks the size, data and hot spot of every pointer that decodes.

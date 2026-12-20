@@ -662,5 +662,21 @@
     "run": "^TestChildPointerWindow$",
     "old": "\t\t// The session's pointer may have hidden the system one.\n\t\tebiten.SetCursorMode(ebiten.CursorModeVisible)\n",
     "new": "\t\t// The session's pointer may have hidden the system one.\n"
+  },
+  {
+    "name": "Write the single window's pointer pixels unconverted",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionPointerPixelsWindow$",
+    "old": "cursorImage(w, h, u.Data)",
+    "new": "ebiten.NewImageFromImage(&image.RGBA{Pix: u.Data[:w*h*4], Stride: w * 4, Rect: image.Rect(0, 0, w, h)})"
+  },
+  {
+    "name": "Write a child window's pointer pixels unconverted",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildPointerPixelsWindow$",
+    "old": "cursorImage(w, h, rgba)",
+    "new": "ebiten.NewImageFromImage(&image.RGBA{Pix: rgba[:w*h*4], Stride: w * 4, Rect: image.Rect(0, 0, w, h)})"
   }
 ]

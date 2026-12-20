@@ -164,8 +164,8 @@
     "name": "Treat missing AND bits as opaque",
     "file": "protocol/pointer/pointer.go",
     "package": "./protocol/pointer",
-    "old": "maskBit(andRow, x, 1), alpha)",
-    "new": "maskBit(andRow, x, 0), alpha)"
+    "old": "\tmissing := byte(1) // the AND bit past the end of the mask\n",
+    "new": "\tmissing := byte(0) // the AND bit past the end of the mask\n"
   },
   {
     "name": "Read 1bpp masks bottom-up",
@@ -254,5 +254,13 @@
     "run": "^TestPointerAlphaChannel$",
     "old": "\talpha := bpp == 32 && hasAlpha(xorMask, w, h)\n",
     "new": "\talpha := bpp == 32\n"
+  },
+  {
+    "name": "Read a pointer without an AND mask as all set",
+    "file": "protocol/pointer/pointer.go",
+    "package": "./protocol/pointer",
+    "run": "^TestPointerWithoutAndMask$",
+    "old": "\tif len(andMask) == 0 {\n\t\tmissing = 0\n\t}\n",
+    "new": ""
   }
 ]

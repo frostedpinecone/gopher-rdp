@@ -3,6 +3,8 @@
 package gui
 
 import (
+	"image"
+	"image/color"
 	"testing"
 	"time"
 	"unsafe"
@@ -118,7 +120,9 @@ func TestSessionPointerWindow(t *testing.T) {
 		c.t.Fatal(err)
 	}
 	c.focus()
-	c.checkPointerDisconnect(func() { c.send(msgSessionPointer, nil) })
+	c.checkPointerDisconnect(func() {
+		c.send(msgSessionPointer, EncodeCursorShape(1, 0, 0, 16, 16, opaqueShape(16, 16)))
+	})
 }
 
 // TestChildPointerWindow checks the same in a multi-monitor child window,
@@ -129,4 +133,57 @@ func TestChildPointerWindow(t *testing.T) {
 	c := startWindowChild(t, false, rdp.KeyboardScancode)
 	c.focus()
 	c.checkPointerDisconnect(func() { c.send(MsgCursor, EncodeCursorShape(1, 0, 0, 16, 16, opaqueShape(16, 16))) })
+}
+
+// halfClearShape returns a 16×16 pointer shape whose left half is white
+// with alpha 0, as a 32-bit pixel with the AND bit set decodes, and whose
+// right half is opaque red.
+func halfClearShape() []byte {
+	rgba := make([]byte, 0, 16*16*4)
+	for range 16 {
+		for x := range 16 {
+			if x < 8 {
+				rgba = append(rgba, 0xFF, 0xFF, 0xFF, 0)
+			} else {
+				rgba = append(rgba, 0xFF, 0, 0, 0xFF)
+			}
+		}
+	}
+	return rgba
+}
+
+// checkPointerPixels puts the pointer at (100, 100) in a window of the
+// given size, gives the viewer a half-clear shape with send, and checks
+// the drawn pointer: its clear half leaves the black background showing
+// and its other half is red.
+func (c *windowChild) checkPointerPixels(size image.Point, send func(shape []byte)) {
+	c.t.Helper()
+	c.run("mousemove", "--window", c.window, "100", "100")
+	send(EncodeCursorShape(1, 0, 0, 16, 16, halfClearShape()))
+	c.waitPixels(size, []pixelWant{{104, 104, black}, {112, 104, color.NRGBA{0xFF, 0, 0, 0xFF}}})
+}
+
+// TestSessionPointerPixelsWindow checks the pixels the single-window
+// viewer draws for a pointer shape with clear pixels. It runs only
+// through scripts/gui-window-test.sh.
+func TestSessionPointerPixelsWindow(t *testing.T) {
+	requireWindowTest(t)
+	c := startTestProcess(t, windowSessionEnv+"=1")
+	c.window = c.findWindow(`^gopher-rdp$`)
+	if _, err := c.poll(msgSessionReady); err != nil {
+		c.t.Fatal(err)
+	}
+	c.focus()
+	c.checkPointerPixels(image.Pt(sessionTestW, sessionTestH), func(shape []byte) { c.send(msgSessionPointer, shape) })
+	c.disconnect(false)
+}
+
+// TestChildPointerPixelsWindow checks the same in a multi-monitor child
+// window. It runs only through scripts/gui-window-test.sh.
+func TestChildPointerPixelsWindow(t *testing.T) {
+	requireWindowTest(t)
+	c := startWindowChild(t, false, rdp.KeyboardScancode)
+	c.focus()
+	c.checkPointerPixels(image.Pt(windowW, windowH), func(shape []byte) { c.send(MsgCursor, shape) })
+	c.disconnect(false)
 }
