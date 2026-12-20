@@ -574,6 +574,14 @@
   The client read them without resetting its clock, so a reactivation
   that took longer than the heartbeat timeout ended the session, or
   started a reconnect, just after it completed.
+- The client takes the desktop size the server gives in its Demand
+  Active: Confirm Active echoes it, the framebuffer takes it before the
+  server draws, and `OnResize` reports it, after connecting when it
+  differs from the size requested, and after each reactivation. Before,
+  the client kept the size it asked for, and a reactivation reported a
+  resize before reading the server's reply, also when that reply never
+  came, so a refresh a viewer asked for went to the old share. With the
+  graphics pipeline open, its ResetGraphics still sets the size.
 - `just test-xrdp` tests the client against xrdp in a Docker image built
   from the repository, checking what the server's X session received.
   The compatibility guide records what works against xrdp and that it

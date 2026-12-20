@@ -454,5 +454,53 @@
     "run": "^TestCloseWakesClipboardWait$",
     "old": "\tif c.clipHandler != nil {\n\t\tc.clipHandler.Close()\n\t}\n",
     "new": "\tif false && c.clipHandler != nil {\n\t\tc.clipHandler.Close()\n\t}\n"
+  },
+  {
+    "name": "Ignore the server's desktop size",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDrawingOrderReactivation|TestReactivationDesktopSize|TestReactivationGraphicsPipelineSize|TestFirstActivationDesktopSize)$",
+    "old": "\tif len(payload) < 12 || loadHandler(c, &c.egfxHandler) != nil {",
+    "new": "\tif len(payload) < 1200 || loadHandler(c, &c.egfxHandler) != nil {"
+  },
+  {
+    "name": "Let the Demand Active size override the graphics pipeline",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDrawingOrderReactivation|TestReactivationDesktopSize|TestReactivationGraphicsPipelineSize|TestFirstActivationDesktopSize)$",
+    "old": "\tif len(payload) < 12 || loadHandler(c, &c.egfxHandler) != nil {",
+    "new": "\tif len(payload) < 12 || false && loadHandler(c, &c.egfxHandler) != nil {"
+  },
+  {
+    "name": "Skip the resize before finalization",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDrawingOrderReactivation|TestReactivationDesktopSize|TestReactivationGraphicsPipelineSize|TestFirstActivationDesktopSize)$",
+    "old": "\tc.framebufMu.Lock()\n\tif c.framebuf != nil {\n\t\tc.framebuf.Resize(int(c.opts.Width), int(c.opts.Height))\n\t}\n\tc.framebufMu.Unlock()\n\n\tif err := c.handleFinalization(); err != nil {",
+    "new": "\tif err := c.handleFinalization(); err != nil {"
+  },
+  {
+    "name": "Report no size after a reactivation",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDrawingOrderReactivation|TestReactivationDesktopSize|TestReactivationGraphicsPipelineSize|TestFirstActivationDesktopSize)$",
+    "old": "\t// refresh they ask for goes to it.\n\tif fn := loadCallback(c, &c.onResize); fn != nil {\n",
+    "new": "\t// refresh they ask for goes to it.\n\tif fn := loadCallback(c, &c.onResize); false && fn != nil {\n"
+  },
+  {
+    "name": "Report a first connection's size even when unchanged",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDrawingOrderReactivation|TestReactivationDesktopSize|TestReactivationGraphicsPipelineSize|TestFirstActivationDesktopSize)$",
+    "old": "\tif fn := loadCallback(c, &c.onResize); fn != nil && c.desktopChanged {",
+    "new": "\tif fn := loadCallback(c, &c.onResize); fn != nil {"
+  },
+  {
+    "name": "Keep the changed size flag from the last exchange",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestDrawingOrderReactivation|TestReactivationDesktopSize|TestReactivationGraphicsPipelineSize|TestFirstActivationDesktopSize)$",
+    "old": "\tc.serverInputFlags.Store(0)\n\tc.desktopChanged = false\n",
+    "new": "\tc.serverInputFlags.Store(0)\n"
   }
 ]

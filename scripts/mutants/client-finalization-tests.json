@@ -220,7 +220,7 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestDrawingDuringFinalization$",
-    "old": "\tframebuf := NewFramebuffer(int(c.opts.Width), int(c.opts.Height))\n\tc.framebufMu.Lock()\n\tc.framebuf = framebuf\n\tc.framebufMu.Unlock()\n\tc.bitmapCache.Init([orders.NumBitmapCaches]int{600, 600, 2048, 4096, 2048})\n\tc.desktopSaveBuf = new(orders.DesktopSaveCache)\n\treturn c.handleFinalization()\n",
-    "new": "\terr := c.handleFinalization()\n\tframebuf := NewFramebuffer(int(c.opts.Width), int(c.opts.Height))\n\tc.framebufMu.Lock()\n\tc.framebuf = framebuf\n\tc.framebufMu.Unlock()\n\tc.bitmapCache.Init([orders.NumBitmapCaches]int{600, 600, 2048, 4096, 2048})\n\tc.desktopSaveBuf = new(orders.DesktopSaveCache)\n\treturn err\n"
+    "old": "\tframebuf := NewFramebuffer(int(c.opts.Width), int(c.opts.Height))\n\tc.framebufMu.Lock()\n\tc.framebuf = framebuf\n\tc.framebufMu.Unlock()\n\tc.bitmapCache.Init([orders.NumBitmapCaches]int{600, 600, 2048, 4096, 2048})\n\tc.desktopSaveBuf = new(orders.DesktopSaveCache)\n\tif err := c.handleFinalization(); err != nil {\n\t\treturn err\n\t}\n",
+    "new": "\tif err := c.handleFinalization(); err != nil {\n\t\treturn err\n\t}\n\tframebuf := NewFramebuffer(int(c.opts.Width), int(c.opts.Height))\n\tc.framebufMu.Lock()\n\tc.framebuf = framebuf\n\tc.framebufMu.Unlock()\n\tc.bitmapCache.Init([orders.NumBitmapCaches]int{600, 600, 2048, 4096, 2048})\n\tc.desktopSaveBuf = new(orders.DesktopSaveCache)\n"
   }
 ]

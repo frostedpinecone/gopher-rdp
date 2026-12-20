@@ -235,6 +235,9 @@ type Client struct {
 	// Capability Set, which SendMouseX and SendMouseWheel read from
 	// viewer goroutines.
 	serverInputFlags atomic.Uint32
+	// desktopChanged reports that the last Demand Active gave another
+	// desktop size than the session had.
+	desktopChanged bool
 
 	// Reusable send buffer (zero allocs in steady state)
 	sendBuf []byte
@@ -620,7 +623,15 @@ func (c *Client) finalizeConnection() error {
 	c.framebufMu.Unlock()
 	c.bitmapCache.Init([orders.NumBitmapCaches]int{600, 600, 2048, 4096, 2048})
 	c.desktopSaveBuf = new(orders.DesktopSaveCache)
-	return c.handleFinalization()
+	if err := c.handleFinalization(); err != nil {
+		return err
+	}
+	// A server that gave another size than the one requested tells the
+	// viewer, as a reactivation does.
+	if fn := loadCallback(c, &c.onResize); fn != nil && c.desktopChanged {
+		fn(int(c.opts.Width), int(c.opts.Height))
+	}
+	return nil
 }
 
 // startSession starts the receive loop and, when enabled, the heartbeat.
@@ -1542,6 +1553,7 @@ func (c *Client) handleCapabilitiesExchange() error {
 	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "Demand Active", util.Hex8("shareID", da.ShareID), slog.Int("serverCaps", int(da.NumberCapabilities)))
 	c.serverCaps = 0
 	c.serverInputFlags.Store(0)
+	c.desktopChanged = false
 	for _, set := range sets {
 		c.applyServerCapability(set)
 	}
@@ -1558,14 +1570,7 @@ func (c *Client) applyServerCapability(set caps.CapabilitySet) {
 	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "server capability", util.Hex4("type", set.Type), slog.Int("payloadLen", len(payload)))
 	switch set.Type {
 	case caps.TypeBitmap:
-		if len(payload) >= 2 {
-			bpp := int(binary.LittleEndian.Uint16(payload))
-			switch bpp {
-			case 8, 15, 16, 24, 32:
-				c.serverBpp = bpp
-			}
-			c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "server bitmap depth", slog.Int("bpp", bpp))
-		}
+		c.applyServerBitmap(payload)
 	case caps.TypeSurfaceCommands:
 		if len(payload) >= 4 {
 			flags := binary.LittleEndian.Uint32(payload)
@@ -1580,6 +1585,33 @@ func (c *Client) applyServerCapability(set caps.CapabilitySet) {
 			c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "server input flags", util.Hex4("inputFlags", flags))
 		}
 	}
+}
+
+// applyServerBitmap takes the color depth from the server's Bitmap
+// capability (MS-RDPBCGR 2.2.7.1.2) and its desktop size, which Confirm
+// Active then echoes and the framebuffer takes. When the graphics
+// pipeline is open, its ResetGraphics sets the size instead.
+func (c *Client) applyServerBitmap(payload []byte) {
+	if len(payload) >= 2 {
+		bpp := int(binary.LittleEndian.Uint16(payload))
+		switch bpp {
+		case 8, 15, 16, 24, 32:
+			c.serverBpp = bpp
+		}
+		c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "server bitmap depth", slog.Int("bpp", bpp))
+	}
+	if len(payload) < 12 || loadHandler(c, &c.egfxHandler) != nil {
+		return
+	}
+	w, h := binary.LittleEndian.Uint16(payload[8:]), binary.LittleEndian.Uint16(payload[10:])
+	if w == 0 || h == 0 || w == c.opts.Width && h == c.opts.Height {
+		return
+	}
+	c.logPdu.LogAttrs(context.Background(), slog.LevelInfo, "server desktop size",
+		slog.Int("width", int(w)), slog.Int("height", int(h)),
+		slog.Int("requestedWidth", int(c.opts.Width)), slog.Int("requestedHeight", int(c.opts.Height)))
+	c.opts.Width, c.opts.Height = w, h
+	c.desktopChanged = true
 }
 
 // logBitmapCodecs walks the variable-length codec descriptors.
@@ -2359,30 +2391,31 @@ func (e *RedirectError) Unwrap() error {
 func (c *Client) handleReactivation() error {
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "reactivation: waiting for new Demand Active")
 
-	// Reset order state and resize framebuffer BEFORE capabilities exchange.
-	// During finalization, readDecryptedPDU dispatches fast-path order updates
-	// inline — these render the new desktop (taskbar, icons, etc.). If we resize
-	// AFTER finalization, the clear() in Resize wipes everything the server just
-	// drew, and the server won't resend it (it thinks the client already has it).
+	// Reset the order state, then read the new Demand Active, which can
+	// give another desktop size.
 	c.orderState = orders.InitialState()
-	c.framebufMu.Lock()
-	if c.framebuf != nil {
-		c.framebuf.Resize(int(c.opts.Width), int(c.opts.Height))
-	}
-	c.framebufMu.Unlock()
-	if fn := loadCallback(c, &c.onResize); fn != nil {
-		fn(int(c.opts.Width), int(c.opts.Height))
-	}
-
-	// Read the new Demand Active from the server
 	if err := c.handleCapabilitiesExchange(); err != nil {
 		c.log.LogAttrs(context.Background(), slog.LevelError, "reactivation: capabilities exchange failed", slog.Any("err", err))
 		return err
 	}
 
+	// Resize before finalization: readDecryptedPDU draws the new desktop
+	// (taskbar, icons and so on) while it runs, and resizing afterwards
+	// would clear what the server drew, which it does not resend.
+	c.framebufMu.Lock()
+	if c.framebuf != nil {
+		c.framebuf.Resize(int(c.opts.Width), int(c.opts.Height))
+	}
+	c.framebufMu.Unlock()
+
 	if err := c.handleFinalization(); err != nil {
 		c.log.LogAttrs(context.Background(), slog.LevelError, "reactivation: finalization failed", slog.Any("err", err))
 		return err
+	}
+	// Viewers hear of the size once the new share is complete, so a
+	// refresh they ask for goes to it.
+	if fn := loadCallback(c, &c.onResize); fn != nil {
+		fn(int(c.opts.Width), int(c.opts.Height))
 	}
 
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "reactivation complete", slog.Int("width", int(c.opts.Width)), slog.Int("height", int(c.opts.Height)))
@@ -3661,8 +3694,10 @@ func (c *Client) OnPointer(fn func(*PointerUpdate)) {
 }
 
 // OnResize sets the callback invoked after the server completes a
-// session resize (deactivation/reactivation). The new width and height
-// are in pixels.
+// session resize (deactivation/reactivation) or resets the graphics
+// pipeline, and after connecting when the server chose another desktop
+// size than the one requested. The width and height are the server's,
+// in pixels.
 func (c *Client) OnResize(fn func(width, height int)) {
 	c.cbMu.Lock()
 	c.onResize = fn

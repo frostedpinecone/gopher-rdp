@@ -2,11 +2,14 @@ package rdp
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"io"
 	"slices"
 	"testing"
 
+	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
+	"github.com/frostedpinecone/gopher-rdp/protocol/egfx"
 	"github.com/frostedpinecone/gopher-rdp/protocol/orders"
 )
 
@@ -29,8 +32,10 @@ func TestInitialDrawingOrder(t *testing.T) {
 	}
 }
 
-// TestDrawingOrderReactivation checks the reset before the resize
-// callback. The empty in-memory connection ends the exchange at EOF.
+// TestDrawingOrderReactivation checks that a reactivation resets the
+// drawing order state before it reads the server's offer, also when the
+// exchange then fails: the empty in-memory connection ends it at EOF,
+// and a failed exchange reports no resize.
 func TestDrawingOrderReactivation(t *testing.T) {
 	c, _ := captureClient()
 	c.opts.AutoReconnect = false
@@ -38,13 +43,123 @@ func TestDrawingOrderReactivation(t *testing.T) {
 	c.done = make(chan struct{})
 	c.orderState.LastOrderType = 0x1b
 	c.orderState.Bounds.Left = 11
-	var atResize orders.DecoderState
-	c.OnResize(func(_, _ int) { atResize = c.orderState })
+	resized := false
+	c.OnResize(func(_, _ int) { resized = true })
 	if err := c.handleReactivation(); !errors.Is(err, io.EOF) {
 		t.Fatalf("reactivation with no server reply: %v", err)
 	}
-	if atResize != (orders.DecoderState{LastOrderType: 1}) {
-		t.Fatalf("order type %d and bounds %v at resize", atResize.LastOrderType, atResize.Bounds)
+	if c.orderState != (orders.DecoderState{LastOrderType: 1}) {
+		t.Fatalf("order type %d and bounds %v after the failed exchange", c.orderState.LastOrderType, c.orderState.Bounds)
+	}
+	if resized {
+		t.Error("a reactivation that ended at EOF reported a resize")
+	}
+}
+
+// reactivation is a server's reactivation offering a 1024×768 desktop,
+// with a pixel at (1000, 700) drawn before the Font Map.
+func reactivation() []byte {
+	return slices.Concat(rdptest.DesktopDemandActive(1024, 768, 16), rdptest.Synchronize(), rdptest.Cooperate(),
+		rdptest.Frame(1000, 700, 0x5a), rdptest.FontMap())
+}
+
+// TestReactivationDesktopSize reactivates an 800×600 session with a
+// server that offers 1024×768. The framebuffer takes the server's size
+// before finalization, so the pixel drawn during it stays. OnResize
+// reports the size once, after the reactivation, when a refresh it asks
+// for goes on the new share. A second reactivation that ends at EOF
+// reports nothing.
+func TestReactivationDesktopSize(t *testing.T) {
+	c, conn := connectedClient(t)
+	c.logFp = discardLogger
+	c.opts.Width, c.opts.Height = 800, 600
+	c.framebuf = NewFramebuffer(800, 600)
+	c.OnBitmap(func(*BitmapUpdate) {})
+	conn.input.Reset(reactivation())
+	var called [][2]int
+	c.OnResize(func(w, h int) {
+		called = append(called, [2]int{w, h})
+		if conn.input.Len() != 0 || c.shareID.Load() != 0x04030201 {
+			t.Errorf("resize reported on share %#x with %d bytes unread", c.shareID.Load(), conn.input.Len())
+		}
+	})
+	if err := c.handleReactivation(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(called, [][2]int{{1024, 768}}) || c.opts.Width != 1024 || c.opts.Height != 768 {
+		t.Errorf("resize calls %v, session %dx%d, want one 1024x768", called, c.opts.Width, c.opts.Height)
+	}
+	pixels, w, h := c.FramebufferTopDown()
+	if w != 1024 || h != 768 {
+		t.Fatalf("framebuffer %dx%d, want 1024x768", w, h)
+	}
+	if px := pixels[(700*1024+1000)*4:][:3]; bytes.Equal(px, []byte{0, 0, 0}) {
+		t.Error("the pixel drawn during finalization was lost")
+	}
+	called = nil
+	if err := c.handleReactivation(); !errors.Is(err, io.EOF) {
+		t.Fatalf("second reactivation ended with %v, want EOF", err)
+	}
+	if len(called) != 0 {
+		t.Errorf("a failed exchange reported resize %v", called)
+	}
+}
+
+// TestReactivationGraphicsPipelineSize reactivates an 800×600 session
+// whose graphics pipeline is open with a server that offers 1024×768.
+// The pipeline's ResetGraphics sets the size, so the session keeps
+// 800×600.
+func TestReactivationGraphicsPipelineSize(t *testing.T) {
+	c, conn := connectedClient(t)
+	c.logFp = discardLogger
+	c.opts.Width, c.opts.Height = 800, 600
+	c.framebuf = NewFramebuffer(800, 600)
+	c.egfxHandler = egfx.NewHandler(func([]byte) error { return nil }, discardLogger)
+	defer c.egfxHandler.Close()
+	conn.input.Reset(reactivation())
+	var called [][2]int
+	c.OnResize(func(w, h int) { called = append(called, [2]int{w, h}) })
+	if err := c.handleReactivation(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(called, [][2]int{{800, 600}}) || c.framebuf.Width != 800 || c.opts.Width != 800 {
+		t.Errorf("resize calls %v, framebuffer width %d, session width %d, want 800", called, c.framebuf.Width, c.opts.Width)
+	}
+}
+
+// TestFirstActivationDesktopSize runs a first connection's capabilities
+// exchange and finalization with a server that offers 1024×768 when
+// 800×600 was asked for: Confirm Active, the framebuffer and one
+// OnResize take the server's size. Connecting again, as a reconnect
+// does, to a server that keeps 1024×768 reports no resize.
+func TestFirstActivationDesktopSize(t *testing.T) {
+	c, conn := connectedClient(t)
+	c.logFp = discardLogger
+	c.opts.Width, c.opts.Height = 800, 600
+	var called [][2]int
+	c.OnResize(func(w, h int) { called = append(called, [2]int{w, h}) })
+	for i, want := range [][][2]int{{{1024, 768}}, nil} {
+		conn.input.Reset(slices.Concat(rdptest.DesktopDemandActive(1024, 768, 16), rdptest.Synchronize(),
+			rdptest.Cooperate(), rdptest.FontMap()))
+		called = nil
+		if err := c.handleCapabilitiesExchange(); err != nil {
+			t.Fatal(err)
+		}
+		confirm := conn.packets[len(conn.packets)-1]
+		if err := c.finalizeConnection(); err != nil {
+			t.Fatal(err)
+		}
+		if c.framebuf.Width != 1024 || c.framebuf.Height != 768 {
+			t.Errorf("connection %d: framebuffer %dx%d, want 1024x768", i, c.framebuf.Width, c.framebuf.Height)
+		}
+		// receive1BitPerPixel, receive4BitsPerPixel and receive8BitsPerPixel, then the size.
+		size := binary.LittleEndian.AppendUint16(binary.LittleEndian.AppendUint16([]byte{1, 0, 1, 0, 1, 0}, 1024), 768)
+		if !bytes.Contains(confirm, size) {
+			t.Errorf("connection %d: Confirm Active does not echo 1024x768 in its Bitmap capability", i)
+		}
+		if !slices.Equal(called, want) {
+			t.Errorf("connection %d: resize calls %v, want %v", i, called, want)
+		}
 	}
 }
 

@@ -124,8 +124,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestCapabilitiesExchange$",
-    "old": "case 8, 15, 16, 24, 32:\n\t\t\t\tc.serverBpp = bpp",
-    "new": "case 8, 15, 24, 32:\n\t\t\t\tc.serverBpp = bpp"
+    "old": "case 8, 15, 16, 24, 32:\n\t\t\tc.serverBpp = bpp",
+    "new": "case 8, 15, 24, 32:\n\t\t\tc.serverBpp = bpp"
   },
   {
     "name": "Use a previous share ID in the reply",
@@ -148,7 +148,7 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestNewServerWithoutMouseX$",
-    "old": "c.serverInputFlags.Store(0)\n\tfor _, set := range sets {",
-    "new": "for _, set := range sets {"
+    "old": "c.serverInputFlags.Store(0)\n\tc.desktopChanged = false",
+    "new": "c.desktopChanged = false"
   }
 ]

@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/frostedpinecone/gopher-rdp/protocol/ber"
+	"github.com/frostedpinecone/gopher-rdp/protocol/caps"
 	"github.com/frostedpinecone/gopher-rdp/protocol/lic"
 	"github.com/frostedpinecone/gopher-rdp/protocol/mcs"
 	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
@@ -252,6 +253,22 @@ func Reactivate(tb testing.TB, server io.ReadWriter, beforeFontMap ...[]byte) {
 	if err := exchange(server, 2, append(slices.Clone(beforeFontMap), FontMap())...); err != nil {
 		tb.Fatal(err)
 	}
+}
+
+// DesktopDemandActive builds a Demand Active PDU, for share 0x04030201,
+// whose only capability is a Bitmap capability with the server's
+// desktop size and color depth.
+func DesktopDemandActive(width, height, depth uint16) []byte {
+	set := caps.EncodeBitmap(width, height, depth)
+	b := binary.LittleEndian.AppendUint16(nil, u16(6+4+2+2+4+len(set)+4))
+	b = binary.LittleEndian.AppendUint16(b, pdu.TypeDemandActive)
+	b = binary.LittleEndian.AppendUint16(b, 1002)
+	b = append(b, 1, 2, 3, 4)                                // share ID
+	b = binary.LittleEndian.AppendUint16(b, 0)               // lengthSourceDescriptor
+	b = binary.LittleEndian.AppendUint16(b, u16(4+len(set))) // lengthCombinedCapabilities
+	b = append(b, 1, 0, 0, 0)                                // numberCapabilities and padding
+	b = append(b, set...)
+	return SendData(IOChannel, append(b, 5, 6, 7, 8)) // session ID
 }
 
 // DemandActive builds a Demand Active PDU with no optional capabilities.

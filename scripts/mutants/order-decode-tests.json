@@ -20,8 +20,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestDrawingOrderReactivation$",
-    "old": "c.orderState = orders.InitialState()\n\tc.framebufMu.Lock()",
-    "new": "c.framebufMu.Lock()"
+    "old": "c.orderState = orders.InitialState()\n\tif err := c.handleCapabilitiesExchange(); err != nil {",
+    "new": "if err := c.handleCapabilitiesExchange(); err != nil {"
   },
   {
     "name": "Assume DstBlt for the first omitted type",
