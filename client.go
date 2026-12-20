@@ -230,7 +230,8 @@ type Client struct {
 	serverCaps uint32 // bitfield of cap types advertised by server (bit N = type N)
 	serverBpp  int    // server's advertised color depth (15, 16, 24, 32)
 	// serverInputFlags holds the input flags of the server's Input
-	// Capability Set, which SendMouseX reads from viewer goroutines.
+	// Capability Set, which SendMouseX and SendMouseWheel read from
+	// viewer goroutines.
 	serverInputFlags atomic.Uint32
 
 	// Reusable send buffer (zero allocs in steady state)
@@ -4082,10 +4083,15 @@ const maxWheelClicks = 64
 // rotation of 120 units, Windows' WHEEL_DELTA, all in one Input PDU, so
 // that programs that count wheel messages scroll as far as those that
 // add up their rotation. More than maxWheelClicks clicks either way go
-// as that many; no clicks send nothing.
+// as that many; no clicks send nothing. A horizontal turn returns
+// ErrNotSupported, and sends nothing, unless the server's input
+// capabilities announce horizontal wheel events.
 func (c *Client) SendMouseWheel(x, y int, delta int, horizontal bool) error {
 	if c.State() != StateConnected {
 		return ErrNotConnected
+	}
+	if horizontal && c.serverInputFlags.Load()&uint32(caps.InputFlagMouseHWheel) == 0 {
+		return ErrNotSupported
 	}
 	clicks := maxWheelClicks
 	if delta > -maxWheelClicks && delta < maxWheelClicks {

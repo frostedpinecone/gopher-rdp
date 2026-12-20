@@ -62,5 +62,13 @@
     "run": "^TestXrdpBackForward$",
     "old": "binary.LittleEndian.PutUint16(buf[4:6], InputMouseX)",
     "new": "binary.LittleEndian.PutUint16(buf[4:6], InputMouse)"
+  },
+  {
+    "name": "Read the horizontal wheel from the wrong flag",
+    "file": "protocol/caps/caps.go",
+    "package": ".",
+    "run": "^TestXrdpWheel$",
+    "old": "InputFlagMouseHWheel uint16 = 0x0100",
+    "new": "InputFlagMouseHWheel uint16 = 0x0200"
   }
 ]

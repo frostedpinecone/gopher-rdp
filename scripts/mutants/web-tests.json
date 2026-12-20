@@ -168,19 +168,19 @@
     "new": "case 0x02, 0x03:"
   },
   {
-    "name": "Fail the back button on a server without it",
+    "name": "Fail the back button and sideways turns on a server without them",
     "file": "display/web/input.go",
     "package": "./display/web",
-    "run": "^TestViewerInput$",
-    "old": "!errors.Is(err, rdp.ErrNotSupported) {",
-    "new": "!errors.Is(err, nil) {"
+    "run": "^TestPointerNotSupported$",
+    "old": "\tif errors.Is(err, rdp.ErrNotSupported) {\n\t\treturn nil\n\t}",
+    "new": "\tif errors.Is(err, nil) {\n\t\treturn nil\n\t}"
   },
   {
-    "name": "Hide a failed back button",
+    "name": "Hide a failed back button or turn",
     "file": "display/web/input.go",
     "package": "./display/web",
-    "run": "^TestViewerInput$",
-    "old": "if err := client.SendMouseX(x, y, buttons); !errors.Is(err, rdp.ErrNotSupported) {",
-    "new": "if err := client.SendMouseX(x, y, buttons); errors.Is(err, nil) {"
+    "run": "^TestPointerNotSupported$",
+    "old": "\t\treturn nil\n\t}\n\treturn err\n}\n\n// resizeDesktop",
+    "new": "\t\treturn nil\n\t}\n\treturn nil\n}\n\n// resizeDesktop"
   }
 ]

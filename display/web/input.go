@@ -139,20 +139,23 @@ func (s *monitorSession) handlePointer(client inputClient, payload []byte) error
 		y += mon.Y
 	}
 	buttons := binary.LittleEndian.Uint16(payload[5:7])
+	var err error
 	switch payload[0] {
 	case 0x02:
 		return client.SendMouse(x, y, buttons)
 	case 0x0A:
-		// The back and forward buttons, which a server that does not
-		// support extended mouse events never gets.
-		if err := client.SendMouseX(x, y, buttons); !errors.Is(err, rdp.ErrNotSupported) {
-			return err
-		}
+		err = client.SendMouseX(x, y, buttons)
+	default:
+		// The wheel uses the buttons field for a signed 16-bit delta.
+		delta := int(buttons^0x8000) - 0x8000
+		err = client.SendMouseWheel(x, y, delta, payload[7] != 0)
+	}
+	// The back and forward buttons and the horizontal wheel never reach
+	// a server that does not support them.
+	if errors.Is(err, rdp.ErrNotSupported) {
 		return nil
 	}
-	// The wheel uses the buttons field for a signed 16-bit delta.
-	delta := int(buttons^0x8000) - 0x8000
-	return client.SendMouseWheel(x, y, delta, payload[7] != 0)
+	return err
 }
 
 // resizeDesktop applies a local resize or updates the virtual desktop

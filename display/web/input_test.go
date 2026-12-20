@@ -39,6 +39,7 @@ type inputRecorder struct {
 	locks       []rdp.LockKeys
 	mouseX      []string
 	errMouseX   error
+	errWheel    error
 }
 
 // SendLockKeys records the lock keys.
@@ -71,6 +72,9 @@ func (r *inputRecorder) SendKeyboardExtended(key uint16, pressed, extended bool)
 
 // SendMouseWheel records the translated pointer and signed wheel delta.
 func (r *inputRecorder) SendMouseWheel(x, y, delta int, horizontal bool) error {
+	if r.errWheel != nil {
+		return r.errWheel
+	}
 	r.x, r.y, r.delta, r.horizontal = x, y, delta, horizontal
 	r.wheels++
 	return nil
@@ -174,9 +178,7 @@ func TestViewerInput(t *testing.T) {
 		if err := s.handleInput(&r, wheel[:7]); err != nil || r.wheels != 1 {
 			t.Fatalf("partial wheel packet produced %d total events, err %v", r.wheels, err)
 		}
-		// The back button pressed at (5, 10) in the monitor, then a server
-		// that does not support it, which is no error, and another failure,
-		// which is.
+		// The back button pressed at (5, 10) in the monitor.
 		back := []byte{0x0A, 5, 0, 10, 0, 0x01, 0x80}
 		if err := s.handleInput(&r, back); err != nil {
 			t.Fatal(err)
@@ -184,13 +186,28 @@ func TestViewerInput(t *testing.T) {
 		if want := fmt.Sprintf("%d,%d 8001", 5+mon.X, 10+mon.Y); !slices.Equal(r.mouseX, []string{want}) {
 			t.Fatalf("the back button went out as %q, want %q", r.mouseX, want)
 		}
-		r.errMouseX = rdp.ErrNotSupported
-		if err := s.handleInput(&r, back); err != nil {
-			t.Errorf("a server without extended mouse events made the back button fail: %v", err)
+	}
+}
+
+// TestPointerNotSupported sends the back button and a horizontal wheel
+// turn to a server that supports neither: the session drops them without
+// an error, and reports other failures.
+func TestPointerNotSupported(t *testing.T) {
+	var s monitorSession
+	messages := map[string][]byte{
+		"the back button":   {0x0A, 5, 0, 10, 0, 0x01, 0x80},
+		"a horizontal turn": {0x03, 5, 0, 10, 0, 0x88, 0xff, 1},
+	}
+	r := inputRecorder{errMouseX: rdp.ErrNotSupported, errWheel: rdp.ErrNotSupported}
+	for name, msg := range messages {
+		if err := s.handleInput(&r, msg); err != nil {
+			t.Errorf("a server without %s made it fail: %v", name, err)
 		}
-		r.errMouseX = io.ErrClosedPipe
-		if err := s.handleInput(&r, back); !errors.Is(err, io.ErrClosedPipe) {
-			t.Errorf("a failed send of the back button returned %v", err)
+	}
+	r.errMouseX, r.errWheel = io.ErrClosedPipe, io.ErrClosedPipe
+	for name, msg := range messages {
+		if err := s.handleInput(&r, msg); !errors.Is(err, io.ErrClosedPipe) {
+			t.Errorf("a failed send of %s returned %v", name, err)
 		}
 	}
 }

@@ -171,13 +171,16 @@ func putPointer(buf []byte, off int) {
 const (
 	InputFlagScancodes uint16 = 0x0001 // INPUT_FLAG_SCANCODES
 	InputFlagMouseX    uint16 = 0x0004 // INPUT_FLAG_MOUSEX: back and forward buttons
+	// InputFlagMouseHWheel is TS_INPUT_FLAG_MOUSE_HWHEEL: horizontal
+	// wheel events.
+	InputFlagMouseHWheel uint16 = 0x0100
 )
 
-// putInput advertises scan codes, the back and forward buttons and the
-// keyboard layout.
+// putInput advertises scan codes, the back and forward buttons, the
+// horizontal wheel and the keyboard layout.
 func putInput(buf []byte, off int) {
 	putCapHeader(buf, off, TypeInput, inputSize)
-	binary.LittleEndian.PutUint16(buf[off+4:], InputFlagScancodes|InputFlagMouseX)
+	binary.LittleEndian.PutUint16(buf[off+4:], InputFlagScancodes|InputFlagMouseX|InputFlagMouseHWheel)
 	binary.LittleEndian.PutUint32(buf[off+8:], 0x00000409) // keyboardLayout
 	binary.LittleEndian.PutUint32(buf[off+12:], 4)         // keyboardType
 	binary.LittleEndian.PutUint32(buf[off+20:], 12)        // keyboardFunctionKey

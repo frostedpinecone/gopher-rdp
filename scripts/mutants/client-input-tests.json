@@ -348,7 +348,31 @@
     "file": "protocol/caps/caps.go",
     "package": "./protocol/caps",
     "run": "^TestEncodeInputFlags$",
-    "old": "InputFlagScancodes|InputFlagMouseX)",
-    "new": "InputFlagScancodes)"
+    "old": "InputFlagScancodes|InputFlagMouseX|",
+    "new": "InputFlagScancodes|"
+  },
+  {
+    "name": "Turn sideways on a server without the horizontal wheel",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHorizontalWheelUnsupported$",
+    "old": "if horizontal && c.serverInputFlags.Load()&uint32(caps.InputFlagMouseHWheel) == 0 {",
+    "new": "if false {"
+  },
+  {
+    "name": "Refuse vertical turns without the horizontal wheel",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestHorizontalWheelUnsupported$",
+    "old": "if horizontal && c.serverInputFlags.Load()&uint32(caps.InputFlagMouseHWheel) == 0 {",
+    "new": "if c.serverInputFlags.Load()&uint32(caps.InputFlagMouseHWheel) == 0 {"
+  },
+  {
+    "name": "Announce no horizontal wheel",
+    "file": "protocol/caps/caps.go",
+    "package": "./protocol/caps",
+    "run": "^TestEncodeInputFlags$",
+    "old": "InputFlagMouseX|InputFlagMouseHWheel)",
+    "new": "InputFlagMouseX)"
   }
 ]

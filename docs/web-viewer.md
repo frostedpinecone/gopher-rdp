@@ -51,8 +51,8 @@ need those options.
   page also sends emoji, characters composed with dead keys, text from
   input methods such as those for Chinese and Japanese, and text from
   mobile keyboards; a hidden text field holds the focus for them.
-- The mouse's back and forward buttons go to the session when its
-  server supports them. Over the desktop the page keeps the browser from
+- Sideways scrolling and the mouse's back and forward buttons go to the
+  session when its server supports them. Over the desktop the page keeps the browser from
   going back or forward on them, as checked in Chromium.
 - The page gives the session the local Caps Lock, Num Lock and Scroll
   Lock states with the first key press, click or pointer move after it

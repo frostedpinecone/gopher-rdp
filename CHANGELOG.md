@@ -439,6 +439,11 @@
   extended mouse events and returns `ErrNotSupported` for a server whose
   input capabilities leave them out; the client announces them in its
   own.
+- Sideways wheel turns go only to a server whose input capabilities
+  announce horizontal wheel events, which the client now announces in
+  its own; for any other server `SendMouseWheel` returns
+  `ErrNotSupported`, which both viewers drop. Before, every server got
+  them.
 - In Unicode mode the browser viewer sends emoji typed from the keyboard,
   characters composed with dead keys, input methods' text and text from
   mobile keyboards. Before, it dropped them all.

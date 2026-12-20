@@ -64,7 +64,8 @@ func TestSendMouseClamps(t *testing.T) {
 // TestSendMouseWheel checks that each click goes as its own event of
 // 120 units, a nine-bit two's complement rotation with PTRFLAGS_WHEEL
 // (0x0200) or PTRFLAGS_HWHEEL (0x0400), at most 64 a call, at the
-// clamped position.
+// clamped position, to a server that announces horizontal wheel events
+// (TS_INPUT_FLAG_MOUSE_HWHEEL, 0x0100).
 func TestSendMouseWheel(t *testing.T) {
 	for _, tc := range []struct {
 		delta      int
@@ -81,6 +82,7 @@ func TestSendMouseWheel(t *testing.T) {
 		{math.MinInt, true, 64, 0x0400 | 0x0100 | 0x88},
 	} {
 		c, conn := connectedClient(t)
+		c.serverInputFlags.Store(0x0100)
 		if err := c.SendMouseWheel(-1, 70000, tc.delta, tc.horizontal); err != nil {
 			t.Fatal(err)
 		}
@@ -98,6 +100,23 @@ func TestSendMouseWheel(t *testing.T) {
 	c, conn := connectedClient(t)
 	if err := c.SendMouseWheel(10, 10, 0, false); err != nil || len(conn.packets) != 0 {
 		t.Errorf("no wheel clicks sent %d packets, %v, want none", len(conn.packets), err)
+	}
+}
+
+// TestHorizontalWheelUnsupported turns the wheel sideways on a server
+// whose input capabilities leave out TS_INPUT_FLAG_MOUSE_HWHEEL
+// (0x0100): the client refuses without sending, and still sends a
+// vertical turn.
+func TestHorizontalWheelUnsupported(t *testing.T) {
+	c, conn := connectedClient(t)
+	c.applyServerCapability(caps.CapabilitySet{Type: caps.TypeInput, Payload: []byte{0x3d, 0x00, 0, 0}})
+	for _, delta := range []int{1, -1, 0} {
+		if err := c.SendMouseWheel(10, 10, delta, true); !errors.Is(err, ErrNotSupported) || len(conn.packets) != 0 {
+			t.Fatalf("a horizontal turn of %d returned %v and sent %d packets", delta, err, len(conn.packets))
+		}
+	}
+	if err := c.SendMouseWheel(10, 10, 1, false); err != nil || len(conn.packets) != 1 {
+		t.Errorf("a vertical turn returned %v and sent %d packets, want one", err, len(conn.packets))
 	}
 }
 

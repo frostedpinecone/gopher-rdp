@@ -333,8 +333,9 @@ and run it again.
   layout a [replacement connection](../client_layout_test.go) announces
   after a multi-monitor resize, the Pause sequence and lock keys'
   Synchronize event the client sends, and the back and forward buttons'
-  extended mouse events, which the client sends only to a server that
-  announces them and announces in its own input capabilities.
+  extended mouse events and sideways wheel turns, which the client sends
+  only to a server that announces them and announces in its own input
+  capabilities.
 - [Connection cases](../scripts/mutants/client-connect-tests.json) check
   the order of TLS and CredSSP retries, the TLS-only and legacy fallbacks,
   refused credentials, certificate checks, the TLS time limit and that
@@ -503,8 +504,8 @@ and run it again.
   [FuzzScardIOCTL](../protocol/rdpdr/scard_fuzz_test.go) checks the
   reply to any smart card call.
 - [Web cases](../scripts/mutants/web-tests.json) cover control messages,
-  reporting of failed page writes, and the back and forward buttons,
-  which fail quietly on a server without them.
+  reporting of failed page writes, and the back and forward buttons and
+  sideways turns, which fail quietly on a server without them.
 - [Viewer cases](../scripts/mutants/web-viewer-tests.json) check microphone
   conversion, clipboard image ownership and waits for the server to take
   an offer, keyboard, Pause, lock key and wheel events, display sizes and
