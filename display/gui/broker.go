@@ -487,10 +487,11 @@ func (s *brokerState) registerBrokerCallbacks() {
 	})
 	// The windows share text only; one of them writes the local clipboard.
 	display.CheckClipboard(s.log)
+	s.client.OnClipboardText(s.remoteClipboardText)
+	// A copy the session reported before this runs comes at once.
 	s.client.OnClipboardUpdate(func(hasText, hasImage bool) {
 		s.logError("clipboard request failed", display.FetchRemoteClipboard(s.client, hasText, hasImage, false))
 	})
-	s.client.OnClipboardText(s.remoteClipboardText)
 	// Audio goes to the primary monitor's child only, to play once.
 	s.client.OnAudioData(func(sample *rdpsnd.AudioSample) {
 		s.sendToPrimary(MsgAudio, EncodeAudio(sample.Format.Channels, sample.Format.SamplesPerSec,

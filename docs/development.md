@@ -224,8 +224,9 @@ and run it again.
   put the colors, text that ends at its NUL, and the line breaks read
   from the local clipboard. They check that a wait for the server to take
   an offer ends on its reply, that one copy offers text and image
-  together, and that a new Monitor Ready, a local copy and a request's
-  timeout each clear the requests that would otherwise wait forever.
+  together, that a new Monitor Ready, a local copy and a request's
+  timeout each clear the requests that would otherwise wait forever, and
+  that the client keeps a copy reported before its callback is set.
 - [Display cases](../scripts/mutants/display-tests.json) cover pixel conversion,
   monitor clipping and WebSocket frames, and the clipboard helpers: the
   Wayland text types, the helpers detected, and the messages that mean

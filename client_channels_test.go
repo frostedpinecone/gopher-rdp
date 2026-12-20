@@ -407,3 +407,47 @@ func TestClipboardSurvivesReconnect(t *testing.T) {
 		t.Errorf("after a reconnect the clipboard state is %+v, want sharing off and the copied text", s)
 	}
 }
+
+// serverTextCopy is a server Format List, in short format names,
+// offering CF_UNICODETEXT (13): header type 2, flags 0, length 36, then
+// the format ID and a 32-byte empty name.
+var serverTextCopy = append([]byte{0x02, 0x00, 0x00, 0x00, 36, 0, 0, 0, 13, 0, 0, 0}, make([]byte, 32)...)
+
+// TestClipboardUpdateSetLate reports a copy made in the session before
+// the viewer set its OnClipboardUpdate callback, as the desktop viewers
+// do once Connect has returned: the callback set next gets it, once. A
+// local copy made meanwhile replaces it, so a callback set after that
+// gets nothing.
+func TestClipboardUpdateSetLate(t *testing.T) {
+	for _, local := range []struct {
+		name string
+		copy func(*Client) error
+	}{
+		{"none", nil},
+		{"text", func(c *Client) error { return c.SetClipboard("local") }},
+		{"image", func(c *Client) error { return c.SetClipboardImage([]byte{0x89, 'P', 'N', 'G'}) }},
+		{"text and image", func(c *Client) error { return c.SetClipboardData("local", []byte{0x89, 'P', 'N', 'G'}) }},
+	} {
+		t.Run(local.name, func(t *testing.T) {
+			c, _ := connectedClient(t)
+			c.channelMap = map[uint16]string{1004: "cliprdr"}
+			c.setupClipboard()
+			c.clipHandler.ProcessPDU(serverTextCopy)
+			if local.copy != nil {
+				if err := local.copy(c); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var reports []string
+			c.OnClipboardUpdate(func(text, image bool) { reports = append(reports, fmt.Sprintf("text=%t image=%t", text, image)) })
+			c.OnClipboardUpdate(func(bool, bool) { reports = append(reports, "again") })
+			want := []string{"text=true image=false"}
+			if local.copy != nil {
+				want = nil
+			}
+			if !slices.Equal(reports, want) {
+				t.Errorf("the late callbacks got %q, want %q", reports, want)
+			}
+		})
+	}
+}

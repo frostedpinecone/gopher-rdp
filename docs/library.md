@@ -185,7 +185,11 @@ func WritePNG(dst io.Writer, client *rdp.Client) error {
 ### Exchange clipboard data
 
 Enable clipboard sharing only with consent. `OnClipboardUpdate` reports
-the available formats. After a user requests a paste, use
+the available formats. When the session reports a copy before you set
+the callback, as it can for a copy made before you connected, the
+callback gets it when you set it, unless you have offered local data
+since; set `OnClipboardText` and `OnClipboardImage` first. After a user
+requests a paste, use
 `RequestClipboard` or `RequestClipboardImage`. The response arrives later
 via `OnClipboardText` or `OnClipboardImage` (PNG). To offer data to the
 remote session, use `SetClipboard` or `SetClipboardImage`, or

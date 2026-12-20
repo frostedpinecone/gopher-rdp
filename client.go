@@ -291,6 +291,9 @@ type Client struct {
 	onReconnectTry    func(ReconnectAttempt)
 	onReconnected     func()
 	onClipboardUpdate func(hasText, hasImage bool)
+	// clipUnreported holds a remote copy that found no OnClipboardUpdate
+	// callback, for the callback set next; a local copy drops it.
+	clipUnreported    *clipFormats
 	onClipboardText   func(text string)
 	onClipboardImage  func(pngData []byte)
 	onAudioData       func(*rdpsnd.AudioSample)
@@ -3664,10 +3667,47 @@ func (c *Client) GetOnReconnected() func() { return loadCallback(c, &c.onReconne
 // OnClipboardUpdate sets the callback invoked when the remote clipboard
 // changes. hasText is true if the server advertises CF_UNICODETEXT;
 // hasImage is true if the server advertises CF_DIB. Call
-// RequestClipboard / RequestClipboardImage to fetch the data.
+// RequestClipboard / RequestClipboardImage to fetch the data. A copy the
+// server reported before any callback was set, and that no local copy
+// has replaced since, goes to fn at once: set OnClipboardText and
+// OnClipboardImage first.
 func (c *Client) OnClipboardUpdate(fn func(hasText, hasImage bool)) {
 	c.cbMu.Lock()
 	c.onClipboardUpdate = fn
+	unreported := c.clipUnreported
+	if fn != nil {
+		c.clipUnreported = nil
+	}
+	c.cbMu.Unlock()
+	if fn != nil && unreported != nil {
+		fn(unreported.hasText, unreported.hasImage)
+	}
+}
+
+// clipFormats holds the formats a remote copy offers.
+type clipFormats struct{ hasText, hasImage bool }
+
+// reportRemoteCopy passes a remote copy's formats to the OnClipboardUpdate
+// callback, or keeps them for the callback set next: the desktop viewers
+// set theirs once Connect has returned, after the server may have
+// reported a copy made in the session before.
+func (c *Client) reportRemoteCopy(hasText, hasImage bool) {
+	c.cbMu.Lock()
+	fn := c.onClipboardUpdate
+	if fn == nil {
+		c.clipUnreported = &clipFormats{hasText, hasImage}
+	}
+	c.cbMu.Unlock()
+	if fn != nil {
+		fn(hasText, hasImage)
+	}
+}
+
+// forgetRemoteCopy drops a remote copy kept for a later callback: a local
+// copy is newer.
+func (c *Client) forgetRemoteCopy() {
+	c.cbMu.Lock()
+	c.clipUnreported = nil
 	c.cbMu.Unlock()
 }
 
@@ -3796,6 +3836,7 @@ func (c *Client) SetClipboard(text string) error {
 	if clip == nil {
 		return ErrNotConnected
 	}
+	c.forgetRemoteCopy()
 	return clip.SetLocalClipboard(text)
 }
 
@@ -3807,6 +3848,7 @@ func (c *Client) SetClipboardImage(pngData []byte) error {
 	if clip == nil {
 		return ErrNotConnected
 	}
+	c.forgetRemoteCopy()
 	return clip.SetLocalImage(pngData)
 }
 
@@ -3818,6 +3860,7 @@ func (c *Client) SetClipboardData(text string, pngData []byte) error {
 	if clip == nil {
 		return ErrNotConnected
 	}
+	c.forgetRemoteCopy()
 	return clip.SetLocalData(text, pngData)
 }
 

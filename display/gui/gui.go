@@ -450,11 +450,6 @@ func (g *game) registerSession() {
 // registerClipboard bridges the remote clipboard to the local one.
 func (g *game) registerClipboard() {
 	display.CheckClipboard(g.log)
-	g.client.OnClipboardUpdate(func(hasText, hasImage bool) {
-		g.log.LogAttrs(context.Background(), slog.LevelInfo, "clipboard update from remote",
-			slog.Bool("hasText", hasText), slog.Bool("hasImage", hasImage))
-		g.logError("clipboard request failed", display.FetchRemoteClipboard(g.client, hasText, hasImage, true))
-	})
 	g.client.OnClipboardText(func(text string) {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "clipboard text from remote", slog.Int("chars", len(text)))
 		g.clip.writeRemoteText(text)
@@ -462,6 +457,13 @@ func (g *game) registerClipboard() {
 	g.client.OnClipboardImage(func(pngData []byte) {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "clipboard image from remote", slog.Int("bytes", len(pngData)))
 		g.clip.writeRemoteImage(pngData)
+	})
+	// Last, since a copy the session reported before this runs comes at
+	// once and is requested from the callbacks above.
+	g.client.OnClipboardUpdate(func(hasText, hasImage bool) {
+		g.log.LogAttrs(context.Background(), slog.LevelInfo, "clipboard update from remote",
+			slog.Bool("hasText", hasText), slog.Bool("hasImage", hasImage))
+		g.logError("clipboard request failed", display.FetchRemoteClipboard(g.client, hasText, hasImage, true))
 	})
 }
 

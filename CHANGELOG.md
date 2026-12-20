@@ -453,6 +453,10 @@
   request held every later copy back for the rest of the session. A
   local copy also drops remote data still on its way, so that it cannot
   overwrite the newer copy.
+- Text copied in the session before the desktop viewer connected reaches
+  the local clipboard: the client keeps a copy the session reports before
+  `OnClipboardUpdate` is set, which the desktop viewers set once
+  connected, and reports it when the callback is set.
 
 ## Inherited upstream history
 

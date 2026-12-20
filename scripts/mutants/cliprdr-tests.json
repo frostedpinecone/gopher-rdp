@@ -566,5 +566,61 @@
     "run": "^TestLocalCopyDropsRemoteReply$",
     "old": "\th.discardPending = h.pendingFormat != 0\n\th.mu.Unlock()\n\treturn h.announce()",
     "new": "\th.discardPending = false && h.pendingFormat != 0\n\th.mu.Unlock()\n\treturn h.announce()"
+  },
+  {
+    "name": "Report no copy that came before the callback",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestClipboardUpdateSetLate$",
+    "old": "\tif fn != nil && unreported != nil {",
+    "new": "\tif false && fn != nil && unreported != nil {"
+  },
+  {
+    "name": "Report the early copy to every later callback",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestClipboardUpdateSetLate$",
+    "old": "\tif fn != nil {\n\t\tc.clipUnreported = nil\n\t}",
+    "new": "\tif false {\n\t\tc.clipUnreported = nil\n\t}"
+  },
+  {
+    "name": "Keep no copy that found no callback",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestClipboardUpdateSetLate$",
+    "old": "\t\tc.clipUnreported = &clipFormats{hasText, hasImage}\n",
+    "new": "\t\t_ = clipFormats{hasText, hasImage}\n"
+  },
+  {
+    "name": "Report the early copy's formats swapped",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestClipboardUpdateSetLate$",
+    "old": "fn(unreported.hasText, unreported.hasImage)",
+    "new": "fn(unreported.hasImage, unreported.hasText)"
+  },
+  {
+    "name": "Report a remote copy older than local text",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestClipboardUpdateSetLate$",
+    "old": "\tc.forgetRemoteCopy()\n\treturn clip.SetLocalClipboard(text)",
+    "new": "\treturn clip.SetLocalClipboard(text)"
+  },
+  {
+    "name": "Report a remote copy older than a local image",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestClipboardUpdateSetLate$",
+    "old": "\tc.forgetRemoteCopy()\n\treturn clip.SetLocalImage(pngData)",
+    "new": "\treturn clip.SetLocalImage(pngData)"
+  },
+  {
+    "name": "Report a remote copy older than local data",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestClipboardUpdateSetLate$",
+    "old": "\tc.forgetRemoteCopy()\n\treturn clip.SetLocalData(text, pngData)",
+    "new": "\treturn clip.SetLocalData(text, pngData)"
   }
 ]

@@ -426,11 +426,7 @@ func (c *Client) setupClipboard() {
 	}, c.log.With("component", "CLIPRDR"))
 	clip.Restore(c.clipState)
 	storeHandler(c, &c.clipHandler, clip)
-	c.clipHandler.OnRemoteCopy(func(hasText, hasImage bool) {
-		if fn := loadCallback(c, &c.onClipboardUpdate); fn != nil {
-			fn(hasText, hasImage)
-		}
-	})
+	c.clipHandler.OnRemoteCopy(c.reportRemoteCopy)
 	c.clipHandler.OnTextData(func(text string) {
 		if fn := loadCallback(c, &c.onClipboardText); fn != nil {
 			fn(text)
