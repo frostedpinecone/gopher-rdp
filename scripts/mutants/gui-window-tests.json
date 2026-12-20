@@ -76,16 +76,16 @@
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildWindow$|^TestSessionWindow$",
-    "old": "{ebiten.MouseButtonLeft, pdu.PtrFlagsButton1},",
-    "new": "{ebiten.MouseButtonLeft, pdu.PtrFlagsButton2},"
+    "old": "{ebiten.MouseButtonLeft, pdu.PtrFlagsButton1, false},",
+    "new": "{ebiten.MouseButtonLeft, pdu.PtrFlagsButton2, false},"
   },
   {
     "name": "Send button presses without the down flag",
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildWindow$|^TestSessionWindow$",
-    "old": "sink.mouse(x, y, pdu.PtrFlagsDown|b.flag)",
-    "new": "sink.mouse(x, y, b.flag)"
+    "old": "send, down := sink.mouse, pdu.PtrFlagsDown",
+    "new": "send, down := sink.mouse, uint16(0)"
   },
   {
     "name": "Request a new size without the debounce",
@@ -606,5 +606,45 @@
     "run": "^TestChildWindow$|^TestSessionWindow$",
     "old": "wheelSteps(&s.wheelY, wy)",
     "new": "wheelSteps(&s.wheelY, -wy)"
+  },
+  {
+    "name": "Send the back button as forward",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "{ebiten.MouseButton3, pdu.PtrXFlagsButton1, true}, // back",
+    "new": "{ebiten.MouseButton3, pdu.PtrXFlagsButton2, true}, // back"
+  },
+  {
+    "name": "Ignore the forward button",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "\t{ebiten.MouseButton4, pdu.PtrXFlagsButton2, true}, // forward\n",
+    "new": ""
+  },
+  {
+    "name": "Send back and forward as ordinary buttons",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "send, down = sink.mouseX, pdu.PtrXFlagsDown",
+    "new": "send, down = sink.mouse, pdu.PtrXFlagsDown"
+  },
+  {
+    "name": "Press back and forward without the down flag",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "send, down = sink.mouseX, pdu.PtrXFlagsDown",
+    "new": "send, down = sink.mouseX, 0"
+  },
+  {
+    "name": "Send back and forward to the broker as ordinary buttons",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$",
+    "old": "s.g.sendMsg(MsgMouseX, EncodeMouse(x, y, flags))",
+    "new": "s.g.sendMsg(MsgMouse, EncodeMouse(x, y, flags))"
   }
 ]

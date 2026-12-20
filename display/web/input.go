@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/binary"
+	"errors"
 	"slices"
 	"time"
 
@@ -23,6 +24,7 @@ type inputClient interface {
 	SendPause() error
 	SendLockKeys(keys rdp.LockKeys) error
 	SendMouse(x, y int, buttons uint16) error
+	SendMouseX(x, y int, flags uint16) error
 	SendMouseWheel(x, y, delta int, horizontal bool) error
 	Resize(width, height int) error
 	ResizeMulti(monitors []disp.MonitorLayout) error
@@ -44,7 +46,7 @@ func (s *monitorSession) handleInput(client inputClient, payload []byte) error {
 	switch payload[0] {
 	case 0x01, 0x06:
 		return handleKey(client, payload)
-	case 0x02, 0x03:
+	case 0x02, 0x03, 0x0A:
 		return s.handlePointer(client, payload)
 	case 0x04:
 		if len(payload) < 5 {
@@ -137,8 +139,16 @@ func (s *monitorSession) handlePointer(client inputClient, payload []byte) error
 		y += mon.Y
 	}
 	buttons := binary.LittleEndian.Uint16(payload[5:7])
-	if !wheel {
+	switch payload[0] {
+	case 0x02:
 		return client.SendMouse(x, y, buttons)
+	case 0x0A:
+		// The back and forward buttons, which a server that does not
+		// support extended mouse events never gets.
+		if err := client.SendMouseX(x, y, buttons); !errors.Is(err, rdp.ErrNotSupported) {
+			return err
+		}
+		return nil
 	}
 	// The wheel uses the buttons field for a signed 16-bit delta.
 	delta := int(buttons^0x8000) - 0x8000

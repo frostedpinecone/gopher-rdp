@@ -337,42 +337,45 @@ func (s *brokerState) forwardClipboardText(
 	}
 }
 
+// inputSizes holds the smallest payload of each child input message.
+var inputSizes = map[byte]int{
+	MsgKeyboard: 4, MsgLockKeys: 1, MsgUnicodeInput: 4, MsgMouse: 6, MsgMouseX: 6, MsgWheel: 7,
+}
+
 // forwardInput sends a child window's input message to sink, moving its
 // positions from the window to the virtual desktop at (monX, monY). It
 // reports whether the message was input, valid or not.
 func forwardInput(sink inputSink, msgType byte, payload []byte, monX, monY int) bool {
+	size, ok := inputSizes[msgType]
+	if !ok {
+		return false
+	}
+	if len(payload) < size {
+		return true
+	}
 	switch msgType {
 	case MsgKeyboard:
-		if len(payload) >= 4 {
-			scancode, flags := DecodeKeyboard(payload)
-			switch {
-			case flags&pdu.KbdFlagsExtended1 == 0:
-				sink.key(scancode, flags&pdu.KbdFlagsRelease == 0, flags&pdu.KbdFlagsExtended != 0)
-			case flags&pdu.KbdFlagsRelease == 0:
-				sink.pause()
-			}
+		scancode, flags := DecodeKeyboard(payload)
+		switch {
+		case flags&pdu.KbdFlagsExtended1 == 0:
+			sink.key(scancode, flags&pdu.KbdFlagsRelease == 0, flags&pdu.KbdFlagsExtended != 0)
+		case flags&pdu.KbdFlagsRelease == 0:
+			sink.pause()
 		}
 	case MsgLockKeys:
-		if len(payload) >= 1 {
-			sink.lockKeys(rdp.LockKeys(payload[0]))
-		}
+		sink.lockKeys(rdp.LockKeys(payload[0]))
 	case MsgUnicodeInput:
-		if len(payload) >= 4 {
-			unit, flags := DecodeUnicode(payload)
-			sink.unicode(unit, flags&pdu.KbdFlagsRelease == 0)
-		}
+		unit, flags := DecodeUnicode(payload)
+		sink.unicode(unit, flags&pdu.KbdFlagsRelease == 0)
 	case MsgMouse:
-		if len(payload) >= 6 {
-			x, y, buttons := DecodeMouse(payload)
-			sink.mouse(monX+x, monY+y, buttons)
-		}
+		x, y, buttons := DecodeMouse(payload)
+		sink.mouse(monX+x, monY+y, buttons)
+	case MsgMouseX:
+		x, y, flags := DecodeMouse(payload)
+		sink.mouseX(monX+x, monY+y, flags)
 	case MsgWheel:
-		if len(payload) >= 7 {
-			x, y, steps, horizontal := DecodeWheel(payload)
-			sink.wheel(monX+x, monY+y, steps, horizontal)
-		}
-	default:
-		return false
+		x, y, steps, horizontal := DecodeWheel(payload)
+		sink.wheel(monX+x, monY+y, steps, horizontal)
 	}
 	return true
 }

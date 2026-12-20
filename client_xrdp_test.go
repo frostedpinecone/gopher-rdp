@@ -233,3 +233,21 @@ func TestXrdpWheel(t *testing.T) {
 		})
 	}
 }
+
+// TestXrdpBackForward presses the back and forward buttons over the test
+// window: X reports them as buttons 8 and 9.
+func TestXrdpBackForward(t *testing.T) {
+	s := xrdptest.Start(t)
+	c := xrdpClient(t, s, nil)
+	if err := c.SendMouse(100, 100, 0x0800); err != nil { // PTRFLAGS_MOVE
+		t.Fatal(err)
+	}
+	for _, button := range []uint16{0x0001, 0x0002} { // PTRXFLAGS_BUTTON1, back, and 2, forward
+		for _, down := range []uint16{0x8000, 0} { // PTRXFLAGS_DOWN, then the release
+			if err := c.SendMouseX(100, 100, button|down); err != nil {
+				t.Fatalf("SendMouseX %#04x: %v", button|down, err)
+			}
+		}
+	}
+	expectPresses(t, s, "button 8", "button 9")
+}

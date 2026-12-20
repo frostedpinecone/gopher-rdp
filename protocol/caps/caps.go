@@ -166,10 +166,18 @@ func putPointer(buf []byte, off int) {
 	binary.LittleEndian.PutUint16(buf[off+8:], 20) // pointerCacheSize
 }
 
-// putInput advertises scan codes and the keyboard layout.
+// Input capability flags (MS-RDPBCGR 2.2.7.1.6) that either side sets
+// for the input events it supports.
+const (
+	InputFlagScancodes uint16 = 0x0001 // INPUT_FLAG_SCANCODES
+	InputFlagMouseX    uint16 = 0x0004 // INPUT_FLAG_MOUSEX: back and forward buttons
+)
+
+// putInput advertises scan codes, the back and forward buttons and the
+// keyboard layout.
 func putInput(buf []byte, off int) {
 	putCapHeader(buf, off, TypeInput, inputSize)
-	binary.LittleEndian.PutUint16(buf[off+4:], 0x0001)     // inputFlags = INPUT_FLAG_SCANCODES
+	binary.LittleEndian.PutUint16(buf[off+4:], InputFlagScancodes|InputFlagMouseX)
 	binary.LittleEndian.PutUint32(buf[off+8:], 0x00000409) // keyboardLayout
 	binary.LittleEndian.PutUint32(buf[off+12:], 4)         // keyboardType
 	binary.LittleEndian.PutUint32(buf[off+20:], 12)        // keyboardFunctionKey

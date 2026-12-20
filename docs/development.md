@@ -124,8 +124,9 @@ just test-pcscd
 The page tests load the web viewer's page in headless Chromium, driven
 over its DevTools protocol by [browser_test.go](../display/web/browser_test.go),
 with a test server that records what the page sends over its WebSocket.
-They check the keys and mouse buttons the page releases and the pointer
-messages of a drag. The recipe takes Chromium from `GOPHER_RDP_BROWSER`
+They check the keys and mouse buttons the page releases, the pointer
+messages of a drag, and that the back and forward buttons reach the
+session without taking the browser back. The recipe takes Chromium from `GOPHER_RDP_BROWSER`
 or `PATH`, and each run gets a private profile and home; a plain
 `go test` skips these tests. Extra arguments such as `-v` go to
 `go test`.
@@ -140,16 +141,25 @@ and xorgxrdp in a Docker image built from
 logs the key and button events X receives, and the tests read that log
 and run `xclip` and `xset` in the session through `docker exec`. They
 check drawing, key symbols with the US and Slovenian layouts, Pause,
-the lock keys, the clipboard both ways and the wheel's directions. Each
+the lock keys, the clipboard both ways, the wheel's directions and the
+back and forward buttons. Each
 test runs its own container on a random loopback port, with a random
 password and caps of 1 GiB and two CPUs, and removes it afterwards. The
 recipe builds the image first, which downloads Debian packages; set
-`GOPHER_RDP_DOCKER_BUILD` to another build command, for example one that
-caps the build's memory. A plain `go test` skips these tests. Extra
-arguments such as `-v` go to `go test`.
+`GOPHER_RDP_DOCKER_BUILD` to another build command. A plain `go test`
+skips these tests. Extra arguments such as `-v` go to `go test`.
 
 ```bash
 just test-xrdp
+```
+
+The recipe splits `GOPHER_RDP_DOCKER_BUILD` into words and runs them,
+so set an environment variable in it with `env`. This one builds with
+Docker's legacy builder, which takes memory and CPU caps that BuildKit
+does not:
+
+```bash
+GOPHER_RDP_DOCKER_BUILD="env DOCKER_BUILDKIT=0 docker build --memory 2g --memory-swap 2g" just test-xrdp
 ```
 
 The form smoke test runs the desktop client against FreeRDP's shadow
@@ -262,7 +272,8 @@ and run it again.
   debounce, when the lock keys go to the session and which modifiers
   make keys shortcuts in Unicode mode, when the desktop viewers offer the
   local clipboard and that a paste waits for the server to take it, and
-  the broker's signed pointer positions, Pause and lock key forwarding,
+  the broker's signed pointer positions, back and forward buttons, short
+  messages, Pause and lock key forwarding,
   shared clipboard text, its request for the lock keys after a
   reconnect, the window protocol's field limits and message
   lengths, the child windows' log file and log groups, and audio
@@ -270,7 +281,8 @@ and run it again.
 - [GUI window cases](../scripts/mutants/gui-window-tests.json) check bitmap
   placement and clipping, key and mouse flags, drags past the window's
   edge, surrogate pairs and shortcuts in Unicode mode, the ISO key,
-  Pause and Break, the wheel's direction, the lock keys after focus
+  Pause and Break, the wheel's direction, the back and forward buttons,
+  the lock keys after focus
   changes and reconnects with held keys and buttons pressed again, resize
   requests and disconnects in a child viewer window, and typing over
   selections, clicks and double clicks, Ctrl+A, Shift+Tab, retries, the
@@ -319,8 +331,10 @@ and run it again.
   events of one click each and their limit, the desktop
   size a resize stores, the box a multi-monitor layout spans, the
   layout a [replacement connection](../client_layout_test.go) announces
-  after a multi-monitor resize, and the Pause sequence and lock keys'
-  Synchronize event the client sends.
+  after a multi-monitor resize, the Pause sequence and lock keys'
+  Synchronize event the client sends, and the back and forward buttons'
+  extended mouse events, which the client sends only to a server that
+  announces them and announces in its own input capabilities.
 - [Connection cases](../scripts/mutants/client-connect-tests.json) check
   the order of TLS and CredSSP retries, the TLS-only and legacy fallbacks,
   refused credentials, certificate checks, the TLS time limit and that
@@ -348,13 +362,15 @@ and run it again.
   that the page releases held keys and buttons when it loses focus,
   sends drag moves without button flags, keeps a captured pointer's
   release on the desktop, sends the ISO, Brazilian and Japanese keys,
-  Pause and Break, wheel steps in proportion, emoji and composed text in
+  Pause and Break, wheel steps in proportion, the back and forward
+  buttons without the browser going back, emoji and composed text in
   Unicode mode, pasted text only when it changed, and sends the lock keys
   when it should, pressing held keys and buttons again after them. Run
   the list with `GOPHER_RDP_BROWSER` set to a Chromium binary; without
   it the tests skip.
 - [xrdp cases](../scripts/mutants/xrdp-tests.json) plant faults in the
-  client's drawing, key, Pause, lock key, wheel and clipboard code that
+  client's drawing, key, Pause, lock key, wheel, back and forward button
+  and clipboard code that
   the xrdp tests must catch. Run them with `GOPHER_RDP_XRDP=1` once
   `just test-xrdp` has built the image.
 - [Session cases](../scripts/mutants/client-session-tests.json) check
@@ -486,8 +502,9 @@ and run it again.
   32-bit build (`GOARCH=386`), where its length wraps.
   [FuzzScardIOCTL](../protocol/rdpdr/scard_fuzz_test.go) checks the
   reply to any smart card call.
-- [Web cases](../scripts/mutants/web-tests.json) cover control messages and
-  reporting of failed page writes.
+- [Web cases](../scripts/mutants/web-tests.json) cover control messages,
+  reporting of failed page writes, and the back and forward buttons,
+  which fail quietly on a server without them.
 - [Viewer cases](../scripts/mutants/web-viewer-tests.json) check microphone
   conversion, clipboard image ownership and waits for the server to take
   an offer, keyboard, Pause, lock key and wheel events, display sizes and

@@ -63,6 +63,9 @@ func (r *inputRecorder) unicode(unit uint16, pressed bool) {
 // mouse records a pointer event.
 func (r *inputRecorder) mouse(x, y int, flags uint16) { r.addf("mouse %d,%d %04x", x, y, flags) }
 
+// mouseX records a back or forward button event.
+func (r *inputRecorder) mouseX(x, y int, flags uint16) { r.addf("mousex %d,%d %04x", x, y, flags) }
+
 // wheel records a wheel event.
 func (r *inputRecorder) wheel(x, y, steps int, horizontal bool) {
 	r.addf("wheel %d,%d %d horizontal=%v", x, y, steps, horizontal)
@@ -140,6 +143,7 @@ func TestForwardInput(t *testing.T) {
 		{MsgKeyboard, le16(0x1D, 0x0100), "key 1d down extended"},
 		{MsgKeyboard, le16(0x1D, 0x0200), "pause"},
 		{MsgLockKeys, []byte{0x06}, "locks 06"},
+		{MsgMouseX, le16(0xFFFE, 7, 0x8002), "mousex 1918,7 8002"},
 	} {
 		var r inputRecorder
 		if !forwardInput(&r, tt.kind, tt.payload, 1920, 0) {
@@ -154,7 +158,7 @@ func TestForwardInput(t *testing.T) {
 	if !forwardInput(&r, MsgKeyboard, le16(0x1D, 0x8200), 0, 0) {
 		t.Error("the Pause release was not taken as input")
 	}
-	for _, kind := range []byte{MsgKeyboard, MsgMouse, MsgWheel, MsgUnicodeInput} {
+	for _, kind := range []byte{MsgKeyboard, MsgMouse, MsgMouseX, MsgWheel, MsgUnicodeInput} {
 		if !forwardInput(&r, kind, []byte{1, 2, 3}, 0, 0) {
 			t.Errorf("short message %d not taken as input", kind)
 		}

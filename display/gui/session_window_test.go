@@ -38,6 +38,9 @@ const (
 	// msgSessionReconnect, sent to the viewer, runs its client's
 	// reconnected callback.
 	msgSessionReconnect byte = 0x55
+	// msgSessionMouseX carries one back or forward button event, as
+	// MsgMouseX does.
+	msgSessionMouseX byte = 0x56
 )
 
 // TestForwardKeyboard checks that the broker keeps the release and
@@ -115,6 +118,11 @@ func (s *stdoutSink) unicode(unit uint16, pressed bool) {
 // mouse writes a msgSessionMouse.
 func (s *stdoutSink) mouse(x, y int, flags uint16) {
 	s.write(msgSessionMouse, EncodeMouse(x, y, flags))
+}
+
+// mouseX writes a msgSessionMouseX.
+func (s *stdoutSink) mouseX(x, y int, flags uint16) {
+	s.write(msgSessionMouseX, EncodeMouse(x, y, flags))
 }
 
 // wheel writes a MsgWheel.
@@ -258,4 +266,5 @@ func checkSessionMouse(c *windowChild) {
 	c.run("mouseup", "1")
 	c.expect(msgSessionMouse, le16(100, 50, 0x1000))
 	checkWheel(c, MsgWheel)
+	checkBackForward(c, msgSessionMouseX)
 }

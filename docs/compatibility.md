@@ -56,8 +56,8 @@ Earlier builds stopped at that answer with
 xrdp 0.10.1 offers TLS and Standard RDP Security but no NLA, so a
 program that sets the library's `RequireNLA` cannot sign in to it. Against xrdp 0.10.1
 and xorgxrdp 0.10.2 on Debian 13, drawing, keyboard input with X
-layouts, Pause, the lock keys, the clipboard's text both ways and the
-wheel work (`just test-xrdp`). xorgxrdp holds back the first wheel click
+layouts, Pause, the lock keys, the clipboard's text both ways, the
+wheel and the back and forward buttons work (`just test-xrdp`). xorgxrdp holds back the first wheel click
 after the vertical scroll direction changes and sends it with a later
 click, so a single click that reverses the direction does nothing.
 

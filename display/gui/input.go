@@ -27,6 +27,7 @@ type inputSink interface {
 	lockKeys(keys rdp.LockKeys)
 	unicode(unit uint16, pressed bool)
 	mouse(x, y int, flags uint16)
+	mouseX(x, y int, flags uint16)
 	wheel(x, y, steps int, horizontal bool)
 	resize(width, height int)
 }
@@ -42,14 +43,19 @@ const (
 // session is asked for it.
 const resizeDebounce = 200 * time.Millisecond
 
-// mouseButtons pairs each button with its pointer event flag.
+// mouseButtons pairs each button with its pointer event flag. Back and
+// forward, which GLFW reports as its fourth and fifth buttons (X11's 8
+// and 9), go as extended mouse events.
 var mouseButtons = [...]struct {
-	button ebiten.MouseButton
-	flag   uint16
+	button   ebiten.MouseButton
+	flag     uint16
+	extended bool
 }{
-	{ebiten.MouseButtonLeft, pdu.PtrFlagsButton1},
-	{ebiten.MouseButtonRight, pdu.PtrFlagsButton2},
-	{ebiten.MouseButtonMiddle, pdu.PtrFlagsButton3},
+	{ebiten.MouseButtonLeft, pdu.PtrFlagsButton1, false},
+	{ebiten.MouseButtonRight, pdu.PtrFlagsButton2, false},
+	{ebiten.MouseButtonMiddle, pdu.PtrFlagsButton3, false},
+	{ebiten.MouseButton3, pdu.PtrXFlagsButton1, true}, // back
+	{ebiten.MouseButton4, pdu.PtrXFlagsButton2, true}, // forward
 }
 
 // breakScancode is Break's scancode, Ctrl+Pause, with the extended flag.
@@ -173,11 +179,15 @@ func (s *inputState) pollMouse(sink inputSink, synced bool) {
 		sink.mouse(x, y, pdu.PtrFlagsMove)
 	}
 	for _, b := range mouseButtons {
+		send, down := sink.mouse, pdu.PtrFlagsDown
+		if b.extended {
+			send, down = sink.mouseX, pdu.PtrXFlagsDown
+		}
 		if inpututil.IsMouseButtonJustPressed(b.button) || synced && ebiten.IsMouseButtonPressed(b.button) {
-			sink.mouse(x, y, pdu.PtrFlagsDown|b.flag)
+			send(x, y, down|b.flag)
 		}
 		if inpututil.IsMouseButtonJustReleased(b.button) {
-			sink.mouse(x, y, b.flag)
+			send(x, y, b.flag)
 		}
 	}
 	wx, wy := ebiten.Wheel()
@@ -308,6 +318,12 @@ func (s clientSink) unicode(unit uint16, pressed bool) {
 // mouse sends a pointer event; the client clamps the position.
 func (s clientSink) mouse(x, y int, flags uint16) {
 	s.debug("SendMouse failed", s.client.SendMouse(x, y, flags))
+}
+
+// mouseX sends a back or forward button event; a server that does not
+// support them makes it fail.
+func (s clientSink) mouseX(x, y int, flags uint16) {
+	s.debug("SendMouseX failed", s.client.SendMouseX(x, y, flags))
 }
 
 // wheel sends a wheel event.

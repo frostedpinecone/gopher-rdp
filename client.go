@@ -229,6 +229,9 @@ type Client struct {
 	shareID    atomic.Uint32
 	serverCaps uint32 // bitfield of cap types advertised by server (bit N = type N)
 	serverBpp  int    // server's advertised color depth (15, 16, 24, 32)
+	// serverInputFlags holds the input flags of the server's Input
+	// Capability Set, which SendMouseX reads from viewer goroutines.
+	serverInputFlags atomic.Uint32
 
 	// Reusable send buffer (zero allocs in steady state)
 	sendBuf []byte
@@ -1501,6 +1504,7 @@ func (c *Client) handleCapabilitiesExchange() error {
 	c.shareID.Store(da.ShareID)
 	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "Demand Active", util.Hex8("shareID", da.ShareID), slog.Int("serverCaps", int(da.NumberCapabilities)))
 	c.serverCaps = 0
+	c.serverInputFlags.Store(0)
 	for _, set := range sets {
 		c.applyServerCapability(set)
 	}
@@ -1532,6 +1536,12 @@ func (c *Client) applyServerCapability(set caps.CapabilitySet) {
 		}
 	case caps.TypeBitmapCodecs:
 		c.logBitmapCodecs(payload)
+	case caps.TypeInput:
+		if len(payload) >= 2 {
+			flags := binary.LittleEndian.Uint16(payload)
+			c.serverInputFlags.Store(uint32(flags))
+			c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "server input flags", util.Hex4("inputFlags", flags))
+		}
 	}
 }
 
@@ -4026,6 +4036,25 @@ func (c *Client) SendMouse(x, y int, buttons uint16) error {
 	var buf [pdu.InputPDUHeaderSize + pdu.MouseEventSize]byte
 	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
 	payload = pdu.AppendMouseEvent(payload, buttons, clampUint16(x), clampUint16(y))
+	return c.sendDataPDU(pdu.PDUType2Input, payload)
+}
+
+// SendMouseX presses or releases the back or forward mouse button, the
+// extended buttons 1 and 2, with a TS_POINTERX_EVENT (MS-RDPBCGR
+// 2.2.8.1.1.3.1.1.4). flags combines [pdu.PtrXFlagsButton1] (back) or
+// [pdu.PtrXFlagsButton2] (forward) with [pdu.PtrXFlagsDown] for a press.
+// It returns ErrNotSupported, and sends nothing, unless the server's
+// input capabilities announce extended mouse events.
+func (c *Client) SendMouseX(x, y int, flags uint16) error {
+	if c.State() != StateConnected {
+		return ErrNotConnected
+	}
+	if c.serverInputFlags.Load()&uint32(caps.InputFlagMouseX) == 0 {
+		return ErrNotSupported
+	}
+	var buf [pdu.InputPDUHeaderSize + pdu.MouseXEventSize]byte
+	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
+	payload = pdu.AppendMouseXEvent(payload, flags, clampUint16(x), clampUint16(y))
 	return c.sendDataPDU(pdu.PDUType2Input, payload)
 }
 

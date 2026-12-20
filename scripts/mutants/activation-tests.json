@@ -116,8 +116,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestCapabilitiesExchange$",
-    "old": "c.serverCaps = 0\n\tfor _, set := range sets {",
-    "new": "for _, set := range sets {"
+    "old": "c.serverCaps = 0\n\tc.serverInputFlags.Store(0)",
+    "new": "c.serverInputFlags.Store(0)"
   },
   {
     "name": "Ignore 16-bit bitmap depth",
@@ -142,5 +142,13 @@
     "run": "^TestCapabilitiesExchange$",
     "old": "da, err := pdu.DecodeDemandActive(c.logPdu, rest)\n\tif err != nil {\n\t\treturn fmt.Errorf(\"%w: %w\", ErrCapabilitiesFailed, err)",
     "new": "da, err := pdu.DecodeDemandActive(c.logPdu, rest)\n\tif err != nil {\n\t\treturn fmt.Errorf(\"%w: %w\", ErrDisconnected, err)"
+  },
+  {
+    "name": "Keep the last server's input flags",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestNewServerWithoutMouseX$",
+    "old": "c.serverInputFlags.Store(0)\n\tfor _, set := range sets {",
+    "new": "for _, set := range sets {"
   }
 ]

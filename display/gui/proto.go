@@ -37,6 +37,7 @@ const (
 	MsgUnicodeInput    byte = 0x06 // [unit:u16][flags:u16]
 	MsgChildDisconnect byte = 0x07 // (empty) — child requests session disconnect
 	MsgLockKeys        byte = 0x08 // [toggle flags:u8], as a Synchronize event has them
+	MsgMouseX          byte = 0x09 // [x:i16][y:i16][flags:u16]: back or forward button
 )
 
 // Cursor subtypes within MsgCursor.

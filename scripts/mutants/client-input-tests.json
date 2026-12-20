@@ -310,5 +310,45 @@
     "run": "^TestSendMouseWheel$",
     "old": "\tif delta < 0 {\n\t\tflags |= pdu.PtrFlagsWheelNegative",
     "new": "\tif delta < -1 {\n\t\tflags |= pdu.PtrFlagsWheelNegative"
+  },
+  {
+    "name": "Send back and forward to a server that does not support them",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSendMouseX$",
+    "old": "if c.serverInputFlags.Load()&uint32(caps.InputFlagMouseX) == 0 {",
+    "new": "if false {"
+  },
+  {
+    "name": "Forget the server's input flags",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSendMouseX$",
+    "old": "c.serverInputFlags.Store(uint32(flags))",
+    "new": "_ = flags"
+  },
+  {
+    "name": "Send back and forward as an ordinary mouse event",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSendMouseX$",
+    "old": "pdu.AppendMouseXEvent(payload, flags, clampUint16(x), clampUint16(y))",
+    "new": "pdu.AppendMouseEvent(payload, flags, clampUint16(x), clampUint16(y))"
+  },
+  {
+    "name": "Send back and forward while disconnected",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestSendMouseX$",
+    "old": "func (c *Client) SendMouseX(x, y int, flags uint16) error {\n\tif c.State() != StateConnected {\n\t\treturn ErrNotConnected\n\t}",
+    "new": "func (c *Client) SendMouseX(x, y int, flags uint16) error {"
+  },
+  {
+    "name": "Announce no extended mouse events",
+    "file": "protocol/caps/caps.go",
+    "package": "./protocol/caps",
+    "run": "^TestEncodeInputFlags$",
+    "old": "InputFlagScancodes|InputFlagMouseX)",
+    "new": "InputFlagScancodes)"
   }
 ]

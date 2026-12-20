@@ -181,8 +181,8 @@ func TestEncodePointerFields(t *testing.T) {
 func TestEncodeInputFlags(t *testing.T) {
 	data := EncodeInput()
 	flags := binary.LittleEndian.Uint16(data[4:6])
-	if flags != 0x0001 {
-		t.Errorf("inputFlags = 0x%04X, want 0x0001", flags)
+	if flags != 0x0005 { // scancodes and extended mouse events
+		t.Errorf("inputFlags = 0x%04X, want 0x0005", flags)
 	}
 	kbLayout := binary.LittleEndian.Uint32(data[8:12])
 	if kbLayout != 0x409 {

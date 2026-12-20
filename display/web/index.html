@@ -1221,9 +1221,7 @@
     if (!send || ws.readyState !== WebSocket.OPEN) return;
     ws.send(new Uint8Array([0x08, flags]));
     heldKeys.forEach(function(code) { sendKey(code, true); });
-    [0x1000, 0x2000, 0x4000].forEach(function(btn) {
-      if (heldButtons & btn) sendPointer(lastX, lastY, 0x8000 | btn);
-    });
+    heldButtons.forEach(function(button) { sendButton(button, true); });
   }
   window.addEventListener("focus", function() { checkLocks = true; });
 
@@ -1318,15 +1316,23 @@
   });
 
   // Mouse input: [0x02][x:u16 LE][y:u16 LE][flags:u16 LE]. A move carries
-  // PTRFLAGS_MOVE only: a button flag without PTRFLAGS_DOWN is a release.
-  // The canvas captures the pointer while a button is held, so that moves
-  // and the release arrive even outside it.
-  var heldButtons = 0, lastX = 0, lastY = 0;
-  var buttonFlags = {0: 0x1000, 2: 0x2000, 1: 0x4000}; // PTRFLAGS_BUTTON1, 2 and 3
+  // PTRFLAGS_MOVE only: a button flag without PTRFLAGS_DOWN (0x8000) is a
+  // release. The back and forward buttons go as [0x0A][x][y][flags],
+  // extended mouse events with PTRXFLAGS_BUTTON1 or 2 and PTRXFLAGS_DOWN,
+  // which the session takes only when its server supports them. The
+  // canvas captures the pointer while a button is held, so that moves and
+  // the release arrive even outside it.
+  var heldButtons = new Set(), lastX = 0, lastY = 0;
+  // pointerButtons maps a pointer event's button to the message type and
+  // flag that carry it.
+  var pointerButtons = {
+    0: [0x02, 0x1000], 2: [0x02, 0x2000], 1: [0x02, 0x4000], // PTRFLAGS_BUTTON1, 2 and 3
+    3: [0x0A, 0x0001], 4: [0x0A, 0x0002]                      // PTRXFLAGS_BUTTON1, back, and 2, forward
+  };
 
-  function sendPointer(x, y, flags) {
+  function sendPointer(x, y, flags, type) {
     var buf = new Uint8Array(7);
-    buf[0] = 0x02;
+    buf[0] = type || 0x02;
     buf[1] = x & 0xFF; buf[2] = (x >> 8) & 0xFF;
     buf[3] = y & 0xFF; buf[4] = (y >> 8) & 0xFF;
     buf[5] = flags & 0xFF; buf[6] = (flags >> 8) & 0xFF;
@@ -1347,27 +1353,33 @@
     sendPointer(lastX, lastY, 0x0800); // PTRFLAGS_MOVE
   });
 
+  // sendButton presses or releases a button at the last position.
+  function sendButton(button, pressed) {
+    var b = pointerButtons[button];
+    sendPointer(lastX, lastY, (pressed ? 0x8000 : 0) | b[1], b[0]);
+  }
+
   canvas.addEventListener("pointerdown", function(e) {
     syncLocks(e);
-    var btn = buttonFlags[e.button];
-    if (!btn) return;
+    if (!pointerButtons[e.button]) return;
     // The click keeps the focus where it is, so give it back to the text field.
     e.preventDefault();
     if (textField) textField.focus({preventScroll: true});
     canvas.setPointerCapture(e.pointerId);
     pointerPosition(e);
-    heldButtons |= btn;
-    sendPointer(lastX, lastY, 0x8000 | btn); // PTRFLAGS_DOWN
+    heldButtons.add(e.button);
+    sendButton(e.button, true);
   });
 
   canvas.addEventListener("pointerup", function(e) {
     syncLocks(e);
-    var btn = buttonFlags[e.button];
-    if (!btn || !(heldButtons & btn)) return;
+    if (!heldButtons.has(e.button)) return;
+    // Cancelling the release also keeps the browser from going back or
+    // forward on those two buttons.
     e.preventDefault();
     pointerPosition(e);
-    heldButtons &= ~btn;
-    sendPointer(lastX, lastY, btn);
+    heldButtons.delete(e.button);
+    sendButton(e.button, false);
   });
 
   // releaseHeld releases what the session still holds for this page when
@@ -1376,10 +1388,8 @@
   function releaseHeld() {
     if (ws.readyState !== WebSocket.OPEN) return;
     heldKeys.forEach(function(code) { sendKey(code, false); });
-    [0x1000, 0x2000, 0x4000].forEach(function(btn) {
-      if (heldButtons & btn) sendPointer(lastX, lastY, btn);
-    });
-    heldButtons = 0;
+    heldButtons.forEach(function(button) { sendButton(button, false); });
+    heldButtons.clear();
   }
   window.addEventListener("blur", releaseHeld);
 

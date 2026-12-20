@@ -643,6 +643,51 @@ func TestPageClipboardPaste(t *testing.T) {
 	}
 }
 
+// TestPageBackForward clicks the back and forward buttons on the screen:
+// each goes as [0x0A][x][y][flags], PTRXFLAGS_BUTTON1 (back) or 2
+// (forward) with PTRXFLAGS_DOWN (0x8000) for the press, and the browser
+// stays on the viewer instead of going back to the page before it or
+// forward. Focus loss releases a held one.
+func TestPageBackForward(t *testing.T) {
+	page := openBrowser(t)
+	v := serveViewerPage(t)
+	page.call("Page.navigate", map[string]any{"url": "data:text/html,<p>earlier page</p>"})
+	left, top := openViewer(t, page, v, "scancode")
+	page.eval(`window.testMarker = 1`, nil)
+	press := func(kind, button string, buttons int) {
+		page.call("Input.dispatchMouseEvent", map[string]any{
+			"type": kind, "x": left + 40, "y": top + 30, "button": button, "buttons": buttons, "clickCount": 1,
+		})
+	}
+	expect := func(what string, want []byte) {
+		t.Helper()
+		if got := v.next(t, 0x0A); !slices.Equal(got, want) {
+			t.Fatalf("%s went out as %x, want %x", what, got, want)
+		}
+	}
+	for _, b := range []struct {
+		name    string
+		buttons int
+		flag    byte
+	}{{"back", 8, 0x01}, {"forward", 16, 0x02}} {
+		press("mousePressed", b.name, b.buttons)
+		press("mouseReleased", b.name, 0)
+		expect(b.name+"'s press", []byte{0x0A, 40, 0, 30, 0, b.flag, 0x80})
+		expect(b.name+"'s release", []byte{0x0A, 40, 0, 30, 0, b.flag, 0x00})
+	}
+	page.call("Runtime.evaluate", map[string]any{"expression": "new Promise(r => setTimeout(r, 500))", "awaitPromise": true})
+	var marker int
+	page.eval(`window.testMarker || 0`, &marker)
+	if marker != 1 {
+		t.Fatal("the browser left the viewer on the back or forward button")
+	}
+
+	press("mousePressed", "back", 8)
+	expect("the held back button", []byte{0x0A, 40, 0, 30, 0, 0x01, 0x80})
+	page.eval("window.dispatchEvent(new Event('blur'))", nil)
+	expect("the back button's release on focus loss", []byte{0x0A, 40, 0, 30, 0, 0x01, 0x00})
+}
+
 // waitFor waits until a JavaScript expression in the page is true.
 func waitFor(t *testing.T, page *browserPage, expression string) {
 	t.Helper()

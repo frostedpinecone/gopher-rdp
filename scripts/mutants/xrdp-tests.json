@@ -54,5 +54,13 @@
     "run": "^TestXrdpClipboard$",
     "old": "\ts = strings.ReplaceAll(s, \"\\n\", \"\\r\\n\")\n\tu16 := utf16.Encode([]rune(s))\n",
     "new": "\ts = strings.ReplaceAll(s, \"\\n\", \"\\r\\n\")\n\tu16 := utf16.Encode([]rune(strings.Map(func(r rune) rune { return r & 0xff }, s)))\n"
+  },
+  {
+    "name": "Send back and forward as another event type",
+    "file": "protocol/pdu/pdu.go",
+    "package": ".",
+    "run": "^TestXrdpBackForward$",
+    "old": "binary.LittleEndian.PutUint16(buf[4:6], InputMouseX)",
+    "new": "binary.LittleEndian.PutUint16(buf[4:6], InputMouse)"
   }
 ]

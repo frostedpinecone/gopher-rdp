@@ -432,6 +432,13 @@
   whatever unit the browser reports.
 - Horizontal scrolling goes the right way in both viewers; it used to be
   reversed.
+- Both viewers send the mouse's back and forward buttons to the session
+  when its server supports them, and the browser viewer's page no longer
+  goes back in the browser's history on the back button. Before, the
+  session never got either button. The new `SendMouseX` sends them as
+  extended mouse events and returns `ErrNotSupported` for a server whose
+  input capabilities leave them out; the client announces them in its
+  own.
 - In Unicode mode the browser viewer sends emoji typed from the keyboard,
   characters composed with dead keys, input methods' text and text from
   mobile keyboards. Before, it dropped them all.

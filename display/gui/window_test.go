@@ -392,6 +392,23 @@ func checkMouse(c *windowChild) {
 	c.run("mouseup", "3")
 	c.expect(MsgMouse, le16(100, 50, 0x2000))
 	checkWheel(c, MsgWheel)
+	checkBackForward(c, MsgMouseX)
+}
+
+// checkBackForward presses and releases X11's buttons 8 and 9, back and
+// forward: they go as extended mouse events, PTRXFLAGS_BUTTON1 and 2,
+// pressed with PTRXFLAGS_DOWN.
+func checkBackForward(c *windowChild, kind byte) {
+	c.t.Helper()
+	for _, b := range []struct {
+		button string
+		flag   uint16
+	}{{"8", 0x0001}, {"9", 0x0002}} {
+		c.run("mousedown", b.button)
+		c.expect(kind, le16(100, 50, 0x8000|b.flag))
+		c.run("mouseup", b.button)
+		c.expect(kind, le16(100, 50, b.flag))
+	}
 }
 
 // checkWheel clicks X11's wheel buttons in the window: 4 scrolls up, 5

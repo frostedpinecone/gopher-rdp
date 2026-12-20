@@ -356,6 +356,11 @@ func (s brokerSink) mouse(x, y int, flags uint16) {
 	s.g.sendMsg(MsgMouse, EncodeMouse(x, y, flags))
 }
 
+// mouseX sends a MsgMouseX.
+func (s brokerSink) mouseX(x, y int, flags uint16) {
+	s.g.sendMsg(MsgMouseX, EncodeMouse(x, y, flags))
+}
+
 // wheel sends a MsgWheel.
 func (s brokerSink) wheel(x, y, steps int, horizontal bool) {
 	s.g.sendMsg(MsgWheel, EncodeWheel(x, y, steps, horizontal))

@@ -158,5 +158,29 @@
     "run": "^TestMonitorAudioFrame$",
     "old": "PutUint16(buf[11:13], f.Channels)",
     "new": "PutUint16(buf[11:13], f.Channels+1)"
+  },
+  {
+    "name": "Drop the back and forward buttons",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestViewerInput$",
+    "old": "case 0x02, 0x03, 0x0A:",
+    "new": "case 0x02, 0x03:"
+  },
+  {
+    "name": "Fail the back button on a server without it",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestViewerInput$",
+    "old": "!errors.Is(err, rdp.ErrNotSupported) {",
+    "new": "!errors.Is(err, nil) {"
+  },
+  {
+    "name": "Hide a failed back button",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestViewerInput$",
+    "old": "if err := client.SendMouseX(x, y, buttons); !errors.Is(err, rdp.ErrNotSupported) {",
+    "new": "if err := client.SendMouseX(x, y, buttons); errors.Is(err, nil) {"
   }
 ]

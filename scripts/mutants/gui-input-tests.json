@@ -100,8 +100,8 @@
     "file": "display/gui/broker.go",
     "package": "./display/gui",
     "run": "^TestForwardInput$",
-    "old": "\tcase MsgMouse:\n\t\tif len(payload) >= 6 {",
-    "new": "\tcase MsgMouse:\n\t\tif len(payload) >= 3 {"
+    "old": "MsgMouse: 6, MsgMouseX",
+    "new": "MsgMouse: 3, MsgMouseX"
   },
   {
     "name": "Wrap positions past int16",
@@ -188,16 +188,16 @@
     "file": "display/gui/broker.go",
     "package": "./display/gui",
     "run": "^TestForwardInput$",
-    "old": "\t\t\tcase flags&pdu.KbdFlagsExtended1 == 0:",
-    "new": "\t\t\tcase true || flags&pdu.KbdFlagsExtended1 == 0:"
+    "old": "\t\tcase flags&pdu.KbdFlagsExtended1 == 0:",
+    "new": "\t\tcase true || flags&pdu.KbdFlagsExtended1 == 0:"
   },
   {
     "name": "Send Pause again on its release",
     "file": "display/gui/broker.go",
     "package": "./display/gui",
     "run": "^TestForwardInput$",
-    "old": "\t\t\tcase flags&pdu.KbdFlagsRelease == 0:\n\t\t\t\tsink.pause()",
-    "new": "\t\t\tcase true || flags&pdu.KbdFlagsRelease == 0:\n\t\t\t\tsink.pause()"
+    "old": "\t\tcase flags&pdu.KbdFlagsRelease == 0:\n\t\t\tsink.pause()",
+    "new": "\t\tcase true || flags&pdu.KbdFlagsRelease == 0:\n\t\t\tsink.pause()"
   },
   {
     "name": "Sync the lock keys on every focused tick",
@@ -414,5 +414,37 @@
     "run": "^(TestClipboardSyncOwnership|TestClipboardBeforePasteWaitsForAck|TestBrokerForwardChildClipboard|TestClipboardFocus|TestBrokerRemembersRemoteText)$",
     "old": "\ts.lastClipText = text\n\ts.hasClipText = true\n\ts.clipMu.Unlock()\n\ts.sendToPrimary",
     "new": "\ts.clipMu.Unlock()\n\ts.sendToPrimary"
+  },
+  {
+    "name": "Forward back and forward as ordinary buttons",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestForwardInput$",
+    "old": "sink.mouseX(monX+x, monY+y, flags)",
+    "new": "sink.mouse(monX+x, monY+y, flags)"
+  },
+  {
+    "name": "Forward back and forward without the monitor's offset",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestForwardInput$",
+    "old": "sink.mouseX(monX+x, monY+y, flags)",
+    "new": "sink.mouseX(x, y, flags)"
+  },
+  {
+    "name": "Read a short back or forward message",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestForwardInput$",
+    "old": "MsgMouseX: 6,",
+    "new": "MsgMouseX: 3,"
+  },
+  {
+    "name": "Report a short input message as not input",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestForwardInput$",
+    "old": "\tif len(payload) < size {\n\t\treturn true\n\t}",
+    "new": "\tif len(payload) < size {\n\t\treturn false\n\t}"
   }
 ]

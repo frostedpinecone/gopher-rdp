@@ -1,13 +1,18 @@
 package rdp
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"math"
+	"net"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
+	"github.com/frostedpinecone/gopher-rdp/protocol/caps"
 	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
 )
 
@@ -271,4 +276,65 @@ func TestSendLockKeys(t *testing.T) {
 	if err := c.SendLockKeys(CapsLock); !errors.Is(err, ErrNotConnected) {
 		t.Errorf("SendLockKeys while disconnected returned %v", err)
 	}
+}
+
+// TestSendMouseX sends the back and forward buttons as a TS_POINTERX_EVENT
+// (message type 0x8002) when the server's input capabilities announce
+// INPUT_FLAG_MOUSEX (0x0004), and refuses without sending otherwise.
+func TestSendMouseX(t *testing.T) {
+	c, conn := connectedClient(t)
+	if err := c.SendMouseX(10, 20, 0x8001); !errors.Is(err, ErrNotSupported) || len(conn.packets) != 0 {
+		t.Fatalf("without INPUT_FLAG_MOUSEX, SendMouseX returned %v and sent %d packets", err, len(conn.packets))
+	}
+	c.applyServerCapability(caps.CapabilitySet{Type: caps.TypeInput, Payload: []byte{0x35, 0x00, 0, 0}})
+	if got := c.serverInputFlags.Load(); got != 0x0035 {
+		t.Fatalf("the server's input flags read as %#04x, want 0x0035", got)
+	}
+	for _, flags := range []uint16{0x8001, 0x0001, 0x8002, 0x0002} {
+		if err := c.SendMouseX(-5, 70000, flags); err != nil {
+			t.Fatal(err)
+		}
+		// The event count and padding, then the event's time (two
+		// words), message type, flags and clamped position.
+		want := []uint16{1, 0, 0, 0, 0x8002, flags, 0, 0xffff}
+		if got := lastWords(t, conn, len(want)); !slices.Equal(got, want) {
+			t.Errorf("flags %#04x went out as %#04x, want %#04x", flags, got, want)
+		}
+	}
+	c.setState(StateDisconnected)
+	if err := c.SendMouseX(0, 0, 0x8001); !errors.Is(err, ErrNotConnected) {
+		t.Errorf("SendMouseX while disconnected returned %v", err)
+	}
+}
+
+// TestNewServerWithoutMouseX connects to a server whose Demand Active
+// has no Input Capability Set, after one that announced extended mouse
+// events, as a reconnect to another server would: the client forgets
+// the earlier announcement.
+func TestNewServerWithoutMouseX(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn, peer := net.Pipe()
+		defer peer.Close()
+		opts := DefaultOptions()
+		opts.Host, opts.HeartbeatTimeout = "example.invalid", 0
+		c, err := NewClient(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		c.serverInputFlags.Store(uint32(caps.InputFlagMouseX))
+		c.dialContext = func(context.Context, string, string) (net.Conn, error) { return conn, nil }
+		connected := make(chan error, 1)
+		go func() { connected <- c.Connect() }()
+		server := rdptest.Handshake(t, peer)
+		if _, err := server.Write(rdptest.FontMap()); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-connected; err != nil {
+			t.Fatal(err)
+		}
+		if err := c.SendMouseX(0, 0, 0x8001); !errors.Is(err, ErrNotSupported) {
+			t.Errorf("after a server without extended mouse events, SendMouseX returned %v", err)
+		}
+	})
 }

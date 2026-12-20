@@ -3,6 +3,8 @@ package web
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"io"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -35,11 +37,23 @@ type inputRecorder struct {
 	refreshes   []MonitorRect
 	pauses      int
 	locks       []rdp.LockKeys
+	mouseX      []string
+	errMouseX   error
 }
 
 // SendLockKeys records the lock keys.
 func (r *inputRecorder) SendLockKeys(keys rdp.LockKeys) error {
 	r.locks = append(r.locks, keys)
+	return nil
+}
+
+// SendMouseX records a back or forward button event, or fails with
+// errMouseX.
+func (r *inputRecorder) SendMouseX(x, y int, flags uint16) error {
+	if r.errMouseX != nil {
+		return r.errMouseX
+	}
+	r.mouseX = append(r.mouseX, fmt.Sprintf("%d,%d %04x", x, y, flags))
 	return nil
 }
 
@@ -159,6 +173,24 @@ func TestViewerInput(t *testing.T) {
 		}
 		if err := s.handleInput(&r, wheel[:7]); err != nil || r.wheels != 1 {
 			t.Fatalf("partial wheel packet produced %d total events, err %v", r.wheels, err)
+		}
+		// The back button pressed at (5, 10) in the monitor, then a server
+		// that does not support it, which is no error, and another failure,
+		// which is.
+		back := []byte{0x0A, 5, 0, 10, 0, 0x01, 0x80}
+		if err := s.handleInput(&r, back); err != nil {
+			t.Fatal(err)
+		}
+		if want := fmt.Sprintf("%d,%d 8001", 5+mon.X, 10+mon.Y); !slices.Equal(r.mouseX, []string{want}) {
+			t.Fatalf("the back button went out as %q, want %q", r.mouseX, want)
+		}
+		r.errMouseX = rdp.ErrNotSupported
+		if err := s.handleInput(&r, back); err != nil {
+			t.Errorf("a server without extended mouse events made the back button fail: %v", err)
+		}
+		r.errMouseX = io.ErrClosedPipe
+		if err := s.handleInput(&r, back); !errors.Is(err, io.ErrClosedPipe) {
+			t.Errorf("a failed send of the back button returned %v", err)
 		}
 	}
 }

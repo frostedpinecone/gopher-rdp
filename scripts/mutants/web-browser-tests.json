@@ -36,8 +36,8 @@
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageReleasesHeldInput$",
-    "old": "      if (heldButtons & btn) sendPointer(lastX, lastY, btn);",
-    "new": "      if (false && heldButtons & btn) sendPointer(lastX, lastY, btn);"
+    "old": "    heldButtons.forEach(function(button) { sendButton(button, false); });",
+    "new": "    heldButtons.forEach(function(button) { if (false) sendButton(button, false); });"
   },
   {
     "name": "Leave the pointer uncaptured",
@@ -164,8 +164,8 @@
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageLockKeys$",
-    "old": "      if (heldButtons & btn) sendPointer(lastX, lastY, 0x8000 | btn);",
-    "new": "      if (false) sendPointer(lastX, lastY, 0x8000 | btn);"
+    "old": "    heldButtons.forEach(function(button) { sendButton(button, true); });",
+    "new": "    heldButtons.forEach(function(button) { if (false) sendButton(button, true); });"
   },
   {
     "name": "Read no Scroll Lock in the page",
@@ -398,5 +398,29 @@
     "run": "^TestPageClipboardPaste$",
     "old": "if (text && text !== lastSharedClipText && ws.readyState === WebSocket.OPEN) {",
     "new": "if (text && ws.readyState === WebSocket.OPEN) {"
+  },
+  {
+    "name": "Send back as forward",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageBackForward$",
+    "old": "3: [0x0A, 0x0001], 4: [0x0A, 0x0002]",
+    "new": "3: [0x0A, 0x0002], 4: [0x0A, 0x0002]"
+  },
+  {
+    "name": "Send back and forward as ordinary buttons",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageBackForward$",
+    "old": "sendPointer(lastX, lastY, (pressed ? 0x8000 : 0) | b[1], b[0]);",
+    "new": "sendPointer(lastX, lastY, (pressed ? 0x8000 : 0) | b[1]);"
+  },
+  {
+    "name": "Let the browser go back or forward",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageBackForward$",
+    "old": "    // forward on those two buttons.\n    e.preventDefault();\n",
+    "new": "    // forward on those two buttons.\n"
   }
 ]

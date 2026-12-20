@@ -20,6 +20,7 @@ var (
 	ErrFinalizationFailed     = errors.New("connection finalization failed")
 	ErrDisconnected           = errors.New("disconnected by server")
 	ErrNotConnected           = errors.New("not connected")
+	ErrNotSupported           = errors.New("not supported by the server")
 	ErrReconnectFailed        = errors.New("reconnect failed")
 	ErrHeartbeatTimeout       = errors.New("heartbeat timeout")
 	ErrMonitorPrimaryCount    = errors.New("exactly one primary monitor required")
