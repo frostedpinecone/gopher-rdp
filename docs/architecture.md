@@ -56,6 +56,8 @@ frames for browser decoding.
 The [GUI broker](../display/gui/broker.go) coordinates child windows.
 The [web dispatcher](../display/web/dispatcher.go) attaches browser tabs
 to monitors in a shared session. All tabs share one Windows login.
+It connects the client without holding its own lock, which the
+client's callbacks take, some of them before `Connect` returns.
 The landing page maintains the control connection: closing it ends the
 session, and the handler closes it when the session ends.
 
@@ -66,7 +68,9 @@ coordinates back to the virtual desktop using the current monitor position.
 
 ## Disconnection
 
-The [client](../client.go) closes `Done()` on each loss. Recovery waits
+The [client](../client.go) closes `Done()` on each loss and closes the
+lost connection's socket before announcing it; its reader dispatches
+nothing read after that. Recovery waits
 for the old reader and heartbeat tasks to stop before replacing the
 connection. The new reader can report another loss immediately, even
 while the application handles the previous recovery. `SessionDone()`

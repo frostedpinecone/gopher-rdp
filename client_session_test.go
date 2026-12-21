@@ -548,3 +548,153 @@ func TestHeartbeatDuringReactivation(t *testing.T) {
 		})
 	}
 }
+
+// TestHeartbeatLossStopsOldFrames lets the heartbeat end a connection
+// whose server then sends another frame, once the loss is announced or
+// while the OnReconnecting callback still runs. The lost connection's
+// reader stops at the loss and delivers no frame after it, and the
+// replacement draws its first frame at once.
+func TestHeartbeatLossStopsOldFrames(t *testing.T) {
+	for _, paused := range []bool{false, true} {
+		name := "announced"
+		if paused {
+			name = "during the loss callback"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				second, peer2 := net.Pipe()
+				defer peer2.Close()
+				dials := 0
+				c := reconnectClient(t, func(context.Context, string, string) (net.Conn, error) {
+					dials++
+					if dials > 1 {
+						t.Error("unexpected extra dial")
+						return nil, io.EOF
+					}
+					return second, nil
+				})
+				defer c.Close()
+				c.opts.Clipboard = false
+				c.opts.Width, c.opts.Height = 320, 240
+				c.opts.HeartbeatTimeout, c.opts.MaxReconnectAttempts = time.Second, 1
+				var frames []byte
+				c.OnBitmap(func(u *BitmapUpdate) { frames = append(frames, u.Data[0]) })
+				lost, release := make(chan struct{}), make(chan struct{})
+				c.OnReconnecting(func() {
+					close(lost)
+					if paused {
+						<-release
+					}
+				})
+				recovered := false
+				c.OnReconnected(func() { recovered = true })
+				conn, peer := net.Pipe()
+				defer peer.Close()
+				go func() { _, _ = io.Copy(io.Discard, peer) }()
+				c.conn, c.tpktConn = conn, tpkt.NewConn(conn, discardLogger)
+				c.ioChannelID, c.userChannelID = rdptest.IOChannel, 1006
+				if err := c.startSession(); err != nil {
+					t.Fatal(err)
+				}
+				reader := c.receiveLoopDone
+				sendSessionFrame(t, peer, 0x11)
+				time.Sleep(1500 * time.Millisecond)
+				synctest.Wait()
+				select {
+				case <-lost:
+				default:
+					t.Fatal("the heartbeat did not report the loss")
+				}
+				select {
+				case <-reader:
+				default:
+					t.Error("the lost connection's reader is still reading")
+				}
+				// The lost server sends another frame; a closed pipe refuses it.
+				if err := peer.SetWriteDeadline(time.Now().Add(100 * time.Millisecond)); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+					t.Fatal(err)
+				}
+				if _, err := peer.Write(rdptest.Frame(0, 0, 0x22)); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				close(release)
+				synctest.Wait()
+				if !slices.Equal(frames, []byte{0x11}) {
+					t.Fatalf("frames after the loss: %x, want only 11", frames)
+				}
+
+				time.Sleep(time.Second) // past the first retry delay
+				replacement := rdptest.Handshake(t, peer2)
+				if _, err := replacement.Write(fontMapPDU.data); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				if !recovered {
+					t.Fatal("the replacement connection was not announced")
+				}
+				sendSessionFrame(t, replacement, 0x33)
+				if !slices.Equal(frames, []byte{0x11, 0x33}) {
+					t.Errorf("frames after recovery: %x, want 11 33", frames)
+				}
+			})
+		})
+	}
+}
+
+// TestHeartbeatLossDropsBufferedFrame sends two frames in one TLS record
+// and holds the first frame's callback until the heartbeat reports the
+// loss. The second frame, already in the TLS buffer of the lost
+// connection, is not delivered.
+func TestHeartbeatLossDropsBufferedFrame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first, peer := net.Pipe()
+		defer peer.Close()
+		dials := 0
+		c := reconnectClient(t, func(context.Context, string, string) (net.Conn, error) {
+			dials++
+			if dials == 1 {
+				return first, nil
+			}
+			return nil, io.EOF
+		})
+		defer c.Close()
+		c.opts.Clipboard = false
+		c.opts.Width, c.opts.Height = 320, 240
+		c.opts.HeartbeatTimeout, c.opts.MaxReconnectAttempts = time.Second, 1
+		c.OnReconnected(func() {})
+		c.OnDisconnect(func(error) {})
+		var frames []byte
+		held, release := make(chan struct{}), make(chan struct{})
+		c.OnBitmap(func(u *BitmapUpdate) {
+			frames = append(frames, u.Data[0])
+			if u.Data[0] == 0x11 {
+				close(held)
+				<-release
+			}
+		})
+		c.handleDisconnect(io.EOF) // connects over first, with TLS
+		server := rdptest.Handshake(t, peer)
+		if _, err := server.Write(fontMapPDU.data); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if c.State() != StateConnected {
+			t.Fatalf("state %v after the handshake", c.State())
+		}
+		if _, err := server.Write(slices.Concat(rdptest.Frame(0, 0, 0x11), rdptest.Frame(0, 0, 0x22))); err != nil {
+			t.Fatal(err)
+		}
+		<-held
+		time.Sleep(1500 * time.Millisecond)
+		synctest.Wait()
+		if c.State() != StateDisconnected {
+			t.Fatalf("state %v while the first frame is held, want the heartbeat's loss", c.State())
+		}
+		close(release)
+		synctest.Wait()
+		if !slices.Equal(frames, []byte{0x11}) {
+			t.Errorf("frames from the lost connection: %x, want only 11", frames)
+		}
+	})
+}

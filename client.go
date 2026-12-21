@@ -325,6 +325,10 @@ type Client struct {
 	cancel          context.CancelFunc
 	done            chan struct{}
 	receiveLoopDone chan struct{} // closed when receiveLoop exits
+	// readerDone is the done channel of the session the reader serves.
+	// startSession sets it before starting the reader, which reads it
+	// without closeMu: Close holds that lock while closing the socket.
+	readerDone      chan struct{}
 	announced       chan struct{} // closed after announcing the new connection
 	timers          sync.WaitGroup
 	closeMu         sync.Mutex
@@ -655,6 +659,7 @@ func (c *Client) startSession() error {
 	c.setState(StateConnected)
 
 	c.receiveLoopDone = make(chan struct{})
+	c.readerDone = done
 	go c.receiveLoop()
 	if c.opts.HeartbeatTimeout > 0 {
 		c.lastReceived.Store(time.Now().UnixNano())
@@ -1842,11 +1847,18 @@ func (c *Client) receiveLoop() {
 			close(c.receiveLoopDone)
 		}
 	}()
+	done := c.readerDone
 	for {
 		pktType, actionByte, data, err := c.tpktConn.ReadPacket()
 		if err != nil {
 			c.handleDisconnect(err)
 			return
+		}
+		// A packet read as the connection was lost is not dispatched.
+		select {
+		case <-done:
+			return
+		default:
 		}
 		c.lastReceived.Store(time.Now().UnixNano())
 
@@ -2203,7 +2215,15 @@ func (c *Client) handleDisconnect(err error) {
 		c.reconnecting = true
 		c.setState(StateDisconnected)
 		close(c.done)
+		conn := c.conn
 		c.closeMu.Unlock()
+		// Nothing the lost connection sends reaches the viewer after the
+		// loss: closing its socket ends the reader's next read. The TLS
+		// layer closes in resetForReconnect, without waiting to write to
+		// a server that stopped answering.
+		if conn != nil {
+			c.logCloseError(conn.Close())
+		}
 		c.notifyReconnecting()
 		go c.reconnectLoop(err)
 		return

@@ -174,5 +174,21 @@
     "run": "^TestHeartbeatDuringReactivation$",
     "old": "\t\t// for the heartbeat too.\n\t\tc.lastReceived.Store(time.Now().UnixNano())\n",
     "new": "\t\t// for the heartbeat too.\n"
+  },
+  {
+    "name": "Leave the lost connection open until the retry",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestHeartbeatLossStopsOldFrames|TestHeartbeatLossDropsBufferedFrame)$",
+    "old": "\t\tif conn != nil {\n\t\t\tc.logCloseError(conn.Close())\n\t\t}\n\t\tc.notifyReconnecting()",
+    "new": "\t\t_ = conn\n\t\tc.notifyReconnecting()"
+  },
+  {
+    "name": "Dispatch a packet read after the loss",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestHeartbeatLossStopsOldFrames|TestHeartbeatLossDropsBufferedFrame)$",
+    "old": "\t\tselect {\n\t\tcase <-done:\n\t\t\treturn\n\t\tdefault:\n\t\t}\n",
+    "new": "\t\t_ = done\n"
   }
 ]

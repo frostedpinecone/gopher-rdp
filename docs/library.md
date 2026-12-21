@@ -59,7 +59,9 @@ shutdown. It uses a placeholder host and no credentials.
 3. Register handlers before `Connect`. In particular, `OnH264Frame` affects
    capability negotiation. Drawing callbacks can run before `Connect`
    returns: the server may draw before the Font Map that ends
-   finalization. Keep callbacks brief and copy borrowed data before
+   finalization. So can `OnResize`, when the server chose another
+   desktop size. Do not hold a lock across `Connect` that these
+   callbacks take. Keep callbacks brief and copy borrowed data before
    handing it to another goroutine.
 4. Call `Connect`. It returns an error on failure. Opening the TCP
    connection and the TLS handshake each give up after 10 seconds, and
@@ -82,7 +84,8 @@ to watch the new connection.
 
 1. When recovery starts, the client enters `StateDisconnected` and
    closes the old `Done()` before calling `OnReconnecting` once. The
-   first attempt waits for that callback to return.
+   lost connection delivers no update after that. The first attempt
+   waits for that callback to return.
 2. The new reader can deliver updates as soon as the client reaches
    `StateConnected`. If it loses the connection before the client can
    announce success, the client can skip `OnReconnected`. If it drops

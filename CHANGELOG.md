@@ -582,6 +582,10 @@
   resize before reading the server's reply, also when that reply never
   came, so a refresh a viewer asked for went to the old share. With the
   graphics pipeline open, its ResetGraphics still sets the size.
+- A connection that the heartbeat declares lost delivers nothing more.
+  Its socket closes before `OnReconnecting` is called, and a packet it
+  already read or buffered is dropped; before, its reader kept drawing
+  until the first retry, after the viewer had cleared its screen.
 - A batch of display updates ends with the `OnEndPaint` callback that
   was set with its `OnBeginPaint` callback, even if either is replaced
   during the batch. A viewer that took a lock in one and released it in
