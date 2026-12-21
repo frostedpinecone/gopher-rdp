@@ -203,14 +203,13 @@ type game struct {
 	height       int
 	rgbaBuf      []byte
 	fbBuf        []byte // reusable buffer for framebuffer→screen blit (top-down RGBA)
-	needsRedraw  bool   // framebuffer was modified — blit to screen on next Draw
 	mu           sync.Mutex
-	// inPaint is true while an EGFX frame flush holds mu, from
-	// OnBeginPaint to OnEndPaint. Only the client's receive goroutine,
-	// which runs every drawing callback, reads it.
-	inPaint             bool
-	stridedRectsInFrame int  // per-rect strided callbacks fired in this frame
-	egfxActive          bool // true once any EGFX strided callback has fired
+	// inPaint is true while a batch holds mu, from OnBeginPaint to
+	// OnEndPaint, and bitmapsInFrame once an ordinary update in it has
+	// changed the framebuffer. Only the client's receive goroutine,
+	// which runs every drawing callback, reads them.
+	inPaint        bool
+	bitmapsInFrame bool
 
 	polled        inputState
 	cursor        cursor
@@ -295,8 +294,8 @@ func newGame(client *rdp.Client, opts *rdp.Options, width, height int) *game {
 	return g
 }
 
-// lockPaint takes mu unless an EGFX frame flush already holds it, and
-// returns the matching unlock.
+// lockPaint takes mu unless a paint batch already holds it, and returns
+// the matching unlock.
 func (g *game) lockPaint() func() {
 	if g.inPaint {
 		return func() {}
@@ -312,14 +311,15 @@ func (g *game) registerPaint() {
 	g.client.OnPaint(func() {
 		g.mu.Lock()
 		g.inPaint = true
-		g.stridedRectsInFrame = 0
 	}, func() {
-		// The EGFX path already wrote each rectangle to the screen.
-		// Without EGFX the framebuffer is the only copy, so it is
-		// blitted; with EGFX, a frame with no rectangles, such as a
-		// pointer update, must not overwrite the screen with it.
-		if g.stridedRectsInFrame == 0 && !g.egfxActive {
+		// Strided rectangles are on the screen already. Ordinary updates
+		// reach it from the framebuffer, which the client also writes
+		// each strided rectangle to before the callback, so the copy
+		// never covers a newer one. A batch with neither, such as a
+		// pointer change, leaves the screen alone.
+		if g.bitmapsInFrame {
 			g.blitFramebuffer()
+			g.bitmapsInFrame = false
 		}
 		g.inPaint = false
 		g.mu.Unlock()
@@ -330,10 +330,11 @@ func (g *game) registerPaint() {
 		defer g.lockPaint()()
 		g.drawStrided(x, y, w, h, data, stride)
 	})
-	// Other updates draw into the framebuffer; Draw blits it.
+	// Other updates draw into the framebuffer, which the end of their
+	// batch copies to the screen.
 	g.client.OnBitmap(func(*rdp.BitmapUpdate) {
 		defer g.lockPaint()()
-		g.needsRedraw = true
+		g.bitmapsInFrame = true
 	})
 	g.client.OnResize(g.resized)
 }
@@ -393,8 +394,6 @@ func (g *game) drawStrided(x, y, w, h int, data []byte, stride int) {
 		}
 	}
 	writeRect(g.screen, image.Rect(x, y, x+w, y+h), rgba)
-	g.stridedRectsInFrame++
-	g.egfxActive = true
 }
 
 // resized replaces the screen with one of the session's new size that
@@ -431,7 +430,6 @@ func (g *game) registerSession() {
 	g.client.OnReconnecting(func() {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "RDP reconnecting")
 		g.disconnected.Store(true)
-		g.egfxActive = false // EGFX channel torn down; reset until first strided callback
 		if prevReconnecting != nil {
 			prevReconnecting()
 		}

@@ -305,7 +305,8 @@ and run it again.
   pointer with clear pixels, cached pointers' images and the bound of a
   child's pointer cache, the single window's screen when it opens,
   after a reactivation and after reconnects at the same and another
-  size, and the Right Ctrl+F4
+  size, ordinary updates mixed with the graphics channel's, and the
+  Right Ctrl+F4
   disconnect shortcut in both desktop viewers. Use the [GUI mutation command](#run-a-gui-mutation-case)
   below for individual cases.
 - [GUI keyboard grab cases](../scripts/mutants/gui-keyboard-grab-tests.json)

@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"os"
 	"os/exec"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,28 +16,36 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
 	"github.com/frostedpinecone/gopher-rdp/protocol/egfx"
+	"github.com/frostedpinecone/gopher-rdp/protocol/fastpath"
 	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 	"github.com/hajimehoshi/ebiten/v2"
 )
 
-// windowScreenEnv makes the test binary run TestSessionScreenWindow's
-// checks itself, in a process of their own: Ebitengine runs one game a
-// process.
+// windowScreenEnv names the screen test that the test binary runs in a
+// process of its own: Ebitengine runs one game a process.
 const windowScreenEnv = "GOPHER_RDP_WINDOW_TEST_SCREEN"
 
-// screenSamples keeps what the viewer's Draw showed at each step, and
-// reads the pixels once Ebitengine runs, as ReadPixels requires.
+// screenSamples keeps what the viewer's Draw showed at each step and
+// what it had to show, and reads the pixels once Ebitengine runs, as
+// ReadPixels requires.
 type screenSamples struct {
 	names  []string
+	want   [][]byte
 	images []*ebiten.Image
-	pixels [][4]byte
+	pixels [][]byte
 }
 
-// capture draws the viewer's top-left pixel into a new image.
-func (s *screenSamples) capture(name string, g *game) {
-	img := ebiten.NewImage(1, 1)
+// expect draws the left end of the viewer's top row into a new image as
+// wide as want, the RGBA pixels the viewer must show there now.
+func (s *screenSamples) expect(name string, g *game, want ...[4]byte) {
+	img := ebiten.NewImage(len(want), 1)
 	g.Draw(img)
+	var pixels []byte
+	for _, p := range want {
+		pixels = append(pixels, p[:]...)
+	}
 	s.names = append(s.names, name)
+	s.want = append(s.want, pixels)
 	s.images = append(s.images, img)
 }
 
@@ -46,26 +55,90 @@ func (s *screenSamples) Layout(_, _ int) (int, int) { return windowW, windowH }
 // Draw draws nothing.
 func (s *screenSamples) Draw(*ebiten.Image) {}
 
-// Update reads every captured pixel and ends the game.
+// Update reads every captured image and ends the game.
 func (s *screenSamples) Update() error {
 	for _, img := range s.images {
-		var pixel [4]byte
-		img.ReadPixels(pixel[:])
-		s.pixels = append(s.pixels, pixel)
+		pixels := make([]byte, 4*img.Bounds().Dx())
+		img.ReadPixels(pixels)
+		s.pixels = append(s.pixels, pixels)
 	}
 	return ebiten.Termination
 }
 
+// check runs the game that reads the pixels and reports each step whose
+// pixels differ from those it expected.
+func (s *screenSamples) check(t *testing.T) {
+	t.Helper()
+	if err := runWindow(s, windowW, windowH, true, "screen"); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.pixels) != len(s.names) {
+		t.Fatalf("read %d of %d images", len(s.pixels), len(s.names))
+	}
+	for i, name := range s.names {
+		if !bytes.Equal(s.pixels[i], s.want[i]) {
+			t.Errorf("%s: the viewer showed %v, want %v", name, s.pixels[i], s.want[i])
+		}
+	}
+}
+
+// inScreenProcess reports whether this process runs t's checks. In the
+// test run it starts the test binary again for t alone, with
+// windowScreenEnv naming it, and fails unless that run passes.
+func inScreenProcess(t *testing.T) bool {
+	t.Helper()
+	requireWindowTest(t)
+	if os.Getenv(windowScreenEnv) == t.Name() {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout=25s")
+	cmd.Env = append(os.Environ(), windowScreenEnv+"="+t.Name())
+	out, err := cmd.CombinedOutput()
+	if err != nil || !bytes.Contains(out, []byte("--- PASS: "+t.Name())) {
+		t.Fatalf("the screen checks returned %v:\n%s", err, out)
+	}
+	return false
+}
+
+// screenSession connects a client with opts to a 320×240 desktop on a
+// loopback server, and returns it with the server and its first
+// session.
+func screenSession(t *testing.T, opts *rdp.Options) (*rdp.Client, *rdptest.Server, *rdptest.Session) {
+	t.Helper()
+	server := rdptest.Listen(t)
+	opts.Host, opts.Port, opts.Username = "127.0.0.1", server.Port(), "test"
+	opts.Width, opts.Height, opts.NoDPR = windowW, windowH, true
+	c, err := rdp.NewClient(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if err := c.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	return c, server, server.Next(t, msgTimeout)
+}
+
 // screenSend writes packets and a default pointer update on the
 // session, and waits for the pointer update to arrive, so the client has
-// handled the packets before it.
-func screenSend(t *testing.T, c *rdp.Client, peer *rdptest.Session, packets ...[]byte) {
+// handled the packets before it. It returns the types of the pointer
+// updates the packets made.
+func screenSend(t *testing.T, c *rdp.Client, peer *rdptest.Session, packets ...[]byte) []byte {
 	t.Helper()
 	done := make(chan struct{})
+	var types []byte
 	c.OnPointer(func(p *rdp.PointerUpdate) {
 		if p.Type == rdp.PointerDefault {
 			close(done)
+			return
 		}
+		types = append(types, p.Type)
 	})
 	marker := rdptest.ShareData(pdu.PDUType2Pointer, 0, []byte{1, 0, 0, 0, 0, 0x7f, 0, 0})
 	for _, packet := range append(packets, marker) {
@@ -78,13 +151,26 @@ func screenSend(t *testing.T, c *rdp.Client, peer *rdptest.Session, packets ...[
 	case <-time.After(msgTimeout):
 		t.Fatal("the pointer update after the packets did not arrive")
 	}
+	return types
 }
 
-// screenFrame is a slow-path bitmap update of one 16 bpp pixel at the
-// top left, lo and hi being its two bytes.
-func screenFrame(lo, hi byte) []byte {
-	return rdptest.ShareData(pdu.PDUType2Update, 0, rdptest.BitmapPayload(0, 0, []byte{lo, hi, 0, 0}))
+// screenBitmaps builds a slow-path bitmap update with a one-pixel
+// rectangle at each x on the top row, of the 16 bpp colour lo and hi.
+func screenBitmaps(lo, hi byte, xs ...uint16) []byte {
+	payload := le16(1, uint16(len(xs))) // UPDATETYPE_BITMAP and the rectangle count
+	for _, x := range xs {
+		// destLeft, destTop, destRight, destBottom, a width of two (the
+		// row's second pixel is padding), height, bitsPerPixel, flags
+		// and bitmapLength.
+		payload = append(payload, le16(x, 0, x, 0, 2, 1, 16, 0, 4)...)
+		payload = append(payload, lo, hi, 0, 0)
+	}
+	return rdptest.ShareData(pdu.PDUType2Update, 0, payload)
 }
+
+// pointerOnlyPaint is a fast-path PDU whose one update hides the
+// pointer, so the client runs a paint batch with no drawing in it.
+var pointerOnlyPaint = []byte{0, 5, fastpath.UpdatePtrNull, 0, 0}
 
 // screenDVC wraps a dynamic channel message on drdynvc, the second
 // static channel, after rdpdr.
@@ -94,17 +180,37 @@ func screenDVC(p []byte) []byte {
 	return rdptest.SendData(rdptest.FirstChannel+1, append(header, p...))
 }
 
-// screenBlueSurface opens the graphics channel as channel 8, then
-// creates a one-pixel surface, maps it to the top left and fills it
-// blue, and closes the channel again.
-func screenBlueSurface() [][]byte {
-	open := screenDVC(append(append([]byte{0x10, 8}, egfx.ChannelName...), 0))
-	fill := screenDVC([]byte{0x30, 8, 0xe0, 4,
-		9, 0, 0, 0, 15, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0x20,
-		15, 0, 0, 0, 20, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		4, 0, 0, 0, 24, 0, 0, 0, 1, 0, 255, 0, 0, 255, 1, 0,
-		0, 0, 0, 0, 1, 0, 1, 0})
-	return [][]byte{open, fill, screenDVC([]byte{0x40, 8})}
+// gfxOpen opens the graphics channel as dynamic channel 8.
+func gfxOpen() []byte { return screenDVC(append(append([]byte{0x10, 8}, egfx.ChannelName...), 0)) }
+
+// gfxClose closes dynamic channel 8.
+func gfxClose() []byte { return screenDVC([]byte{0x40, 8}) }
+
+// gfxMessage sends graphics commands on channel 8 in one uncompressed
+// segment.
+func gfxMessage(commands ...[]byte) []byte {
+	return screenDVC(slices.Concat(append([][]byte{{0x30, 8, 0xe0, 4}}, commands...)...))
+}
+
+// gfxCommand builds a graphics command: its ID, no flags, its length
+// and its body.
+func gfxCommand(id uint16, body ...[]byte) []byte {
+	b := slices.Concat(body...)
+	return slices.Concat(le16(id, 0), binary.LittleEndian.AppendUint32(nil, uint32(8+len(b))), b)
+}
+
+// gfxSurface creates surface 1, width pixels wide and one high in XRGB,
+// and maps it to the top left of the desktop.
+func gfxSurface(width uint16) []byte {
+	return gfxMessage(
+		gfxCommand(9, le16(1, width, 1), []byte{0x20}),
+		gfxCommand(15, le16(1, 0, 0, 0, 0, 0)))
+}
+
+// gfxFill fills columns x0 up to x1 of surface 1 with the colour r, g
+// and b.
+func gfxFill(x0, x1 uint16, r, g, b byte) []byte {
+	return gfxMessage(gfxCommand(4, le16(1), []byte{b, g, r, 0xff}, le16(1, x0, 0, x1, 1)))
 }
 
 // awaitReconnect runs start and waits for the session to reconnect and
@@ -132,81 +238,80 @@ func awaitReconnect(t *testing.T, c *rdp.Client, viewer func(), start func() err
 // is drawn: each time the current connection's framebuffer, without the
 // server drawing again. It runs only through scripts/gui-window-test.sh.
 func TestSessionScreenWindow(t *testing.T) {
-	requireWindowTest(t)
-	if os.Getenv(windowScreenEnv) != "1" {
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-		defer cancel()
-		exe, err := os.Executable()
-		if err != nil {
-			t.Fatal(err)
-		}
-		cmd := exec.CommandContext(ctx, exe, "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout=25s")
-		cmd.Env = append(os.Environ(), windowScreenEnv+"=1")
-		out, err := cmd.CombinedOutput()
-		if err != nil || !bytes.Contains(out, []byte("--- PASS: "+t.Name())) {
-			t.Fatalf("the screen checks returned %v:\n%s", err, out)
-		}
+	if !inScreenProcess(t) {
 		return
 	}
-	server := rdptest.Listen(t)
-	opts := &rdp.Options{Host: "127.0.0.1", Port: server.Port(), Username: "test",
-		Width: windowW, Height: windowH, NoDPR: true, GFX: true, AutoReconnect: true, MaxReconnectAttempts: 1}
-	c, err := rdp.NewClient(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = c.Close() })
-	if err := c.Connect(); err != nil {
-		t.Fatal(err)
-	}
-	peer := server.Next(t, msgTimeout)
+	opts := &rdp.Options{GFX: true, AutoReconnect: true, MaxReconnectAttempts: 1}
+	c, server, peer := screenSession(t, opts)
 	var samples screenSamples
-	want := map[string][4]byte{}
-	step := func(name string, g *game, pixel [4]byte) {
-		samples.capture(name, g)
-		want[name] = pixel
-	}
 	red, green, blue, none := [4]byte{255, 0, 0, 255}, [4]byte{0, 255, 0, 255}, [4]byte{0, 0, 255, 255}, [4]byte{0, 0, 0, 255}
 
-	screenSend(t, c, peer, screenBlueSurface()...)
+	screenSend(t, c, peer, gfxOpen(), gfxSurface(1), gfxFill(0, 1, 0, 0, 255), gfxClose())
 	g := newGame(c, opts, windowW, windowH)
 	viewer := c.GetOnReconnected()
-	step("attached after the session drew", g, blue)
-	screenSend(t, c, peer, screenFrame(224, 7))
-	step("an ordinary update", g, green)
+	samples.expect("attached after the session drew", g, blue)
+	screenSend(t, c, peer, screenBitmaps(224, 7, 0))
+	samples.expect("an ordinary update", g, green)
 
-	rdptest.Reactivate(t, peer.TLS, screenFrame(0, 248))
+	rdptest.Reactivate(t, peer.TLS, screenBitmaps(0, 248, 0))
 	screenSend(t, c, peer)
-	step("drawn during a reactivation", g, red)
-	screenSend(t, c, peer, screenFrame(224, 7))
-	step("an update before the connection drops", g, green)
+	samples.expect("drawn during a reactivation", g, red)
+	screenSend(t, c, peer, screenBitmaps(224, 7, 0))
+	samples.expect("an update before the connection drops", g, green)
 
 	awaitReconnect(t, c, viewer, peer.Raw.Close)
-	step("reconnected at the same size", g, none)
+	samples.expect("reconnected at the same size", g, none)
 	peer = server.Next(t, msgTimeout)
-	screenSend(t, c, peer, screenFrame(0, 248))
-	step("drawn after reconnecting", g, red)
+	screenSend(t, c, peer, screenBitmaps(0, 248, 0))
+	samples.expect("drawn after reconnecting", g, red)
 
 	awaitReconnect(t, c, viewer, func() error {
 		return c.ResizeMulti([]disp.MonitorLayout{{Flags: 1, Width: 400, Height: 300}})
 	})
-	step("reconnected at another size", g, none)
+	samples.expect("reconnected at another size", g, none)
 	g.mu.Lock()
 	w, h := g.width, g.height
 	g.mu.Unlock()
 	if w != 400 || h != 300 {
 		t.Errorf("after reconnecting at 400x300 the viewer is %dx%d", w, h)
 	}
+	samples.check(t)
+}
 
-	if err := runWindow(&samples, windowW, windowH, true, "screen"); err != nil {
-		t.Fatal(err)
+// TestSessionGraphicsWindow mixes the graphics channel's strided
+// rectangles with ordinary bitmap updates on the top row's first three
+// pixels: ordinary updates while the channel is open and after it
+// closes, a fill between them, and a paint with only a pointer change.
+// The viewer shows each update without a refresh, and neither path
+// covers the other's newer pixels. It runs only through
+// scripts/gui-window-test.sh.
+func TestSessionGraphicsWindow(t *testing.T) {
+	if !inScreenProcess(t) {
+		return
 	}
-	if len(samples.pixels) != len(samples.names) {
-		t.Fatalf("read %d of %d pixels", len(samples.pixels), len(samples.names))
+	opts := &rdp.Options{GFX: true}
+	c, _, peer := screenSession(t, opts)
+	g := newGame(c, opts, windowW, windowH)
+	var samples screenSamples
+	red, green, blue, white := [4]byte{255, 0, 0, 255}, [4]byte{0, 255, 0, 255}, [4]byte{0, 0, 255, 255}, [4]byte{255, 255, 255, 255}
+
+	screenSend(t, c, peer, gfxOpen(), gfxSurface(3), gfxFill(0, 3, 0, 0, 255))
+	samples.expect("a graphics fill", g, blue, blue, blue)
+	screenSend(t, c, peer, screenBitmaps(224, 7, 0, 2))
+	samples.expect("ordinary updates with the channel open", g, green, blue, green)
+	screenSend(t, c, peer, gfxFill(1, 2, 255, 0, 0))
+	samples.expect("a graphics fill between them", g, green, red, green)
+	g.mu.Lock()
+	carried := g.bitmapsInFrame
+	g.mu.Unlock()
+	if carried {
+		t.Error("the ordinary updates' batch left its mark for the batches after it")
 	}
-	for i, name := range samples.names {
-		if samples.pixels[i] != want[name] {
-			t.Errorf("%s: the viewer showed %v, want %v", name, samples.pixels[i], want[name])
-		}
+	if types := screenSend(t, c, peer, pointerOnlyPaint); !slices.Equal(types, []byte{rdp.PointerNull}) {
+		t.Errorf("the pointer-only paint made pointer updates %v, want one PointerNull", types)
 	}
+	samples.expect("a paint with only a pointer change", g, green, red, green)
+	screenSend(t, c, peer, gfxClose(), screenBitmaps(255, 255, 1))
+	samples.expect("an ordinary update after the channel closed", g, green, white, green)
+	samples.check(t)
 }

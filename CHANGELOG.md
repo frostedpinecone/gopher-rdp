@@ -624,6 +624,13 @@
   picture, at its old size when the new one had another. When the
   window opens after drawing over the graphics pipeline, it shows that
   drawing at once.
+- The desktop viewer shows ordinary bitmap updates after the graphics
+  pipeline has drawn. Once the graphics channel had drawn anything, the
+  window stopped copying the framebuffer, so updates after the channel
+  closed, or between its frames, waited for a manual refresh or a
+  reconnect. It now copies the framebuffer after each batch with
+  ordinary updates, and leaves the screen alone after one with none,
+  such as a pointer change.
 - A browser tab that connects to a server choosing another desktop size
   takes that size before its first frame and asks for a redraw of the
   whole desktop. It kept the size it asked for, so the server drew past

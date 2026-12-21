@@ -734,5 +734,29 @@
     "run": "^TestSessionScreenWindow$",
     "old": "\tg.screen.Fill(color.NRGBA{0, 0, 0, 0xFF})\n\tg.blitFramebuffer()\n}\n",
     "new": "\tg.screen.Fill(color.NRGBA{0, 0, 0, 0xFF})\n}\n"
+  },
+  {
+    "name": "Copy no ordinary update to the screen",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^(TestSessionScreenWindow|TestSessionGraphicsWindow)$",
+    "old": "\t\tif g.bitmapsInFrame {\n",
+    "new": "\t\tif false && g.bitmapsInFrame {\n"
+  },
+  {
+    "name": "Carry a batch's ordinary updates into the next",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionGraphicsWindow$",
+    "old": "\t\t\tg.bitmapsInFrame = false\n",
+    "new": ""
+  },
+  {
+    "name": "Mark no ordinary update in the batch",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^(TestSessionScreenWindow|TestSessionGraphicsWindow)$",
+    "old": "\t\tg.bitmapsInFrame = true\n",
+    "new": "\t\t_ = g.bitmapsInFrame\n"
   }
 ]
