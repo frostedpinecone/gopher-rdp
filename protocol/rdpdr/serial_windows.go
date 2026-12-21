@@ -203,11 +203,11 @@ func applyTimeouts(fd uintptr, t serialTimeouts) error {
 // server set, other than an immediate one or one that returns on its
 // first byte, is reported with STATUS_TIMEOUT, as the serial driver
 // reports it.
-func (s *SerialDevice) timedRead(fd uintptr, buf []byte) (int, uint32) {
+func (s *SerialDevice) timedRead(ph portHandle, buf []byte) (int, uint32) {
 	s.mu.Lock()
 	t, set := parseTimeouts(s.timeouts), s.timeoutsSet
 	s.mu.Unlock()
-	n, status := readOnce(fd, buf)
+	n, status := readOnce(ph, buf)
 	if status != StatusSuccess || !set || n == len(buf) {
 		return n, status
 	}
@@ -220,14 +220,14 @@ func (s *SerialDevice) timedRead(fd uintptr, buf []byte) (int, uint32) {
 // timedWrite writes with the port's native timeouts. Under a write limit
 // the server set, a short write is the limit passing: it is not retried
 // and is reported with STATUS_TIMEOUT.
-func (s *SerialDevice) timedWrite(fd uintptr, data []byte) (int, uint32) {
+func (s *SerialDevice) timedWrite(ph portHandle, data []byte) (int, uint32) {
 	s.mu.Lock()
 	t, set := parseTimeouts(s.timeouts), s.timeoutsSet
 	s.mu.Unlock()
 	if !set || t.writeLimit(length32(data)) == 0 {
-		return writeAll(fd, data)
+		return writeAll(ph, data)
 	}
-	n, err := portWrite(fd, data)
+	n, err := ph.write(data)
 	switch {
 	case err != nil && n <= 0:
 		return 0, StatusUnsuccessful

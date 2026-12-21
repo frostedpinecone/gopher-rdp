@@ -24,6 +24,11 @@ func portWrite(fd uintptr, data []byte) (int, error) {
 	return int(n), err
 }
 
+// cancelPortIO asks Windows to cancel the reads and writes pending on a
+// port's handle before it closes, so that a write the device no longer
+// accepts ends. It is best effort: there may be nothing to cancel.
+func cancelPortIO(fd uintptr) { _ = syscall.CancelIoEx(syscall.Handle(fd), nil) }
+
 // openDevice opens a port device for reading and writing, as \\.\path
 // unless the path already has that prefix.
 func openDevice(path string) (syscall.Handle, error) {

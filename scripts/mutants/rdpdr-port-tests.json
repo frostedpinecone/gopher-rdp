@@ -20,8 +20,8 @@
     "file": "protocol/rdpdr/port.go",
     "package": "./protocol/rdpdr",
     "run": "^TestPortErrorReplies$",
-    "old": "replyZeroed(h, req, StatusInvalidDeviceRequest, lengthAndPadding)",
-    "new": "replyZeroed(h, req, StatusInvalidDeviceRequest, lengthField)"
+    "old": "replyZeroed(h, req, status, lengthAndPadding)",
+    "new": "replyZeroed(h, req, status, lengthField)"
   },
   {
     "name": "Write all of a port write's data",
@@ -60,8 +60,8 @@
     "file": "protocol/rdpdr/serial.go",
     "package": "./protocol/rdpdr",
     "run": "^TestSerialIOCTLs$",
-    "old": "\tfd, ok := s.handle()\n\tif !ok {",
-    "new": "\tfd, ok := s.handle()\n\tif false && !ok {"
+    "old": "\tph, ok := s.handle()\n\tif !ok {",
+    "new": "\tph, ok := s.handle()\n\tif false && !ok {"
   },
   {
     "name": "Answer an unknown serial IOCTL with an error",
@@ -188,8 +188,8 @@
     "file": "protocol/rdpdr/serial_unix.go",
     "package": "./protocol/rdpdr",
     "run": "^TestSerialIOCTLs$",
-    "old": "\t_, err := f.Write(input[:1])",
-    "new": "\t_, err := f.Write([]byte{'B'})"
+    "old": "data: []byte{input[0]}",
+    "new": "data: []byte{'B'}"
   },
   {
     "name": "Map SERIAL_CHARS to the DCB as before",
@@ -326,5 +326,117 @@
     "run": "^(TestSerialReadTotalTimeout|TestSerialReadPartialInput|TestSerialReadIntervalTimeout|TestSerialImmediateRead|TestSerialReadFirstByte|TestSerialReadWithoutLimits|TestSerialWriteTimeout|TestSerialTimeoutsRefused)$",
     "old": "\t\tcase err != nil || plan.firstByte:\n",
     "new": "\t\tcase true:\n"
+  },
+  {
+    "name": "Write on the session's reader",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortWriteStall$",
+    "old": "\t\tgo p.runWrites()\n",
+    "new": "\t\tdefer func() { p.mu.Unlock(); p.runWrites(); p.mu.Lock() }()\n"
+  },
+  {
+    "name": "Write a queued write to the port opened again",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortWriteReopen$",
+    "old": "w.closes == p.closes && p.fd != invalidPortHandle",
+    "new": "p.fd != invalidPortHandle"
+  },
+  {
+    "name": "Count no close of a port",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortWriteReopen$",
+    "old": "\tp.closes++\n",
+    "new": "\t_ = p.closes\n"
+  },
+  {
+    "name": "Queue writes past the count limit",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortWriteQueueFull$",
+    "old": "len(p.writes) >= maxQueuedWrites ||",
+    "new": "false ||"
+  },
+  {
+    "name": "Queue writes past the byte limit",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortWriteQueueFull$",
+    "old": "p.queued > 0 && p.queued+len(w.data) > maxQueuedBytes:",
+    "new": "false:"
+  },
+  {
+    "name": "Refuse a large write when nothing waits",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortWriteQueueFull$",
+    "old": "p.queued > 0 && p.queued+len(w.data)",
+    "new": "p.queued+len(w.data)"
+  },
+  {
+    "name": "Queue an immediate character behind the waiting writes",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortWriteOrder$",
+    "old": "\tif first {\n",
+    "new": "\tif false && first {\n"
+  },
+  {
+    "name": "Answer an immediate character as a write",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortWriteOrder$",
+    "old": "\tcase w.immediate:\n",
+    "new": "\tcase false && w.immediate:\n"
+  },
+  {
+    "name": "Answer a cancelled write as failed",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^(TestPortWriteStall|TestPortWriteReopen|TestPortWriteQueueFull)$",
+    "old": "w.answer(0, StatusCancelled)",
+    "new": "w.answer(0, StatusUnsuccessful)"
+  },
+  {
+    "name": "Queue the reader's buffer as the write's data",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortWriteOrder$",
+    "old": "data: slices.Clone(data), write: writeFn}",
+    "new": "data: data, write: writeFn}"
+  },
+  {
+    "name": "Leave the queue marked running once it empties",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortWriteOrder$",
+    "old": "\t\t\tp.writing = false\n",
+    "new": "\t\t\t_ = p.writing\n"
+  },
+  {
+    "name": "Drop the count of a write that failed part of the way",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortWriteAllPartial$",
+    "old": "\t\twritten += max(n, 0)\n\t\tif err != nil || n <= 0 {\n\t\t\tbreak\n\t\t}\n",
+    "new": "\t\tif err != nil || n <= 0 {\n\t\t\tbreak\n\t\t}\n\t\twritten += max(n, 0)\n"
+  },
+  {
+    "name": "Open every parallel port in blocking mode",
+    "file": "protocol/rdpdr/parallel_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortWriteStall$",
+    "old": "\tf := os.NewFile(uintptr(fd), p.path)\n",
+    "new": "\t_ = syscall.SetNonblock(fd, false)\n\tf := os.NewFile(uintptr(fd), p.path)\n"
+  },
+  {
+    "name": "Leave a parallel port the poller refuses non-blocking",
+    "file": "protocol/rdpdr/parallel_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestParallelBlockingFallback$",
+    "old": "syscall.SetNonblock(fd, false)",
+    "new": "syscall.SetNonblock(fd, true)"
   }
 ]

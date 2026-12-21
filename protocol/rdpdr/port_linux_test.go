@@ -200,12 +200,12 @@ func TestSerialRawMode(t *testing.T) {
 	if !ok {
 		t.Fatal("the device is not a SerialDevice")
 	}
-	fd, ok := dev.handle()
+	handle, ok := dev.handle()
 	if !ok {
 		t.Fatal("the port is not open")
 	}
 	var tio syscall.Termios
-	if err := tcgetattr(int(fd), &tio); err != nil {
+	if err := tcgetattr(int(handle.fd), &tio); err != nil {
 		t.Fatal(err)
 	}
 	if tio.Lflag&(syscall.ECHO|syscall.ICANON|syscall.ISIG|syscall.IEXTEN) != 0 || tio.Oflag&syscall.OPOST != 0 ||

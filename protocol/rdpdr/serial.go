@@ -177,12 +177,12 @@ func (s *SerialDevice) handleDeviceControl(h *Handler, req *IORequest) {
 		slog.String("ioctl", fmt.Sprintf("0x%08X", ioctl)),
 		slog.Int("inputLen", len(input)),
 		slog.Int("outputLen", int(binary.LittleEndian.Uint32(p[0:4]))))
-	fd, ok := s.handle()
+	ph, ok := s.handle()
 	if !ok {
 		replyZeroed(h, req, StatusInvalidDeviceRequest, lengthField)
 		return
 	}
-	if !s.stateIOCTL(h, req, ioctl, input, fd) && !s.portIOCTL(h, req, ioctl, input, fd) {
+	if !s.stateIOCTL(h, req, ioctl, input, ph.fd) && !s.portIOCTL(h, req, ioctl, input, ph.fd) {
 		s.log.LogAttrs(context.Background(), slog.LevelWarn, "unsupported serial IOCTL",
 			slog.String("ioctl", fmt.Sprintf("0x%08X", ioctl)))
 		replyZeroed(h, req, StatusSuccess, lengthField)

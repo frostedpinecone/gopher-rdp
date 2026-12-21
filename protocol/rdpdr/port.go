@@ -8,7 +8,17 @@ import (
 	"encoding/binary"
 	"log/slog"
 	"os"
+	"slices"
 	"sync"
+)
+
+// Limits on the writes waiting for a port, past the one it is writing.
+// A write that finds no other waiting is queued whatever its size.
+const (
+	// maxQueuedWrites is how many writes can wait.
+	maxQueuedWrites = 64
+	// maxQueuedBytes is how much data the waiting writes can hold.
+	maxQueuedBytes = 1 << 20
 )
 
 // port is a redirected serial or parallel port: its handle and the
@@ -21,6 +31,60 @@ type port struct {
 	mu   sync.Mutex
 	fd   uintptr  // platform handle, invalidPortHandle when closed
 	file *os.File // owns fd when set, so that reads and writes can wait with deadlines
+
+	// The write queue, which one goroutine at a time runs in order.
+	closes  uint64        // how often the port closed, so that a write queued for one open never reaches the next
+	writes  []queuedWrite // writes waiting for the port, oldest first
+	queued  int           // bytes the waiting writes hold
+	writing bool          // a goroutine is running the queue
+}
+
+// portHandle is an open port's handle as a request found it.
+type portHandle struct {
+	fd   uintptr
+	file *os.File // owns fd when set
+}
+
+// read reads from the port, through its file when it has one.
+func (ph portHandle) read(buf []byte) (int, error) {
+	if ph.file != nil {
+		return ph.file.Read(buf)
+	}
+	return portRead(ph.fd, buf)
+}
+
+// write writes to the port, through its file when it has one.
+func (ph portHandle) write(data []byte) (int, error) {
+	if ph.file != nil {
+		return ph.file.Write(data)
+	}
+	return portWrite(ph.fd, data)
+}
+
+// queuedWrite is a write waiting in a port's queue.
+type queuedWrite struct {
+	h          *Handler
+	deviceID   uint32
+	completion uint32
+	closes     uint64                                 // the port's closes when it was queued
+	data       []byte                                 // the queue's own copy
+	write      func(portHandle, []byte) (int, uint32) // writes data and returns the count and status
+	immediate  bool                                   // an IMMEDIATE_CHAR, answered as an IOCTL
+}
+
+// answer completes the write: a DR_WRITE_RSP with the count written and
+// its padding, or for an IOCTL the status alone.
+func (w *queuedWrite) answer(written int, status uint32) {
+	req := &IORequest{DeviceID: w.deviceID, CompletionID: w.completion}
+	switch {
+	case w.immediate:
+		replyZeroed(w.h, req, status, lengthField)
+	case status != StatusSuccess && status != StatusTimeout:
+		replyZeroed(w.h, req, status, lengthAndPadding)
+	default:
+		w.h.sendIOCompletion(w.deviceID, w.completion, status,
+			append(binary.LittleEndian.AppendUint32(nil, length32(w.data[:written])), 0))
+	}
 }
 
 // newPort returns a closed port.
@@ -35,10 +99,10 @@ func (p *port) ID() uint32 { return p.id }
 func (p *port) Name() string { return p.name }
 
 // handle returns the open port's handle, and false when it is closed.
-func (p *port) handle() (uintptr, bool) {
+func (p *port) handle() (portHandle, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.fd, p.fd != invalidPortHandle
+	return portHandle{p.fd, p.file}, p.fd != invalidPortHandle
 }
 
 // create answers IRP_MJ_CREATE: it opens the port with open unless it is
@@ -61,15 +125,19 @@ func (p *port) create(h *Handler, req *IORequest, open func() (uintptr, error)) 
 		append(binary.LittleEndian.AppendUint32(nil, p.id), FileOpened))
 }
 
-// Close closes the port's handle if it is open, logging a failure.
+// Close closes the port's handle if it is open, logging a failure. The
+// write in progress fails or stops short, and the waiting ones are
+// answered with STATUS_CANCELLED without reaching the port.
 func (p *port) Close() {
 	p.mu.Lock()
 	fd, file := p.fd, p.file
 	p.fd, p.file = invalidPortHandle, nil
+	p.closes++
 	p.mu.Unlock()
 	if fd == invalidPortHandle {
 		return
 	}
+	cancelPortIO(fd)
 	var err error
 	if file != nil {
 		err = file.Close()
@@ -95,7 +163,7 @@ func (p *port) close(h *Handler, req *IORequest) {
 // into the buffer and returns the bytes read and the completion status;
 // the read runs in a goroutine, since a port can wait for data
 // indefinitely.
-func (p *port) read(h *Handler, req *IORequest, readFn func(fd uintptr, buf []byte) (int, uint32)) {
+func (p *port) read(h *Handler, req *IORequest, readFn func(ph portHandle, buf []byte) (int, uint32)) {
 	if len(req.Payload) < 32 {
 		replyZeroed(h, req, StatusInvalidParameter, lengthField)
 		return
@@ -105,14 +173,14 @@ func (p *port) read(h *Handler, req *IORequest, readFn func(fd uintptr, buf []by
 		replyZeroed(h, req, StatusInvalidParameter, lengthField)
 		return
 	}
-	fd, ok := p.handle()
+	ph, ok := p.handle()
 	if !ok {
 		replyZeroed(h, req, StatusInvalidDeviceRequest, lengthField)
 		return
 	}
 	go func() {
 		buf := make([]byte, 4+int(length))
-		n, status := readFn(fd, buf[4:])
+		n, status := readFn(ph, buf[4:])
 		if status != StatusSuccess && status != StatusTimeout {
 			replyZeroed(h, req, status, lengthField)
 			return
@@ -123,10 +191,12 @@ func (p *port) read(h *Handler, req *IORequest, readFn func(fd uintptr, buf []by
 }
 
 // write answers IRP_MJ_WRITE: DR_WRITE_REQ's Length, Offset, 20 bytes of
-// padding and the data (MS-RDPEFS 2.2.1.4.4). It writes at most Length
-// bytes of the data that arrived with writeFn, which returns the number
-// written and the completion status, and answers with that number.
-func (p *port) write(h *Handler, req *IORequest, writeFn func(fd uintptr, data []byte) (int, uint32)) {
+// padding and the data (MS-RDPEFS 2.2.1.4.4). It queues a copy of at
+// most Length bytes of the data that arrived, which writeFn writes after
+// the writes queued before it, and answers with the number writeFn
+// returns as written. A port can take indefinitely to accept data, and
+// the session's reader must not wait for it.
+func (p *port) write(h *Handler, req *IORequest, writeFn func(ph portHandle, data []byte) (int, uint32)) {
 	if len(req.Payload) < 32 {
 		replyZeroed(h, req, StatusInvalidParameter, lengthAndPadding)
 		return
@@ -136,23 +206,70 @@ func (p *port) write(h *Handler, req *IORequest, writeFn func(fd uintptr, data [
 	if int64(length) < int64(len(data)) {
 		data = data[:length]
 	}
-	fd, ok := p.handle()
-	if !ok {
-		replyZeroed(h, req, StatusInvalidDeviceRequest, lengthAndPadding)
-		return
-	}
-	written, status := writeFn(fd, data)
-	if status != StatusSuccess && status != StatusTimeout {
+	w := queuedWrite{h: h, deviceID: req.DeviceID, completion: req.CompletionID, data: slices.Clone(data), write: writeFn}
+	if status := p.queueWrite(w, false); status != StatusSuccess {
 		replyZeroed(h, req, status, lengthAndPadding)
-		return
 	}
-	h.sendIOCompletion(req.DeviceID, req.CompletionID, status,
-		append(binary.LittleEndian.AppendUint32(nil, length32(data[:written])), 0))
+}
+
+// queueWrite queues w for the port's open handle, ahead of the waiting
+// writes when first is set, and starts a goroutine to run the queue
+// unless one is running. It returns StatusSuccess once w is queued,
+// StatusInvalidDeviceRequest when the port is closed, and
+// StatusInsufficientResources when the queue is full.
+func (p *port) queueWrite(w queuedWrite, first bool) uint32 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case p.fd == invalidPortHandle:
+		return StatusInvalidDeviceRequest
+	case len(p.writes) >= maxQueuedWrites || p.queued > 0 && p.queued+len(w.data) > maxQueuedBytes:
+		p.log.LogAttrs(context.Background(), slog.LevelWarn, "port write queue full",
+			slog.Int("writes", len(p.writes)), slog.Int("bytes", p.queued))
+		return StatusInsufficientResources
+	}
+	w.closes = p.closes
+	if first {
+		p.writes = slices.Insert(p.writes, 0, w)
+	} else {
+		p.writes = append(p.writes, w)
+	}
+	p.queued += len(w.data)
+	if !p.writing {
+		p.writing = true
+		go p.runWrites()
+	}
+	return StatusSuccess
+}
+
+// runWrites writes the queued writes in order and answers each, until
+// the queue is empty. A write queued before the port last closed is
+// answered with STATUS_CANCELLED instead.
+func (p *port) runWrites() {
+	for {
+		p.mu.Lock()
+		if len(p.writes) == 0 {
+			p.writing = false
+			p.mu.Unlock()
+			return
+		}
+		w := p.writes[0]
+		p.writes[0] = queuedWrite{} // drop the queue's hold on the data
+		p.writes = p.writes[1:]
+		p.queued -= len(w.data)
+		ph, current := portHandle{p.fd, p.file}, w.closes == p.closes && p.fd != invalidPortHandle
+		p.mu.Unlock()
+		if !current {
+			w.answer(0, StatusCancelled)
+			continue
+		}
+		w.answer(w.write(ph, w.data))
+	}
 }
 
 // readOnce reads what has arrived, waiting for at least one byte.
-func readOnce(fd uintptr, buf []byte) (int, uint32) {
-	n, err := portRead(fd, buf)
+func readOnce(ph portHandle, buf []byte) (int, uint32) {
+	n, err := ph.read(buf)
 	if err != nil && n <= 0 {
 		return 0, StatusUnsuccessful
 	}
@@ -160,18 +277,19 @@ func readOnce(fd uintptr, buf []byte) (int, uint32) {
 }
 
 // writeAll writes data, retrying partial writes, and fails only when it
-// wrote nothing.
-func writeAll(fd uintptr, data []byte) (int, uint32) {
+// wrote nothing. A write that fails part of the way reports what it
+// wrote.
+func writeAll(ph portHandle, data []byte) (int, uint32) {
 	written := 0
 	for written < len(data) {
-		n, err := portWrite(fd, data[written:])
+		n, err := ph.write(data[written:])
+		written += max(n, 0)
 		if err != nil || n <= 0 {
-			if written == 0 {
-				return 0, StatusUnsuccessful
-			}
 			break
 		}
-		written += n
+	}
+	if written == 0 && len(data) > 0 {
+		return 0, StatusUnsuccessful
 	}
 	return written, StatusSuccess
 }

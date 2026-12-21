@@ -27,7 +27,13 @@ flow control is expected to fail there, while reading and writing work;
 this has not been tried on macOS. A serial port follows the read and
 write timeouts the server sets: on Linux the client times reads and
 writes itself, with the same code on macOS, not tried there; on Windows
-it hands them to the serial driver, which has only been compiled.
+it hands them to the serial driver, which has only been compiled. A
+port's writes wait in a queue of their own, so a device that stops
+taking data holds up only that port, and closing the port ends the
+write in progress. A parallel device that Go's poller cannot wait on
+keeps a write that has started until the device takes the data or fails
+it. On Windows, closing a port cancels its pending I/O first, which has
+only been compiled.
 
 ## Viewer capabilities
 

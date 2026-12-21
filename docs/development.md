@@ -508,8 +508,9 @@ and run it again.
   check [serial and parallel ports](../protocol/rdpdr/port_linux_test.go)
   on a pseudo-terminal: the read limit, the fields of failed replies,
   the baud rate in the kernel's speed bits, raw mode, purges, the line
-  and flow control conversions, closing ports with the handler, and the
-  Windows settings conversions, which run on every system.
+  and flow control conversions, closing ports with the handler, the
+  order, limits and cancellation of [the write queue](../protocol/rdpdr/port_queue_linux_test.go),
+  and the Windows settings conversions, which run on every system.
   [FuzzSerialIRP](../protocol/rdpdr/port_fuzz_linux_test.go) checks the
   reply to any request to an open serial port.
 - [Printer cases](../scripts/mutants/rdpdr-printer-tests.json) check the

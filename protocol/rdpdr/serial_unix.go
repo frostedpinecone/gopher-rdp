@@ -162,11 +162,11 @@ func applyTimeouts(uintptr, serialTimeouts) error { return nil }
 
 // timedRead reads into buf as the server's timeouts say, and before it
 // has set any, returns what arrives once at least one byte has.
-func (s *SerialDevice) timedRead(fd uintptr, buf []byte) (int, uint32) {
+func (s *SerialDevice) timedRead(ph portHandle, buf []byte) (int, uint32) {
 	s.mu.Lock()
-	f, t, set := s.file, parseTimeouts(s.timeouts), s.timeoutsSet
+	t, set := parseTimeouts(s.timeouts), s.timeoutsSet
 	s.mu.Unlock()
-	if f == nil {
+	if ph.file == nil {
 		return 0, StatusUnsuccessful
 	}
 	plan := readPlan{firstByte: true}
@@ -174,7 +174,7 @@ func (s *SerialDevice) timedRead(fd uintptr, buf []byte) (int, uint32) {
 		plan = t.readPlan(length32(buf))
 	}
 	if plan.immediate {
-		n, err := syscall.Read(int(fd), buf)
+		n, err := syscall.Read(int(ph.fd), buf)
 		switch {
 		case errors.Is(err, syscall.EAGAIN):
 			return 0, StatusSuccess
@@ -183,7 +183,7 @@ func (s *SerialDevice) timedRead(fd uintptr, buf []byte) (int, uint32) {
 		}
 		return max(n, 0), StatusSuccess
 	}
-	return readWithin(f, buf, plan)
+	return readWithin(ph.file, buf, plan)
 }
 
 // readWithin reads into buf until it is full, a limit of plan passes, or,
@@ -222,10 +222,11 @@ func readWithin(f *os.File, buf []byte, plan readPlan) (int, uint32) {
 
 // timedWrite writes data within the server's write limit, if it set one,
 // and completes a write the limit cut short with STATUS_TIMEOUT.
-func (s *SerialDevice) timedWrite(_ uintptr, data []byte) (int, uint32) {
+func (s *SerialDevice) timedWrite(ph portHandle, data []byte) (int, uint32) {
 	s.mu.Lock()
-	f, t, set := s.file, parseTimeouts(s.timeouts), s.timeoutsSet
+	t, set := parseTimeouts(s.timeouts), s.timeoutsSet
 	s.mu.Unlock()
+	f := ph.file
 	if f == nil {
 		return 0, StatusUnsuccessful
 	}
@@ -713,19 +714,16 @@ func queueBytes(n int) uint32 {
 	return uint32(min(uint64(n), math.MaxUint32))
 }
 
-// ioctlImmediateChar sends one character ahead of any queued data.
+// ioctlImmediateChar sends one character ahead of the waiting writes,
+// within the server's write limit, and answers once it is sent.
 func (s *SerialDevice) ioctlImmediateChar(h *Handler, req *IORequest, input []byte) {
 	if len(input) == 0 {
 		replyZeroed(h, req, StatusSuccess, lengthField)
 		return
 	}
-	s.mu.Lock()
-	f := s.file
-	s.mu.Unlock()
-	if f == nil {
-		replyZeroed(h, req, StatusInvalidDeviceRequest, lengthField)
-		return
+	w := queuedWrite{h: h, deviceID: req.DeviceID, completion: req.CompletionID,
+		data: []byte{input[0]}, write: s.timedWrite, immediate: true}
+	if status := s.queueWrite(w, true); status != StatusSuccess {
+		replyZeroed(h, req, status, lengthField)
 	}
-	_, err := f.Write(input[:1])
-	replyResult(h, req, err)
 }

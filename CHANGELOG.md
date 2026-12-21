@@ -569,6 +569,18 @@
   set to `MAXULONG`, is refused with `STATUS_INVALID_PARAMETER`. On
   Windows the serial driver applies the timeouts; that path has only been
   compiled.
+- A redirected serial or parallel port whose device stops taking data
+  no longer holds up the session. Its writes wait in order in a queue of
+  their own, with their own copy of the data, while the session's other
+  requests are answered. Closing the port or the session ends the write
+  in progress, and the writes still waiting are answered with
+  `STATUS_CANCELLED`, even when the port opens again before they come
+  up. More than 64 waiting writes, or more than 1 MiB of waiting data,
+  is refused with `STATUS_INSUFFICIENT_RESOURCES`. An immediate
+  character goes ahead of the waiting writes. On Linux and macOS a
+  parallel port now waits in Go's poller when its device allows it, so
+  that closing the port ends a write; on Windows the client cancels the
+  port's pending I/O before closing it, which has only been compiled.
 - Packets the server sends during a reactivation, such as the one a
   resize through display control starts, now count for the heartbeat.
   The client read them without resetting its clock, so a reactivation

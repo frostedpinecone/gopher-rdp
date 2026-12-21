@@ -143,6 +143,15 @@ const (
 	StatusTooManyOpenedFiles   uint32 = 0xC000011F
 )
 
+// NTSTATUS codes for port writes that never reach the port.
+const (
+	// StatusCancelled answers a write queued before its port closed.
+	StatusCancelled uint32 = 0xC0000120
+	// StatusInsufficientResources answers a write its port's queue has
+	// no room for.
+	StatusInsufficientResources uint32 = 0xC000009A
+)
+
 // Create disposition values (MS-SMB2 2.2.13)
 const (
 	FileSupersede   uint32 = 0x00000000
