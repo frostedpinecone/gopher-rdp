@@ -105,7 +105,7 @@
   },
   {
     "name": "Ignore compression headers on Revision 1 orders",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^TestCacheOrders$",
     "old": "c.decompBuf = c.bitmapCache.Decode(ord, c.decompBuf, c.palette())",
@@ -113,7 +113,7 @@
   },
   {
     "name": "Drop Revision 2 dimensions and color flags",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^TestCacheOrders$",
     "old": "c.decompBuf = c.bitmapCache.Decode(ord, c.decompBuf, c.palette())",
@@ -121,7 +121,7 @@
   },
   {
     "name": "Discard the session palette for indexed brushes",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^TestCacheOrders$",
     "old": "c.brushCache.Decode(ord.SecData, c.palette())",

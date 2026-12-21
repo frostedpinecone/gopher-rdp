@@ -9,7 +9,7 @@
   },
   {
     "name": "Discard the error when recovery ends",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^TestSessionShutdown$/^exhausted$",
     "old": "c.endSession(err)\n\tc.closeMu.Unlock()\n\tc.closeHandlers()",
@@ -17,7 +17,7 @@
   },
   {
     "name": "Lose the server's reason before the terminal callback",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^TestServerEndsSession$/^active$/^disconnect$",
     "old": "c.endSession(err)\n\tc.closeMu.Unlock()\n\tc.closeTransport()",
@@ -41,7 +41,7 @@
   },
   {
     "name": "Leave both channels open after an initial dial error",
-    "file": "client.go",
+    "file": "connect.go",
     "package": ".",
     "run": "^TestSessionShutdown$/^initial$",
     "old": "if err := c.redial(); err != nil {\n\t\tc.abortConnect()",
@@ -49,7 +49,7 @@
   },
   {
     "name": "Leave the final signal open after exhaustion",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^TestSessionShutdown$/^exhausted$",
     "old": "c.endSession(err)\n\tc.closeMu.Unlock()\n\tc.closeHandlers()",
@@ -65,7 +65,7 @@
   },
   {
     "name": "Ignore a drop before the first recovery announcement",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^TestSessionSecondDrop$/^handoff$",
     "old": "func (c *Client) handleDisconnect(err error) {\n\tc.closeMu.Lock()\n\tif c.closed || c.reconnecting {",
@@ -73,7 +73,7 @@
   },
   {
     "name": "Announce a connection already lost",
-    "file": "client.go",
+    "file": "connect.go",
     "package": ".",
     "run": "^TestSessionSecondDrop$/^handoff$",
     "old": "case <-done: // The connection was lost before it could be announced.\n\t\t\treturn nil",
@@ -81,7 +81,7 @@
   },
   {
     "name": "Notify a second loss during OnReconnected",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^TestSessionSecondDrop$/^callback$",
     "old": "func (c *Client) notifyReconnecting() {\n\tif c.announced != nil {",
@@ -89,7 +89,7 @@
   },
   {
     "name": "Report logoff during OnReconnected",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^TestSessionSecondDrop$/^logoff$",
     "old": "if c.announced != nil {\n\t\t<-c.announced\n\t}\n\tc.closeHandlers()",
@@ -97,7 +97,7 @@
   },
   {
     "name": "Notify a queued retry after local close",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^TestSessionSecondDrop$/^cancel$",
     "old": "&c.onReconnecting); fn != nil && c.lifetime.Err() == nil",
@@ -105,7 +105,7 @@
   },
   {
     "name": "Keep a failed attempt's completion channel open",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^TestFailedAttemptCleanup$",
     "old": "\t\tc.closeDone()\n\t\tc.closeMu.Unlock()",
@@ -113,7 +113,7 @@
   },
   {
     "name": "Keep the failed attempt in its last setup phase",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^TestFailedAttemptCleanup$",
     "old": "\t\tc.setState(StateDisconnected)\n\t\tc.closeDone()",
@@ -121,7 +121,7 @@
   },
   {
     "name": "Discard failed handlers without closing their devices",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^TestFailedAttemptCleanup$",
     "old": "\t\tc.closeHandlers()\n\t\tc.clearHandlers()",
@@ -129,7 +129,7 @@
   },
   {
     "name": "Keep closed handlers for the next attempt to close again",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^TestFailedAttemptCleanup$",
     "old": "\t\tc.closeHandlers()\n\t\tc.clearHandlers()",
@@ -137,7 +137,7 @@
   },
   {
     "name": "Start the next attempt with a pending heartbeat timeout",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^TestSessionHeartbeat$",
     "old": "\tc.timers.Wait()\n\tc.clearConnection()",
@@ -145,7 +145,7 @@
   },
   {
     "name": "Keep a dead connection in the connected state",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^TestSessionBlockedReader$",
     "old": "\t\tc.setState(StateDisconnected)\n\t\tclose(c.done)",
@@ -169,7 +169,7 @@
   },
   {
     "name": "Leave reactivation reads out of the heartbeat",
-    "file": "client.go",
+    "file": "security.go",
     "package": ".",
     "run": "^TestHeartbeatDuringReactivation$",
     "old": "\t\t// for the heartbeat too.\n\t\tc.lastReceived.Store(time.Now().UnixNano())\n",
@@ -177,7 +177,7 @@
   },
   {
     "name": "Leave the lost connection open until the retry",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestHeartbeatLossStopsOldFrames|TestHeartbeatLossDropsBufferedFrame)$",
     "old": "\t\tif conn != nil {\n\t\t\tc.logCloseError(conn.Close())\n\t\t}\n\t\tc.notifyReconnecting()",
@@ -185,7 +185,7 @@
   },
   {
     "name": "Dispatch a packet read after the loss",
-    "file": "client.go",
+    "file": "receive.go",
     "package": ".",
     "run": "^(TestHeartbeatLossStopsOldFrames|TestHeartbeatLossDropsBufferedFrame)$",
     "old": "\t\tselect {\n\t\tcase <-done:\n\t\t\treturn\n\t\tdefault:\n\t\t}\n",

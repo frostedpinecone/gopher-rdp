@@ -1,7 +1,7 @@
 [
   {
     "name": "resetForReconnect: drop c.setState(StateDisconnected)",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\t// Mark disconnected first so new Send* calls return ErrNotConnected.\n\tc.setState(StateDisconnected)\n",
@@ -9,7 +9,7 @@
   },
   {
     "name": "resetForReconnect: drop c.closeTransport()",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\t// Mark disconnected first so new Send* calls return ErrNotConnected.\n\tc.setState(StateDisconnected)\n\tc.closeTransport()\n",
@@ -17,7 +17,7 @@
   },
   {
     "name": "resetForReconnect: drop c.clearConnection()",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.clearConnection()\n",
@@ -25,7 +25,7 @@
   },
   {
     "name": "resetForReconnect: drop c.closeHandlers()",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.clearConnection()\n\tc.closeHandlers()\n",
@@ -33,7 +33,7 @@
   },
   {
     "name": "resetForReconnect: drop c.clearHandlers()",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.clearHandlers()\n\tc.clearDrawing()",
@@ -41,7 +41,7 @@
   },
   {
     "name": "resetForReconnect: drop c.clearDrawing()",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.clearDrawing()\n",
@@ -49,7 +49,7 @@
   },
   {
     "name": "resetForReconnect: drop c.receiveLoopDone = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.receiveLoopDone = nil\n",
@@ -57,7 +57,7 @@
   },
   {
     "name": "resetForReconnect: replace Done after Close",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^TestCloseBeforeReconnectDial$/^resize_callback$",
     "old": "\tif !c.closed {\n\t\tc.done = make(chan struct{})",
@@ -65,7 +65,7 @@
   },
   {
     "name": "resetForReconnect: drop c.done = make(chan struct{})",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\t\tc.done = make(chan struct{})\n",
@@ -73,7 +73,7 @@
   },
   {
     "name": "clearConnection: drop c.tlsConn = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.tlsConn = nil\n",
@@ -81,7 +81,7 @@
   },
   {
     "name": "clearConnection: drop c.conn = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.conn = nil\n",
@@ -89,7 +89,7 @@
   },
   {
     "name": "clearConnection: drop c.tpktConn = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.tpktConn = nil\n",
@@ -97,7 +97,7 @@
   },
   {
     "name": "clearConnection: drop c.crypto = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.crypto = nil\n",
@@ -105,7 +105,7 @@
   },
   {
     "name": "clearConnection: drop c.userChannelID = 0",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.userChannelID = 0\n",
@@ -113,7 +113,7 @@
   },
   {
     "name": "clearConnection: drop c.ioChannelID = 0",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.ioChannelID = 0\n",
@@ -121,7 +121,7 @@
   },
   {
     "name": "clearConnection: drop c.channelMap = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.channelMap = nil\n",
@@ -129,7 +129,7 @@
   },
   {
     "name": "clearConnection: drop c.channelOpts = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.channelOpts = nil\n",
@@ -137,7 +137,7 @@
   },
   {
     "name": "clearConnection: drop c.selectedProtocol = 0",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.selectedProtocol = 0\n",
@@ -145,7 +145,7 @@
   },
   {
     "name": "clearConnection: drop c.tlsMinVersion = 0",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.tlsMinVersion = 0\n",
@@ -153,7 +153,7 @@
   },
   {
     "name": "clearConnection: drop c.tlsMaxVersion = 0",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.tlsMaxVersion = 0\n",
@@ -161,7 +161,7 @@
   },
   {
     "name": "clearConnection: drop c.credsspVersion = 0",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.credsspVersion = 0\n",
@@ -169,7 +169,7 @@
   },
   {
     "name": "clearConnection: drop c.channelIDs = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.channelIDs = nil\n",
@@ -177,7 +177,7 @@
   },
   {
     "name": "clearConnection: drop c.channelNames = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.channelNames = nil\n",
@@ -185,7 +185,7 @@
   },
   {
     "name": "clearConnection: drop c.channelHandlers = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.channelHandlers = nil\n",
@@ -193,7 +193,7 @@
   },
   {
     "name": "clearConnection: drop c.vcReassembly = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.vcReassembly = nil\n",
@@ -201,7 +201,7 @@
   },
   {
     "name": "clearConnection: drop c.vcReassemblyTotal = 0",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.vcReassemblyTotal = 0\n",
@@ -209,7 +209,7 @@
   },
   {
     "name": "clearConnection: drop c.takePendingResize()",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.takePendingResize()\n",
@@ -217,7 +217,7 @@
   },
   {
     "name": "clearConnection: drop c.serverCore = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.serverCore = nil\n",
@@ -225,7 +225,7 @@
   },
   {
     "name": "clearConnection: drop c.serverSec = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.serverSec = nil\n",
@@ -233,7 +233,7 @@
   },
   {
     "name": "clearConnection: drop c.shareID.Store(0)",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.shareID.Store(0)\n",
@@ -241,7 +241,7 @@
   },
   {
     "name": "clearConnection: drop c.serverCaps = 0",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.shareID.Store(0)\n\tc.serverCaps = 0\n",
@@ -249,7 +249,7 @@
   },
   {
     "name": "clearHandlers: drop c.dvc = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.dvc = nil\n",
@@ -257,7 +257,7 @@
   },
   {
     "name": "clearHandlers: drop c.egfxHandler = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.egfxHandler = nil\n",
@@ -265,7 +265,7 @@
   },
   {
     "name": "clearHandlers: drop c.clipHandler = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.clipHandler = nil\n",
@@ -273,7 +273,7 @@
   },
   {
     "name": "clearHandlers: drop c.dispHandler = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.dispHandler = nil\n",
@@ -281,7 +281,7 @@
   },
   {
     "name": "clearHandlers: drop c.rdpsndHandler = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.rdpsndHandler = nil\n",
@@ -289,7 +289,7 @@
   },
   {
     "name": "clearHandlers: drop c.audinHandler = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.audinHandler = nil\n",
@@ -297,7 +297,7 @@
   },
   {
     "name": "clearHandlers: drop c.rdpecamHandler = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.rdpecamHandler = nil\n",
@@ -305,7 +305,7 @@
   },
   {
     "name": "clearHandlers: drop c.rdpdrHandler = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.rdpdrHandler = nil\n",
@@ -313,7 +313,7 @@
   },
   {
     "name": "clearHandlers: drop c.urbdrcHandler = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.urbdrcHandler = nil\n",
@@ -321,7 +321,7 @@
   },
   {
     "name": "clearDrawing: drop c.fragBuf = c.fragBuf[:0]",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "func (c *Client) clearDrawing() {\n\tc.fragBuf = c.fragBuf[:0]\n",
@@ -329,7 +329,7 @@
   },
   {
     "name": "clearDrawing: drop c.fragCode = 0",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.fragCode = 0\n",
@@ -337,7 +337,7 @@
   },
   {
     "name": "clearDrawing: drop c.mppcDecomp = mppc.Decompressor{}",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.mppcDecomp = mppc.Decompressor{}\n",
@@ -345,7 +345,7 @@
   },
   {
     "name": "clearDrawing: drop c.orderState = orders.InitialState()",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.mppcDecomp = mppc.Decompressor{}\n\tc.orderState = orders.InitialState()\n",
@@ -353,7 +353,7 @@
   },
   {
     "name": "clearDrawing: drop c.glyphCache = orders.GlyphCache{}",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.glyphCache = orders.GlyphCache{}\n",
@@ -361,7 +361,7 @@
   },
   {
     "name": "clearDrawing: drop c.pointerCache = [caps.PointerCacheSize]*PointerUpdate{}",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.pointerCache = [caps.PointerCacheSize]*PointerUpdate{}\n",
@@ -369,7 +369,7 @@
   },
   {
     "name": "clearDrawing: drop c.framebuf = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.framebuf = nil\n",
@@ -377,7 +377,7 @@
   },
   {
     "name": "clearDrawing: drop c.bitmapCache.Reset()",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.bitmapCache.Reset()\n",
@@ -385,7 +385,7 @@
   },
   {
     "name": "clearDrawing: drop c.brushCache.Reset()",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.brushCache.Reset()\n",
@@ -393,7 +393,7 @@
   },
   {
     "name": "clearDrawing: drop c.scrBltBuf = nil",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.scrBltBuf = nil\n",
@@ -401,7 +401,7 @@
   },
   {
     "name": "closeHandlers: leave the graphics handler open",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tif c.egfxHandler != nil {\n\t\tc.egfxHandler.Close()\n\t}\n",
@@ -409,7 +409,7 @@
   },
   {
     "name": "closeHandlers: leave the camera handler open",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tif c.rdpecamHandler != nil {\n\t\tc.rdpecamHandler.Stop()\n\t}\n",
@@ -417,7 +417,7 @@
   },
   {
     "name": "closeHandlers: leave the USB handler open",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tif c.urbdrcHandler != nil {\n\t\tc.urbdrcHandler.Close()\n\t}\n",
@@ -425,7 +425,7 @@
   },
   {
     "name": "closeHandlers: leave the devices handler open",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tif c.rdpdrHandler != nil {\n\t\tc.rdpdrHandler.Close()\n\t}\n",
@@ -441,7 +441,7 @@
   },
   {
     "name": "Leave a clipboard wait running through a close",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^TestCloseWakesClipboardWait$",
     "old": "\tif c.clipHandler != nil {\n\t\tc.clipHandler.Close()\n\t}\n",
@@ -449,7 +449,7 @@
   },
   {
     "name": "Ignore the server's desktop size",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^(TestDrawingOrderReactivation|TestReactivationDesktopSize|TestReactivationGraphicsPipelineSize|TestFirstActivationDesktopSize)$",
     "old": "\tif len(payload) < 12 || loadHandler(c, &c.egfxHandler) != nil {",
@@ -457,7 +457,7 @@
   },
   {
     "name": "Let the Demand Active size override the graphics pipeline",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^(TestDrawingOrderReactivation|TestReactivationDesktopSize|TestReactivationGraphicsPipelineSize|TestFirstActivationDesktopSize)$",
     "old": "\tif len(payload) < 12 || loadHandler(c, &c.egfxHandler) != nil {",
@@ -465,7 +465,7 @@
   },
   {
     "name": "Skip the resize before finalization",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^(TestDrawingOrderReactivation|TestReactivationDesktopSize|TestReactivationGraphicsPipelineSize|TestFirstActivationDesktopSize)$",
     "old": "\tc.framebufMu.Lock()\n\tif c.framebuf != nil {\n\t\tc.framebuf.Resize(int(c.opts.Width), int(c.opts.Height))\n\t}\n\tc.framebufMu.Unlock()\n\n\tif err := c.handleFinalization(); err != nil {",
@@ -473,7 +473,7 @@
   },
   {
     "name": "Report no size after a reactivation",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^(TestDrawingOrderReactivation|TestReactivationDesktopSize|TestReactivationGraphicsPipelineSize|TestFirstActivationDesktopSize)$",
     "old": "\t// refresh they ask for goes to it.\n\tif fn := loadCallback(c, &c.onResize); fn != nil {\n",
@@ -481,7 +481,7 @@
   },
   {
     "name": "Report a first connection's size even when unchanged",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^(TestDrawingOrderReactivation|TestReactivationDesktopSize|TestReactivationGraphicsPipelineSize|TestFirstActivationDesktopSize)$",
     "old": "\tif fn := loadCallback(c, &c.onResize); fn != nil && c.desktopChanged {",
@@ -489,7 +489,7 @@
   },
   {
     "name": "Keep the changed size flag from the last exchange",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^(TestDrawingOrderReactivation|TestReactivationDesktopSize|TestReactivationGraphicsPipelineSize|TestFirstActivationDesktopSize)$",
     "old": "\tc.serverInputFlags.Store(0)\n\tc.desktopChanged = false\n",
@@ -497,7 +497,7 @@
   },
   {
     "name": "clearConnection: keep the old connection's drawing depth",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestReconnectDrawingDepth)$",
     "old": "\tc.serverBpp = int(c.opts.Depth)\n",
@@ -505,7 +505,7 @@
   },
   {
     "name": "clearConnection: reset the drawing depth to 32 bpp",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestReconnectDrawingDepth)$",
     "old": "\tc.serverBpp = int(c.opts.Depth)\n",

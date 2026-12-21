@@ -1,7 +1,7 @@
 [
   {
     "name": "Stop after the license request",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\tkeys, err := c.requestLicense(body)\n\tif err != nil {\n\t\treturn err\n\t}",
@@ -9,7 +9,7 @@
   },
   {
     "name": "Treat a valid client at the start as a request",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\tbody, done, err := c.nextLicensingPDU(\"at the start\", lic.LicenseRequest)\n\tif done || err != nil {",
@@ -17,7 +17,7 @@
   },
   {
     "name": "Treat a valid client after the request as a challenge",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\tbody, done, err = c.nextLicensingPDU(\"after the new license request\", lic.PlatformChallenge)\n\tif done || err != nil {",
@@ -25,7 +25,7 @@
   },
   {
     "name": "Skip the challenge response",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\tif err := c.answerPlatformChallenge(keys, body); err != nil {\n\t\treturn err\n\t}",
@@ -33,7 +33,7 @@
   },
   {
     "name": "Accept a challenge as the first message",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "c.nextLicensingPDU(\"at the start\", lic.LicenseRequest)",
@@ -41,7 +41,7 @@
   },
   {
     "name": "Refuse an upgraded license",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "lic.NewLicense, lic.UpgradeLicense)",
@@ -49,7 +49,7 @@
   },
   {
     "name": "Refuse a new license",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\"after the challenge response\", lic.NewLicense, lic.UpgradeLicense)",
@@ -57,7 +57,7 @@
   },
   {
     "name": "Accept any final message",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\t_, done, err = c.nextLicensingPDU(\"after the challenge response\", lic.NewLicense, lic.UpgradeLicense)\n\tif done || err != nil {\n\t\treturn err\n\t}",
@@ -65,7 +65,7 @@
   },
   {
     "name": "Accept unexpected message types",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\tif preamble.MsgType != lic.ErrorAlert {\n\t\treturn nil, false, fmt.Errorf(\"%w: unexpected licensing message type",
@@ -73,7 +73,7 @@
   },
   {
     "name": "Accept a short error alert",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\talert, err := lic.DecodeErrorAlert(body)\n\tif err != nil {",
@@ -81,7 +81,7 @@
   },
   {
     "name": "Accept every error alert",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\tif alert.ErrorCode != lic.StatusValidClient {",
@@ -89,7 +89,7 @@
   },
   {
     "name": "Fail on a valid client",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\treturn nil, true, nil\n}",
@@ -97,7 +97,7 @@
   },
   {
     "name": "Use the server's random as the client's",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\treturn lic.DeriveLicenseKeys(preMasterSecret, clientRandom, request.ServerRandom), nil",
@@ -105,7 +105,7 @@
   },
   {
     "name": "Send the pre-master secret unencrypted",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\tencrypted := sec.RSAEncrypt(preMasterSecret, &serverCert.PublicKey)\n",
@@ -113,7 +113,7 @@
   },
   {
     "name": "Name the client after the server",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "c.opts.Username, mcs.DefaultClientName)",
@@ -121,7 +121,7 @@
   },
   {
     "name": "Send no user name",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "lic.EncodeNewLicenseRequest(clientRandom, encrypted, c.opts.Username, mcs.DefaultClientName)",
@@ -129,7 +129,7 @@
   },
   {
     "name": "Leave the client random empty",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\t_, _ = rand.Read(clientRandom)\n\t_, _ = rand.Read(preMasterSecret)\n",
@@ -137,7 +137,7 @@
   },
   {
     "name": "Leave the pre-master secret empty",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\t_, _ = rand.Read(clientRandom)\n\t_, _ = rand.Read(preMasterSecret)\n",
@@ -145,7 +145,7 @@
   },
   {
     "name": "Answer the challenge undecrypted",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\tchallenge := keys.Decrypt(pc.EncryptedChallenge.Data)\n",
@@ -153,7 +153,7 @@
   },
   {
     "name": "Fail on a wrong challenge MAC",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\t\tc.logLic.LogAttrs(context.Background(), slog.LevelWarn, \"platform challenge MAC mismatch (continuing)\")\n",
@@ -161,7 +161,7 @@
   },
   {
     "name": "Never warn about a wrong MAC",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\tif !bytes.Equal(pc.MACData, keys.MAC(challenge)) {",
@@ -169,7 +169,7 @@
   },
   {
     "name": "Use another platform ID",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\thwid := binary.LittleEndian.AppendUint32(make([]byte, 0, 20), lic.ClientPlatformID)",
@@ -177,7 +177,7 @@
   },
   {
     "name": "Send a short hardware ID",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\thwid = append(hwid, make([]byte, 16)...)\n",
@@ -185,7 +185,7 @@
   },
   {
     "name": "MAC only the response data",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "\t\tkeys.MAC(slices.Concat(data, hwid)))",
@@ -193,7 +193,7 @@
   },
   {
     "name": "Send the hardware ID unencrypted",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "keys.Encrypt(data), keys.Encrypt(hwid),",
@@ -201,7 +201,7 @@
   },
   {
     "name": "Answer with the bare challenge",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "run": "^(TestLicensingHandshake|TestLicensingOutcomes|TestLicensingOutOfOrder)$",
     "old": "lic.EncodePlatformChallengeResponse(keys.Encrypt(data), keys.Encrypt(hwid),\n\t\tkeys.MAC(slices.Concat(data, hwid)))",

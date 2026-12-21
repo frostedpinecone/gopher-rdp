@@ -68,7 +68,7 @@ coordinates back to the virtual desktop using the current monitor position.
 
 ## Disconnection
 
-The [client](../client.go) closes `Done()` on each loss and closes the
+The [client](../reconnect.go) closes `Done()` on each loss and closes the
 lost connection's socket before announcing it; its reader dispatches
 nothing read after that. Recovery waits
 for the old reader and heartbeat tasks to stop before replacing the

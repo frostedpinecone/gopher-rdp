@@ -263,6 +263,16 @@ make sure it refuses the lists the runner refuses. When a change edits
 the code a case mutates, or renames a test a case runs, update the case
 and run it again.
 
+When code moves out of a file, [retarget.py](../scripts/mutants/retarget.py)
+points each case at the file that now holds its `old` text and reports
+cases that were already stale. From the repository root, this run updates
+the lists after a move out of `client.go` into `connect.go` and `mcs.go`;
+`--dry-run` reports the new targets without writing.
+
+```bash
+python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into connect.go mcs.go
+```
+
 - [Activation cases](../scripts/mutants/activation-tests.json) check the
   negotiated capabilities, packet lengths and redirection fields. An
   in-memory connection captures the client's Confirm Active response.

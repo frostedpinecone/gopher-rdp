@@ -226,7 +226,7 @@
   },
   {
     "name": "Send an unencodable license request",
-    "file": "client.go",
+    "file": "licensing.go",
     "package": ".",
     "old": "mcs.DefaultClientName)\n\tif err != nil {",
     "new": "mcs.DefaultClientName)\n\tif false && err != nil {",

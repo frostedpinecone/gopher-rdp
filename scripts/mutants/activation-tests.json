@@ -113,7 +113,7 @@
   },
   {
     "name": "Keep stale capability flags between activations",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestCapabilitiesExchange$",
     "old": "c.serverCaps = 0\n\tc.serverInputFlags.Store(0)",
@@ -121,7 +121,7 @@
   },
   {
     "name": "Ignore 16-bit bitmap depth",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestCapabilitiesExchange$",
     "old": "case 8, 15, 16, 24, 32:\n\t\t\tc.serverBpp = bpp",
@@ -129,7 +129,7 @@
   },
   {
     "name": "Use a previous share ID in the reply",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestCapabilitiesExchange$",
     "old": "c.shareID.Store(da.ShareID)",
@@ -137,7 +137,7 @@
   },
   {
     "name": "Lose the capability exchange error on a truncated offer",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestCapabilitiesExchange$",
     "old": "da, err := pdu.DecodeDemandActive(c.logPdu, rest)\n\tif err != nil {\n\t\treturn fmt.Errorf(\"%w: %w\", ErrCapabilitiesFailed, err)",
@@ -145,7 +145,7 @@
   },
   {
     "name": "Keep the last server's input flags",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestNewServerWithoutMouseX$",
     "old": "c.serverInputFlags.Store(0)\n\tc.desktopChanged = false",

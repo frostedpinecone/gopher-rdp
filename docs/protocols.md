@@ -58,7 +58,7 @@ pass-through independently.
 - [ClearCodec](../protocol/clearcodec/) can invoke
   [NSCodec](../protocol/nscodec/) for subregions.
 - [MPPC](../protocol/mppc/) expands RDP 4.0 and 5.0 compressed payloads
-  on the slow and fast paths. The [client](../client.go) does not request
+  on the slow and fast paths. The [client](../receive.go) does not request
   session compression. If a server uses it, both paths share one history.
   For compressed Share Data, the wire and expanded lengths include
   both headers (18 bytes). A length mismatch, unsupported compression
@@ -77,7 +77,7 @@ pass-through independently.
 - [Bitmap decoding](../protocol/rle/) handles interleaved RLE for 8-, 15-,
   16- and 24-bit updates. The 32-bit planar decoder supports RGB and YCoCg
   and preserves the row order supplied by each graphics path.
-- [Bitmap updates](../client.go) deliver bottom-up rows. Uncompressed rows
+- [Bitmap updates](../bitmap.go) deliver bottom-up rows. Uncompressed rows
   are packed or padded to a multiple of four bytes; a rectangle whose
   length fits neither is dropped. A destination smaller than its bitmap
   shows the bitmap's top-left part, as FreeRDP's client does. The
@@ -120,7 +120,7 @@ pass-through independently.
 
 ## Channel implementations
 
-The [client](../client.go) joins the chunks of a static virtual channel
+The [client](../vchannel.go) joins the chunks of a static virtual channel
 message up to the total length its first chunk declares and drops a
 message that grows past it. Unfinished messages may declare up to
 64 MiB each and 256 MiB together. Fragmented fast-path updates stop at

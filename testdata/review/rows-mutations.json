@@ -1,7 +1,7 @@
 [
   {
     "name": "Read MemBlt source Y from the bottom, as ActualYSrc does",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^TestReviewCachedRows$",
     "old": "entry := c.cachedBitmap(\"MemBlt\", s.CacheID, s.CacheIndex)\n\tif entry == nil {\n\t\treturn\n\t}\n\tr := bltRect{dstX: int(s.Left), dstY: int(s.Top), srcX: int(s.SrcLeft), srcY: int(s.SrcTop),",
@@ -9,7 +9,7 @@
   },
   {
     "name": "Read Mem3Blt source Y from the bottom, as ActualYSrc does",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^TestReviewCachedRows$",
     "old": "entry := c.cachedBitmap(\"Mem3Blt\", s.CacheID, s.CacheIndex)\n\tif entry == nil {\n\t\treturn\n\t}\n\tr := bltRect{dstX: int(s.Left), dstY: int(s.Top), srcX: int(s.SrcLeft), srcY: int(s.SrcTop),",

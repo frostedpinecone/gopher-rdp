@@ -1,0 +1,197 @@
+package rdp
+
+import (
+	"math"
+
+	"github.com/frostedpinecone/gopher-rdp/protocol/caps"
+	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
+)
+
+// sendSync sends a Synchronize input event with the toggle keys in
+// keys on.
+func (c *Client) sendSync(keys LockKeys) error {
+	var buf [pdu.InputPDUHeaderSize + pdu.SyncEventSize]byte
+	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
+	payload = pdu.AppendSyncEvent(payload, uint32(keys))
+	return c.sendDataPDU(pdu.PDUType2Input, payload)
+}
+
+// SendKeyboard sends a keyboard event
+func (c *Client) SendKeyboard(scancode uint16, pressed bool) error {
+	return c.SendKeyboardExtended(scancode, pressed, false)
+}
+
+// SendKeyboardExtended sends a scancode with KBDFLAGS_EXTENDED when extended
+// is set. Arrows, Home, End, Insert, Delete, Page Up/Down, and the right-hand
+// modifiers need it, or the server reads them as numeric-keypad keys.
+func (c *Client) SendKeyboardExtended(scancode uint16, pressed, extended bool) error {
+	if c.State() != StateConnected {
+		return ErrNotConnected
+	}
+	flags := uint16(0)
+	if extended {
+		flags |= pdu.KbdFlagsExtended
+	}
+	if !pressed {
+		flags |= pdu.KbdFlagsRelease
+	}
+	// Stack-allocated: input header (4) + scancode event (12) = 16 bytes
+	var buf [pdu.InputPDUHeaderSize + pdu.ScancodeEventSize]byte
+	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
+	payload = pdu.AppendScancodeEvent(payload, scancode, flags)
+	return c.sendDataPDU(pdu.PDUType2Input, payload)
+}
+
+// SendUnicode sends a Unicode keyboard event (TS_UNICODE_KEYBOARD_EVENT,
+// MS-RDPBCGR 2.2.8.1.1.3.1.1.1). Use this for characters that don't map
+// to a physical scancode (e.g. accented characters, CJK, emoji). Each
+// event carries one UTF-16 unit: send a character outside the Basic
+// Multilingual Plane, such as most emoji, as its two surrogates.
+func (c *Client) SendUnicode(codepoint uint16, pressed bool) error {
+	if c.State() != StateConnected {
+		return ErrNotConnected
+	}
+	flags := uint16(0)
+	if !pressed {
+		flags |= pdu.KbdFlagsRelease
+	}
+	var buf [pdu.InputPDUHeaderSize + pdu.UnicodeEventSize]byte
+	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
+	payload = pdu.AppendUnicodeEvent(payload, codepoint, flags)
+	return c.sendDataPDU(pdu.PDUType2Input, payload)
+}
+
+// SendPause presses and releases the Pause key, which has no scancode of
+// its own: a keyboard sends it as Ctrl with the 0xE1 prefix
+// (KBDFLAGS_EXTENDED1) followed by Num Lock, and so does this method, in
+// one Input PDU.
+func (c *Client) SendPause() error {
+	if c.State() != StateConnected {
+		return ErrNotConnected
+	}
+	const ctrl, numLock = 0x1D, 0x45
+	var buf [pdu.InputPDUHeaderSize + 4*pdu.ScancodeEventSize]byte
+	payload := pdu.AppendInputPDUHeader(buf[:0], 4)
+	payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsExtended1)
+	payload = pdu.AppendScancodeEvent(payload, numLock, 0)
+	payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsExtended1|pdu.KbdFlagsRelease)
+	payload = pdu.AppendScancodeEvent(payload, numLock, pdu.KbdFlagsRelease)
+	return c.sendDataPDU(pdu.PDUType2Input, payload)
+}
+
+// LockKeys holds the keyboard's toggle keys that are on, with the bits
+// a Synchronize event gives them.
+type LockKeys uint8
+
+// The toggle keys of LockKeys.
+const (
+	ScrollLock LockKeys = 0x01 // TS_SYNC_SCROLL_LOCK
+	NumLock    LockKeys = 0x02 // TS_SYNC_NUM_LOCK
+	CapsLock   LockKeys = 0x04 // TS_SYNC_CAPS_LOCK
+	KanaLock   LockKeys = 0x08 // TS_SYNC_KANA_LOCK
+)
+
+// SendLockKeys sets the session's toggle keys to keys, with a
+// Synchronize event (TS_SYNC_EVENT, MS-RDPBCGR 2.2.8.1.1.3.1.1.5). The
+// event also releases every key and mouse button on the server: press
+// the ones still held down again after it. Each connection, and each
+// reconnect, starts with every toggle key off, so a viewer sends the
+// local states once connected and again when it regains focus.
+func (c *Client) SendLockKeys(keys LockKeys) error {
+	if c.State() != StateConnected {
+		return ErrNotConnected
+	}
+	return c.sendSync(keys)
+}
+
+// SendMouse sends a mouse event. Positions outside the 16-bit range of
+// the protocol stop at its nearest edge.
+func (c *Client) SendMouse(x, y int, buttons uint16) error {
+	if c.State() != StateConnected {
+		return ErrNotConnected
+	}
+	// Stack-allocated: input header (4) + mouse event (12) = 16 bytes
+	var buf [pdu.InputPDUHeaderSize + pdu.MouseEventSize]byte
+	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
+	payload = pdu.AppendMouseEvent(payload, buttons, clampUint16(x), clampUint16(y))
+	return c.sendDataPDU(pdu.PDUType2Input, payload)
+}
+
+// SendMouseX presses or releases the back or forward mouse button, the
+// extended buttons 1 and 2, with a TS_POINTERX_EVENT (MS-RDPBCGR
+// 2.2.8.1.1.3.1.1.4). flags combines [pdu.PtrXFlagsButton1] (back) or
+// [pdu.PtrXFlagsButton2] (forward) with [pdu.PtrXFlagsDown] for a press.
+// It returns ErrNotSupported, and sends nothing, unless the server's
+// input capabilities announce extended mouse events.
+func (c *Client) SendMouseX(x, y int, flags uint16) error {
+	if c.State() != StateConnected {
+		return ErrNotConnected
+	}
+	if c.serverInputFlags.Load()&uint32(caps.InputFlagMouseX) == 0 {
+		return ErrNotSupported
+	}
+	var buf [pdu.InputPDUHeaderSize + pdu.MouseXEventSize]byte
+	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
+	payload = pdu.AppendMouseXEvent(payload, flags, clampUint16(x), clampUint16(y))
+	return c.sendDataPDU(pdu.PDUType2Input, payload)
+}
+
+// clampUint16 limits v to the range of an unsigned 16-bit field.
+func clampUint16(v int) uint16 {
+	if v < 0 {
+		return 0
+	}
+	if v > math.MaxUint16 {
+		return math.MaxUint16
+	}
+	return uint16(v)
+}
+
+// wheelDelta is the rotation of one wheel click, Windows' WHEEL_DELTA.
+const wheelDelta = 0x78
+
+// maxWheelClicks bounds the clicks one SendMouseWheel call sends.
+const maxWheelClicks = 64
+
+// SendMouseWheel sends delta clicks of the mouse wheel: positive delta
+// scrolls up or right, negative down or left; set horizontal for
+// horizontal scrolling. Each click goes as its own TS_POINTER_EVENT
+// (InputMouse 0x8001) with PTRFLAGS_WHEEL or PTRFLAGS_HWHEEL and a
+// rotation of 120 units, Windows' WHEEL_DELTA, all in one Input PDU, so
+// that programs that count wheel messages scroll as far as those that
+// add up their rotation. More than maxWheelClicks clicks either way go
+// as that many; no clicks send nothing. A horizontal turn returns
+// ErrNotSupported, and sends nothing, unless the server's input
+// capabilities announce horizontal wheel events.
+func (c *Client) SendMouseWheel(x, y int, delta int, horizontal bool) error {
+	if c.State() != StateConnected {
+		return ErrNotConnected
+	}
+	if horizontal && c.serverInputFlags.Load()&uint32(caps.InputFlagMouseHWheel) == 0 {
+		return ErrNotSupported
+	}
+	clicks := maxWheelClicks
+	if delta > -maxWheelClicks && delta < maxWheelClicks {
+		clicks = max(delta, -delta)
+	}
+	if clicks == 0 {
+		return nil
+	}
+	flags := pdu.PtrFlagsWheel
+	if horizontal {
+		flags = pdu.PtrFlagsHWheel
+	}
+	// The rotation is a nine-bit two's complement value whose sign bit is
+	// PtrFlagsWheelNegative.
+	if delta < 0 {
+		flags |= pdu.PtrFlagsWheelNegative | (0x100 - wheelDelta)
+	} else {
+		flags |= wheelDelta
+	}
+	px, py := clampUint16(x), clampUint16(y)
+	payload := pdu.AppendInputPDUHeader(make([]byte, 0, pdu.InputPDUHeaderSize+clicks*pdu.MouseEventSize), clampUint16(clicks))
+	for range clicks {
+		payload = pdu.AppendMouseEvent(payload, flags, px, py)
+	}
+	return c.sendDataPDU(pdu.PDUType2Input, payload)
+}

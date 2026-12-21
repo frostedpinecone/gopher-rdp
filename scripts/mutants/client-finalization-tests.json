@@ -1,7 +1,7 @@
 [
   {
     "name": "Send no synchronize",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\t\t{\"synchronize\", pdu.PDUType2Synchronize, pdu.EncodeSynchronize(c.userChannelID)},\n",
@@ -9,7 +9,7 @@
   },
   {
     "name": "Synchronize with the I/O channel",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "pdu.EncodeSynchronize(c.userChannelID)}",
@@ -17,7 +17,7 @@
   },
   {
     "name": "Send no control cooperate",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\t\t{\"control cooperate\", pdu.PDUType2Control, pdu.EncodeControl(pdu.ControlCooperate)},\n",
@@ -25,7 +25,7 @@
   },
   {
     "name": "Request control twice",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "pdu.EncodeControl(pdu.ControlCooperate)}",
@@ -33,7 +33,7 @@
   },
   {
     "name": "Send no control request",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\t\t{\"control request\", pdu.PDUType2Control, pdu.EncodeControl(pdu.ControlRequestControl)},\n",
@@ -41,7 +41,7 @@
   },
   {
     "name": "Accept sync without control",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\t\treturn gotSync && gotControl\n",
@@ -49,7 +49,7 @@
   },
   {
     "name": "Accept control without sync",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\t\treturn gotSync && gotControl\n",
@@ -57,7 +57,7 @@
   },
   {
     "name": "Forget an earlier sync",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\t\tgotSync = gotSync || pduType2 == pdu.PDUType2Synchronize\n",
@@ -65,7 +65,7 @@
   },
   {
     "name": "Forget an earlier control",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\t\tgotControl = gotControl || pduType2 == pdu.PDUType2Control\n",
@@ -73,7 +73,7 @@
   },
   {
     "name": "Skip waiting for the server",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\terr := c.awaitFinalization(\"the server's Synchronize and Control\",",
@@ -81,7 +81,7 @@
   },
   {
     "name": "Ignore a failed sync step",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\t\treturn gotSync && gotControl\n\t})\n\tif err != nil {\n\t\treturn err\n\t}",
@@ -89,7 +89,7 @@
   },
   {
     "name": "Send no input synchronize",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\tif err := c.sendSync(0); err != nil {\n",
@@ -97,7 +97,7 @@
   },
   {
     "name": "Send no font list",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\tif err := c.sendDataPDU(pdu.PDUType2FontList, pdu.EncodeFontList()); err != nil {",
@@ -105,7 +105,7 @@
   },
   {
     "name": "Accept any PDU as the font map",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\t\treturn pduType2 == pdu.PDUType2FontMap\n",
@@ -113,7 +113,7 @@
   },
   {
     "name": "Ignore a failed font map step",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\t\treturn pduType2 == pdu.PDUType2FontMap\n\t})\n\tif err != nil {",
@@ -121,7 +121,7 @@
   },
   {
     "name": "Read one more PDU per step",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "const finalizationReads = 10",
@@ -129,7 +129,7 @@
   },
   {
     "name": "Read one fewer PDU per step",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "const finalizationReads = 10",
@@ -137,7 +137,7 @@
   },
   {
     "name": "Succeed after the read limit",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\treturn fmt.Errorf(\"%w: did not receive %s\", ErrFinalizationFailed, step)",
@@ -145,7 +145,7 @@
   },
   {
     "name": "Ignore read errors",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\t\tpduType2, err := c.readFinalizationPDU()\n\t\tif err != nil {",
@@ -153,7 +153,7 @@
   },
   {
     "name": "Drop channel data",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\t\tc.handleVirtualChannelData(channelID, userData)\n\t\treturn 0, nil\n",
@@ -161,7 +161,7 @@
   },
   {
     "name": "Read channel data as share data",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\tif channelID != c.ioChannelID {\n\t\tc.handleVirtualChannelData(channelID, userData)\n\t\treturn 0, nil",
@@ -169,7 +169,7 @@
   },
   {
     "name": "Ignore error info",
-    "file": "client.go",
+    "file": "share.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\tif hdr.PDUType2 == pdu.PDUType2SetErrorInfo && len(payload) >= 4 {",
@@ -177,7 +177,7 @@
   },
   {
     "name": "Fail on a zero error code",
-    "file": "client.go",
+    "file": "share.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\t\tif code := binary.LittleEndian.Uint32(payload); code != 0 {",
@@ -185,7 +185,7 @@
   },
   {
     "name": "Report every finalization PDU as type 0",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\treturn kind, err\n}",
@@ -193,7 +193,7 @@
   },
   {
     "name": "Read compressed payloads as plain data",
-    "file": "client.go",
+    "file": "share.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "decoded, ok := c.bulkDecompress(c.logPdu, payload, hdr.CompressedType)\n\tif !ok {\n\t\treturn nil",
@@ -201,7 +201,7 @@
   },
   {
     "name": "Send the connect-time toggle keys on",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
     "old": "\tif err := c.sendSync(0); err != nil {\n",
@@ -209,7 +209,7 @@
   },
   {
     "name": "Discard Share Data during finalization",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestDrawingDuringFinalization$",
     "old": "\tif err == nil && payload != nil {\n\t\tc.dispatchShareData(kind, payload)\n",
@@ -217,7 +217,7 @@
   },
   {
     "name": "Create the framebuffer after finalization",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestDrawingDuringFinalization$",
     "old": "\tframebuf := NewFramebuffer(int(c.opts.Width), int(c.opts.Height))\n\tc.framebufMu.Lock()\n\tc.framebuf = framebuf\n\tc.framebufMu.Unlock()\n\tc.bitmapCache.Init([orders.NumBitmapCaches]int{600, 600, 2048, 4096, 2048})\n\tc.desktopSaveBuf = new(orders.DesktopSaveCache)\n\tif err := c.handleFinalization(); err != nil {\n\t\treturn err\n\t}\n",

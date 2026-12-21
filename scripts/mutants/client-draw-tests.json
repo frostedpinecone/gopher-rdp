@@ -337,7 +337,7 @@
   },
   {
     "name": "Draw without a framebuffer",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
     "old": "\tif c.framebuf == nil {\n\t\treturn\n\t}\n\tc.clipActive = ord.HasBounds",
@@ -345,7 +345,7 @@
   },
   {
     "name": "Never clip to the bounds",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
     "old": "c.clipActive = ord.HasBounds",
@@ -353,7 +353,7 @@
   },
   {
     "name": "Swap the right and bottom bounds",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
     "old": "c.clipRight, c.clipBottom = int(state.Bounds.Right), int(state.Bounds.Bottom)",
@@ -361,7 +361,7 @@
   },
   {
     "name": "Skip text without a box",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
     "old": "\t\tif pixels == nil {\n\t\t\tx, y, w, h = orders.RenderFastGlyphFB(",
@@ -369,7 +369,7 @@
   },
   {
     "name": "Draw hollow BLACKNESS brushes as nothing",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
     "old": "s.BrushStyle == brushNull && s.Rop != ropBlackness && s.Rop != ropWhiteness",
@@ -377,7 +377,7 @@
   },
   {
     "name": "Draw hollow WHITENESS brushes as nothing",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
     "old": "s.BrushStyle == brushNull && s.Rop != ropBlackness && s.Rop != ropWhiteness",
@@ -385,7 +385,7 @@
   },
   {
     "name": "Resolve solid PatBlt brushes as patterns",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
     "old": "if s.BrushStyle != brushSolid {",
@@ -393,7 +393,7 @@
   },
   {
     "name": "Use the foreground as PatBlt's background",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
     "old": "p = newPattern(&b, fg, c.color(s.BackColor), s.BrushOrgX, s.BrushOrgY)",
@@ -401,7 +401,7 @@
   },
   {
     "name": "Let ScrBlt read off the screen",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
     "old": "if !c.clipBlt(&r, c.framebuf.Width, c.framebuf.Height) {",
@@ -409,7 +409,7 @@
   },
   {
     "name": "Use the whole cache ID",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
     "old": "entry := c.bitmapCache.Get(int(cacheID&0xff), int(index))",
@@ -417,7 +417,7 @@
   },
   {
     "name": "Use the foreground as Mem3Blt's background",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
     "old": "p := newPattern(&b, c.color(s.ForeColor), c.color(s.BackColor), s.BrushOrgX, s.BrushOrgY)",
@@ -425,7 +425,7 @@
   },
   {
     "name": "Fill hollow ellipses",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
     "old": "func (c *Client) executeEllipseCB(s *orders.EllipseCBState) {\n\tif s.BrushStyle == brushNull {",
@@ -433,7 +433,7 @@
   },
   {
     "name": "Swap ellipse colors",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
     "old": "b.mono, b.color, b.isColor,\n\t\tfg[0], fg[1], fg[2], bg[0], bg[1], bg[2],\n\t\tint(s.BrushOrgX), int(s.BrushOrgY), s.Rop2)\n\tc.emitDirtyRect(x, y, w, h)\n}\n\n// executeSaveBitmap",
@@ -441,7 +441,7 @@
   },
   {
     "name": "Swap the ellipse brush origin",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
     "old": "int(s.BrushOrgX), int(s.BrushOrgY), s.Rop2)\n\tc.emitDirtyRect(x, y, w, h)\n}\n\n// executeSaveBitmap",
@@ -449,7 +449,7 @@
   },
   {
     "name": "Report the old paletted bitmap rectangle",
-    "file": "client.go",
+    "file": "bitmap.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
     "old": "c.emitDirtyRect(x, y, cx, cy)",
@@ -457,7 +457,7 @@
   },
   {
     "name": "Skip bitmap updates without a callback",
-    "file": "client.go",
+    "file": "bitmap.go",
     "package": ".",
     "run": "^TestDrawWithoutCallback$",
     "old": "\tonBitmapFn := loadCallback(c, &c.onBitmap)\n\n",
@@ -465,7 +465,7 @@
   },
   {
     "name": "Skip drawing orders without a callback",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^TestDrawWithoutCallback$",
     "old": "\tif c.framebuf == nil {\n\t\treturn\n\t}\n\tc.clipActive = ord.HasBounds",
@@ -473,7 +473,7 @@
   },
   {
     "name": "Call a missing bitmap callback",
-    "file": "client.go",
+    "file": "bitmap.go",
     "package": ".",
     "run": "^TestDrawWithoutCallback$",
     "old": "\t} else if onBitmapFn != nil {\n",

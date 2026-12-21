@@ -257,7 +257,7 @@
   },
   {
     "name": "Write an empty request after encoding fails",
-    "file": "client.go",
+    "file": "mcs.go",
     "package": ".",
     "run": "^TestSharePacket$",
     "old": "if data == nil {\n\t\treturn fmt.Errorf(\"cannot encode MCS request",
@@ -265,7 +265,7 @@
   },
   {
     "name": "Grow the send buffer before validation",
-    "file": "client.go",
+    "file": "share.go",
     "package": ".",
     "run": "^TestSharePacket$",
     "old": "if prefix == nil {",
@@ -273,7 +273,7 @@
   },
   {
     "name": "Send the wrong share ID",
-    "file": "client.go",
+    "file": "share.go",
     "package": ".",
     "run": "^TestSharePacket$",
     "old": "pdu.AppendShareDataPDU(buf, c.shareID.Load(),",
@@ -281,7 +281,7 @@
   },
   {
     "name": "Omit the security header from the size",
-    "file": "client.go",
+    "file": "share.go",
     "package": ".",
     "run": "^TestEncryptedSharePacket$",
     "old": "size := securitySize + pdu.ShareDataOverhead",
@@ -289,7 +289,7 @@
   },
   {
     "name": "Advance encryption on a rejected write",
-    "file": "client.go",
+    "file": "share.go",
     "package": ".",
     "run": "^TestEncryptedSharePacket$",
     "old": "if prefix == nil {",
@@ -297,7 +297,7 @@
   },
   {
     "name": "Drop the show protocol flag",
-    "file": "client.go",
+    "file": "vchannel.go",
     "package": ".",
     "run": "^TestStaticChannelPackets$",
     "old": "flags |= channelFlagShowProtocol",
@@ -305,7 +305,7 @@
   },
   {
     "name": "Omit the leftmost monitor from the span",
-    "file": "client.go",
+    "file": "mcs.go",
     "package": ".",
     "run": "^TestConnectMonitors$",
     "old": "min(left, x), min(top, y)",
@@ -313,7 +313,7 @@
   },
   {
     "name": "Allow the combined desktop width to wrap",
-    "file": "client.go",
+    "file": "mcs.go",
     "package": ".",
     "run": "^TestConnectMonitors$",
     "old": "width > math.MaxUint16 || height <= 0",
@@ -321,7 +321,7 @@
   },
   {
     "name": "Compute physical size from one monitor",
-    "file": "client.go",
+    "file": "mcs.go",
     "package": ".",
     "run": "^TestConnectMonitors$",
     "old": "coreData.DesktopPhysicalWidth = uint32(float64(width)",
@@ -329,7 +329,7 @@
   },
   {
     "name": "Omit a monitor block that failed to encode",
-    "file": "client.go",
+    "file": "mcs.go",
     "package": ".",
     "run": "^TestRejectedSetup$",
     "old": "if block == nil {\n\t\treturn nil, 0, 0,",
@@ -337,7 +337,7 @@
   },
   {
     "name": "Send a conference with missing GCC data",
-    "file": "client.go",
+    "file": "mcs.go",
     "package": ".",
     "run": "^TestRejectedSetup$",
     "old": "if gccRequest == nil {",
@@ -345,7 +345,7 @@
   },
   {
     "name": "Send an invalid join as an empty packet",
-    "file": "client.go",
+    "file": "mcs.go",
     "package": ".",
     "run": "^TestRejectedSetup$",
     "old": "if data == nil {\n\t\treturn fmt.Errorf(\"%w: invalid user ID",
@@ -374,7 +374,7 @@
   },
   {
     "name": "Send the password in Client Info under RequireNLA",
-    "file": "client.go",
+    "file": "security.go",
     "package": ".",
     "run": "^TestClientInfoPassword$",
     "old": "\tif c.opts.RequireNLA {\n\t\tpassword = \"\"\n",

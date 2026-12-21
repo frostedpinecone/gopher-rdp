@@ -193,7 +193,7 @@
   },
   {
     "name": "Send a queued layout as one monitor",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
     "old": "\t\terr = control.ResizeMulti(req.monitors)\n",
@@ -201,7 +201,7 @@
   },
   {
     "name": "Drop the session scale from a queued resize",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
     "old": "\tcase c.opts.DesktopScaleFactor > 0:\n\t\terr = control.ResizeWithDPI(",
@@ -313,7 +313,7 @@
   },
   {
     "name": "Name the channels after the response only",
-    "file": "client.go",
+    "file": "mcs.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
     "old": "\tc.channelNames = make([]string, len(channels))\n\tfor i, ch := range channels {\n\t\tc.channelNames[i] = ch.Name\n\t}",
@@ -321,7 +321,7 @@
   },
   {
     "name": "Keep the old desktop size",
-    "file": "client.go",
+    "file": "mcs.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
     "old": "\tc.opts.Width, c.opts.Height = width, height\n\tif err := c.tpktConn.Write(x224.EncodeDataTPDU(mcsData)); err != nil {",
@@ -329,7 +329,7 @@
   },
   {
     "name": "Set up no channels",
-    "file": "client.go",
+    "file": "mcs.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
     "old": "\tc.mapChannels(core, sec, network, channels)\n\tc.setupChannels()\n",
@@ -337,7 +337,7 @@
   },
   {
     "name": "Accept a failed connect result",
-    "file": "client.go",
+    "file": "mcs.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
     "old": "\tif cr.Result != 0 {\n\t\treturn nil, nil, nil, fmt.Errorf(\"server returned result %d\", cr.Result)",
@@ -425,7 +425,7 @@
   },
   {
     "name": "Leave a gap between the readiness check and the queue",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "run": "^TestResizeWhileCapabilitiesArrive$",
     "old": "\t\tc.pendingResize = req\n\t\tc.resizeMu.Unlock()\n\t\tif control == nil {",
@@ -433,7 +433,7 @@
   },
   {
     "name": "Let a single size keep a queued layout",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "run": "^TestResizeLatestQueued$",
     "old": "\t\tc.pendingResize = req\n\t\tc.resizeMu.Unlock()\n\t\tif control == nil {",
@@ -441,7 +441,7 @@
   },
   {
     "name": "Keep the monitors of an earlier layout",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "run": "^TestResizeLatestQueued$",
     "old": "\tc.opts.Monitors = nil\n\tif req.monitors != nil {",
@@ -449,7 +449,7 @@
   },
   {
     "name": "Keep a queued request that a direct send supersedes",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "run": "^TestResizeBeforeFlush$",
     "old": "\tc.pendingResize = resizeRequest{} // this request supersedes it\n",

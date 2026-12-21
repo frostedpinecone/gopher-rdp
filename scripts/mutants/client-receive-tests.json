@@ -1,7 +1,7 @@
 [
   {
     "name": "Read a header shorter than eight bytes",
-    "file": "client.go",
+    "file": "vchannel.go",
     "package": ".",
     "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "\tif len(data) < 8 {\n\t\treturn\n\t}\n\ttotal, flags :=",
@@ -9,7 +9,7 @@
   },
   {
     "name": "Keep a partial message when another starts",
-    "file": "client.go",
+    "file": "vchannel.go",
     "package": ".",
     "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "\t\tc.dropMessage(channelID)\n\t\tif last {\n\t\t\treturn chunk, true",
@@ -17,7 +17,7 @@
   },
   {
     "name": "Start a message from a single chunk",
-    "file": "client.go",
+    "file": "vchannel.go",
     "package": ".",
     "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "\t\tif last {\n\t\t\treturn chunk, true\n\t\t}\n",
@@ -25,7 +25,7 @@
   },
   {
     "name": "Allow one byte past the declared length",
-    "file": "client.go",
+    "file": "vchannel.go",
     "package": ".",
     "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "if len(m.data)+len(chunk) > m.total {",
@@ -33,7 +33,7 @@
   },
   {
     "name": "Refuse a message of exactly the declared length",
-    "file": "client.go",
+    "file": "vchannel.go",
     "package": ".",
     "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "if len(m.data)+len(chunk) > m.total {",
@@ -41,7 +41,7 @@
   },
   {
     "name": "Forget middle chunks",
-    "file": "client.go",
+    "file": "vchannel.go",
     "package": ".",
     "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "\tif !last {\n\t\tc.vcReassembly[channelID] = m\n\t\treturn nil, false",
@@ -49,7 +49,7 @@
   },
   {
     "name": "Keep the finished message reserved",
-    "file": "client.go",
+    "file": "vchannel.go",
     "package": ".",
     "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "\tc.dropMessage(channelID)\n\treturn m.data, true",
@@ -57,7 +57,7 @@
   },
   {
     "name": "Allow a message one byte over 64 MiB",
-    "file": "client.go",
+    "file": "vchannel.go",
     "package": ".",
     "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "if total > maxChannelMessage ||",
@@ -65,7 +65,7 @@
   },
   {
     "name": "Allow a fifth 64 MiB message",
-    "file": "client.go",
+    "file": "vchannel.go",
     "package": ".",
     "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "c.vcReassemblyTotal+int(total) > maxChannelPending {",
@@ -73,7 +73,7 @@
   },
   {
     "name": "Count received bytes instead of declared ones",
-    "file": "client.go",
+    "file": "vchannel.go",
     "package": ".",
     "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "\tc.vcReassemblyTotal += int(total)\n",
@@ -81,7 +81,7 @@
   },
   {
     "name": "Keep dropped messages reserved",
-    "file": "client.go",
+    "file": "vchannel.go",
     "package": ".",
     "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "\t\tc.vcReassemblyTotal -= m.total\n",
@@ -89,7 +89,7 @@
   },
   {
     "name": "Read unsupported compression as plain data",
-    "file": "client.go",
+    "file": "receive.go",
     "package": ".",
     "run": "^TestSlowPathUnsupportedCompression$",
     "old": "\tif flags == 0 {\n\t\treturn data, true\n\t}",
@@ -97,7 +97,7 @@
   },
   {
     "name": "Read undecodable MPPC data as plain data",
-    "file": "client.go",
+    "file": "receive.go",
     "package": ".",
     "run": "^TestSlowPathUnsupportedCompression$",
     "old": "\t\tlog.LogAttrs(context.Background(), slog.LevelError, \"MPPC decompress error\", slog.Any(\"err\", err))\n\t\treturn nil, false",
@@ -105,7 +105,7 @@
   },
   {
     "name": "Skip compressed fast-path updates",
-    "file": "client.go",
+    "file": "receive.go",
     "package": ".",
     "run": "^TestFastPathCompressedBitmap$",
     "old": "if data, ok := c.bulkDecompress(c.logFp, u.Data, u.CompressionFlags); ok {",
@@ -113,7 +113,7 @@
   },
   {
     "name": "Ignore raw history flags",
-    "file": "client.go",
+    "file": "receive.go",
     "package": ".",
     "run": "^(TestBulkHistoryAcrossPaths|TestBulkRawFlush)$",
     "old": "if flags == 0 {\n\t\treturn data, true",
@@ -121,7 +121,7 @@
   },
   {
     "name": "Keep a prefix after a failed fragment",
-    "file": "client.go",
+    "file": "receive.go",
     "package": ".",
     "run": "^TestFastPathInterruptedBitmap$",
     "old": "c.reassembleFastPath(u.Code, u.Frag, data)\n\t\t} else {\n\t\t\tc.fragBuf = c.fragBuf[:0]",
@@ -129,7 +129,7 @@
   },
   {
     "name": "Keep history after a truncated fast-path packet",
-    "file": "client.go",
+    "file": "receive.go",
     "package": ".",
     "run": "^TestFastPathInterruptedBitmap$",
     "old": "c.fragBuf = c.fragBuf[:0]\n\tc.mppcDecomp.Invalidate()",
@@ -137,7 +137,7 @@
   },
   {
     "name": "Ignore compressed packet length",
-    "file": "client.go",
+    "file": "share.go",
     "package": ".",
     "run": "^TestCompressedShareLengths$",
     "old": "total != hdr.CompressedLength || ",
@@ -145,7 +145,7 @@
   },
   {
     "name": "Trust matching wire lengths without checking the input",
-    "file": "client.go",
+    "file": "share.go",
     "package": ".",
     "run": "^TestCompressedShareLengths$",
     "old": " || int(total) != pdu.ShareDataOverhead+len(payload)",
@@ -153,7 +153,7 @@
   },
   {
     "name": "Ignore expanded packet length",
-    "file": "client.go",
+    "file": "share.go",
     "package": ".",
     "run": "^TestCompressedShareLengths$",
     "old": "if compressed && int(hdr.UncompressedLength)",
@@ -161,7 +161,7 @@
   },
   {
     "name": "Keep history from a wrong expanded length",
-    "file": "client.go",
+    "file": "share.go",
     "package": ".",
     "run": "^TestCompressedShareLengths$",
     "old": "pdu.ShareDataOverhead+len(decoded) {\n\t\tc.mppcDecomp.Invalidate()",
@@ -169,7 +169,7 @@
   },
   {
     "name": "Forget the code of a fragmented update",
-    "file": "client.go",
+    "file": "receive.go",
     "package": ".",
     "run": "^(TestFastPathFragmentsAfterDispatch|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_OrphanFragments)$",
     "old": "\t\tc.fragCode = code\n",
@@ -177,7 +177,7 @@
   },
   {
     "name": "Dispatch fragments without a first one",
-    "file": "client.go",
+    "file": "receive.go",
     "package": ".",
     "run": "^(TestFastPathFragmentsAfterDispatch|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_OrphanFragments)$",
     "old": "\tif len(c.fragBuf) == 0 {\n\t\treturn // no FragFirst seen\n\t}",
@@ -185,7 +185,7 @@
   },
   {
     "name": "Refuse an update of exactly 64 MiB",
-    "file": "client.go",
+    "file": "receive.go",
     "package": ".",
     "run": "^TestFastPathReassemblyLimit$",
     "old": "if len(c.fragBuf)+len(data) > maxFragReassembly {",
@@ -193,7 +193,7 @@
   },
   {
     "name": "Allow one byte past 64 MiB",
-    "file": "client.go",
+    "file": "receive.go",
     "package": ".",
     "run": "^TestFastPathReassemblyLimit$",
     "old": "if len(c.fragBuf)+len(data) > maxFragReassembly {",
@@ -201,7 +201,7 @@
   },
   {
     "name": "Keep a dropped reassembly",
-    "file": "client.go",
+    "file": "receive.go",
     "package": ".",
     "run": "^TestFastPathReassemblyLimit$",
     "old": "\t\tc.fragBuf = c.fragBuf[:0]\n\t\treturn\n\t}\n\tc.fragBuf = append(c.fragBuf, data...)",
@@ -209,7 +209,7 @@
   },
   {
     "name": "Keep a dispatched reassembly",
-    "file": "client.go",
+    "file": "receive.go",
     "package": ".",
     "run": "^(TestFastPathFragmentsAfterDispatch|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_OrphanFragments)$",
     "old": "\t\tc.dispatchFastPathUpdate(c.fragCode, c.fragBuf)\n\t\tc.fragBuf = c.fragBuf[:0]",
@@ -217,7 +217,7 @@
   },
   {
     "name": "Read on after a Disconnect Provider Ultimatum",
-    "file": "client.go",
+    "file": "receive.go",
     "package": ".",
     "run": "^TestReceiveLoopDispatch$",
     "old": "if errors.Is(err, ErrDisconnected) {\n\t\t\treturn err\n\t\t}",
@@ -225,7 +225,7 @@
   },
   {
     "name": "Treat the I/O channel as a virtual channel",
-    "file": "client.go",
+    "file": "receive.go",
     "package": ".",
     "run": "^TestReceiveLoopDispatch$",
     "old": "\t\tif channelID != c.ioChannelID {\n\t\t\tc.handleVirtualChannelData(channelID, userData)\n\t\t\treturn nil",
@@ -233,7 +233,7 @@
   },
   {
     "name": "End the loop without reporting the disconnect",
-    "file": "client.go",
+    "file": "receive.go",
     "package": ".",
     "run": "^TestReceiveLoopDispatch$",
     "old": "\t\t\tif err := c.handleSlowPathPacket(data); err != nil {\n\t\t\t\tc.handleDisconnect(err)\n\t\t\t\treturn",
@@ -241,7 +241,7 @@
   },
   {
     "name": "Pass pointers past the advertised cache on to the viewers",
-    "file": "client.go",
+    "file": "pointer.go",
     "package": ".",
     "run": "^TestPointerCacheBound$",
     "old": "\t\t\tslog.Int(\"cacheIndex\", int(pu.CacheIndex)), slog.Int(\"cacheSize\", len(c.pointerCache)))\n\t\treturn\n",
@@ -249,7 +249,7 @@
   },
   {
     "name": "Let a nested end close the paint",
-    "file": "client.go",
+    "file": "callbacks.go",
     "package": ".",
     "run": "^(TestFastPathPaint|TestPaintReplacedDuringBatch)$",
     "old": "\tc.paintDepth--\n\tif c.paintDepth > 0 {\n\t\treturn\n\t}\n",
@@ -257,7 +257,7 @@
   },
   {
     "name": "Call OnBeginPaint for a nested begin",
-    "file": "client.go",
+    "file": "callbacks.go",
     "package": ".",
     "run": "^(TestFastPathPaint|TestPaintReplacedDuringBatch)$",
     "old": "\tif c.paintDepth > 1 {\n\t\treturn\n\t}\n",
@@ -265,7 +265,7 @@
   },
   {
     "name": "Leave the depth raised after a paint",
-    "file": "client.go",
+    "file": "callbacks.go",
     "package": ".",
     "run": "^(TestFastPathPaint|TestPaintReplacedDuringBatch)$",
     "old": "\tc.paintDepth--\n",
@@ -273,7 +273,7 @@
   },
   {
     "name": "Keep the end callback after the batch ends",
-    "file": "client.go",
+    "file": "callbacks.go",
     "package": ".",
     "run": "^(TestFastPathPaint|TestPaintReplacedDuringBatch)$",
     "old": "\tend := c.paintEnd\n\tc.paintEnd = nil\n",
@@ -281,7 +281,7 @@
   },
   {
     "name": "Keep an end callback without OnBeginPaint",
-    "file": "client.go",
+    "file": "callbacks.go",
     "package": ".",
     "run": "^(TestFastPathPaint|TestPaintReplacedDuringBatch)$",
     "old": "\tif begin != nil {\n\t\tc.paintEnd = end\n\t\tbegin()\n\t}",
@@ -289,7 +289,7 @@
   },
   {
     "name": "Reload the end callback when the batch ends",
-    "file": "client.go",
+    "file": "callbacks.go",
     "package": ".",
     "run": "^TestPaintReplacedDuringBatch$",
     "old": "\tc.paintEnd = nil\n\tif end != nil {\n\t\tend()\n\t}",
@@ -297,7 +297,7 @@
   },
   {
     "name": "Set only the begin callback in OnPaint",
-    "file": "client.go",
+    "file": "callbacks.go",
     "package": ".",
     "run": "^TestPaintReplacedDuringBatch$",
     "old": "\tc.onBeginPaint, c.onEndPaint = begin, end\n",
@@ -305,7 +305,7 @@
   },
   {
     "name": "Give a new pointer callback no current pointer",
-    "file": "client.go",
+    "file": "callbacks.go",
     "package": ".",
     "run": "^TestPointerForLateCallback$",
     "old": "\tif l != nil && current != nil {\n\t\tfn(current)\n",
@@ -313,7 +313,7 @@
   },
   {
     "name": "Leave the current pointer unchanged",
-    "file": "client.go",
+    "file": "pointer.go",
     "package": ".",
     "run": "^(TestPointerForLateCallback|TestPointerReplacedDuringDelivery)$",
     "old": "\tc.pointer = u\n",
@@ -321,7 +321,7 @@
   },
   {
     "name": "Deliver a pointer update during a callback's replay",
-    "file": "client.go",
+    "file": "pointer.go",
     "package": ".",
     "run": "^TestPointerDuringReplay$",
     "old": "\tl.mu.Lock()\n\tdefer l.mu.Unlock()\n\tl.fn(u)\n",
@@ -329,7 +329,7 @@
   },
   {
     "name": "Replay the current pointer without holding the callback's lock",
-    "file": "client.go",
+    "file": "callbacks.go",
     "package": ".",
     "run": "^TestPointerDuringReplay$",
     "old": "\t\tl = &pointerListener{fn: fn}\n\t\tl.mu.Lock()\n\t\tdefer l.mu.Unlock()\n",
@@ -337,7 +337,7 @@
   },
   {
     "name": "Keep the old session's pointer across a reconnect",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^TestPointerAfterReconnect$",
     "old": "\tc.resetPointer()\n",
@@ -345,7 +345,7 @@
   },
   {
     "name": "Announce the default pointer on every reconnect attempt",
-    "file": "client.go",
+    "file": "pointer.go",
     "package": ".",
     "run": "^TestPointerAfterReconnect$",
     "old": "\tif current != nil && current.Type != PointerDefault {\n",
@@ -353,7 +353,7 @@
   },
   {
     "name": "Announce a default pointer to a session that never showed one",
-    "file": "client.go",
+    "file": "pointer.go",
     "package": ".",
     "run": "^TestPointerAfterReconnect$",
     "old": "\tif current != nil && current.Type != PointerDefault {\n",

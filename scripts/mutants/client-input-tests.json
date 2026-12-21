@@ -1,7 +1,7 @@
 [
   {
     "name": "Wrap a position just left of the screen",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "if v < 0 {\n\t\treturn 0\n\t}\n\tif v > math.MaxUint16 {",
@@ -9,7 +9,7 @@
   },
   {
     "name": "Stop one short of the largest position",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "\tif v > math.MaxUint16 {\n\t\treturn math.MaxUint16\n\t}\n\treturn uint16(v)",
@@ -17,7 +17,7 @@
   },
   {
     "name": "Send more wheel clicks than the limit",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "\tif delta > -maxWheelClicks && delta < maxWheelClicks {",
@@ -25,7 +25,7 @@
   },
   {
     "name": "Encode downward rotation off by one",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "pdu.PtrFlagsWheelNegative | (0x100 - wheelDelta)",
@@ -33,7 +33,7 @@
   },
   {
     "name": "Scroll horizontally as vertically",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "\t\tflags = pdu.PtrFlagsHWheel\n",
@@ -41,7 +41,7 @@
   },
   {
     "name": "Use the signed wheel delta",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "\t\tclicks = max(delta, -delta)\n",
@@ -49,7 +49,7 @@
   },
   {
     "name": "Include a pixel past the refresh area",
-    "file": "client.go",
+    "file": "screen.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "clampUint16(x+width-1)",
@@ -57,7 +57,7 @@
   },
   {
     "name": "Refresh nothing for a zero width",
-    "file": "client.go",
+    "file": "screen.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "\tif width < 1 {\n\t\twidth = 1",
@@ -65,7 +65,7 @@
   },
   {
     "name": "Refresh nothing for a zero height",
-    "file": "client.go",
+    "file": "screen.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "\tif height < 1 {\n\t\theight = 1",
@@ -73,7 +73,7 @@
   },
   {
     "name": "Store the size the caller asked for",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "\treturn c.requestResize(control, resizeRequest{width: w, height: h})",
@@ -81,7 +81,7 @@
   },
   {
     "name": "Share the caller's monitors",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "monitors = slices.Clone(monitors)",
@@ -89,7 +89,7 @@
   },
   {
     "name": "Measure the desktop from x = 0",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "left, top = min(left, int64(m.Left)), min(top, int64(m.Top))",
@@ -97,7 +97,7 @@
   },
   {
     "name": "Measure the desktop from y = 0",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "left, top = min(left, int64(m.Left)), min(top, int64(m.Top))",
@@ -105,7 +105,7 @@
   },
   {
     "name": "Measure monitors at the size asked for",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "right, bottom = max(right, int64(m.Left)+int64(w)), max(bottom, int64(m.Top)+int64(h))",
@@ -113,7 +113,7 @@
   },
   {
     "name": "Accept desktops wider than 65535 pixels",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "if width > math.MaxUint16 || height > math.MaxUint16 {",
@@ -121,7 +121,7 @@
   },
   {
     "name": "Accept an empty layout",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "\tif len(monitors) == 0 {\n\t\treturn 0, 0, fmt.Errorf(\"%w: no monitors\", errMonitorLayout)",
@@ -129,7 +129,7 @@
   },
   {
     "name": "Drop the session's desktop scale",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "if c.opts.DesktopScaleFactor > 0 && m.DesktopScaleFactor == 0 {",
@@ -137,7 +137,7 @@
   },
   {
     "name": "Drop the session's device scale",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "if c.opts.DeviceScaleFactor > 0 && m.DeviceScaleFactor == 0 {",
@@ -145,7 +145,7 @@
   },
   {
     "name": "Keep the old desktop height",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "resizeRequest{width: width, height: height, monitors: monitors}",
@@ -177,7 +177,7 @@
   },
   {
     "name": "Keep the layout from the start for reconnects",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "old": "\t\tc.opts.Monitors = monitorConfigs(req.monitors)\n",
     "new": "\t\t_ = monitorConfigs(req.monitors)\n",
@@ -185,7 +185,7 @@
   },
   {
     "name": "Announce the sizes a layout asked for",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "old": "\t\tw, h := disp.MonitorSize(int64(m.Width), int64(m.Height))\n\t\tconfigs[i]",
     "new": "\t\tw, h := uint16(m.Width), uint16(m.Height)\n\t\tconfigs[i]",
@@ -193,7 +193,7 @@
   },
   {
     "name": "Announce every monitor but the primary as primary",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "old": "\t\t\tPrimary: m.Flags&disp.MonitorLayoutPrimary != 0,",
     "new": "\t\t\tPrimary: m.Flags&disp.MonitorLayoutPrimary == 0,",
@@ -201,7 +201,7 @@
   },
   {
     "name": "Announce positions with their axes swapped",
-    "file": "client.go",
+    "file": "resize.go",
     "package": ".",
     "old": "\t\t\tX: int(m.Left), Y: int(m.Top), Width: int(w), Height: int(h),",
     "new": "\t\t\tX: int(m.Top), Y: int(m.Left), Width: int(w), Height: int(h),",
@@ -209,7 +209,7 @@
   },
   {
     "name": "Send Pause without its prefix",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^TestSendPause$",
     "old": "payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsExtended1)\n",
@@ -217,7 +217,7 @@
   },
   {
     "name": "Send Pause without Num Lock",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^TestSendPause$",
     "old": "payload = pdu.AppendScancodeEvent(payload, numLock, 0)\n",
@@ -225,7 +225,7 @@
   },
   {
     "name": "Leave Pause pressed",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^TestSendPause$",
     "old": "payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsExtended1|pdu.KbdFlagsRelease)\n",
@@ -233,7 +233,7 @@
   },
   {
     "name": "Send lock keys while disconnected",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^TestSendLockKeys$",
     "old": "func (c *Client) SendLockKeys(keys LockKeys) error {\n\tif c.State() != StateConnected {",
@@ -241,7 +241,7 @@
   },
   {
     "name": "Send the lock keys without their flags",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^TestSendLockKeys$",
     "old": "pdu.AppendSyncEvent(payload, uint32(keys))",
@@ -265,7 +265,7 @@
   },
   {
     "name": "Send all wheel clicks as one event",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^TestSendMouseWheel$",
     "old": "\tfor range clicks {\n\t\tpayload = pdu.AppendMouseEvent(payload, flags, px, py)",
@@ -273,7 +273,7 @@
   },
   {
     "name": "Send a wheel click as 255 units",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^TestSendMouseWheel$",
     "old": "\t\tflags |= wheelDelta\n",
@@ -281,7 +281,7 @@
   },
   {
     "name": "Send a wheel event without clicks",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^TestSendMouseWheel$",
     "old": "\tif clicks == 0 {\n\t\treturn nil\n\t}\n\tflags := pdu.PtrFlagsWheel",
@@ -289,7 +289,7 @@
   },
   {
     "name": "Turn one click down into one up",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^TestSendMouseWheel$",
     "old": "\tif delta < 0 {\n\t\tflags |= pdu.PtrFlagsWheelNegative",
@@ -297,7 +297,7 @@
   },
   {
     "name": "Send back and forward to a server that does not support them",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^TestSendMouseX$",
     "old": "if c.serverInputFlags.Load()&uint32(caps.InputFlagMouseX) == 0 {",
@@ -305,7 +305,7 @@
   },
   {
     "name": "Forget the server's input flags",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestSendMouseX$",
     "old": "c.serverInputFlags.Store(uint32(flags))",
@@ -313,7 +313,7 @@
   },
   {
     "name": "Send back and forward as an ordinary mouse event",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^TestSendMouseX$",
     "old": "pdu.AppendMouseXEvent(payload, flags, clampUint16(x), clampUint16(y))",
@@ -321,7 +321,7 @@
   },
   {
     "name": "Send back and forward while disconnected",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^TestSendMouseX$",
     "old": "func (c *Client) SendMouseX(x, y int, flags uint16) error {\n\tif c.State() != StateConnected {\n\t\treturn ErrNotConnected\n\t}",
@@ -337,7 +337,7 @@
   },
   {
     "name": "Turn sideways on a server without the horizontal wheel",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^TestHorizontalWheelUnsupported$",
     "old": "if horizontal && c.serverInputFlags.Load()&uint32(caps.InputFlagMouseHWheel) == 0 {",
@@ -345,7 +345,7 @@
   },
   {
     "name": "Refuse vertical turns without the horizontal wheel",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^TestHorizontalWheelUnsupported$",
     "old": "if horizontal && c.serverInputFlags.Load()&uint32(caps.InputFlagMouseHWheel) == 0 {",

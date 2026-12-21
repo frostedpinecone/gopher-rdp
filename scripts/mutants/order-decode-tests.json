@@ -9,7 +9,7 @@
   },
   {
     "name": "Retain the previous session's order state on reconnect",
-    "file": "client.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^TestInitialDrawingOrder$",
     "old": "c.orderState = orders.InitialState()\n\tc.glyphCache",
@@ -17,7 +17,7 @@
   },
   {
     "name": "Reuse the previous drawing state during reactivation",
-    "file": "client.go",
+    "file": "activation.go",
     "package": ".",
     "run": "^TestDrawingOrderReactivation$",
     "old": "c.orderState = orders.InitialState()\n\tif err := c.handleCapabilitiesExchange(); err != nil {",

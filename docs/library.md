@@ -276,7 +276,7 @@ Retain the wrapped error for private diagnostics.
 
 ## Resources
 
-- [Client implementation and callbacks](../client.go)
+- [Client implementation](../client.go) and [callbacks](../callbacks.go)
 - [Go documentation comments](https://go.dev/doc/comment)
 - [Testable examples in Go](https://go.dev/blog/examples)
 - [Managing Go dependencies](https://go.dev/doc/modules/managing-dependencies)

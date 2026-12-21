@@ -28,7 +28,7 @@ for the errors delivered to the application.
 
 Requiring NLA alone does not validate the certificate. Applications that
 require both should require NLA and validate the certificate against their
-trusted roots and intended hostname. See the [TLS connection code](../client.go)
+trusted roots and intended hostname. See the [TLS connection code](../connect.go)
 and [Go certificate verification documentation](https://pkg.go.dev/crypto/x509#Certificate.Verify).
 
 ## Credentials and logs

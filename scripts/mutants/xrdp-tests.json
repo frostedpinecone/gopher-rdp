@@ -1,7 +1,7 @@
 [
   {
     "name": "Draw no cached bitmap",
-    "file": "client.go",
+    "file": "orders.go",
     "package": ".",
     "run": "^TestXrdpDraws$",
     "old": "\t\tc.executeMemBlt(&state.MemBlt)\n",
@@ -9,7 +9,7 @@
   },
   {
     "name": "Send keys without the extended flag",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^TestXrdpKeyboard$",
     "old": "\tif extended {\n\t\tflags |= pdu.KbdFlagsExtended\n\t}\n\tif !pressed {\n\t\tflags |= pdu.KbdFlagsRelease\n\t}\n\t// Stack-allocated",
@@ -17,7 +17,7 @@
   },
   {
     "name": "Send Pause without its 0xE1 prefix",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^TestXrdpKeyboard$",
     "old": "payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsExtended1)\n",
@@ -25,7 +25,7 @@
   },
   {
     "name": "Send the lock keys without Caps Lock",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^TestXrdpLockKeys$",
     "old": "pdu.AppendSyncEvent(payload, uint32(keys))",
@@ -33,7 +33,7 @@
   },
   {
     "name": "Turn the wheel down as up",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^TestXrdpWheel$",
     "old": "\t\tflags |= pdu.PtrFlagsWheelNegative | (0x100 - wheelDelta)\n",
@@ -41,7 +41,7 @@
   },
   {
     "name": "Turn the wheel sideways as up and down",
-    "file": "client.go",
+    "file": "input.go",
     "package": ".",
     "run": "^TestXrdpWheel$",
     "old": "\t\tflags = pdu.PtrFlagsHWheel\n",
