@@ -32,24 +32,29 @@ callbacks and translates local input into client calls.
    user submits it; the session then takes over the same window. The
    [web handler](../display/web/web.go) first serves the embedded page.
    The browser supplies the viewport size when it opens a WebSocket.
-3. `Connect` establishes TCP, negotiates the transport and security path,
-   joins channels, completes licensing and exchanges capabilities. See
+3. `Connect` establishes TCP and [negotiates the transport and security
+   path](../connect.go), [joins channels](../mcs.go), sends the
+   [Client Info](../security.go), completes [licensing](../licensing.go)
+   and [exchanges capabilities](../activation.go). See
    [protocol coverage](protocols.md) for the relevant packages. The
    [channel setup](../channels.go) attaches a handler to each static
    channel and to each dynamic channel the server opens.
-4. The receive loop dispatches screen updates, input-related events and
-   virtual channel traffic. The application's callbacks determine how to
-   present or forward them. Input and display requests travel back through
-   the same client.
+4. The [receive loop](../receive.go) dispatches screen updates
+   ([bitmaps](../bitmap.go), [drawing orders](../orders.go),
+   [surface commands](../surface.go) and [pointers](../pointer.go)),
+   input-related events and [virtual channel](../vchannel.go) traffic.
+   The application's [callbacks](../callbacks.go) determine how to present
+   or forward them. [Input](../input.go) and [display requests](../resize.go)
+   travel back through the same client.
 
 ## Graphics ownership
 
 The [framebuffer](../framebuffer.go) stores bottom-up RGBA pixels. Callers
-that need a stable copy can request a top-down snapshot. Legacy bitmap
-updates can be compressed. Graphics pipeline updates can refer to borrowed
-surface memory. A viewer must finish using that memory or copy it before
-returning from the callback. A web client may also negotiate encoded H.264
-frames for browser decoding.
+that need a stable copy can request a [top-down snapshot](../screen.go).
+Legacy bitmap updates can be compressed. Graphics pipeline updates can
+refer to borrowed surface memory. A viewer must finish using that memory
+or copy it before returning from the callback. A web client may also
+negotiate encoded H.264 frames for browser decoding.
 
 ## Multiple displays
 
