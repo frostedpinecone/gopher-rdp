@@ -4479,7 +4479,8 @@ func (c *Client) endSession(cause error) {
 
 // Close stops the client, including any pending or in-progress reconnect.
 // It is safe to call repeatedly, from [Client.OnReconnecting] and from
-// [Client.OnReconnectAttempt].
+// [Client.OnReconnectAttempt], and from the logger and the callbacks
+// that closing runs, such as a camera's stop callback.
 // A pending reconnect or receive callback finishes cleanup asynchronously.
 // Close returns nil and logs network close errors at debug level.
 func (c *Client) Close() error {
@@ -4490,32 +4491,41 @@ func (c *Client) Close() error {
 // reason for [Client.DisconnectCause]. The first shutdown wins. Neither
 // local close method invokes [Client.OnDisconnect].
 func (c *Client) CloseWithCause(cause error) error {
+	// Commit the shutdown and take what it closes under closeMu, then
+	// release it: the log handler and the handlers' callbacks may call
+	// Done or Close.
 	c.closeMu.Lock()
-	defer c.closeMu.Unlock()
-
 	if c.closed {
+		c.closeMu.Unlock()
 		return nil
 	}
 	c.endSession(cause)
-	if c.reconnecting {
+	reconnecting, conn, tlsConn, reader := c.reconnecting, c.conn, c.tlsConn, c.receiveLoopDone
+	c.closeMu.Unlock()
+
+	if reconnecting {
 		// Interrupt blocked setup reads and writes without touching the
 		// TLS and channel handlers that the worker is still setting up.
-		if c.conn != nil {
-			c.logCloseError(c.conn.Close())
+		if conn != nil {
+			c.logCloseError(conn.Close())
 		}
 		return nil
 	}
-
-	c.closeTransport()
+	if tlsConn != nil {
+		c.logCloseError(tlsConn.Close())
+	}
+	if conn != nil {
+		c.logCloseError(conn.Close())
+	}
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "connection closed")
 	// Close may be called inside a receive callback. Keep its handlers
 	// alive until it returns, without waiting on the caller itself.
-	if c.receiveLoopDone != nil {
+	if reader != nil {
 		select {
-		case <-c.receiveLoopDone:
+		case <-reader:
 		default:
 			go func() {
-				c.waitForReceiver()
+				<-reader
 				c.closeHandlers()
 			}()
 			return nil

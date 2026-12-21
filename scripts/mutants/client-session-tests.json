@@ -156,16 +156,16 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestSessionBlockedReader$",
-    "old": "if c.receiveLoopDone != nil {\n\t\tselect {",
-    "new": "if false && c.receiveLoopDone != nil {\n\t\tselect {"
+    "old": "\tif reader != nil {\n\t\tselect {",
+    "new": "\tif false && reader != nil {\n\t\tselect {"
   },
   {
     "name": "Leave devices open when Close runs in a receive callback",
     "file": "client.go",
     "package": ".",
     "run": "^TestSessionBlockedReader$",
-    "old": "\t\t\t\tc.waitForReceiver()\n\t\t\t\tc.closeHandlers()",
-    "new": "\t\t\t\tc.waitForReceiver()"
+    "old": "\t\t\t\t<-reader\n\t\t\t\tc.closeHandlers()",
+    "new": "\t\t\t\t<-reader"
   },
   {
     "name": "Leave reactivation reads out of the heartbeat",
@@ -190,5 +190,21 @@
     "run": "^(TestHeartbeatLossStopsOldFrames|TestHeartbeatLossDropsBufferedFrame)$",
     "old": "\t\tselect {\n\t\tcase <-done:\n\t\t\treturn\n\t\tdefault:\n\t\t}\n",
     "new": "\t\t_ = done\n"
+  },
+  {
+    "name": "Log the close while holding the close lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCloseCallbacksUseClient$",
+    "old": "\treconnecting, conn, tlsConn, reader := c.reconnecting, c.conn, c.tlsConn, c.receiveLoopDone\n\tc.closeMu.Unlock()\n",
+    "new": "\treconnecting, conn, tlsConn, reader := c.reconnecting, c.conn, c.tlsConn, c.receiveLoopDone\n\tif !reconnecting {\n\t\tc.log.LogAttrs(context.Background(), slog.LevelInfo, \"connection closed\")\n\t}\n\tc.closeMu.Unlock()\n"
+  },
+  {
+    "name": "Close the handlers while holding the close lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCloseCallbacksUseClient$",
+    "old": "\t\t\treturn nil\n\t\t}\n\t}\n\tc.closeHandlers()\n\treturn nil\n}",
+    "new": "\t\t\treturn nil\n\t\t}\n\t}\n\tc.closeMu.Lock()\n\tc.closeHandlers()\n\tc.closeMu.Unlock()\n\treturn nil\n}"
   }
 ]

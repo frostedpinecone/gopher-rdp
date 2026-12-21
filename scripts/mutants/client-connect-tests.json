@@ -164,8 +164,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
-    "old": "\tc.closeTransport()\n\tc.log.LogAttrs(context.Background(), slog.LevelInfo, \"connection closed\")",
-    "new": "\tif c.conn != nil {\n\t\tc.logCloseError(c.conn.Close())\n\t}\n\tc.log.LogAttrs(context.Background(), slog.LevelInfo, \"connection closed\")"
+    "old": "\tif tlsConn != nil {\n\t\tc.logCloseError(tlsConn.Close())\n\t}\n\tif conn != nil {\n\t\tc.logCloseError(conn.Close())\n\t}\n\tc.log.LogAttrs(context.Background(), slog.LevelInfo, \"connection closed\")",
+    "new": "\t_ = tlsConn\n\tif conn != nil {\n\t\tc.logCloseError(conn.Close())\n\t}\n\tc.log.LogAttrs(context.Background(), slog.LevelInfo, \"connection closed\")"
   },
   {
     "name": "Leave new connections without the setup deadline",

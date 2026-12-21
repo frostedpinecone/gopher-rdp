@@ -582,6 +582,10 @@
   resize before reading the server's reply, also when that reply never
   came, so a refresh a viewer asked for went to the old share. With the
   graphics pipeline open, its ResetGraphics still sets the size.
+- `Close` no longer holds its lock while it closes the connection, logs
+  and stops the channel handlers. A logger or a callback that closing
+  runs, such as a camera's stop callback, can now call `Done` or
+  `Close` instead of waiting for ever.
 - A connection that the heartbeat declares lost delivers nothing more.
   Its socket closes before `OnReconnecting` is called, and a packet it
   already read or buffered is dropped; before, its reader kept drawing

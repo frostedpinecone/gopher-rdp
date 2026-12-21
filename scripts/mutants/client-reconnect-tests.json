@@ -4,8 +4,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestCloseDuringReconnectSetup$/^partial$",
-    "old": "if c.closed {\n\t\treturn nil\n\t}\n\tc.endSession(cause)",
-    "new": "if c.closed || c.reconnecting {\n\t\treturn nil\n\t}\n\tc.endSession(cause)"
+    "old": "\tif c.closed {\n\t\tc.closeMu.Unlock()\n\t\treturn nil\n\t}\n\tc.endSession(cause)",
+    "new": "\tif c.closed || c.reconnecting {\n\t\tc.closeMu.Unlock()\n\t\treturn nil\n\t}\n\tc.endSession(cause)"
   },
   {
     "name": "Wait out the retry delay despite cancellation",
@@ -44,8 +44,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestCloseDuringReconnectSetup$",
-    "old": "\t\tif c.conn != nil {\n\t\t\tc.logCloseError(c.conn.Close())",
-    "new": "\t\tif false && c.conn != nil {\n\t\t\tc.logCloseError(c.conn.Close())"
+    "old": "\t\tif conn != nil {\n\t\t\tc.logCloseError(conn.Close())\n\t\t}\n\t\treturn nil",
+    "new": "\t\tif false && conn != nil {\n\t\t\tc.logCloseError(conn.Close())\n\t\t}\n\t\treturn nil"
   },
   {
     "name": "Dial another TLS version after cancellation",

@@ -136,7 +136,9 @@ the socket if setup is already in progress. This also applies when a
 resize requires a new connection. The worker finishes cleanup in the
 background after any active callback returns. A canceled reconnect
 triggers neither `OnReconnected` nor `OnDisconnect`. Repeated calls to
-`Close()` are safe. Create a new client to connect again after closing.
+`Close()` are safe, also from the logger and from callbacks that closing
+runs, such as a camera's stop callback, which can also read `Done()`.
+Create a new client to connect again after closing.
 
 ## Work with a connected client
 

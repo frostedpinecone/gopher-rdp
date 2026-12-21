@@ -698,3 +698,85 @@ func TestHeartbeatLossDropsBufferedFrame(t *testing.T) {
 		}
 	})
 }
+
+// TestCloseCallbacksUseClient closes a client with a camera stream, with
+// and without a receive loop. The close log line and the camera's stop
+// callback read Done and DisconnectCause and close again, as an
+// application may. Close returns, the camera stops once, and the cause
+// stays the first one. Every wait is bounded: on a client whose Close
+// holds its lock while calling them, the callbacks never return.
+func TestCloseCallbacksUseClient(t *testing.T) {
+	for _, reader := range []bool{false, true} {
+		name := "without a receive loop"
+		if reader {
+			name = "with a receive loop"
+		}
+		t.Run(name, func(t *testing.T) {
+			c, err := NewClient(&Options{Host: "example.invalid", Username: "test", Width: 320, Height: 240, Camera: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.setupChannels()
+			camera := c.CameraHandler()
+			cause := errors.New("closed by the test")
+			calls := make(chan string, 4)
+			use := func(event string) {
+				select {
+				case <-c.Done():
+				default:
+					t.Errorf("%s: Done still open", event)
+				}
+				if err := c.Close(); err != nil {
+					t.Errorf("%s: Close again: %v", event, err)
+				}
+				if !errors.Is(c.DisconnectCause(), cause) {
+					t.Errorf("%s: cause %v, want the first close's", event, c.DisconnectCause())
+				}
+				calls <- event
+			}
+			c.log = slog.New(sessionLogger{slog.DiscardHandler, "connection closed", func() { use("log") }})
+			camera.OnStartCapture(func(int, int, int) {})
+			camera.OnStopCapture(func() { use("stop") })
+			start := make([]byte, 29) // a Start Streams request
+			start[0], start[1] = 1, 0x0f
+			camera.ProcessDevPDU(1, start)
+			if reader {
+				conn, peer := net.Pipe()
+				defer peer.Close()
+				c.conn, c.tpktConn = conn, tpkt.NewConn(conn, discardLogger)
+				c.ioChannelID, c.userChannelID = rdptest.IOChannel, 1006
+				if err := c.startSession(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			closed := make(chan error, 1)
+			go func() { closed <- c.CloseWithCause(cause) }()
+			deadline := time.After(5 * time.Second)
+			select {
+			case err := <-closed:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-deadline:
+				t.Fatal("Close did not return: a callback waited for the client")
+			}
+			got := map[string]int{}
+			for got["log"] < 1 || got["stop"] < 1 {
+				select {
+				case event := <-calls:
+					got[event]++
+				case <-deadline:
+					t.Fatalf("callbacks %v after Close", got)
+				}
+			}
+			if reader {
+				<-c.receiveLoopDone
+			}
+			select {
+			case event := <-calls:
+				t.Errorf("a second %s callback", event)
+			default:
+			}
+		})
+	}
+}
