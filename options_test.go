@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestValidateDefaults fills in the port, screen, scale, smart card
@@ -84,6 +85,8 @@ func TestValidateErrors(t *testing.T) {
 	}{
 		{"no host", Options{Host: "-"}, ErrNoHost, ""},
 		{"desktop scale", Options{DesktopScaleFactor: 110}, nil, "desktop-scale 110 is not supported"},
+		{"negative heartbeat", Options{HeartbeatTimeout: -time.Second}, nil, "heartbeat timeout -1s is negative"},
+		{"one-nanosecond heartbeat", Options{HeartbeatTimeout: time.Nanosecond}, nil, "heartbeat timeout 1ns is too short"},
 		{"no primary monitor", Options{Monitors: []MonitorConfig{{Width: 800, Height: 600}}}, ErrMonitorPrimaryCount, ""},
 		{"two primary monitors", Options{Monitors: []MonitorConfig{
 			{Width: 800, Height: 600, Primary: true}, {Width: 800, Height: 600, Primary: true},
@@ -121,6 +124,17 @@ func TestValidateErrors(t *testing.T) {
 				t.Fatalf("defaults applied after an error: logger %v, user %q", o.Logger, o.Username)
 			}
 		})
+	}
+}
+
+// TestValidateHeartbeat accepts no heartbeat, the shortest timeout whose
+// keep-alive interval is not zero, and the default, and keeps each.
+func TestValidateHeartbeat(t *testing.T) {
+	for _, d := range []time.Duration{0, 2 * time.Nanosecond, 10 * time.Second} {
+		o := Options{Host: "server.example", HeartbeatTimeout: d}
+		if err := o.Validate(); err != nil || o.HeartbeatTimeout != d {
+			t.Errorf("Validate with a %v heartbeat = %v, timeout now %v", d, err, o.HeartbeatTimeout)
+		}
 	}
 }
 

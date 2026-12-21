@@ -46,7 +46,7 @@ for full commands.
 | Flag | Default | Description |
 |------|---------|-------------|
 | `-admin` | false | Connect to console (admin) session |
-| `-heartbeat` | 10 | Heartbeat timeout in seconds (0 = disable) |
+| `-heartbeat` | 10 | Heartbeat timeout in seconds (0 = disable); a negative count, or one too large for a duration, is refused |
 | `-auto-reconnect` | on | Toggle automatic reconnection |
 | `-reconnect-attempts` | 10 | Attempts per lost connection (0 = unlimited) |
 

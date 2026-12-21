@@ -417,6 +417,45 @@ func TestSessionHeartbeat(t *testing.T) {
 	})
 }
 
+// TestHeartbeatWorkersStartAndStop starts a session with the shortest
+// heartbeat timeout Validate accepts and with the default one. Both
+// workers run without panicking, the short timeout ends the session as a
+// heartbeat timeout at once, and closing the client stops them, as the
+// bubble's end requires.
+func TestHeartbeatWorkersStartAndStop(t *testing.T) {
+	for _, timeout := range []time.Duration{2 * time.Nanosecond, 10 * time.Second} {
+		t.Run(timeout.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				opts := DefaultOptions()
+				opts.Host, opts.HeartbeatTimeout = "example.invalid", timeout
+				c, err := NewClient(opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				conn, peer := net.Pipe()
+				defer peer.Close()
+				go func() { _, _ = io.Copy(io.Discard, peer) }()
+				c.conn, c.tpktConn = conn, tpkt.NewConn(conn, discardLogger)
+				c.setState(StateConnected)
+				var failure error
+				c.OnDisconnect(func(err error) { failure = err })
+				if err := c.startSession(); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Second)
+				synctest.Wait()
+				if short := timeout < time.Second; short != errors.Is(failure, ErrHeartbeatTimeout) {
+					t.Errorf("after a second with a %v timeout the session ended with %v", timeout, failure)
+				}
+				if err := c.Close(); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+			})
+		})
+	}
+}
+
 // TestSessionBlockedReader holds a real bitmap callback past a heartbeat
 // timeout and the next retry. The old handlers must survive until the
 // reader returns, even if Close interrupts the pending recovery.

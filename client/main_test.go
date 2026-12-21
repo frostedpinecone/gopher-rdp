@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -244,6 +245,33 @@ func TestBuildOptions(t *testing.T) {
 	}
 	if opts, _, err := buildOptions(parseFlags(t, "-depth", "65535"), nil); err != nil || opts.Depth != 65535 {
 		t.Errorf("-depth 65535 gave %v, %v", opts, err)
+	}
+	checkHeartbeatFlag(t)
+}
+
+// checkHeartbeatFlag refuses a negative -heartbeat and, where an int
+// holds it, a count of seconds too large for a [time.Duration], and takes
+// 0 and the largest count that fits.
+func checkHeartbeatFlag(t *testing.T) {
+	t.Helper()
+	largest := math.MaxInt64 / int64(time.Second)
+	accept := []int64{0}
+	refuse := []int64{-1}
+	if largest < math.MaxInt {
+		accept = append(accept, largest)
+		refuse = append(refuse, largest+1)
+	}
+	for _, n := range accept {
+		opts, _, err := buildOptions(parseFlags(t, "-heartbeat", strconv.FormatInt(n, 10)), nil)
+		if err != nil || opts.HeartbeatTimeout != time.Duration(n)*time.Second {
+			t.Errorf("-heartbeat %d gave %v, %v", n, opts, err)
+		}
+	}
+	for _, n := range refuse {
+		if _, _, err := buildOptions(parseFlags(t, "-heartbeat", strconv.FormatInt(n, 10)), nil); err == nil ||
+			!strings.Contains(err.Error(), "-heartbeat") {
+			t.Errorf("-heartbeat %d gave %v, want an error naming the flag", n, err)
+		}
 	}
 }
 

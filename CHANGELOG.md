@@ -657,6 +657,12 @@
   another, so the desktop window no longer keeps the old session's
   hidden pointer. Code that sets `OnPointer` again to wait for the next
   update gets the current pointer first.
+- `NewClient` refuses a `HeartbeatTimeout` under two nanoseconds, whose
+  half, the keep-alive interval, is zero: both heartbeat workers
+  panicked creating their tickers, which ended the program. It also
+  refuses a negative timeout, which used to turn the heartbeat off as 0
+  does. The CLI refuses a negative `-heartbeat` and one too large for a
+  duration, which overflowed to a negative timeout before.
 - A browser tab that connects to a server choosing another desktop size
   takes that size before its first frame and asks for a redraw of the
   whole desktop. It kept the size it asked for, so the server drew past

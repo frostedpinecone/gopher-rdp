@@ -400,8 +400,8 @@
     "name": "Ignore -heartbeat",
     "file": "client/main.go",
     "package": "./client",
-    "old": "\t\tHeartbeatTimeout:     time.Duration(f.heartbeat) * time.Second,",
-    "new": "\t\tHeartbeatTimeout:     10 * time.Second,"
+    "old": "\t\tHeartbeatTimeout:     heartbeat,",
+    "new": "\t\tHeartbeatTimeout:     10*time.Second + 0*heartbeat,"
   },
   {
     "name": "Give one monitor a layout",
@@ -702,5 +702,29 @@
     "run": "^(TestOutputCollisions|TestCheckOutputs|TestCommandLine|TestRun)$",
     "old": "\treturn joinOptionalValues(args), config, 0\n",
     "new": "\t_ = config\n\treturn joinOptionalValues(args), nil, 0\n"
+  },
+  {
+    "name": "Accept a negative -heartbeat",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestBuildOptions$",
+    "old": "\tif v < 0 || int64(v) > math.MaxInt64/int64(time.Second) {\n",
+    "new": "\tif int64(v) > math.MaxInt64/int64(time.Second) {\n"
+  },
+  {
+    "name": "Accept a -heartbeat too large for a duration",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestBuildOptions$",
+    "old": "\tif v < 0 || int64(v) > math.MaxInt64/int64(time.Second) {\n",
+    "new": "\tif v < 0 {\n"
+  },
+  {
+    "name": "Refuse the largest -heartbeat that fits",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestBuildOptions$",
+    "old": "\tif v < 0 || int64(v) > math.MaxInt64/int64(time.Second) {\n",
+    "new": "\tif v < 0 || int64(v) >= math.MaxInt64/int64(time.Second) {\n"
   }
 ]

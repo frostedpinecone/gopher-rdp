@@ -1072,6 +1072,10 @@ func buildOptions(f *cliFlags, logger *slog.Logger) (*rdp.Options, []rdp.Monitor
 	if err != nil {
 		return nil, nil, err
 	}
+	heartbeat, err := flagSeconds("heartbeat", f.heartbeat)
+	if err != nil {
+		return nil, nil, err
+	}
 	monitors := displayMonitors(f.displays)
 	visuals := !f.disableVisuals
 	opts := &rdp.Options{
@@ -1114,7 +1118,7 @@ func buildOptions(f *cliFlags, logger *slog.Logger) (*rdp.Options, []rdp.Monitor
 		GrabKeyboard:         f.grabKeyboard,
 		Camera:               f.camera,
 		KeyboardMode:         kbMode,
-		HeartbeatTimeout:     time.Duration(f.heartbeat) * time.Second,
+		HeartbeatTimeout:     heartbeat,
 		AutoReconnect:        f.autoReconnect,
 		MaxReconnectAttempts: f.reconnectAttempts,
 		Smartcard:            smartcardRedirect(f.smartcard),
@@ -1169,6 +1173,15 @@ func flagUint16(name string, v int) (uint16, error) {
 		return 0, fmt.Errorf("-%s %d is out of range", name, v)
 	}
 	return uint16(v), nil
+}
+
+// flagSeconds converts a flag's whole seconds to a duration, refusing a
+// negative count and one too large for a [time.Duration].
+func flagSeconds(name string, v int) (time.Duration, error) {
+	if v < 0 || int64(v) > math.MaxInt64/int64(time.Second) {
+		return 0, fmt.Errorf("-%s %d is out of range", name, v)
+	}
+	return time.Duration(v) * time.Second, nil
 }
 
 // checkModes refuses flag combinations the viewers do not support.

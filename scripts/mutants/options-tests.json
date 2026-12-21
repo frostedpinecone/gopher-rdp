@@ -76,24 +76,24 @@
     "file": "options.go",
     "package": ".",
     "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
-    "old": "\tif err := o.checkScale(); err != nil {\n\t\treturn err",
-    "new": "\tif err := o.checkScale(); false && err != nil {\n\t\treturn err"
+    "old": "o.checkScale, ",
+    "new": ""
   },
   {
     "name": "Skip the monitor check",
     "file": "options.go",
     "package": ".",
     "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
-    "old": "\tif err := o.checkMonitors(); err != nil {\n\t\treturn err",
-    "new": "\tif err := o.checkMonitors(); false && err != nil {\n\t\treturn err"
+    "old": "o.checkMonitors, ",
+    "new": ""
   },
   {
     "name": "Skip the redirect check",
     "file": "options.go",
     "package": ".",
     "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
-    "old": "\tif err := o.checkRedirects(); err != nil {\n\t\treturn err",
-    "new": "\tif err := o.checkRedirects(); false && err != nil {\n\t\treturn err"
+    "old": ", o.checkRedirects}",
+    "new": "}"
   },
   {
     "name": "Replace a set smart card socket",
@@ -390,5 +390,37 @@
     "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
     "old": "\tfi, err := os.Stat(path)\n\tif err != nil {\n\t\treturn err\n\t}",
     "new": "\tfi, err := os.Stat(path)\n\tif err != nil {\n\t\treturn nil\n\t}"
+  },
+  {
+    "name": "Accept a heartbeat whose keep-alive interval is zero",
+    "file": "options.go",
+    "package": ".",
+    "run": "^TestValidateErrors$",
+    "old": "\tcase o.HeartbeatTimeout > 0 && o.HeartbeatTimeout/2 == 0:\n",
+    "new": "\tcase o.HeartbeatTimeout > 0 && o.HeartbeatTimeout/2 < 0:\n"
+  },
+  {
+    "name": "Accept a negative heartbeat",
+    "file": "options.go",
+    "package": ".",
+    "run": "^TestValidateErrors$",
+    "old": "\tcase o.HeartbeatTimeout < 0:\n",
+    "new": "\tcase o.HeartbeatTimeout < -time.Hour*1e6:\n"
+  },
+  {
+    "name": "Refuse the shortest usable heartbeat",
+    "file": "options.go",
+    "package": ".",
+    "run": "^TestValidateHeartbeat$",
+    "old": "\tcase o.HeartbeatTimeout > 0 && o.HeartbeatTimeout/2 == 0:\n",
+    "new": "\tcase o.HeartbeatTimeout > 0 && o.HeartbeatTimeout/2 <= 1:\n"
+  },
+  {
+    "name": "Skip the heartbeat check",
+    "file": "options.go",
+    "package": ".",
+    "run": "^TestValidateErrors$",
+    "old": "o.checkHeartbeat, ",
+    "new": ""
   }
 ]

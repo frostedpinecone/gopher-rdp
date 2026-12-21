@@ -44,7 +44,9 @@ supplied options. Finish configuring them before use.
 
 See [Options and validation](../options.go) for all settings, including
 monitor topology, logging, scaling and device descriptors. A monitor layout
-needs exactly one primary display at the origin.
+needs exactly one primary display at the origin. A `HeartbeatTimeout` of 0
+turns the heartbeat off; `NewClient` refuses a negative one and one under
+two nanoseconds, whose half, the keep-alive interval, would be zero.
 
 ## Connect and receive events
 

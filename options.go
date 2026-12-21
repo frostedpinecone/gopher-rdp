@@ -87,7 +87,8 @@ type Options struct {
 	ConsoleSession bool // Connect to the console (admin) session
 
 	// Heartbeat — detects silent connection loss. Sends keepalive at half
-	// the timeout to provoke server responses. 0 = disabled.
+	// the timeout to provoke server responses. 0 = disabled; a negative
+	// timeout, or one shorter than two nanoseconds, fails Validate.
 	HeartbeatTimeout time.Duration // Max time without server data before disconnect (default: 10s)
 
 	// Auto-reconnect
@@ -212,14 +213,10 @@ func (o *Options) Validate() error {
 	if o.Depth == 0 {
 		o.Depth = 32
 	}
-	if err := o.checkScale(); err != nil {
-		return err
-	}
-	if err := o.checkMonitors(); err != nil {
-		return err
-	}
-	if err := o.checkRedirects(); err != nil {
-		return err
+	for _, check := range []func() error{o.checkScale, o.checkHeartbeat, o.checkMonitors, o.checkRedirects} {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 	if o.Smartcard != nil && o.Smartcard.SocketPath == "" {
 		o.Smartcard.SocketPath = "/var/run/pcscd/pcscd.comm"
@@ -249,6 +246,20 @@ func (o *Options) checkScale() error {
 	case 0, 100, 140, 180:
 	default:
 		o.DeviceScaleFactor = 0
+	}
+	return nil
+}
+
+// checkHeartbeat refuses a negative heartbeat timeout and one so short
+// that its keep-alive interval, half the timeout, rounds down to zero:
+// the heartbeat's workers could not tick that often, and a ticker with no
+// period panics. Zero turns the heartbeat off.
+func (o *Options) checkHeartbeat() error {
+	switch {
+	case o.HeartbeatTimeout < 0:
+		return fmt.Errorf("heartbeat timeout %v is negative; use 0 to turn the heartbeat off", o.HeartbeatTimeout)
+	case o.HeartbeatTimeout > 0 && o.HeartbeatTimeout/2 == 0:
+		return fmt.Errorf("heartbeat timeout %v is too short: its keep-alive interval, half of it, is zero", o.HeartbeatTimeout)
 	}
 	return nil
 }
