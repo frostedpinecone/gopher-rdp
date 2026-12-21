@@ -20,9 +20,13 @@ of this example share.
 drive Docs:/home/alex/Documents/share:ro
 ```
 
-Replace the path with a dedicated folder you control. Without `:ro` the
-remote session can also write to the directory. Repeat `drive` for additional
-folders. The server may shorten names in the device announcement.
+Replace the path with a dedicated folder you control. Keep `:ro` for
+read-only access. Repeat `drive` for additional folders. The server may
+shorten names in the device announcement.
+
+Use only disposable copies on writable shares. A failed open can still
+truncate a file, and deleting a file on close after a rename can remove
+a different file that now has the old name.
 
 ## Browser media
 
@@ -71,6 +75,11 @@ Append `:driver=HP LaserJet` to request a particular driver or `:default`
 to mark the printer as the default. In a shell, quote the entire argument
 if the driver name contains spaces. In a profile, leave the quotes out.
 
+Use a separate output directory for each session and printer. Two jobs
+can otherwise get the same filename and the second can overwrite the
+first. Check the saved file or printer queue before retrying. The remote
+application can report success even when saving or printing failed.
+
 ## Ports and smartcards
 
 Map a remote name to an accessible local device. These are sample Unix
@@ -81,6 +90,9 @@ serial COM3:/dev/ttyUSB0
 parallel LPT1:/dev/lp0
 smartcard
 ```
+
+On Linux, cancelling a serial read or write can discard queued bytes.
+Use a test device if losing that data would matter.
 
 On Linux and macOS, the smartcard backend uses pcsc-lite. The default
 socket is `/var/run/pcscd/pcscd.comm`. Supply another socket with

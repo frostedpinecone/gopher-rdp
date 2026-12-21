@@ -30,6 +30,8 @@ are separate steps.
 | Pasting into the session gives an older clipboard | Check that `no-clipboard` is off in the profile. A paste waits at most a quarter of a second for the server to take the new clipboard; with a slower link, paste again. |
 | Oversized desktop | Compare browser or OS scale with the requested size. Try `-no-dpr` in single-display mode. |
 | Rendering fails after connection | Try `-no-avc`, then test `-no-gfx` separately to isolate the graphics path. |
+| Desktop freezes after `ZGFX decompress error` | The client drops later updates on that graphics channel. Reconnect if the server does not open a new channel. |
+| Some updates stop with `mppc: waiting for a history flush` | Uncompressed updates can still draw. Compressed updates resume when the server clears the shared history. Reconnect if the display stays stale. |
 | Multiple tabs disconnect together | Keep the monitor selection page open. Its control connection owns the session. |
 | A redirected device is missing | Check the [platform table](compatibility.md), local permissions, browser permissions and server redirection policy. |
 | Linux USB logs show `claim interface` and `device or resource busy` | Another application may already hold one of the device's interfaces. Close it and retry [raw USB redirection](device-redirection.md#raw-usb-on-linux). |
@@ -47,7 +49,13 @@ viewer and sends selected diagnostics to standard error.
   -log RDP,WEB -log-level debug
 ```
 
-For raw USB diagnostics, add `URBDRC` to the comma-separated `-log` list.
+For a frozen desktop, add `EGFX,PDU,FASTPATH` to the comma-separated
+`-log` list. Look for the first decompression or Share Data length error
+before repeated messages about waiting for a new stream or a history
+flush. See [graphics paths](protocols.md#graphics-paths) for how each
+decoder recovers.
+
+For raw USB diagnostics, add `URBDRC` to the list.
 Change one option at a time. Include the first relevant error and the
 viewer mode in a report. Remove the URL, host, user, credentials and
 screen data. Follow the [security policy](../SECURITY.md) for sensitive reports.

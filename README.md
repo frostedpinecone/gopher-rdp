@@ -11,8 +11,8 @@ standard library. The optional desktop viewer uses [Ebitengine](https://ebitengi
 
 **Keywords/tags** · Go, RDP, remote desktop, WebSocket, Ebitengine, device redirection
 
-**Status** · Beta. The viewers are experimental. Check [compatibility](docs/compatibility.md)
-before relying on a particular device, browser or server.
+**Status** · This fork has critical issues in [device redirection](docs/device-redirection.md)
+that can cause data loss. Use the experimental viewers with disposable data.
 
 ## Quick start
 
@@ -109,7 +109,7 @@ changes from inherited releases.
 | Install prerequisites or build a binary | [Requirements](REQUIREMENTS.md) |
 | Save connection profiles or look up a flag | [Configuration](docs/configuration.md) · [CLI reference](docs/cli.md) |
 | Understand credential and device access | [Security](docs/security.md) |
-| Diagnose an error or a blank viewer | [Troubleshooting](docs/troubleshooting.md) |
+| Diagnose an error, blank viewer or frozen desktop | [Troubleshooting](docs/troubleshooting.md) |
 | Follow a connection through the code | [Architecture](docs/architecture.md) · [Protocols](docs/protocols.md) |
 | Build, test or contribute a change | [Development](docs/development.md) · [Contributing](CONTRIBUTING.md) |
 
