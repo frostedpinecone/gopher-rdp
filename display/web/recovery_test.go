@@ -191,29 +191,33 @@ func keyPresses(body []byte) []uint16 {
 	return keys
 }
 
-// clientUntilKey reads what the client sends on s until a key press
-// arrives, and returns the bodies of its Refresh Rect PDUs (type 33)
-// and the keys.
-func clientUntilKey(t *testing.T, s *rdptest.Session) ([][]byte, []uint16) {
+// clientUntilRedrawAndKey reads what the client sends on s until it has
+// both asked to redraw the area want, in a Refresh Rect PDU (type 33),
+// and sent a key press, in either order, and returns the keys pressed
+// by then. The viewer asks for the redraw just after telling the tab it
+// is connected, so a key the tab presses at once can come first.
+func clientUntilRedrawAndKey(t *testing.T, s *rdptest.Session, want []byte) []uint16 {
 	t.Helper()
 	if err := s.Raw.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	var refreshes [][]byte
-	for {
+	var keys []uint16
+	redrawn := false
+	for !redrawn || len(keys) == 0 {
 		packet, err := rdptest.ReadTPKT(s.TLS)
 		if err != nil {
-			t.Fatalf("reading the client after %d refreshes: %v", len(refreshes), err)
+			t.Fatalf("reading the client with the redraw seen %t and keys %#x: %v", redrawn, keys, err)
 		}
 		pduType2, body, ok := shareData(packet)
 		switch {
 		case !ok:
 		case pduType2 == 33:
-			refreshes = append(refreshes, body)
-		case pduType2 == 28 && len(keyPresses(body)) > 0:
-			return refreshes, keyPresses(body)
+			redrawn = redrawn || slices.Equal(body, want)
+		case pduType2 == 28:
+			keys = append(keys, keyPresses(body)...)
 		}
 	}
+	return keys
 }
 
 // tabReady waits for the redraw the viewer requests once the tab's
@@ -312,10 +316,8 @@ func TestTabSurvivesRDPDrop(t *testing.T) {
 	// One area from (0, 0) to (319, 239), inclusive, after the area
 	// count and three bytes of padding.
 	whole := []byte{1, 0, 0, 0, 0, 0, 0, 0, 0x3f, 1, 0xef, 0}
-	refreshes, keys := clientUntilKey(t, second)
-	if !slices.ContainsFunc(refreshes, func(b []byte) bool { return slices.Equal(b, whole) }) ||
-		!slices.Equal(keys, []uint16{0x11}) {
-		t.Errorf("after recovery the client asked to redraw %#x and sent keys %#x, want %#x and only key 0x11", refreshes, keys, whole)
+	if keys := clientUntilRedrawAndKey(t, second, whole); !slices.Equal(keys, []uint16{0x11}) {
+		t.Errorf("after recovery the client sent keys %#x, want only 0x11, pressed once it was back", keys)
 	}
 	writeServer(t, second.TLS, rdptest.Frame(0, 0, 0x72))
 	nextMessage(t, tab, wsMsgBitmap)
