@@ -155,7 +155,9 @@ Create a new client to connect again after closing.
 ### Capture a frame
 
 `FramebufferTopDown` returns a fresh RGBA copy and its dimensions. It
-returns no pixels before a framebuffer exists. To reuse storage, size a
+returns no pixels before a framebuffer exists. The framebuffer holds what
+the server drew whether or not drawing callbacks are set, so a viewer
+that sets them after `Connect` can start from it. To reuse storage, size a
 buffer from `FramebufferDims` and call `FramebufferWriteTopDown`. A
 zero-size result can mean a resize made the buffer too small.
 

@@ -338,7 +338,9 @@ and run it again.
   rendered text tiles with direct framebuffer writes on a blank screen.
 - [Client drawing cases](../scripts/mutants/client-draw-tests.json) check
   how the client clips raster orders and text to their source, the screen
-  and the order's bounds, and the brush rows, colors and origins it uses.
+  and the order's bounds, the brush rows, colors and origins it uses, and
+  that bitmap updates, orders and the glyphs and fragments they store
+  reach the framebuffer without a bitmap callback.
   [FuzzBlit](../client_draw_fuzz_test.go) compares six orders with a
   per-pixel model of the framebuffer.
 - [Bitmap update cases](../scripts/mutants/client-bitmap-tests.json) check

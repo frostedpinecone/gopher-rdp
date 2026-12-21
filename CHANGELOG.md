@@ -637,6 +637,16 @@
   connected, so it could take the keyboard grab, and stayed open after
   a logoff. It now shows such a session disconnected, closes after a
   logoff, and is connected again once a recovery in progress completes.
+- The client draws bitmap updates and drawing orders into its
+  framebuffer whether or not an `OnBitmap` callback is set. Before, it
+  skipped them without one, so a viewer that set its callbacks after
+  `Connect`, as every bundled viewer does, lost what the server drew
+  in between, and the desktop window could start black. Text drawn
+  later from a glyph or fragment those orders stored came out wrong,
+  and a program that only read `FramebufferTopDown` got black frames. A
+  client with no callback now decodes every update it receives, as
+  viewers and the graphics pipeline already did: about 6 to 9 µs for a
+  64×64 uncompressed tile in the existing benchmarks.
 - A browser tab that connects to a server choosing another desktop size
   takes that size before its first frame and asks for a redraw of the
   whole desktop. It kept the size it asked for, so the server drew past

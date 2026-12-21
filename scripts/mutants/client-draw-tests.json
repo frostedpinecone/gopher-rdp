@@ -340,8 +340,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
-    "old": "if c.framebuf == nil || loadCallback(c, &c.onBitmap) == nil {",
-    "new": "if loadCallback(c, &c.onBitmap) == nil {"
+    "old": "\tif c.framebuf == nil {\n\t\treturn\n\t}\n\tc.clipActive = ord.HasBounds",
+    "new": "\tif false {\n\t\treturn\n\t}\n\tc.clipActive = ord.HasBounds"
   },
   {
     "name": "Never clip to the bounds",
@@ -454,5 +454,29 @@
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
     "old": "c.emitDirtyRect(x, y, cx, cy)",
     "new": "c.emitPixels(x, y, cx, cy, c.framebuf.Pixels[:cx*cy*4])"
+  },
+  {
+    "name": "Skip bitmap updates without a callback",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestDrawWithoutCallback$",
+    "old": "\tonBitmapFn := loadCallback(c, &c.onBitmap)\n\n",
+    "new": "\tonBitmapFn := loadCallback(c, &c.onBitmap)\n\tif onBitmapFn == nil {\n\t\treturn\n\t}\n\n"
+  },
+  {
+    "name": "Skip drawing orders without a callback",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestDrawWithoutCallback$",
+    "old": "\tif c.framebuf == nil {\n\t\treturn\n\t}\n\tc.clipActive = ord.HasBounds",
+    "new": "\tif c.framebuf == nil || loadCallback(c, &c.onBitmap) == nil {\n\t\treturn\n\t}\n\tc.clipActive = ord.HasBounds"
+  },
+  {
+    "name": "Call a missing bitmap callback",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestDrawWithoutCallback$",
+    "old": "\t} else if onBitmapFn != nil {\n",
+    "new": "\t} else {\n"
   }
 ]

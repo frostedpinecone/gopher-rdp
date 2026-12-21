@@ -22,9 +22,6 @@ func xrdpClient(t *testing.T, s *xrdptest.Server, setup func(*Client)) *Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Drawing orders reach the framebuffer only with a bitmap callback,
-	// which every viewer sets.
-	c.OnBitmap(func(*BitmapUpdate) {})
 	if setup != nil {
 		setup(c)
 	}

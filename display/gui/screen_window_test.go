@@ -233,7 +233,8 @@ func awaitReconnect(t *testing.T, c *rdp.Client, viewer func(), start func() err
 }
 
 // TestSessionScreenWindow checks what the viewer shows when it attaches
-// after the session drew, after a reactivation the server draws during,
+// after the session drew, over the graphics pipeline and with an
+// ordinary update, after a reactivation the server draws during,
 // and after reconnects at the same and at another size before anything
 // is drawn: each time the current connection's framebuffer, without the
 // server drawing again. It runs only through scripts/gui-window-test.sh.
@@ -246,10 +247,10 @@ func TestSessionScreenWindow(t *testing.T) {
 	var samples screenSamples
 	red, green, blue, none := [4]byte{255, 0, 0, 255}, [4]byte{0, 255, 0, 255}, [4]byte{0, 0, 255, 255}, [4]byte{0, 0, 0, 255}
 
-	screenSend(t, c, peer, gfxOpen(), gfxSurface(1), gfxFill(0, 1, 0, 0, 255), gfxClose())
+	screenSend(t, c, peer, gfxOpen(), gfxSurface(1), gfxFill(0, 1, 0, 0, 255), gfxClose(), screenBitmaps(0, 248, 1))
 	g := newGame(c, opts, windowW, windowH)
 	viewer := c.GetOnReconnected()
-	samples.expect("attached after the session drew", g, blue)
+	samples.expect("attached after the session drew", g, blue, red)
 	screenSend(t, c, peer, screenBitmaps(224, 7, 0))
 	samples.expect("an ordinary update", g, green)
 

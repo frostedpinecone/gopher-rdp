@@ -2757,7 +2757,9 @@ func (c *Client) handleOrders(data []byte, fastPath bool) {
 }
 
 // executeOrder draws a primary order or stores a secondary order in its
-// cache. Primary orders need a framebuffer and a bitmap callback.
+// cache. Primary orders need a framebuffer, which they draw into whether
+// or not a bitmap callback is set, so that a viewer attaching later
+// finds the screen and the glyphs and fragments the orders stored.
 func (c *Client) executeOrder(state *orders.DecoderState, ord *orders.Order) {
 	if ord.IsSecondary {
 		c.executeSecondary(ord)
@@ -2767,7 +2769,7 @@ func (c *Client) executeOrder(state *orders.DecoderState, ord *orders.Order) {
 		slog.Int("type", int(ord.Type)),
 		slog.Int("bL", int(state.Bounds.Left)), slog.Int("bT", int(state.Bounds.Top)),
 		slog.Int("bR", int(state.Bounds.Right)), slog.Int("bB", int(state.Bounds.Bottom)))
-	if c.framebuf == nil || loadCallback(c, &c.onBitmap) == nil {
+	if c.framebuf == nil {
 		return
 	}
 	c.clipActive = ord.HasBounds
@@ -3412,13 +3414,11 @@ func (c *Client) handleFastPathBitmap(data []byte) {
 }
 
 // processBitmapRects draws the rectangles of a slow-path or fast-path
-// bitmap update and sends each to the display. The callback receives
-// one reused BitmapUpdate, since it runs synchronously.
+// bitmap update into the framebuffer, also without a bitmap callback,
+// and sends each to the display when there is one. The callback
+// receives one reused BitmapUpdate, since it runs synchronously.
 func (c *Client) processBitmapRects(rects []pdu.BitmapData) {
 	onBitmapFn := loadCallback(c, &c.onBitmap)
-	if onBitmapFn == nil {
-		return
-	}
 
 	// Bracket bitmap batch with beginPaint/endPaint so the display renders
 	// only after all rects are applied (prevents flicker during FullWindowDrag).
@@ -3503,7 +3503,7 @@ func (c *Client) drawBitmap(i int, r *pdu.BitmapData, update *BitmapUpdate, onBi
 	t = trace.now()
 	if bpp == 8 && c.framebuf != nil {
 		c.emitDirtyRect(x, y, cx, cy)
-	} else {
+	} else if onBitmapFn != nil {
 		*update = BitmapUpdate{X: x, Y: y, Width: cx, Height: cy, BitsPerPixel: bpp, Data: data}
 		onBitmapFn(update)
 	}
@@ -3632,8 +3632,9 @@ func storeHandler[T any](c *Client, field *T, handler T) {
 }
 
 // OnBitmap sets the callback for bitmap updates. The client draws bitmap
-// updates and drawing orders into its framebuffer only while a callback
-// is set, so set one to read the screen with FramebufferTopDown.
+// updates and drawing orders into its framebuffer whether or not a
+// callback is set, so a viewer that sets one after Connect can start from
+// FramebufferTopDown.
 func (c *Client) OnBitmap(fn func(*BitmapUpdate)) {
 	c.cbMu.Lock()
 	c.onBitmap = fn
@@ -4537,7 +4538,7 @@ func (c *Client) CloseWithCause(cause error) error {
 
 // FramebufferTopDown copies the framebuffer into a top-down RGBA slice.
 // It returns nil and zero dimensions if no framebuffer exists. Updates
-// reach the framebuffer only while an OnBitmap callback is set.
+// reach the framebuffer with or without an OnBitmap callback.
 func (c *Client) FramebufferTopDown() (pix []byte, w, h int) {
 	c.framebufMu.RLock()
 	defer c.framebufMu.RUnlock()

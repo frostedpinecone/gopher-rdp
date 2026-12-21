@@ -717,6 +717,94 @@ func TestDrawWithoutFramebuffer(t *testing.T) {
 	}
 }
 
+// TestDrawWithoutCallback draws as the client does before a viewer sets
+// its bitmap callback: bitmap updates at 16 and 8 bpp and an OpaqueRect
+// reach the framebuffer, and text whose glyph or fragment arrived before
+// the callback draws the same ink as text whose callback came first.
+func TestDrawWithoutCallback(t *testing.T) {
+	t.Run("bitmaps", func(t *testing.T) {
+		for _, bc := range []bitmapCase{
+			{name: "16 bpp", bpp: 16, w: 4, h: 3, left: 1, top: 0, dw: 3, dh: 2},
+			{name: "8 bpp", bpp: 8, w: 3, h: 2, padded: true, left: 1, top: 2, dw: 3, dh: 2},
+		} {
+			f := newBitmapFixture(t)
+			f.c.OnBitmap(nil)
+			f.c.processBitmapRects([]pdu.BitmapData{{
+				DestLeft: uint16(bc.left), DestTop: uint16(bc.top),
+				DestRight: uint16(bc.left + bc.dw - 1), DestBottom: uint16(bc.top + bc.dh - 1),
+				Width: uint16(bc.w), Height: uint16(bc.h), BitsPerPixel: uint16(bc.bpp),
+				Data: uncompressedBitmap(bc.bpp, bc.w, bc.h, bc.padded),
+			}})
+			f.expect(func(x, y int, old rgb) rgb {
+				if inRect(x, y, bc.left, bc.top, bc.dw, bc.dh) {
+					return depthPixel(bc.bpp, x-bc.left, y-bc.top).color
+				}
+				return old
+			})
+		}
+	})
+	t.Run("order", func(t *testing.T) {
+		f := newDrawFixture(t, 4, 4)
+		f.c.OnBitmap(nil)
+		s := orders.InitialState()
+		s.OpaqueRect = orders.OpaqueRectState{Left: 1, Top: 1, Width: 2, Height: 2, ColorR: 0x40, ColorG: 0x50, ColorB: 0x60}
+		f.draw(orders.OrderOpaqueRect, nil, &s)
+		f.expect(func(x, y int, old rgb) rgb {
+			if inRect(x, y, 1, 1, 2, 2) {
+				return fore
+			}
+			return old
+		})
+	})
+	t.Run("glyph", func(t *testing.T) {
+		// A FastGlyph order with its glyph inline, stored as glyph 42 of
+		// cache 2: ink (1,2,3) on (9,8,7).
+		inline := []byte{
+			9, 24, 0xff, 0x7f, 2, 0, 1, 1, 2, 3, 9, 8, 7,
+			0, 0, 0, 0, 2, 0, 1, 0,
+			0, 0, 15, 0, 0, 0, 0, 0x80,
+			0, 0, 0, 0, 11, 42, 0, 0, 1, 1, 0x80, 0, 0, 0, 65, 0,
+		}
+		for _, early := range []bool{true, false} {
+			f := newDrawFixture(t, 2, 1)
+			f.c.logFp = discardLogger
+			if !early {
+				f.c.OnBitmap(nil)
+			}
+			f.c.handleOrders(append([]byte{1, 0}, inline...), true)
+			f.c.OnBitmap(func(*BitmapUpdate) {})
+			// Move to x=1 and draw the same glyph by its index alone.
+			f.c.handleUpdatePDU([]byte{0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0x50, 1, 0, 1, 42})
+			if got := f.pixel(1, 0); got != [4]byte{1, 2, 3, 255} {
+				t.Errorf("callback set first %t: the glyph drawn again gave %v, want the ink (1,2,3)", early, got)
+			}
+		}
+	})
+	t.Run("fragment", func(t *testing.T) {
+		for _, early := range []bool{true, false} {
+			f := newDrawFixture(t, 3, 1)
+			glyph(0x80)(f)
+			if !early {
+				f.c.OnBitmap(nil)
+			}
+			// Glyph 3, then ADD fragment 5 of its two bytes.
+			s := orders.InitialState()
+			s.GlyphIndex = orders.GlyphIndexState{FlAccel: 3, FOpRedundant: 1, BackColor: wireFore, BkRight: 3, BkBottom: 1,
+				VarLen: 5, VarBytes: [256]byte{3, 0, 0xff, 5, 2}}
+			f.draw(orders.OrderGlyphIndex, nil, &s)
+			updates := 0
+			f.c.OnBitmap(func(*BitmapUpdate) { updates++ })
+			// USE fragment 5 at x=1.
+			s.GlyphIndex.X = 1
+			s.GlyphIndex.VarLen = byte(copy(s.GlyphIndex.VarBytes[:], []byte{0xfe, 5, 0}))
+			f.draw(orders.OrderGlyphIndex, nil, &s)
+			if got := f.pixel(1, 0); got != [4]byte{fore[0], fore[1], fore[2], 255} || updates != 1 {
+				t.Errorf("callback set first %t: the fragment used again gave %v in %d updates, want the ink %v in one", early, got, updates, fore)
+			}
+		}
+	})
+}
+
 // TestEllipseBrush checks the colors and origin a filled EllipseCB
 // receives for the specification's pattern brush, and that a hollow
 // brush draws nothing.
