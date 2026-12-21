@@ -542,11 +542,10 @@ func (s *brokerState) registerBitmaps() {
 		}
 		s.routeBitmaps([]bitmapRect{rect})
 	}
-	s.client.OnBeginPaint(func() {
+	s.client.OnPaint(func() {
 		inPaint = true
 		frameBatch = frameBatch[:0]
-	})
-	s.client.OnEndPaint(func() {
+	}, func() {
 		inPaint = false
 		if len(frameBatch) > 0 {
 			s.routeBitmaps(frameBatch)

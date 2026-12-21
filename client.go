@@ -294,7 +294,7 @@ type Client struct {
 	onBeginPaint      func()                // called before batch of display updates
 	onEndPaint        func()                // called after batch of display updates
 	paintDepth        int                   // nesting depth of beginPaint calls
-	paintOpen         bool                  // the outermost beginPaint called onBeginPaint
+	paintEnd          func()                // the end paired with the open batch's begin
 	onPointer         func(*PointerUpdate)
 	onResize          func(width, height int)
 	onDisconnect      func(error)
@@ -3659,30 +3659,47 @@ func (c *Client) OnEndPaint(fn func()) {
 	c.cbMu.Unlock()
 }
 
+// OnPaint sets the OnBeginPaint and OnEndPaint callbacks together. A
+// batch calls the end callback that was set with the begin callback it
+// started with, even if either is replaced during the batch; the
+// replacements take effect at the next batch. Use OnPaint to replace
+// both from another goroutine while the session draws, so that no batch
+// starts with one old callback and one new.
+func (c *Client) OnPaint(begin, end func()) {
+	c.cbMu.Lock()
+	c.onBeginPaint, c.onEndPaint = begin, end
+	c.cbMu.Unlock()
+}
+
 // beginPaint calls the OnBeginPaint callback unless a paint is already
-// open. Nested calls, such as the bitmap and order handlers inside a
-// fast-path PDU, only count, so that the outermost endPaint closes it.
+// open, and keeps the OnEndPaint callback set with it for endPaint.
+// Nested calls, such as the bitmap and order handlers inside a fast-path
+// PDU, only count, so that the outermost endPaint closes it.
 func (c *Client) beginPaint() {
 	c.paintDepth++
 	if c.paintDepth > 1 {
 		return
 	}
-	if fn := loadCallback(c, &c.onBeginPaint); fn != nil {
-		c.paintOpen = true
-		fn()
+	c.cbMu.RLock()
+	begin, end := c.onBeginPaint, c.onEndPaint
+	c.cbMu.RUnlock()
+	if begin != nil {
+		c.paintEnd = end
+		begin()
 	}
 }
 
-// endPaint calls the OnEndPaint callback when it matches the outermost
-// beginPaint and that call opened a paint.
+// endPaint calls the end callback kept by the outermost beginPaint, if
+// that call opened a paint.
 func (c *Client) endPaint() {
 	c.paintDepth--
-	if c.paintDepth > 0 || !c.paintOpen {
+	if c.paintDepth > 0 {
 		return
 	}
-	c.paintOpen = false
-	if fn := loadCallback(c, &c.onEndPaint); fn != nil {
-		fn()
+	end := c.paintEnd
+	c.paintEnd = nil
+	if end != nil {
+		end()
 	}
 }
 

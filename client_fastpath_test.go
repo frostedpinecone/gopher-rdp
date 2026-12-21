@@ -237,3 +237,83 @@ func TestFastPathPaint(t *testing.T) {
 		}
 	}
 }
+
+// TestPaintReplacedDuringBatch replaces or clears the paint callbacks
+// while a batch draws: from the bitmap of a slow-path update, with
+// OnPaint or with the two setters, from the first bitmap of a
+// fast-path packet whose updates nest, and from the begin callback
+// itself. The open batch ends once, with the end callback set with its
+// begin, and the next batch uses the replacements.
+func TestPaintReplacedDuringBatch(t *testing.T) {
+	bitmap := func(x uint16) []byte {
+		return buildUpdate(fastpath.FragSingle, rdptest.BitmapPayload(x, 0, []byte{1, 2}))
+	}
+	slowPath := func(c *Client) { c.handleUpdatePDU(rdptest.BitmapPayload(0, 0, []byte{1, 2})) }
+	fastPath := func(c *Client) { c.handleFastPathPDU(0, slices.Concat(bitmap(0), bitmap(1))) }
+	one, two := []string{"x=0"}, []string{"x=0", "x=1"}
+	for _, tc := range []struct {
+		name      string
+		batch     func(*Client)
+		bitmaps   []string // what the batch draws
+		fromBegin bool     // replace in the begin callback, not at the first bitmap
+		together  bool     // replace with OnPaint, not the two setters
+		clear     bool     // set no callbacks instead of the second pair
+	}{
+		{name: "slow path", batch: slowPath, bitmaps: one, together: true},
+		{name: "slow path with setters", batch: slowPath, bitmaps: one},
+		{name: "nested fast path", batch: fastPath, bitmaps: two, together: true},
+		{name: "from the begin callback", batch: fastPath, bitmaps: two, fromBegin: true, together: true},
+		{name: "cleared", batch: fastPath, bitmaps: two, together: true, clear: true},
+		{name: "cleared with setters", batch: fastPath, bitmaps: two, clear: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newDrawFixture(t, 8, 8).c
+			c.logFp = discardLogger
+			var events []string
+			replaced := false
+			replace := func() {
+				if replaced {
+					return
+				}
+				replaced = true
+				var begin, end func()
+				if !tc.clear {
+					begin = func() { events = append(events, "second begin") }
+					end = func() { events = append(events, "second end") }
+				}
+				if tc.together {
+					c.OnPaint(begin, end)
+				} else {
+					c.OnBeginPaint(begin)
+					c.OnEndPaint(end)
+				}
+			}
+			c.OnPaint(func() {
+				events = append(events, "first begin")
+				if tc.fromBegin {
+					replace()
+				}
+			}, func() { events = append(events, "first end") })
+			c.OnBitmap(func(u *BitmapUpdate) {
+				events = append(events, "x="+strconv.Itoa(u.X))
+				if !tc.fromBegin {
+					replace()
+				}
+			})
+			tc.batch(c)
+			first := events
+			events = nil
+			tc.batch(c)
+			if want := slices.Concat([]string{"first begin"}, tc.bitmaps, []string{"first end"}); !slices.Equal(first, want) {
+				t.Errorf("batch while replacing: %v, want %v", first, want)
+			}
+			want := tc.bitmaps
+			if !tc.clear {
+				want = slices.Concat([]string{"second begin"}, tc.bitmaps, []string{"second end"})
+			}
+			if !slices.Equal(events, want) {
+				t.Errorf("next batch: %v, want %v", events, want)
+			}
+		})
+	}
+}

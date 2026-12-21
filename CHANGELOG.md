@@ -582,6 +582,12 @@
   resize before reading the server's reply, also when that reply never
   came, so a refresh a viewer asked for went to the old share. With the
   graphics pipeline open, its ResetGraphics still sets the size.
+- A batch of display updates ends with the `OnEndPaint` callback that
+  was set with its `OnBeginPaint` callback, even if either is replaced
+  during the batch. A viewer that took a lock in one and released it in
+  the other could keep it locked or release one it never took. The new
+  `OnPaint` sets both together, and the desktop and browser viewers use
+  it.
 - Reading the screen from a viewer while the client reconnects no longer
   races with the reconnect clearing it. `FramebufferDims` and the
   top-down copies see the whole old screen or none.

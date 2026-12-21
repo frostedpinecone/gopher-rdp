@@ -302,15 +302,14 @@ func (g *game) lockPaint() func() {
 }
 
 // registerPaint registers the callbacks that draw the session. During
-// an EGFX frame, OnBeginPaint holds mu until OnEndPaint, so that Draw
-// never shows a partly drawn frame.
+// a batch, the begin callback holds mu until the end callback, so that
+// Draw never shows a partly drawn frame.
 func (g *game) registerPaint() {
-	g.client.OnBeginPaint(func() {
+	g.client.OnPaint(func() {
 		g.mu.Lock()
 		g.inPaint = true
 		g.stridedRectsInFrame = 0
-	})
-	g.client.OnEndPaint(func() {
+	}, func() {
 		// The EGFX path already wrote each rectangle to the screen.
 		// Without EGFX the framebuffer is the only copy, so it is
 		// blitted; with EGFX, a frame with no rectangles, such as a

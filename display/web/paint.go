@@ -23,12 +23,11 @@ func registerPaint(client *rdp.Client, send func([]bitmapMsg), video chan<- []by
 			log.Debug("H.264 frame dropped, channel full")
 		}
 	}
-	client.OnBeginPaint(func() {
+	client.OnPaint(func() {
 		inPaint = true
 		batch = nil
 		frames = frames[:0]
-	})
-	client.OnEndPaint(func() {
+	}, func() {
 		inPaint = false
 		if len(batch) > 0 {
 			send(batch)

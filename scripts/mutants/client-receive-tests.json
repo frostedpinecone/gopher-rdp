@@ -187,15 +187,15 @@
     "name": "Let a nested end close the paint",
     "file": "client.go",
     "package": ".",
-    "run": "^TestFastPathPaint$",
-    "old": "\tif c.paintDepth > 0 || !c.paintOpen {\n",
-    "new": "\tif !c.paintOpen {\n"
+    "run": "^(TestFastPathPaint|TestPaintReplacedDuringBatch)$",
+    "old": "\tc.paintDepth--\n\tif c.paintDepth > 0 {\n\t\treturn\n\t}\n",
+    "new": "\tc.paintDepth--\n\tif false && c.paintDepth > 0 {\n\t\treturn\n\t}\n"
   },
   {
     "name": "Call OnBeginPaint for a nested begin",
     "file": "client.go",
     "package": ".",
-    "run": "^TestFastPathPaint$",
+    "run": "^(TestFastPathPaint|TestPaintReplacedDuringBatch)$",
     "old": "\tif c.paintDepth > 1 {\n\t\treturn\n\t}\n",
     "new": "\tif false && c.paintDepth > 1 {\n\t\treturn\n\t}\n"
   },
@@ -203,24 +203,40 @@
     "name": "Leave the depth raised after a paint",
     "file": "client.go",
     "package": ".",
-    "run": "^TestFastPathPaint$",
+    "run": "^(TestFastPathPaint|TestPaintReplacedDuringBatch)$",
     "old": "\tc.paintDepth--\n",
     "new": "\n"
   },
   {
-    "name": "Keep the paint open after it ends",
+    "name": "Keep the end callback after the batch ends",
     "file": "client.go",
     "package": ".",
-    "run": "^TestFastPathPaint$",
-    "old": "\tc.paintOpen = false\n\tif fn := loadCallback(c, &c.onEndPaint)",
-    "new": "\tif fn := loadCallback(c, &c.onEndPaint)"
+    "run": "^(TestFastPathPaint|TestPaintReplacedDuringBatch)$",
+    "old": "\tend := c.paintEnd\n\tc.paintEnd = nil\n",
+    "new": "\tend := c.paintEnd\n"
   },
   {
-    "name": "Mark a paint open without OnBeginPaint",
+    "name": "Keep an end callback without OnBeginPaint",
     "file": "client.go",
     "package": ".",
-    "run": "^TestFastPathPaint$",
-    "old": "\tif fn := loadCallback(c, &c.onBeginPaint); fn != nil {\n\t\tc.paintOpen = true\n",
-    "new": "\tc.paintOpen = true\n\tif fn := loadCallback(c, &c.onBeginPaint); fn != nil {\n"
+    "run": "^(TestFastPathPaint|TestPaintReplacedDuringBatch)$",
+    "old": "\tif begin != nil {\n\t\tc.paintEnd = end\n\t\tbegin()\n\t}",
+    "new": "\tc.paintEnd = end\n\tif begin != nil {\n\t\tbegin()\n\t}"
+  },
+  {
+    "name": "Reload the end callback when the batch ends",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestPaintReplacedDuringBatch$",
+    "old": "\tc.paintEnd = nil\n\tif end != nil {\n\t\tend()\n\t}",
+    "new": "\tc.paintEnd = nil\n\tif end != nil {\n\t\tend = loadCallback(c, &c.onEndPaint)\n\t}\n\tif end != nil {\n\t\tend()\n\t}"
+  },
+  {
+    "name": "Set only the begin callback in OnPaint",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestPaintReplacedDuringBatch$",
+    "old": "\tc.onBeginPaint, c.onEndPaint = begin, end\n",
+    "new": "\tc.onBeginPaint = begin\n\t_ = end\n"
   }
 ]
