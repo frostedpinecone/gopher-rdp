@@ -276,6 +276,12 @@ smoke-form out="": build
 [linux]
 smoke: smoke-nla smoke-form
 
+# Check that both smoke tests ignore profiles beside the client and in the caller's directory.
+[group('verification')]
+[linux]
+smoke-profiles: build-all
+    python3 -B scripts/smoke-profiles.py '{{ gui_binary }}' '{{ web_binary }}'
+
 # Compare the CLI's exit status, output and files with a build of ref, by default the last commit.
 [group('verification')]
 [unix]

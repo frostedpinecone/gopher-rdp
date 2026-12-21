@@ -197,6 +197,22 @@ smoke tests.
 just smoke-nla
 ```
 
+Both smoke tests start the client in a private working directory and
+pass an empty file with `-config`. This keeps settings in `gopher-rdp.conf`
+beside the executable or in the caller's directory out of the test.
+
+On Linux, run [the profile isolation check](../scripts/smoke-profiles.py)
+after changing either launcher or the CLI's configuration lookup. It
+needs the tools for both smoke tests and GNU `timeout`. It runs each
+launcher with a disposable profile in each location and checks that the
+client leaves the profile's log intact and runs outside the caller's
+directory. If a launcher exits with an error, the check prints the
+directory where it kept that run's logs.
+
+```bash
+just smoke-profiles
+```
+
 The CLI comparison runs the committed client and the working tree's
 through the same command lines and reports each case whose exit status,
 output or created files differ. Use it after changing the CLI. Each run

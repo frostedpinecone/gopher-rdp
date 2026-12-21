@@ -7,7 +7,8 @@ Starts two private Xvfb displays. On the first, FreeRDP's shadow server listens 
 port and checks that the form shows an error, then types the shadow server's port and
 checks that the client connects and the window turns from the form into the session.
 Screenshots of each step go to OUTDIR. Nothing connects beyond 127.0.0.1, and the
-client and server run with a temporary HOME.
+client and server run in a temporary HOME. The client gets an empty profile so it
+ignores gopher-rdp.conf beside the executable and in the caller's directory.
 
 The shadow server does not send gopher-rdp any frames (a gap that predates the form),
 so the script does not check what the session draws.
@@ -76,7 +77,7 @@ class Session:
 
     def start(self, name, cmd, env):
         log = open(self.out / f"{name}.log", "w")
-        proc = subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT,
+        proc = subprocess.Popen(cmd, cwd=self.home, env=env, stdout=log, stderr=subprocess.STDOUT,
                                 stdin=subprocess.DEVNULL, start_new_session=True)
         log.close()
         self.procs.append((name, proc))
@@ -198,8 +199,10 @@ def run(args, session, home):
     wait_until(f"the shadow server on port {port}", lambda: listening(port))
     print(f"shadow server listening on 127.0.0.1:{port}")
 
-    client = session.start("client", [str(args.client.resolve()), "-gui", "960x600"],
-                           client_env)
+    profile = home / "empty.conf"
+    profile.touch(mode=0o600, exist_ok=False)
+    client = session.start("client", [str(args.client.resolve()), "-config", str(profile),
+                                      "-gui", "960x600"], client_env)
     window = find_window(client_env, client.pid, FORM_TITLE)
     wait_until("the form to be drawn",
                lambda: PANEL_COLOUR in capture(client_env, window, args.out / "1-form.png"))
@@ -233,9 +236,10 @@ def run(args, session, home):
 def main():
     args = arguments()
     with tempfile.TemporaryDirectory(prefix="gui-form-smoke-") as tmp:
-        session = Session(args.out, Path(tmp))
+        home = Path(tmp).resolve()
+        session = Session(args.out, home)
         try:
-            run(args, session, Path(tmp))
+            run(args, session, home)
         except (StepFailed, subprocess.SubprocessError, OSError) as err:
             print(f"FAILED: {err}", file=sys.stderr)
             return 1

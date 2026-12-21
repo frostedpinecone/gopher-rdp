@@ -2,7 +2,7 @@
 # File:          nla-shadow-check.sh
 # Repository:    gopher-rdp
 # Path:          scripts/nla-shadow-check.sh
-# Last changed:  2026-12-18
+# Last changed:  2026-12-21
 # Summary:       Check a gopher-rdp build's NLA sign-in against FreeRDP's shadow server.
 #
 # Description:
@@ -13,7 +13,8 @@
 #   connects with the right password, and that the server rejects a wrong one with
 #   STATUS_LOGON_FAILURE. Servers built on FreeRDP's server library, such as KDE's KRDP,
 #   sign in this way. The desktop's DISPLAY, WAYLAND_DISPLAY and session bus are removed,
-#   and the clients run with a scratch HOME. Needs xvfb-run (with Xvfb and xauth),
+#   and the clients run with a scratch HOME. Both gopher-rdp launches use a private
+#   working directory and an explicit empty profile. Needs xvfb-run (with Xvfb and xauth),
 #   freerdp-shadow-cli3, winpr-hash3, python3 and ss.
 #
 # Usage:         scripts/nla-shadow-check.sh [--out DIR] CLIENT
@@ -29,6 +30,7 @@ Usage: scripts/nla-shadow-check.sh [--out DIR] CLIENT
 Check that the gopher-rdp executable CLIENT signs in with NLA to FreeRDP's
 shadow server on 127.0.0.1, on a private Xvfb display, and that a wrong
 password is rejected. xfreerdp3, when installed, signs in first as a control.
+The client uses an empty profile and ignores local gopher-rdp.conf files.
 
 Options:
   --out DIR   Keep the server and client logs in DIR, which must exist
@@ -107,6 +109,7 @@ if [[ ${NLA_SHADOW_CHECK_DISPLAY:-} != 1 ]]; then
 fi
 
 work=$(mktemp -d)
+work=$(realpath -- "$work")
 server_pid=""
 client_pid=""
 
@@ -173,14 +176,18 @@ else
 	printf 'SKIP xfreerdp3 control: xfreerdp3 is not installed\n'
 fi
 
+# Changing HOME alone leaves both of the CLI's profile search paths active.
+cd -- "$work" || exit 1
+profile=$(mktemp "$work/client.XXXXXXXX")
+
 # run_client PASSWORD LOG starts the client and returns once it has
 # connected, exited, or run for 15 seconds, leaving it stopped.
 run_client() {
 	# Create the log first: the loop below may read it before the
 	# background client's redirection has.
 	: >"$2"
-	"$client" -host 127.0.0.1 -port "$port" -user "$user" -pass "$1" \
-		-log NLA -log-level debug >>"$2" 2>&1 &
+	"$client" -config "$profile" -host 127.0.0.1 -port "$port" \
+		-user "$user" -pass "$1" -log NLA -log-level debug >>"$2" 2>&1 &
 	client_pid=$!
 	for _ in $(seq 150); do
 		if grep -q 'CLI\] Connected' "$2" || ! kill -0 "$client_pid" 2>/dev/null; then

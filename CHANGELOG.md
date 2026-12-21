@@ -184,6 +184,9 @@
   `bin/<os>-<arch>/` and keep their debug information; `just package`
   writes the stripped release builds to `dist/` as `build.sh all` did.
   The repository now carries its own [golangci-lint configuration](.golangci.yml).
+- The form and NLA smoke tests now start the client in a private directory
+  with an empty profile. A local `gopher-rdp.conf` could previously change
+  the test settings or cause the client to truncate an existing log.
 - NLA refuses a user name, domain or server name whose UTF-16 form
   passes 65,535 bytes, and an NT response that a server's TargetInfo
   makes that long, instead of sending an NTLM message whose lengths
