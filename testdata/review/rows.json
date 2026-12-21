@@ -1,0 +1,7 @@
+{
+  "Replace": {
+    "rows_reference.go": "testdata/review/rows_reference.go",
+    "rows_review_test.go": "testdata/review/rows_review_test.go",
+    "orders_review_test.go": "testdata/review/orders_review_test.go"
+  }
+}

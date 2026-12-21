@@ -1,0 +1,26 @@
+[
+  {
+    "name": "Read MemBlt source Y from the bottom, as ActualYSrc does",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestReviewCachedRows$",
+    "old": "entry := c.cachedBitmap(\"MemBlt\", s.CacheID, s.CacheIndex)\n\tif entry == nil {\n\t\treturn\n\t}\n\tr := bltRect{dstX: int(s.Left), dstY: int(s.Top), srcX: int(s.SrcLeft), srcY: int(s.SrcTop),",
+    "new": "entry := c.cachedBitmap(\"MemBlt\", s.CacheID, s.CacheIndex)\n\tif entry == nil {\n\t\treturn\n\t}\n\tr := bltRect{dstX: int(s.Left), dstY: int(s.Top), srcX: int(s.SrcLeft), srcY: entry.Height - int(s.Height) - int(s.SrcTop),"
+  },
+  {
+    "name": "Read Mem3Blt source Y from the bottom, as ActualYSrc does",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestReviewCachedRows$",
+    "old": "entry := c.cachedBitmap(\"Mem3Blt\", s.CacheID, s.CacheIndex)\n\tif entry == nil {\n\t\treturn\n\t}\n\tr := bltRect{dstX: int(s.Left), dstY: int(s.Top), srcX: int(s.SrcLeft), srcY: int(s.SrcTop),",
+    "new": "entry := c.cachedBitmap(\"Mem3Blt\", s.CacheID, s.CacheIndex)\n\tif entry == nil {\n\t\treturn\n\t}\n\tr := bltRect{dstX: int(s.Left), dstY: int(s.Top), srcX: int(s.SrcLeft), srcY: entry.Height - int(s.Height) - int(s.SrcTop),"
+  },
+  {
+    "name": "Read the FreeRDP reference's source Y from the bottom",
+    "file": "testdata/review/rows_reference.go",
+    "package": ".",
+    "run": "^TestReviewCachedRows$",
+    "old": "((gdiBitmap*)tile)->hdc, 0, sy, gdi_rop3_code(0xcc)",
+    "new": "((gdiBitmap*)tile)->hdc, 0, 4 - h - sy, gdi_rop3_code(0xcc)"
+  }
+]
