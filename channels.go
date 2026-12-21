@@ -513,9 +513,9 @@ func (c *Client) setupDeviceRedirection() {
 		computerName = "RDPCLIENT"
 	}
 	rdpdrLog := c.opts.Logger.With("component", "RDPDR")
-	c.rdpdrHandler = rdpdr.NewHandler(func(data []byte) error {
+	storeHandler(c, &c.rdpdrHandler, rdpdr.NewHandler(func(data []byte) error {
 		return c.sendChannelData("rdpdr", data)
-	}, rdpdrLog, computerName)
+	}, rdpdrLog, computerName))
 	c.addRedirectedDevices(rdpdrLog)
 	c.registerChannelHandler("rdpdr", func(_ uint16, data []byte) {
 		if c.rdpdrHandler == nil {
@@ -572,12 +572,12 @@ func (c *Client) addRedirectedDevices(rdpdrLog *slog.Logger) {
 // devices selected by ID or address, and watches for the rest.
 func (c *Client) setupUSB() {
 	urbdrcLog := c.opts.Logger.With("component", "URBDRC")
-	c.urbdrcHandler = urbdrc.NewHandler(func(channelID uint32, data []byte) error {
+	storeHandler(c, &c.urbdrcHandler, urbdrc.NewHandler(func(channelID uint32, data []byte) error {
 		if c.dvc == nil {
 			return fmt.Errorf("DVC handler closed")
 		}
 		return c.dvc.SendData(channelID, data)
-	}, urbdrcLog)
+	}, urbdrcLog))
 	c.urbdrcHandler.SetDVCClose(func(channelID uint32) {
 		if c.dvc == nil {
 			return

@@ -279,13 +279,14 @@ type Client struct {
 	receiveLoopDone chan struct{} // closed when receiveLoop exits
 	// readerDone is the done channel of the session the reader serves.
 	// startSession sets it before starting the reader, which reads it
-	// without closeMu: Close holds that lock while closing the socket.
+	// without closeMu. A reconnect waits for the reader before replacing it.
 	readerDone      chan struct{}
 	announced       chan struct{} // closed after announcing the new connection
 	timers          sync.WaitGroup
 	closeMu         sync.Mutex
 	closed          bool  // read under closeMu or stateMu, written under both
 	disconnectCause error // guarded by stateMu, fixed before SessionDone closes
+	connecting      bool  // initial Connect owns setup until it hands off to the reader
 	reconnecting    bool  // true until a replacement is installed or recovery fails
 }
 
@@ -401,7 +402,9 @@ func (c *Client) endSession(cause error) {
 // It is safe to call repeatedly, from [Client.OnReconnecting] and from
 // [Client.OnReconnectAttempt], and from the logger and the callbacks
 // that closing runs, such as a camera's stop callback.
-// A pending reconnect or receive callback finishes cleanup asynchronously.
+// During initial setup, [Client.Connect] releases its handlers before
+// returning. A pending reconnect or receive callback finishes cleanup
+// asynchronously.
 // Close returns nil and logs network close errors at debug level.
 func (c *Client) Close() error {
 	return c.CloseWithCause(nil)
@@ -420,17 +423,19 @@ func (c *Client) CloseWithCause(cause error) error {
 		return nil
 	}
 	c.endSession(cause)
-	reconnecting, conn, tlsConn, reader := c.reconnecting, c.conn, c.tlsConn, c.receiveLoopDone
-	c.closeMu.Unlock()
-
-	if reconnecting {
+	conn := c.conn
+	if c.connecting || c.reconnecting {
+		c.closeMu.Unlock()
 		// Interrupt blocked setup reads and writes without touching the
-		// TLS and channel handlers that the worker is still setting up.
+		// TLS connection or handlers still owned by setup or recovery.
 		if conn != nil {
 			c.logCloseError(conn.Close())
 		}
 		return nil
 	}
+	tlsConn, reader := c.tlsConn, c.receiveLoopDone
+	c.closeMu.Unlock()
+
 	if tlsConn != nil {
 		c.logCloseError(tlsConn.Close())
 	}

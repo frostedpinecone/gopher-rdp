@@ -65,7 +65,7 @@ shutdown. It uses a placeholder host and no credentials.
    desktop size. Do not hold a lock across `Connect` that these
    callbacks take. Keep callbacks brief and copy borrowed data before
    handing it to another goroutine.
-4. Call `Connect`. It returns an error on failure. Opening the TCP
+4. Call `Connect` once per client. Opening the TCP
    connection and the TLS handshake each give up after 10 seconds, and
    the whole setup, up to the end of finalization, after a minute; each
    automatic reconnect gets a minute of its own. Running out of time ends
@@ -78,6 +78,17 @@ shutdown. It uses a placeholder host and no credentials.
    the first lost connection.
 
 ### Connection and session lifetime
+
+Calling `Connect` again during setup, an active session or recovery
+returns `rdp.ErrAlreadyConnected` without dialing or changing the
+session. This includes the wait between retries, even though `State()`
+reports `StateDisconnected`. After shutdown, `Connect` returns
+`net.ErrClosed`.
+
+To cancel initial setup, call `Close()` or `CloseWithCause`. This
+interrupts the dial or socket I/O. Wait for `Connect` to return before
+reusing redirected devices. It releases the handlers it created, even
+when a setup callback called `Close`.
 
 You can keep the channel from `SessionDone()` for the whole session.
 It stays open across retries and resizes that require a new connection.

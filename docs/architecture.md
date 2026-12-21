@@ -73,6 +73,13 @@ coordinates back to the virtual desktop using the current monitor position.
 
 ## Disconnection
 
+The first [Connect](../connect.go) reserves the client under `closeMu`.
+Only the [recovery worker](../reconnect.go) can start another attempt.
+Until `startSession` installs the reader under the same lock, the caller
+running setup owns the channel handlers. [Close](../client.go) cancels
+the dial and closes the raw socket to interrupt I/O. Setup can then
+finish releasing handlers without racing their construction.
+
 The [client](../reconnect.go) closes `Done()` on each loss and closes the
 lost connection's socket before announcing it; its reader dispatches
 nothing read after that. Recovery waits

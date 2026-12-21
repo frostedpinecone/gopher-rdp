@@ -404,7 +404,7 @@
     "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
-    "old": "\tif c.egfxHandler != nil {\n\t\tc.egfxHandler.Close()\n\t}\n",
+    "old": "\tif gfx := loadHandler(c, &c.egfxHandler); gfx != nil {\n\t\tgfx.Close()\n\t}\n",
     "new": ""
   },
   {
@@ -412,7 +412,7 @@
     "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
-    "old": "\tif c.rdpecamHandler != nil {\n\t\tc.rdpecamHandler.Stop()\n\t}\n",
+    "old": "\tif camera := loadHandler(c, &c.rdpecamHandler); camera != nil {\n\t\tcamera.Stop()\n\t}\n",
     "new": ""
   },
   {
@@ -420,7 +420,7 @@
     "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
-    "old": "\tif c.urbdrcHandler != nil {\n\t\tc.urbdrcHandler.Close()\n\t}\n",
+    "old": "\tif usb := loadHandler(c, &c.urbdrcHandler); usb != nil {\n\t\tusb.Close()\n\t}\n",
     "new": ""
   },
   {
@@ -428,7 +428,7 @@
     "file": "reconnect.go",
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
-    "old": "\tif c.rdpdrHandler != nil {\n\t\tc.rdpdrHandler.Close()\n\t}\n",
+    "old": "\tif devices := loadHandler(c, &c.rdpdrHandler); devices != nil {\n\t\tdevices.Close()\n\t}\n",
     "new": ""
   },
   {
@@ -444,8 +444,8 @@
     "file": "reconnect.go",
     "package": ".",
     "run": "^TestCloseWakesClipboardWait$",
-    "old": "\tif c.clipHandler != nil {\n\t\tc.clipHandler.Close()\n\t}\n",
-    "new": "\tif false && c.clipHandler != nil {\n\t\tc.clipHandler.Close()\n\t}\n"
+    "old": "\tif clip := loadHandler(c, &c.clipHandler); clip != nil {\n\t\tclip.Close()\n\t}\n",
+    "new": ""
   },
   {
     "name": "Ignore the server's desktop size",

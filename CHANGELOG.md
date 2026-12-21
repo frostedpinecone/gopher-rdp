@@ -711,6 +711,10 @@
   loses: the lock keys the desktop viewer gives as it connects,
   characters outside the US layout in Unicode mode, and its clipboard
   for a new connection.
+- Canceling the initial connection now releases redirected drives and
+  other channel resources before `Connect` returns. A second `Connect`
+  during setup, an active session or recovery returns
+  `ErrAlreadyConnected` and leaves the original connection alone.
 
 ## Inherited upstream history
 

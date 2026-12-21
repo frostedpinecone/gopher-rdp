@@ -16,8 +16,23 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/util"
 )
 
+// reconnect replaces a lost connection or one retired by a resize. A
+// failed attempt closes its transport but leaves the retry decision to
+// the caller.
+func (c *Client) reconnect() error {
+	c.resetForReconnect()
+	if err := c.lifetime.Err(); err != nil {
+		return err
+	}
+	err := c.connect()
+	if err != nil {
+		c.closeTransport()
+	}
+	return err
+}
+
 // resetForReconnect closes network connections and resets negotiated state,
-// preparing the client for a fresh Connect() call. Callbacks, the
+// preparing the client for a fresh attempt. Callbacks, the
 // auto-reconnect cookie and reusable buffers are preserved.
 func (c *Client) resetForReconnect() {
 	// Mark disconnected first so new Send* calls return ErrNotConnected.
@@ -82,20 +97,20 @@ func (c *Client) clearConnection() {
 // or devices: the graphics pipeline, the camera, USB and device
 // redirection.
 func (c *Client) closeHandlers() {
-	if c.clipHandler != nil {
-		c.clipHandler.Close()
+	if clip := loadHandler(c, &c.clipHandler); clip != nil {
+		clip.Close()
 	}
-	if c.egfxHandler != nil {
-		c.egfxHandler.Close()
+	if gfx := loadHandler(c, &c.egfxHandler); gfx != nil {
+		gfx.Close()
 	}
-	if c.rdpecamHandler != nil {
-		c.rdpecamHandler.Stop()
+	if camera := loadHandler(c, &c.rdpecamHandler); camera != nil {
+		camera.Stop()
 	}
-	if c.urbdrcHandler != nil {
-		c.urbdrcHandler.Close()
+	if usb := loadHandler(c, &c.urbdrcHandler); usb != nil {
+		usb.Close()
 	}
-	if c.rdpdrHandler != nil {
-		c.rdpdrHandler.Close()
+	if devices := loadHandler(c, &c.rdpdrHandler); devices != nil {
+		devices.Close()
 	}
 }
 
@@ -180,8 +195,7 @@ func (c *Client) reconnectLoop(cause error) {
 			return
 		case <-time.After(delay):
 		}
-		c.resetForReconnect()
-		err := c.Connect()
+		err := c.reconnect()
 		if err == nil {
 			return // startSession already handed off to the new reader.
 		}
@@ -251,8 +265,7 @@ func (c *Client) resizeViaReconnect() {
 	c.waitForReceiver()
 
 	c.notifyReconnecting()
-	c.resetForReconnect()
-	if err := c.Connect(); err != nil {
+	if err := c.reconnect(); err != nil {
 		c.failReconnect(err)
 	}
 }

@@ -69,9 +69,7 @@ type liveSession struct {
 	cookie *sec.AutoReconnectCookie
 }
 
-// newLiveSession builds a liveSession. It starts the graphics handler's
-// acknowledgement goroutine and a camera goroutine that waits for a
-// frame, so a test in a synctest bubble fails if either outlives it.
+// newLiveSession builds a liveSession with open devices and handlers.
 func newLiveSession(t *testing.T) *liveSession {
 	t.Helper()
 	opts := DefaultOptions()
@@ -109,7 +107,6 @@ func newLiveSession(t *testing.T) *liveSession {
 	c.rdpsndHandler, c.audinHandler = &rdpsnd.Handler{}, &audin.Handler{}
 	c.egfxHandler = egfx.NewHandler(func([]byte) error { return nil }, discardLogger)
 	c.rdpecamHandler = rdpecam.NewHandler(discardLogger, "camera")
-	c.rdpecamHandler.ProcessDevPDU(3, []byte{2, 0x11, 0}) // a sample request waits for a frame
 	c.urbdrcHandler = urbdrc.NewHandler(func(uint32, []byte) error { return nil }, discardLogger)
 	c.urbdrcHandler.AddDevice(s.usb)
 	c.rdpdrHandler = rdpdr.NewHandler(func([]byte) error { return nil }, discardLogger, "client")
@@ -135,15 +132,64 @@ func newLiveSession(t *testing.T) *liveSession {
 	return s
 }
 
+// newStreamingSession starts capture on a registered camera channel and
+// leaves a second sample request waiting. The returned check verifies
+// that teardown stops both capture and the graphics acknowledgement worker.
+func newStreamingSession(t *testing.T) (*liveSession, func()) {
+	t.Helper()
+	workers := graphicsWorkers(t)
+	s := newLiveSession(t)
+	camera := s.c.rdpecamHandler
+	t.Cleanup(s.c.egfxHandler.Close)
+	t.Cleanup(camera.Stop)
+	starts, stops, samples := 0, 0, 0
+	camera.OnStartCapture(func(int, int, int) { starts++ })
+	camera.OnStopCapture(func() { stops++ })
+	camera.SetDevSendFn(3, func(p []byte) error {
+		if len(p) > 1 && p[1] == 0x12 { // Sample Response
+			samples++
+		}
+		return nil
+	})
+	camera.ProcessDevPDU(3, []byte{2, 7}) // Activate Device
+	// Start Streams for H.264 at 1280 by 720, 30 fps.
+	camera.ProcessDevPDU(3, []byte{2, 15, 0, 1, 0, 5, 0, 0, 0xd0, 2, 0, 0,
+		30, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1})
+	camera.ProcessDevPDU(3, []byte{2, 17, 0})
+	camera.SendSample([]byte{0x65})
+	synctest.Wait()
+	if starts != 1 || samples != 1 || stops != 0 {
+		t.Fatalf("before teardown: camera starts %d, samples %d, stops %d", starts, samples, stops)
+	}
+	if graphicsWorkers(t) != workers+1 {
+		t.Fatal("graphics worker did not start")
+	}
+	camera.ProcessDevPDU(3, []byte{2, 17, 0})
+	synctest.Wait()
+	return s, func() {
+		t.Helper()
+		synctest.Wait()
+		camera.SendSample([]byte{0x44})
+		synctest.Wait()
+		if stops != 1 || samples != 1 {
+			t.Errorf("after teardown: camera stops %d, samples %d, want one each", stops, samples)
+		}
+		if graphicsWorkers(t) != workers {
+			t.Error("graphics worker still running after teardown")
+		}
+	}
+}
+
 // TestResetForReconnect clears every negotiated value, handler, cache
 // and the connection, closes the handlers that hold devices or
 // goroutines, and keeps what the next connection needs: the
 // auto-reconnect cookie, the client random and the callbacks.
 func TestResetForReconnect(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s := newLiveSession(t)
+		s, checkStopped := newStreamingSession(t)
 		c := s.c
 		c.resetForReconnect()
+		checkStopped()
 
 		if _, err := s.server.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
 			t.Errorf("the server's end reads %v, want EOF", err)
@@ -198,10 +244,11 @@ func TestResetForReconnect(t *testing.T) {
 // handlers when the application closes the client.
 func TestCloseStopsHandlers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s := newLiveSession(t)
+		s, checkStopped := newStreamingSession(t)
 		if err := s.c.Close(); err != nil {
 			t.Fatal(err)
 		}
+		checkStopped()
 		if s.usb.closed != 1 || openFiles(t, s.drive) > 0 {
 			t.Fatalf("USB device closed %d times, %d files open on the drive", s.usb.closed, openFiles(t, s.drive))
 		}

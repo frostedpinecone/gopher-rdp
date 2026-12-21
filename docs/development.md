@@ -402,7 +402,10 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   the order of TLS and CredSSP retries, the TLS-only and legacy fallbacks,
   refused credentials, certificate checks, the TLS time limit and that
   every failed attempt closes its connection. The
-  [fake server](../client_connect_test.go) runs on a loopback port.
+  [fake server](../client_connect_test.go) runs on a loopback port. The
+  [lifetime tests](../client_connect_lifecycle_test.go) use in-memory
+  sockets to check duplicate calls during setup, an active session and
+  recovery. On Linux they count open drive handles when setup is canceled.
 - [Reconnect cases](../scripts/mutants/client-reconnect-tests.json) check
   cancellation during the retry delay, dialing and setup, including
   resize. The [tests](../client_reconnect_test.go) use in-memory sockets
@@ -486,6 +489,8 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   reconnect [clears every session value](../client_reset_test.go), keeps
   the auto-reconnect cookie, and closes the handlers that hold devices,
   files or goroutines, as `Close` does, ending a paste's clipboard wait.
+  Both paths stop a simulated camera during a pending sample request
+  and retire the graphics acknowledgement worker.
 - [Standard RDP Security cases](../scripts/mutants/sec-tests.json) check
   how [server certificates](../protocol/sec/cert_test.go) are refused:
   key and certificate lengths that run past their data or wrap, bit

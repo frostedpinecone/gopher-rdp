@@ -44,8 +44,8 @@
     "file": "connect.go",
     "package": ".",
     "run": "^TestSessionShutdown$/^initial$",
-    "old": "if err := c.redial(); err != nil {\n\t\tc.abortConnect()",
-    "new": "if err := c.redial(); err != nil {"
+    "old": "\t\t\tc.endSession(nil)\n",
+    "new": ""
   },
   {
     "name": "Leave the final signal open after exhaustion",
@@ -196,8 +196,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestCloseCallbacksUseClient$",
-    "old": "\treconnecting, conn, tlsConn, reader := c.reconnecting, c.conn, c.tlsConn, c.receiveLoopDone\n\tc.closeMu.Unlock()\n",
-    "new": "\treconnecting, conn, tlsConn, reader := c.reconnecting, c.conn, c.tlsConn, c.receiveLoopDone\n\tif !reconnecting {\n\t\tc.log.LogAttrs(context.Background(), slog.LevelInfo, \"connection closed\")\n\t}\n\tc.closeMu.Unlock()\n"
+    "old": "\ttlsConn, reader := c.tlsConn, c.receiveLoopDone\n\tc.closeMu.Unlock()\n",
+    "new": "\ttlsConn, reader := c.tlsConn, c.receiveLoopDone\n\tc.log.LogAttrs(context.Background(), slog.LevelInfo, \"connection closed\")\n\tc.closeMu.Unlock()\n"
   },
   {
     "name": "Close the handlers while holding the close lock",

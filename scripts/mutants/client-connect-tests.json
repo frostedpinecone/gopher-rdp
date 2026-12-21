@@ -17,19 +17,19 @@
   },
   {
     "name": "Leave a failed reconnect attempt open",
-    "file": "connect.go",
+    "file": "reconnect.go",
     "package": ".",
     "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
-    "old": "\tif reconnecting {\n\t\tc.closeTransport()\n\t\treturn\n\t}",
-    "new": "\tif reconnecting {\n\t\treturn\n\t}"
+    "old": "\terr := c.connect()\n\tif err != nil {\n\t\tc.closeTransport()\n\t}",
+    "new": "\terr := c.connect()"
   },
   {
     "name": "Only close the transport after a first connection fails",
     "file": "connect.go",
     "package": ".",
     "run": "^(TestConnectProbesNLA|TestConnectRequireNLA|TestConnectRejectedCredentials|TestMayRetryAuth|TestConnectNegotiationFallback|TestConnectLegacySecurity|TestConnectVerifiesCertificate|TestConnectTLSTimeout)$",
-    "old": "\t_ = c.Close() // always nil",
-    "new": "\tc.closeTransport()"
+    "old": "\t\tif !canceled {\n\t\t\tc.endSession(nil)\n\t\t}\n",
+    "new": ""
   },
   {
     "name": "Accept TLS alone when NLA is required",
@@ -214,5 +214,45 @@
     "run": "^(TestConnectSetupDeadline|TestConnectCredSSPDeadline|TestConnectDialDeadline|TestConnectCloseDuringSetup|TestSessionOutlivesSetupLimit|TestConnectDeadlineRefused)$",
     "old": "\tif err := c.conn.SetDeadline(time.Time{}); err != nil {\n",
     "new": "\tif err := c.conn.SetDeadline(time.Time{}); false && err != nil {\n"
+  },
+  {
+    "name": "Allow a second Connect during initial setup",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestConnectDuplicate$",
+    "old": "c.connecting || c.reconnecting || c.State() == StateConnected",
+    "new": "c.reconnecting || c.State() == StateConnected"
+  },
+  {
+    "name": "Allow a second Connect during recovery",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestConnectDuplicate$",
+    "old": "c.connecting || c.reconnecting || c.State() == StateConnected",
+    "new": "c.connecting || c.State() == StateConnected"
+  },
+  {
+    "name": "Allow a second Connect during a working connection",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestConnectDuplicate$",
+    "old": "c.connecting || c.reconnecting || c.State() == StateConnected",
+    "new": "c.connecting || c.reconnecting"
+  },
+  {
+    "name": "Let Close take handlers still owned by initial setup",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestConnectCancelChannels$",
+    "old": "if c.connecting || c.reconnecting {",
+    "new": "if c.reconnecting {"
+  },
+  {
+    "name": "Leak handlers on a canceled initial connection",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestConnectCancelChannels$",
+    "old": "\t\tc.closeHandlers()\n",
+    "new": ""
   }
 ]

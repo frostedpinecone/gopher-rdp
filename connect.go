@@ -18,34 +18,62 @@ import (
 
 // Connect dials the server and blocks through session negotiation, for
 // at most a minute. On success the client receives updates in the
-// background.
-// An initial failure ends the session and is returned directly.
+// background. An initial failure ends the session and is returned directly.
+//
+// Call Connect once per client. Further calls during setup, an active
+// session or recovery return [ErrAlreadyConnected] without disturbing
+// the session. After shutdown Connect returns [net.ErrClosed].
 func (c *Client) Connect() error {
 	c.closeMu.Lock()
 	if c.closed {
 		c.closeMu.Unlock()
 		return net.ErrClosed
 	}
-	c.setState(StateConnecting)
+	if c.connecting || c.reconnecting || c.State() == StateConnected {
+		c.closeMu.Unlock()
+		return ErrAlreadyConnected
+	}
+	c.connecting = true
 	c.closeMu.Unlock()
+
+	err := c.connect()
+	if err != nil {
+		// Close may have interrupted setup before it created all the
+		// handlers. Only this goroutine can safely release them now.
+		c.closeMu.Lock()
+		c.connecting = false
+		canceled := c.closed
+		if !canceled {
+			c.endSession(nil)
+		}
+		c.closeMu.Unlock()
+		if !canceled {
+			c.closeTransport()
+		}
+		c.log.LogAttrs(context.Background(), slog.LevelInfo, "connection closed")
+		c.closeHandlers()
+	}
+	return err
+}
+
+// connect runs one attempt for the initial caller or the recovery worker.
+// The caller owns cleanup until startSession installs the reader.
+func (c *Client) connect() error {
+	c.setState(StateConnecting)
 	c.setupDeadline = time.Now().Add(c.setupLimit)
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "connecting",
 		slog.String("addr", net.JoinHostPort(c.opts.Host, strconv.Itoa(c.opts.Port))))
 	if err := c.redial(); err != nil {
-		c.abortConnect()
 		return fmt.Errorf("%w: %w", ErrConnectionFailed, err)
 	}
 	if err := c.negotiateSecurity(); err != nil {
-		c.abortConnect()
 		return err
 	}
 	if err := c.joinSession(); err != nil {
-		c.abortConnect()
 		return err
 	}
 	// The session outlives the setup deadline.
 	if err := c.conn.SetDeadline(time.Time{}); err != nil {
-		c.abortConnect()
 		return fmt.Errorf("%w: %w", ErrConnectionFailed, err)
 	}
 	return c.startSession()
@@ -92,13 +120,14 @@ func (c *Client) redial() error {
 	}
 	// Close may have canceled a dial just as it succeeded.
 	c.closeMu.Lock()
-	defer c.closeMu.Unlock()
 	if c.closed {
+		c.closeMu.Unlock()
 		c.logCloseError(conn.Close())
 		return net.ErrClosed
 	}
 	c.conn, c.tlsConn = conn, nil
 	c.tpktConn = tpkt.NewConn(conn, c.logTpkt)
+	c.closeMu.Unlock()
 	return nil
 }
 
@@ -120,20 +149,6 @@ func (c *Client) logCloseError(err error) {
 	if err != nil && !errors.Is(err, net.ErrClosed) {
 		c.log.LogAttrs(context.Background(), slog.LevelDebug, "closing the connection failed", slog.Any("err", err))
 	}
-}
-
-// abortConnect ends a failed connection attempt. During a reconnect the
-// client stays open for the next attempt, but this attempt's connection
-// still closes.
-func (c *Client) abortConnect() {
-	c.closeMu.Lock()
-	reconnecting := c.reconnecting
-	c.closeMu.Unlock()
-	if reconnecting {
-		c.closeTransport()
-		return
-	}
-	_ = c.Close() // always nil
 }
 
 // negotiateSecurity agrees on a security protocol and, for TLS or NLA,
@@ -268,6 +283,7 @@ func (c *Client) startSession() error {
 	}
 	// Accept another loss as soon as the reader starts. Only the next
 	// notification has to wait for this one. Done closes immediately.
+	c.connecting = false
 	var announced chan struct{}
 	if c.reconnecting {
 		c.reconnecting = false

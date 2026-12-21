@@ -27,6 +27,9 @@ type sessionLogger struct {
 // whatever its level.
 func (sessionLogger) Enabled(context.Context, slog.Level) bool { return true }
 
+// WithAttrs keeps the hook when setup creates a component logger.
+func (l sessionLogger) WithAttrs([]slog.Attr) slog.Handler { return l }
+
 // Handle waits at the selected event.
 func (l sessionLogger) Handle(_ context.Context, r slog.Record) error {
 	if r.Message == l.message {

@@ -277,6 +277,16 @@ var nlaProbes = [...]attempt{
 	{3, 0, 0, true}, {3, 0, 0, true},
 }
 
+// runConnectAttempt enters setup through the public call or the recovery
+// worker, which may make a further attempt after a failure.
+func runConnectAttempt(c *Client, reconnecting bool) error {
+	if reconnecting {
+		c.reconnecting = true
+		return c.reconnect()
+	}
+	return c.Connect()
+}
+
 // connectAttempts connects a client, as a reconnect would when
 // reconnecting is set, and returns its error and the server's view. A
 // failed first connection closes the client; a failed reconnect leaves
@@ -285,8 +295,7 @@ var nlaProbes = [...]attempt{
 func connectAttempts(t *testing.T, s *fakeServer, reconnecting bool, change func(*Options)) ([]attempt, error) {
 	t.Helper()
 	c := s.client(t, change)
-	c.reconnecting = reconnecting
-	err := c.Connect()
+	err := runConnectAttempt(c, reconnecting)
 	if err == nil {
 		t.Fatal("Connect succeeded against the fake server")
 	}
@@ -551,10 +560,10 @@ func setupClient(t *testing.T, port int) *Client {
 // connectStalled runs Connect, which must fail with a timeout within
 // two seconds after the setup limit. A Connect still waiting then is
 // closed, so that a missing limit fails the test quickly.
-func connectStalled(t *testing.T, c *Client) {
+func connectStalled(t *testing.T, c *Client, reconnecting bool) {
 	t.Helper()
 	result := make(chan error, 1)
-	go func() { result <- c.Connect() }()
+	go func() { result <- runConnectAttempt(c, reconnecting) }()
 	select {
 	case err := <-result:
 		if !errors.Is(err, os.ErrDeadlineExceeded) && !errors.Is(err, context.DeadlineExceeded) {
@@ -581,9 +590,8 @@ func TestConnectSetupDeadline(t *testing.T) {
 		for _, reconnecting := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%v/reconnecting=%t", phase, reconnecting), func(t *testing.T) {
 				c := setupClient(t, srv.Port())
-				c.reconnecting = reconnecting
 				d := newSetupDialer(c, phase)
-				connectStalled(t, c)
+				connectStalled(t, c, reconnecting)
 				select {
 				case <-d.stalled:
 				default:
@@ -607,9 +615,8 @@ func TestConnectCredSSPDeadline(t *testing.T) {
 			s.stallCredSSP = true
 			c := s.client(t, nil)
 			c.setupLimit = 500 * time.Millisecond
-			c.reconnecting = reconnecting
 			d := newSetupDialer(c, StateDisconnected)
-			connectStalled(t, c)
+			connectStalled(t, c, reconnecting)
 			if got := s.seen(); len(got) == 0 || got[0].credssp == 0 {
 				t.Errorf("attempts %v, want a TSRequest first", got)
 			}
@@ -626,12 +633,11 @@ func TestConnectDialDeadline(t *testing.T) {
 	for _, reconnecting := range []bool{false, true} {
 		t.Run(fmt.Sprintf("reconnecting=%t", reconnecting), func(t *testing.T) {
 			c := setupClient(t, 3389)
-			c.reconnecting = reconnecting
 			c.dialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
 				<-ctx.Done()
 				return nil, ctx.Err()
 			}
-			connectStalled(t, c)
+			connectStalled(t, c, reconnecting)
 		})
 	}
 }

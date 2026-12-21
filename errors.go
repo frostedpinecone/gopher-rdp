@@ -19,6 +19,7 @@ var (
 	ErrCapabilitiesFailed     = errors.New("capabilities exchange failed")
 	ErrFinalizationFailed     = errors.New("connection finalization failed")
 	ErrDisconnected           = errors.New("disconnected by server")
+	ErrAlreadyConnected       = errors.New("client is already connecting or connected")
 	ErrNotConnected           = errors.New("not connected")
 	ErrNotSupported           = errors.New("not supported by the server")
 	ErrReconnectFailed        = errors.New("reconnect failed")

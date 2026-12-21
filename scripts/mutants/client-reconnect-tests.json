@@ -108,15 +108,15 @@
     "file": "connect.go",
     "package": ".",
     "run": "^TestCloseBeforeReconnectDial$",
-    "old": "if c.closed {\n\t\tc.closeMu.Unlock()\n\t\treturn net.ErrClosed\n\t}\n\tc.setState(StateConnecting)",
-    "new": "if false && c.closed {\n\t\tc.closeMu.Unlock()\n\t\treturn net.ErrClosed\n\t}\n\tc.setState(StateConnecting)"
+    "old": "if c.closed {\n\t\tc.closeMu.Unlock()\n\t\treturn net.ErrClosed\n\t}\n\tif c.connecting",
+    "new": "if false && c.closed {\n\t\tc.closeMu.Unlock()\n\t\treturn net.ErrClosed\n\t}\n\tif c.connecting"
   },
   {
     "name": "Skip reconnect cleanup on resize",
     "file": "reconnect.go",
     "package": ".",
     "run": "^TestCloseDuringReconnectSetup$/^resize$",
-    "old": "if err := c.Connect(); err != nil {\n\t\tc.failReconnect(err)\n\t}",
-    "new": "_ = c.Connect()"
+    "old": "if err := c.reconnect(); err != nil {\n\t\tc.failReconnect(err)\n\t}",
+    "new": "_ = c.reconnect()"
   }
 ]
