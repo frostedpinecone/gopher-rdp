@@ -2020,6 +2020,9 @@ func (c *Client) clearConnection() {
 	c.serverSec = nil
 	c.shareID.Store(0)
 	c.serverCaps = 0
+	// The next server may give no color depth; until one does, draw at
+	// the requested depth, as a fresh client does.
+	c.serverBpp = int(c.opts.Depth)
 }
 
 // closeHandlers stops the channel handlers that hold goroutines, files

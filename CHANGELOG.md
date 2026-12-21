@@ -663,6 +663,11 @@
   refuses a negative timeout, which used to turn the heartbeat off as 0
   does. The CLI refuses a negative `-heartbeat` and one too large for a
   duration, which overflowed to a negative timeout before.
+- A reconnect draws at the requested color depth until the new server
+  gives one. The client kept the depth the previous connection agreed,
+  so when the new server's offer left it out, colors came out wrong:
+  an opaque rectangle the old session drew at 16 bpp stayed 16-bit on a
+  connection that a fresh client would draw at 32.
 - A browser tab that connects to a server choosing another desktop size
   takes that size before its first frame and asks for a redraw of the
   whole desktop. It kept the size it asked for, so the server drew past

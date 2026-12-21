@@ -2,6 +2,7 @@ package rdp
 
 import (
 	"crypto/tls"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net"
@@ -97,7 +98,7 @@ func newLiveSession(t *testing.T) *liveSession {
 	c.channelHandlers = map[string]func(uint16, []byte){"cliprdr": func(uint16, []byte) {}}
 	c.serverCore, c.serverSec = &mcs.ServerCoreData{}, &mcs.ServerSecurityData{}
 	c.shareID.Store(0x10000)
-	c.serverCaps = 1 << 26
+	c.serverCaps, c.serverBpp = 1<<26, 16
 	c.vcReassembly, c.vcReassemblyTotal = map[uint16]channelMessage{1004: {total: 9}}, 9
 	c.pendingResize = resizeRequest{width: 1024, height: 768, monitors: []disp.MonitorLayout{{Width: 1024, Height: 768}}}
 	c.arcCookie, c.clientRandom = s.cookie, [32]byte{1}
@@ -156,6 +157,7 @@ func TestResetForReconnect(t *testing.T) {
 			"channel handlers": c.channelHandlers == nil,
 			"server data":      c.serverCore == nil && c.serverSec == nil,
 			"share":            c.shareID.Load() == 0 && c.serverCaps == 0,
+			"drawing depth":    c.serverBpp == int(c.opts.Depth),
 			"reassembly":       c.vcReassembly == nil && c.vcReassemblyTotal == 0,
 			"pending resize":   !c.pendingResize.pending(),
 			"dvc":              c.dvc == nil, "clipboard": c.clipHandler == nil, "display": c.dispHandler == nil,
@@ -224,4 +226,54 @@ func TestCloseWakesClipboardWait(t *testing.T) {
 			t.Errorf("the wait ended with %v, want cliprdr.ErrClosed", err)
 		}
 	})
+}
+
+// TestReconnectDrawingDepth draws one OpaqueRect after a reconnect. When
+// the new server gives no color depth, the pixel is the one a fresh client
+// draws at the requested depth, not the one at the depth the old
+// connection agreed; when it gives a depth of its own, the client draws
+// at that one.
+func TestReconnectDrawingDepth(t *testing.T) {
+	newDepthClient := func(depth uint16) *Client {
+		opts := DefaultOptions()
+		opts.Host, opts.Depth = "example.invalid", depth
+		c, err := NewClient(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	// The server's color 0x00001f is red at 24 and 32 bpp and blue at 16.
+	draw := func(c *Client) [4]byte {
+		c.framebuf = NewFramebuffer(1, 1)
+		s := orders.InitialState()
+		s.OpaqueRect = orders.OpaqueRectState{Width: 1, Height: 1, ColorR: 0x1f}
+		c.executeOrder(&s, &orders.Order{Type: orders.OrderOpaqueRect})
+		return [4]byte(c.framebuf.Pixels[:4])
+	}
+	offer := func(c *Client, bpp uint16) {
+		if bpp != 0 {
+			c.applyServerBitmap(binary.LittleEndian.AppendUint16(nil, bpp))
+		}
+	}
+	for _, tc := range []struct {
+		requested, old, next uint16 // next 0: the new server gives no depth
+	}{
+		{32, 16, 0}, {16, 32, 0}, {32, 24, 16},
+	} {
+		want := newDepthClient(tc.requested)
+		offer(want, tc.next)
+		before := newDepthClient(tc.requested)
+		offer(before, tc.old)
+		if draw(before) == draw(want) {
+			t.Fatalf("%+v: the color draws %v at the old and the new depth alike", tc, draw(want))
+		}
+		c := newDepthClient(tc.requested)
+		offer(c, tc.old)
+		c.clearConnection()
+		offer(c, tc.next)
+		if got := draw(c); got != draw(want) {
+			t.Errorf("%+v: after the reconnect the pixel is %v, want %v as on a fresh client", tc, got, draw(want))
+		}
+	}
 }

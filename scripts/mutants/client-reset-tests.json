@@ -494,5 +494,21 @@
     "run": "^(TestDrawingOrderReactivation|TestReactivationDesktopSize|TestReactivationGraphicsPipelineSize|TestFirstActivationDesktopSize)$",
     "old": "\tc.serverInputFlags.Store(0)\n\tc.desktopChanged = false\n",
     "new": "\tc.serverInputFlags.Store(0)\n"
+  },
+  {
+    "name": "clearConnection: keep the old connection's drawing depth",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestResetForReconnect|TestReconnectDrawingDepth)$",
+    "old": "\tc.serverBpp = int(c.opts.Depth)\n",
+    "new": ""
+  },
+  {
+    "name": "clearConnection: reset the drawing depth to 32 bpp",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestResetForReconnect|TestReconnectDrawingDepth)$",
+    "old": "\tc.serverBpp = int(c.opts.Depth)\n",
+    "new": "\tc.serverBpp = 32\n"
   }
 ]
