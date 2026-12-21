@@ -702,5 +702,37 @@
     "run": "^TestChildPointerCacheWindow$",
     "old": "\t\tif i := int(le.Uint16(payload[1:3])); i < len(g.cursorCache) {\n",
     "new": "\t\tif i := int(le.Uint16(payload[1:3])); true {\n"
+  },
+  {
+    "name": "Show a newly attached viewer black",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionScreenWindow$",
+    "old": "\tg.blitFramebuffer()\n\tg.mu.Unlock()\n\treturn g\n",
+    "new": "\tg.mu.Unlock()\n\treturn g\n"
+  },
+  {
+    "name": "Clear the screen on a resize",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionScreenWindow$",
+    "old": "\tg.height = newH\n\tg.showFramebuffer()\n",
+    "new": "\tg.height = newH\n\tg.screen = ebiten.NewImage(newW, newH)\n\tg.screen.Fill(color.NRGBA{0, 0, 0, 0xFF})\n"
+  },
+  {
+    "name": "Keep the old session's screen through a reconnect",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionScreenWindow$",
+    "old": "\t\tg.mu.Lock()\n\t\tg.showFramebuffer()\n\t\tg.mu.Unlock()\n",
+    "new": ""
+  },
+  {
+    "name": "Leave the framebuffer off a replaced screen",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionScreenWindow$",
+    "old": "\tg.screen.Fill(color.NRGBA{0, 0, 0, 0xFF})\n\tg.blitFramebuffer()\n}\n",
+    "new": "\tg.screen.Fill(color.NRGBA{0, 0, 0, 0xFF})\n}\n"
   }
 ]

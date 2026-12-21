@@ -288,6 +288,10 @@ func newGame(client *rdp.Client, opts *rdp.Options, width, height int) *game {
 	g.registerSession()
 	g.registerClipboard()
 	g.registerAudio()
+	// Show what the session drew before the viewer attached.
+	g.mu.Lock()
+	g.blitFramebuffer()
+	g.mu.Unlock()
 	return g
 }
 
@@ -356,6 +360,15 @@ func (g *game) blitFramebuffer() {
 	g.screen.WritePixels(g.fbBuf[:rw*rh*4])
 }
 
+// showFramebuffer replaces the screen with a black one of the session's
+// size, then copies the framebuffer onto it, at the framebuffer's size
+// when that differs. mu is held.
+func (g *game) showFramebuffer() {
+	g.screen = ebiten.NewImage(g.width, g.height)
+	g.screen.Fill(color.NRGBA{0, 0, 0, 0xFF})
+	g.blitFramebuffer()
+}
+
 // drawStrided writes a w×h rectangle of strided RGBA to the screen at
 // (x, y), clipped on the right and bottom, with every pixel opaque. mu
 // is held.
@@ -384,15 +397,15 @@ func (g *game) drawStrided(x, y, w, h int, data []byte, stride int) {
 	g.egfxActive = true
 }
 
-// resized replaces the screen with a black one of the session's new
-// size and asks the server to redraw it.
+// resized replaces the screen with one of the session's new size that
+// shows the framebuffer, which the client resized before the callback
+// and which holds what the server drew since, and asks the server to
+// redraw the whole screen.
 func (g *game) resized(newW, newH int) {
 	unlock := g.lockPaint()
 	g.width = newW
 	g.height = newH
-	s := ebiten.NewImage(newW, newH)
-	s.Fill(color.NRGBA{0, 0, 0, 0xFF})
-	g.screen = s
+	g.showFramebuffer()
 	unlock()
 	g.log.LogAttrs(context.Background(), slog.LevelInfo, "resized", slog.Int("width", newW), slog.Int("height", newH))
 	if err := g.client.RefreshRect(0, 0, newW, newH); err != nil {
@@ -426,6 +439,12 @@ func (g *game) registerSession() {
 	prevReconnected := g.client.GetOnReconnected()
 	g.client.OnReconnected(func() {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "RDP reconnected")
+		// The old session's screen goes before input resumes; the new
+		// connection's framebuffer holds what it has drawn so far, also
+		// when the size stayed and no OnResize came.
+		g.mu.Lock()
+		g.showFramebuffer()
+		g.mu.Unlock()
 		g.polled.locksSent.Store(false)
 		g.clipNeedsSync.Store(true)
 		g.disconnected.Store(false)

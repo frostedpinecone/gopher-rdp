@@ -616,6 +616,14 @@
   and a queued layout went out instead of a later single size.
   `Resize` now also replaces a layout saved by `ResizeMulti`, so a
   reconnect no longer announces the old monitors.
+- The desktop viewer shows the current connection's screen when it
+  opens, after a reactivation and after a reconnect, without waiting for
+  the server to draw again. It replaced the screen with black once a
+  reactivation had finished, after the server had already drawn the new
+  desktop, and after a reconnect kept showing the previous session's
+  picture, at its old size when the new one had another. When the
+  window opens after drawing over the graphics pipeline, it shows that
+  drawing at once.
 - A browser tab that connects to a server choosing another desktop size
   takes that size before its first frame and asks for a redraw of the
   whole desktop. It kept the size it asked for, so the server drew past

@@ -303,7 +303,9 @@ and run it again.
   keys, F12 forwarding, the pointer, the debounced resize requests, the
   system pointer shown while disconnected, the pixels drawn for a
   pointer with clear pixels, cached pointers' images and the bound of a
-  child's pointer cache, and the Right Ctrl+F4
+  child's pointer cache, the single window's screen when it opens,
+  after a reactivation and after reconnects at the same and another
+  size, and the Right Ctrl+F4
   disconnect shortcut in both desktop viewers. Use the [GUI mutation command](#run-a-gui-mutation-case)
   below for individual cases.
 - [GUI keyboard grab cases](../scripts/mutants/gui-keyboard-grab-tests.json)
