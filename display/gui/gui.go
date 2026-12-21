@@ -439,18 +439,44 @@ func (g *game) registerSession() {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "RDP reconnected")
 		// The old session's screen goes before input resumes; the new
 		// connection's framebuffer holds what it has drawn so far, also
-		// when the size stayed and no OnResize came.
+		// when the size stayed and no OnResize came. mu orders the state
+		// change with catchUp's.
 		g.mu.Lock()
 		g.showFramebuffer()
-		g.mu.Unlock()
 		g.polled.locksSent.Store(false)
 		g.clipNeedsSync.Store(true)
 		g.disconnected.Store(false)
+		g.mu.Unlock()
 		if prevReconnected != nil {
 			prevReconnected()
 		}
 	})
 	g.client.OnPointer(g.setPointer)
+	g.catchUp()
+}
+
+// catchUp marks the window disconnected, and after a logoff terminated,
+// when the session ended or lost its connection before the callbacks
+// above replaced the earlier ones, which got that news instead. It holds
+// mu, as the reconnected callback does, so that a recovery completing
+// meanwhile still marks the window connected again.
+func (g *game) catchUp() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	select {
+	case <-g.client.SessionDone():
+		g.disconnected.Store(true)
+		if errors.Is(g.client.DisconnectCause(), rdp.ErrDisconnected) {
+			g.terminated.Store(true)
+		}
+		return
+	default:
+	}
+	select {
+	case <-g.client.Done():
+		g.disconnected.Store(true) // a recovery is in progress
+	default:
+	}
 }
 
 // cachedPointer is a pointer shape's update and the cursor made from it.

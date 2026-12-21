@@ -289,8 +289,9 @@ and run it again.
   messages, Pause and lock key forwarding,
   shared clipboard text, its request for the lock keys after a
   reconnect, the window protocol's field limits and message
-  lengths, the child windows' log file and log groups, and audio
-  conversion. Add `-tags gui` to `go test`.
+  lengths, the child windows' log file and log groups, audio
+  conversion, and the [single window's state](../display/gui/session_state_test.go)
+  when its session ends before it attaches. Add `-tags gui` to `go test`.
 - [GUI window cases](../scripts/mutants/gui-window-tests.json) check bitmap
   placement and clipping, key and mouse flags, drags past the window's
   edge, surrogate pairs and shortcuts in Unicode mode, the ISO key,

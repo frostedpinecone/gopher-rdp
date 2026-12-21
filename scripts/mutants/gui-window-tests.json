@@ -724,8 +724,8 @@
     "file": "display/gui/gui.go",
     "package": "./display/gui",
     "run": "^TestSessionScreenWindow$",
-    "old": "\t\tg.mu.Lock()\n\t\tg.showFramebuffer()\n\t\tg.mu.Unlock()\n",
-    "new": ""
+    "old": "\t\tg.mu.Lock()\n\t\tg.showFramebuffer()\n\t\tg.polled.locksSent.Store(false)\n",
+    "new": "\t\tg.mu.Lock()\n\t\tg.polled.locksSent.Store(false)\n"
   },
   {
     "name": "Leave the framebuffer off a replaced screen",

@@ -631,6 +631,12 @@
   reconnect. It now copies the framebuffer after each batch with
   ordinary updates, and leaves the screen alone after one with none,
   such as a pointer change.
+- The desktop viewer notices a session that ended or lost its
+  connection before the window attached, as when the connection form
+  hands over a session that has just dropped. The window stayed marked
+  connected, so it could take the keyboard grab, and stayed open after
+  a logoff. It now shows such a session disconnected, closes after a
+  logoff, and is connected again once a recovery in progress completes.
 - A browser tab that connects to a server choosing another desktop size
   takes that size before its first frame and asks for a redraw of the
   whole desktop. It kept the size it asked for, so the server drew past
