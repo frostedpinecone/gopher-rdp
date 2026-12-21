@@ -1228,46 +1228,56 @@ func (c *Client) securityExchange() error {
 	return nil
 }
 
-// sendClientInfo sends the Client Info PDU.
-// With Standard RDP Security, the info PDU is encrypted.
-// With TLS, this is a no-op (credentials are sent via CredSSP or not at all).
+// perfFlags returns the Client Info performance flags for the display
+// and audio options.
+func (c *Client) perfFlags() uint32 {
+	var flags uint32
+	if !c.opts.Wallpaper {
+		flags |= sec.PerfDisableWallpaper
+	}
+	if !c.opts.FullWindowDrag {
+		flags |= sec.PerfDisableFullWindowDrag
+	}
+	if !c.opts.MenuAnimations {
+		flags |= sec.PerfDisableMenuAnimations
+	}
+	if !c.opts.Theming {
+		flags |= sec.PerfDisableTheming
+	}
+	if !c.opts.CursorShadow {
+		flags |= sec.PerfDisableCursorShadow
+	}
+	if !c.opts.CursorSettings {
+		flags |= sec.PerfDisableCursorSettings
+	}
+	if c.opts.FontSmoothing {
+		flags |= sec.PerfEnableFontSmoothing
+	}
+	if c.opts.DesktopComposition {
+		flags |= sec.PerfEnableDesktopComposit
+	}
+	if c.opts.AudioOut == nil && !c.opts.RemoteAudio {
+		flags |= sec.PerfDisablePlaybackSounds
+	}
+	return flags
+}
+
+// sendClientInfo sends the Client Info PDU, encrypted under Standard RDP
+// Security and behind a basic security header under TLS. With RequireNLA
+// it leaves out the password, which CredSSP has already delivered, and
+// with it automatic logon.
 func (c *Client) sendClientInfo() error {
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "sending Client Info PDU")
 
-	var perfFlags uint32
-	if !c.opts.Wallpaper {
-		perfFlags |= sec.PerfDisableWallpaper
+	password := c.opts.Password
+	if c.opts.RequireNLA {
+		password = ""
 	}
-	if !c.opts.FullWindowDrag {
-		perfFlags |= sec.PerfDisableFullWindowDrag
-	}
-	if !c.opts.MenuAnimations {
-		perfFlags |= sec.PerfDisableMenuAnimations
-	}
-	if !c.opts.Theming {
-		perfFlags |= sec.PerfDisableTheming
-	}
-	if !c.opts.CursorShadow {
-		perfFlags |= sec.PerfDisableCursorShadow
-	}
-	if !c.opts.CursorSettings {
-		perfFlags |= sec.PerfDisableCursorSettings
-	}
-	if c.opts.FontSmoothing {
-		perfFlags |= sec.PerfEnableFontSmoothing
-	}
-	if c.opts.DesktopComposition {
-		perfFlags |= sec.PerfEnableDesktopComposit
-	}
-	if c.opts.AudioOut == nil && !c.opts.RemoteAudio {
-		perfFlags |= sec.PerfDisablePlaybackSounds
-	}
-
 	info := &sec.ClientInfo{
 		Domain:              c.opts.Domain,
 		Username:            c.opts.Username,
-		Password:            c.opts.Password,
-		PerfFlags:           perfFlags,
+		Password:            password,
+		PerfFlags:           c.perfFlags(),
 		AudioInput:          c.opts.AudioIn != nil,
 		RemoteAudio:         c.opts.RemoteAudio,
 		NoAudioPlayback:     c.opts.AudioOut == nil && !c.opts.RemoteAudio,

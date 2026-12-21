@@ -209,6 +209,10 @@
   receives the original reason, including the target of a redirect.
   `SingleAuthAttempt` also stops recovery if NLA fails after sending
   credentials.
+- With `RequireNLA`, the Client Info PDU that follows CredSSP leaves out
+  the password and no longer requests automatic logon, so the password
+  goes only through CredSSP, as the option promises. It used to send a
+  second copy inside TLS.
 - Added `Client.SessionDone()` for applications waiting through reconnects.
   `Client.Done()` still reports each lost connection. A second drop during
   recovery now starts another retry cycle. Failed attempts release their

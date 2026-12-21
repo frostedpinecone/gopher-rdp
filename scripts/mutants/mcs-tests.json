@@ -371,5 +371,13 @@
     "package": "./protocol/mcs",
     "old": "\t\tpostBeta2 = ColorDepth15BPP\n",
     "new": "\t\tpostBeta2 = ColorDepth16BPP\n"
+  },
+  {
+    "name": "Send the password in Client Info under RequireNLA",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestClientInfoPassword$",
+    "old": "\tif c.opts.RequireNLA {\n\t\tpassword = \"\"\n",
+    "new": "\tif false && c.opts.RequireNLA {\n\t\tpassword = \"\"\n"
   }
 ]

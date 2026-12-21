@@ -9,9 +9,11 @@ import (
 	"net"
 	"slices"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/frostedpinecone/gopher-rdp/protocol/sec"
 	"github.com/frostedpinecone/gopher-rdp/protocol/tpkt"
+	"github.com/frostedpinecone/gopher-rdp/protocol/x224"
 )
 
 // packetCapture records complete writes without opening a connection.
@@ -147,6 +149,44 @@ func TestEncryptedSharePacket(t *testing.T) {
 	}
 	if len(conn.packets) != 1 || !bytes.Equal(conn.packets[0], want) {
 		t.Errorf("encrypted packet %x, want %x", conn.packets, want)
+	}
+}
+
+// TestClientInfoPassword checks that RequireNLA keeps the password, and
+// with it automatic logon, out of the Client Info PDU that follows
+// CredSSP, while a TLS-only session still sends it.
+func TestClientInfoPassword(t *testing.T) {
+	encode := func(protocol uint32, requireNLA bool, password string) []byte {
+		t.Helper()
+		c, conn := captureClient()
+		c.log = discardLogger
+		c.selectedProtocol = protocol
+		c.opts.RequireNLA = requireNLA
+		c.opts.Username, c.opts.Password = "review", password
+		if err := c.sendClientInfo(); err != nil || len(conn.packets) != 1 {
+			t.Fatalf("Client Info: %v, %d writes", err, len(conn.packets))
+		}
+		return conn.packets[0]
+	}
+	utf16LE := func(s string) []byte {
+		var out []byte
+		for _, u := range utf16.Encode([]rune(s)) {
+			out = binary.LittleEndian.AppendUint16(out, u)
+		}
+		return out
+	}
+	user, secret := utf16LE("review"), utf16LE("fixture")
+
+	tlsOnly := encode(x224.ProtocolSSL, false, "fixture")
+	if !bytes.Contains(tlsOnly, secret) || bytes.Equal(tlsOnly, encode(x224.ProtocolSSL, false, "")) {
+		t.Fatal("TLS-only control did not send the password")
+	}
+	required := encode(x224.ProtocolHybrid, true, "fixture")
+	if !bytes.Contains(required, user) {
+		t.Fatal("RequireNLA Client Info lost the user name")
+	}
+	if bytes.Contains(required, secret) || !bytes.Equal(required, encode(x224.ProtocolHybrid, true, "")) {
+		t.Errorf("RequireNLA Client Info carries the password: %d bytes", len(required))
 	}
 }
 

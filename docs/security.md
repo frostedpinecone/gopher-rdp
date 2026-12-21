@@ -18,7 +18,7 @@ for that session. Embedders should decide their policy before calling
 
 | Library setting | What it does |
 | --- | --- |
-| `RequireNLA` | Refuses connections that cannot negotiate NLA through CredSSP |
+| `RequireNLA` | Refuses connections that cannot negotiate NLA through CredSSP, and leaves the password and automatic logon out of the Client Info PDU that follows it |
 | `VerifyPeerCertificate` | Calls your verifier with the raw DER certificates on every TLS connection. Returning an error stops version probes, TLS fallback and automatic retries. The default is nil. |
 | `SingleAuthAttempt` | Stops retries if NLA fails after sending credentials. A network failure before sending them or a later drop of an established session can still trigger recovery. |
 

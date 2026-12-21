@@ -38,6 +38,8 @@ type Options struct {
 
 	// RequireNLA refuses every path that would send the password outside
 	// CredSSP: negotiation fallback, TLS-only selection, and legacy RDP Security.
+	// The Client Info PDU that follows CredSSP then carries no password and
+	// does not request automatic logon.
 	RequireNLA bool
 	// VerifyPeerCertificate receives the server's raw certificate chain during
 	// the TLS handshake. Returning an error stops that handshake before
