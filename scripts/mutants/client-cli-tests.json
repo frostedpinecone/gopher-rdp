@@ -8,6 +8,14 @@
     "new": "if false && client != nil {\n\t\ts.end(client.DisconnectCause()"
   },
   {
+    "name": "Report a canceled reconnect as an error",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestSessionLog$/^canceled$",
+    "old": "case errors.Is(cause, display.ErrReconnectCanceled):",
+    "new": "case false && errors.Is(cause, display.ErrReconnectCanceled):"
+  },
+  {
     "name": "Treat the shortcut as a window close",
     "file": "client/session.go",
     "package": "./client",

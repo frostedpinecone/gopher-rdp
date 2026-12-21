@@ -95,6 +95,17 @@ func (s *Server) Next(tb testing.TB, timeout time.Duration) *Session {
 	}
 }
 
+// Quiet reports whether no connection completes or fails its handshake
+// within d, so that a test can check that a client did not dial again.
+func (s *Server) Quiet(d time.Duration) bool {
+	select {
+	case <-s.results:
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+
 // accept serves each connection until the listener closes.
 func (s *Server) accept() {
 	for {

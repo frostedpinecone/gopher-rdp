@@ -55,6 +55,7 @@ func TestSessionLog(t *testing.T) {
 	}{
 		{"window", nil, "Disconnected by user (window closed)"},
 		{"shortcut", display.ErrDisconnectShortcut, "Disconnected by user (Right Ctrl+F4)"},
+		{"canceled", display.ErrReconnectCanceled, "Disconnected by user (reconnect canceled)"},
 		{"provider", &rdp.MCSDisconnectError{Reason: 1}, "Disconnected by server (provider-initiated, reason=1)"},
 		{"user", &rdp.MCSDisconnectError{Reason: 3}, "Disconnected by server (user-requested, reason=3)"},
 		{"unknown", &rdp.MCSDisconnectError{Reason: 7}, "Disconnected by server: MCS Disconnect Provider Ultimatum (reason=7)"},
@@ -80,7 +81,8 @@ func TestSessionLog(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				remote := tc.cause != nil && !errors.Is(tc.cause, display.ErrDisconnectShortcut)
+				remote := tc.cause != nil && !errors.Is(tc.cause, display.ErrDisconnectShortcut) &&
+					!errors.Is(tc.cause, display.ErrReconnectCanceled)
 				if remote && tc.name != "provider" {
 					notify(tc.cause)
 					select {

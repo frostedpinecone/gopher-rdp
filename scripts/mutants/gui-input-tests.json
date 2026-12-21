@@ -456,27 +456,27 @@
     "new": "\tg.client.OnPointer(g.setPointer)\n"
   },
   {
-    "name": "Leave the window running after a logoff before it attached",
+    "name": "Lose the cause of a logoff before the window attached",
     "file": "display/gui/gui.go",
     "package": "./display/gui",
     "run": "^TestSessionEndBeforeAttach$",
-    "old": "\t\tif errors.Is(g.client.DisconnectCause(), rdp.ErrDisconnected) {\n\t\t\tg.terminated.Store(true)\n",
-    "new": "\t\tif false && errors.Is(g.client.DisconnectCause(), rdp.ErrDisconnected) {\n\t\t\tg.terminated.Store(true)\n"
+    "old": "\tcase <-g.client.SessionDone():\n\t\tg.dialog.ended(g.client.DisconnectCause(), time.Now())\n",
+    "new": "\tcase <-g.client.SessionDone():\n\t\tg.dialog.ended(nil, time.Now())\n"
   },
   {
     "name": "Miss a recovery in progress before the window attached",
     "file": "display/gui/gui.go",
     "package": "./display/gui",
     "run": "^TestSessionEndBeforeAttach$",
-    "old": "\tcase <-g.client.Done():\n\t\tg.disconnected.Store(true) // a recovery is in progress\n",
-    "new": "\tcase <-make(chan struct{}):\n\t\tg.disconnected.Store(true) // a recovery is in progress\n"
+    "old": "\tcase <-g.client.Done():\n\t\tg.dialog.reconnecting(time.Now())\n",
+    "new": "\tcase <-make(chan struct{}):\n\t\tg.dialog.reconnecting(time.Now())\n"
   },
   {
     "name": "Read a session that ended before the window attached as a recovery",
     "file": "display/gui/gui.go",
     "package": "./display/gui",
     "run": "^TestSessionEndBeforeAttach$",
-    "old": "\tcase <-g.client.SessionDone():\n\t\tg.disconnected.Store(true)\n",
-    "new": "\tcase <-make(chan struct{}):\n\t\tg.disconnected.Store(true)\n"
+    "old": "\tcase <-g.client.SessionDone():\n\t\tg.dialog.ended(",
+    "new": "\tcase <-make(chan struct{}):\n\t\tg.dialog.ended("
   }
 ]

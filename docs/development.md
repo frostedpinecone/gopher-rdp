@@ -297,6 +297,14 @@ and run it again.
   helper programs and leave the system clipboard untouched.
 - [EGFX cases](../scripts/mutants/egfx-tests.json) check surface and cache
   copies, bitmap row strides, progressive tile reuse and H.264 frame delivery.
+- [GUI dialog cases](../scripts/mutants/gui-dialog-tests.json) check the
+  [dialog](../display/gui/dialog_test.go) a single window shows when its
+  connection drops or its session ends: its text, countdown and plain
+  reasons, keys that cannot cancel a reconnect, its key grace, clicks
+  that must begin and end on a button, which end of a session it keeps,
+  its layout, and that Cancel stops the reconnect before it dials. The
+  [window test](../display/gui/dialog_window_test.go) checks the dimmed
+  last frame and each way of closing it. Run them like the window cases.
 - [GUI form cases](../scripts/mutants/gui-form-tests.json) check the
   connection form's editing and selection, click positions, focus order,
   address parsing, size limits, password masking, layout and messages.

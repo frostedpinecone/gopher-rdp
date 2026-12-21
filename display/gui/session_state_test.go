@@ -47,10 +47,9 @@ func newStateListener(c *rdp.Client) *stateListener {
 // stateEnding is how a TestSessionEndBeforeAttach case ends the
 // connection, and the window state it must lead to.
 type stateEnding struct {
-	name       string
-	logoff     bool // the server logs the session off rather than dropping it
-	reconnect  bool // the client recovers, held until the test releases it
-	terminated bool // the window exits
+	name      string
+	logoff    bool // the server logs the session off rather than dropping it
+	reconnect bool // the client recovers, held until the test releases it
 }
 
 // end ends the connection as e says and waits until the listener has
@@ -163,12 +162,14 @@ func attachThroughForm(t *testing.T, e stateEnding) (*game, *stateListener) {
 // a drop, and by a drop the client recovers from, with the window
 // attached before, after the listener heard of it, or through the
 // connection form's handoff. Every order leaves the window in the same
-// state: disconnected, so that it cannot take the keyboard, and after a
-// logoff ending; a recovery still marks it connected again. The CLI's
-// listener hears of the end once.
+// state, showing a dialog, so that it cannot take the keyboard: after a
+// logoff or a drop the dialog about the ended session with its cause,
+// which stays open until its OK closes the window, and during a
+// recovery the reconnecting dialog, which the recovery closes. The
+// CLI's listener hears of the end once.
 func TestSessionEndBeforeAttach(t *testing.T) {
 	endings := []stateEnding{
-		{name: "logoff", logoff: true, terminated: true},
+		{name: "logoff", logoff: true},
 		{name: "drop"},
 		{name: "recovery", reconnect: true},
 	}
@@ -193,14 +194,7 @@ func TestSessionEndBeforeAttach(t *testing.T) {
 						g = newGame(c, opts, windowW, windowH)
 					}
 				}
-				if !g.disconnected.Load() || g.terminated.Load() != e.terminated {
-					t.Errorf("disconnected %t, terminated %t; want true, %t", g.disconnected.Load(), g.terminated.Load(), e.terminated)
-				}
-				if e.terminated {
-					if err := g.Update(); !errors.Is(err, ebiten.Termination) {
-						t.Errorf("Update returned %v after a logoff, want ebiten.Termination", err)
-					}
-				}
+				checkEndDialog(t, g, e)
 				if e.reconnect {
 					close(l.release)
 					checkRecovered(t, g, l)
@@ -217,6 +211,31 @@ func TestSessionEndBeforeAttach(t *testing.T) {
 	}
 }
 
+// checkEndDialog checks the dialog a window shows after the connection
+// ended as e says: the reconnecting dialog during a recovery, and
+// otherwise the ended dialog with the cause, whose OK alone, after its
+// key grace, closes the window.
+func checkEndDialog(t *testing.T, g *game, e stateEnding) {
+	t.Helper()
+	kind, cause := g.dialog.state()
+	if e.reconnect {
+		if kind != dialogReconnecting {
+			t.Errorf("dialog %d during a recovery, want the reconnecting dialog", kind)
+		}
+		return
+	}
+	if kind != dialogEnded || cause == nil || errors.Is(cause, rdp.ErrDisconnected) != e.logoff {
+		t.Fatalf("dialog %d with cause %v, want the ended dialog with the %s's cause", kind, cause, e.name)
+	}
+	if err := g.apply(dialogActionNone); err != nil {
+		t.Errorf("the ended dialog with no action returned %v", err)
+	}
+	later := time.Now().Add(dialogKeyGrace)
+	if err := g.apply(g.dialog.press(keyEnter, later)); !errors.Is(err, ebiten.Termination) {
+		t.Errorf("Enter on the ended dialog returned %v, want ebiten.Termination", err)
+	}
+}
+
 // checkRecovered waits for the listener to hear of the reconnect, which
 // the window's own callback hears of first, and checks the window is
 // connected again and the listener heard of it once.
@@ -227,8 +246,8 @@ func checkRecovered(t *testing.T, g *game, l *stateListener) {
 			t.Fatal("the client did not reconnect")
 		}
 	}
-	if g.disconnected.Load() {
-		t.Error("the window stayed disconnected after the recovery")
+	if g.dialog.active() {
+		t.Error("the window kept its dialog after the recovery")
 	}
 	if n := l.reconnected.Load(); n != 1 {
 		t.Errorf("the listener heard of the reconnect %d times", n)

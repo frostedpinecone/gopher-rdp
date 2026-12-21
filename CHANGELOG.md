@@ -87,6 +87,15 @@
   no host or password, the window asks for the computer, user name,
   password and domain, shows connection errors and turns into the
   session once connected.
+- The single-window desktop viewer keeps the session's last frame,
+  dimmed, when the connection drops or the session ends, and shows a
+  dialog over it instead of a black "Disconnected" screen. While the
+  client reconnects, the dialog shows the attempt, the attempt limit, a
+  countdown and the last error, and Cancel stops reconnecting. When
+  the session ends, the dialog says why in plain words with the error
+  below. After a logoff or another end the server starts, the window
+  now stays open until you close the dialog, instead of closing at
+  once. Multi-monitor windows are unchanged.
 - The desktop viewers now send the extended-key flag. Without it the
   Windows keys did nothing on a Windows server, and arrows, Home, End,
   Page Up, Page Down, Insert, Delete, right Ctrl, right Alt (AltGr),

@@ -9,6 +9,7 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
 	"github.com/frostedpinecone/gopher-rdp/display"
@@ -52,6 +53,12 @@ const (
 	// msgSessionPointerImage answers each pointer message with [1] when
 	// the window's pointer image stayed the same, else [0].
 	msgSessionPointerImage byte = 0x59
+	// msgSessionEnd, sent to the viewer, runs its client's disconnect
+	// callback with errTestLogoff, as a server logoff does.
+	msgSessionEnd byte = 0x5A
+	// msgSessionFill, sent to the viewer, fills its screen with white,
+	// as a session's drawing does.
+	msgSessionFill byte = 0x5B
 )
 
 // TestForwardKeyboard checks that the broker keeps the release and
@@ -164,11 +171,10 @@ func (r *readyGame) Update() error {
 
 // runSessionChild runs a single-window session viewer for
 // TestSessionWindow and returns the exit status. Its client never
-// connects; key events go to stdout instead of a server. Closing its
-// stdin marks the session disconnected, as a failed connection does,
-// a msgSessionReconnect on it runs the reconnected callback, and a
-// msgSessionPointer gives the viewer a pointer shape, which a
-// msgSessionPointerAgain repeats.
+// connects; key events go to stdout instead of a server, and messages
+// on its stdin act as [serveSessionChild] says. It succeeds when Right
+// Ctrl+F4 closed the session, or when the ended dialog's OK closed the
+// window after a msgSessionEnd.
 func runSessionChild(grabKeyboard bool, mode rdp.KeyboardMode) int {
 	opts := &rdp.Options{Host: "session.test", Width: sessionTestW, Height: sessionTestH,
 		NoDPR: true, GrabKeyboard: grabKeyboard, KeyboardMode: mode}
@@ -180,25 +186,7 @@ func runSessionChild(grabKeyboard bool, mode rdp.KeyboardMode) int {
 	g := newGame(client, opts, sessionTestW, sessionTestH)
 	sink := &stdoutSink{}
 	g.input = sink
-	go func() {
-		var last *rdp.PointerUpdate
-		for {
-			kind, payload, err := ReadMsg(os.Stdin, nil)
-			if err != nil {
-				break
-			}
-			switch kind {
-			case msgSessionReconnect:
-				client.GetOnReconnected()()
-			case msgSessionPointer:
-				last = sessionPointer(payload)
-				sink.write(msgSessionPointerImage, pointerImageKept(g, last))
-			case msgSessionPointerAgain:
-				sink.write(msgSessionPointerImage, pointerImageKept(g, last))
-			}
-		}
-		g.disconnected.Store(true)
-	}()
+	go serveSessionChild(g, sink)
 	if err := runWindow(&readyGame{game: g}, sessionTestW, sessionTestH, true, "gopher-rdp"); err != nil {
 		fmt.Fprintln(os.Stderr, "session viewer:", err)
 		return 1
@@ -211,9 +199,44 @@ func runSessionChild(grabKeyboard bool, mode rdp.KeyboardMode) int {
 		}
 		return 0
 	default:
-		fmt.Fprintln(os.Stderr, "viewer exited without closing the session")
-		return 1
 	}
+	if kind, cause := g.dialog.state(); kind == dialogEnded && errors.Is(cause, errTestLogoff) {
+		return 0
+	}
+	fmt.Fprintln(os.Stderr, "viewer exited without closing the session")
+	return 1
+}
+
+// serveSessionChild applies the messages on the session viewer's stdin:
+// a msgSessionReconnect runs the reconnected callback, a
+// msgSessionPointer gives the viewer a pointer shape, which a
+// msgSessionPointerAgain repeats, a msgSessionEnd ends the session as a
+// logoff does, and a msgSessionFill fills the screen. Closing stdin ends
+// the session, so that the window shows the ended dialog.
+func serveSessionChild(g *game, sink *stdoutSink) {
+	var last *rdp.PointerUpdate
+	for {
+		kind, payload, err := ReadMsg(os.Stdin, nil)
+		if err != nil {
+			break
+		}
+		switch kind {
+		case msgSessionReconnect:
+			g.client.GetOnReconnected()()
+		case msgSessionPointer:
+			last = sessionPointer(payload)
+			sink.write(msgSessionPointerImage, pointerImageKept(g, last))
+		case msgSessionPointerAgain:
+			sink.write(msgSessionPointerImage, pointerImageKept(g, last))
+		case msgSessionEnd:
+			g.client.GetOnDisconnect()(errTestLogoff)
+		case msgSessionFill:
+			g.mu.Lock()
+			g.screen.Fill(white)
+			g.mu.Unlock()
+		}
+	}
+	g.dialog.ended(nil, time.Now())
 }
 
 // sessionPointer reads a pointer shape encoded as [EncodeCursorShape]

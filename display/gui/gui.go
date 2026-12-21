@@ -4,7 +4,6 @@ package gui
 
 import (
 	"context"
-	"errors"
 	"image"
 	"image/color"
 	"log/slog"
@@ -23,6 +22,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/audio"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
+	"github.com/hajimehoshi/ebiten/v2/vector"
 )
 
 // keyEntry is the scancode a viewer key sends and whether it is an
@@ -225,9 +225,13 @@ type game struct {
 	// client's receive goroutine.
 	cursorMu sync.Mutex
 
-	// Disconnect detection
-	disconnected atomic.Bool
-	terminated   atomic.Bool // server-initiated clean disconnect (logoff) — exit app
+	// dialog says whether the window shows the session or a dialog
+	// about its connection, and view draws that dialog on the game loop.
+	dialog sessionDialog
+	view   dialogView
+	// viewScale is the number of session pixels to a logical window
+	// pixel, which LayoutF finds and the dialog is drawn at.
+	viewScale float64
 
 	// Hotkey state
 	initialW int // RDP resolution at startup (for fullscreen restore)
@@ -283,6 +287,7 @@ func newGame(client *rdp.Client, opts *rdp.Options, width, height int) *game {
 		rgbaBuf:      make([]byte, width*height*4),
 		initialW:     width,
 		initialH:     height,
+		viewScale:    1,
 		noDPR:        opts.NoDPR,
 		interpolate:  opts.Interpolate,
 	}
@@ -422,10 +427,7 @@ func (g *game) registerSession() {
 	prevDisconnect := g.client.GetOnDisconnect()
 	g.client.OnDisconnect(func(err error) {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "RDP disconnected", slog.Any("error", err))
-		g.disconnected.Store(true)
-		if errors.Is(err, rdp.ErrDisconnected) {
-			g.terminated.Store(true)
-		}
+		g.dialog.ended(err, time.Now())
 		if prevDisconnect != nil {
 			prevDisconnect(err)
 		}
@@ -433,9 +435,16 @@ func (g *game) registerSession() {
 	prevReconnecting := g.client.GetOnReconnecting()
 	g.client.OnReconnecting(func() {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "RDP reconnecting")
-		g.disconnected.Store(true)
+		g.dialog.reconnecting(time.Now())
 		if prevReconnecting != nil {
 			prevReconnecting()
+		}
+	})
+	prevAttempt := g.client.GetOnReconnectAttempt()
+	g.client.OnReconnectAttempt(func(a rdp.ReconnectAttempt) {
+		g.dialog.attempted(a, time.Now())
+		if prevAttempt != nil {
+			prevAttempt(a)
 		}
 	})
 	prevReconnected := g.client.GetOnReconnected()
@@ -449,7 +458,7 @@ func (g *game) registerSession() {
 		g.showFramebuffer()
 		g.polled.locksSent.Store(false)
 		g.clipNeedsSync.Store(true)
-		g.disconnected.Store(false)
+		g.dialog.reconnected()
 		g.mu.Unlock()
 		if prevReconnected != nil {
 			prevReconnected()
@@ -459,26 +468,23 @@ func (g *game) registerSession() {
 	g.catchUp()
 }
 
-// catchUp marks the window disconnected, and after a logoff terminated,
-// when the session ended or lost its connection before the callbacks
-// above replaced the earlier ones, which got that news instead. It holds
-// mu, as the reconnected callback does, so that a recovery completing
-// meanwhile still marks the window connected again.
+// catchUp shows the dialog about the session's end, or about a
+// reconnect in progress, when that happened before the callbacks above
+// replaced the earlier ones, which got the news instead. It holds mu, as
+// the reconnected callback does, so that a reconnect completing
+// meanwhile still shows the session again.
 func (g *game) catchUp() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	select {
 	case <-g.client.SessionDone():
-		g.disconnected.Store(true)
-		if errors.Is(g.client.DisconnectCause(), rdp.ErrDisconnected) {
-			g.terminated.Store(true)
-		}
+		g.dialog.ended(g.client.DisconnectCause(), time.Now())
 		return
 	default:
 	}
 	select {
 	case <-g.client.Done():
-		g.disconnected.Store(true) // a recovery is in progress
+		g.dialog.reconnecting(time.Now())
 	default:
 	}
 }
@@ -623,21 +629,20 @@ func (g *game) scale() float64 {
 }
 
 // Update handles the viewer's hotkeys and sends its input to the
-// session.
+// session, or to the dialog while the window shows one.
 func (g *game) Update() error {
-	if g.terminated.Load() {
-		return ebiten.Termination
-	}
-	g.grab.update(ebiten.IsFocused() && !g.disconnected.Load())
+	inDialog := g.dialog.active()
+	g.grab.update(ebiten.IsFocused() && !inDialog)
 	if disconnectPressed() {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "hotkey: disconnect")
 		_ = g.client.CloseWithCause(display.ErrDisconnectShortcut)
 		return ebiten.Termination
 	}
-	if g.disconnected.Load() {
+	if inDialog {
 		g.clip.focusChanged(false)
-		return nil
+		return g.updateDialog(time.Now())
 	}
+	g.view.setCursor(ebiten.CursorShapeDefault)
 	focused := ebiten.IsFocused()
 	g.clip.focusChanged(focused)
 	// A copy made while the session reconnected goes once it is back.
@@ -668,6 +673,66 @@ func (g *game) Update() error {
 	return nil
 }
 
+// updateDialog applies this tick's keys and clicks to the dialog, once
+// the window shows it, and carries out what the dialog asks for.
+func (g *game) updateDialog(now time.Time) error {
+	if g.view.err != nil {
+		return g.view.err
+	}
+	if _, shown := g.dialog.content(now); !shown {
+		return nil
+	}
+	action := dialogActionNone
+	note := func(a dialogAction) {
+		if action == dialogActionNone {
+			action = a
+		}
+	}
+	for _, k := range dialogKeys {
+		if !inpututil.IsKeyJustPressed(k.key) {
+			continue
+		}
+		key := k.action
+		if shiftPressed() {
+			key = shifted(key)
+		}
+		note(g.dialog.press(key, now))
+	}
+	i, onButton := g.view.layout.hit(image.Pt(ebiten.CursorPosition()))
+	if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) {
+		g.dialog.mouseDown(i, onButton)
+	}
+	if inpututil.IsMouseButtonJustReleased(ebiten.MouseButtonLeft) {
+		note(g.dialog.mouseUp(i, onButton))
+	}
+	shape := ebiten.CursorShapeDefault
+	if onButton {
+		shape = ebiten.CursorShapePointer
+	}
+	g.view.setCursor(shape)
+	return g.apply(action)
+}
+
+// apply carries out a dialog's action. Cancel stops the reconnect and
+// shows why the session ended: the cancel, or an end that came first.
+// Close ends the game loop.
+func (g *game) apply(a dialogAction) error {
+	switch a {
+	case dialogActionCancel:
+		g.log.LogAttrs(context.Background(), slog.LevelInfo, "reconnect canceled")
+		_ = g.client.CloseWithCause(display.ErrReconnectCanceled)
+		cause := g.client.DisconnectCause()
+		if cause == nil {
+			cause = display.ErrReconnectCanceled
+		}
+		g.dialog.ended(cause, time.Now())
+	case dialogActionClose:
+		return ebiten.Termination
+	case dialogActionNone:
+	}
+	return nil
+}
+
 // paste ensures any local clipboard change is announced and acknowledged
 // before the paste keystroke goes out.
 func (g *game) paste() {
@@ -688,22 +753,32 @@ func (g *game) dumpAll() {
 	}
 }
 
-// Draw shows the session's screen and the remote pointer, or the
-// disconnected notice.
+// Draw shows the session's screen and the remote pointer, or its last
+// frame dimmed under the dialog about its connection.
 func (g *game) Draw(screen *ebiten.Image) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.disconnected.Load() {
+	screen.DrawImage(g.screen, nil)
+	if g.dialog.active() {
 		// The session's pointer may have hidden the system one.
 		ebiten.SetCursorMode(ebiten.CursorModeVisible)
-		drawDigitalOverlay(screen, "Disconnected")
+		g.drawDialog(screen, time.Now())
 		return
 	}
-	screen.DrawImage(g.screen, nil)
 	g.cursorMu.Lock()
 	current := g.cursor
 	g.cursorMu.Unlock()
 	current.draw(screen)
+}
+
+// drawDialog dims the session's last frame and draws the dialog over
+// it, once the window shows the dialog.
+func (g *game) drawDialog(screen *ebiten.Image, now time.Time) {
+	b := screen.Bounds()
+	vector.FillRect(screen, 0, 0, float32(b.Dx()), float32(b.Dy()), dialogDim, false)
+	if c, shown := g.dialog.content(now); shown {
+		g.view.draw(screen, &c, g.viewScale)
+	}
 }
 
 // DrawFinalScreen scales the offscreen buffer to the physical screen:
@@ -731,7 +806,17 @@ func (g *game) LayoutF(outsideWidth, outsideHeight float64) (float64, float64) {
 	curW, curH := g.width, g.height
 	g.mu.Unlock()
 	g.resizing.layout(outsideWidth, outsideHeight, g.scale(), curW, curH, g.input)
+	if outsideWidth > 0 && outsideHeight > 0 {
+		g.viewScale = fitScale(curW, curH, outsideWidth, outsideHeight)
+	}
 	return float64(curW), float64(curH)
+}
+
+// fitScale returns how many pixels of a session's width×height screen
+// make one logical pixel of a window of the given size, which shows the
+// screen scaled to fit.
+func fitScale(width, height int, windowW, windowH float64) float64 {
+	return max(float64(width)/windowW, float64(height)/windowH)
 }
 
 // cursor is the remote pointer a viewer draws: a shape and its hot

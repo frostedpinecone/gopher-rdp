@@ -1,0 +1,210 @@
+[
+  {
+    "name": "Let Enter cancel a reconnect with no button focused",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^(TestDialogKeys|TestDialogCancelStopsReconnect)$",
+    "old": "\tcase keyEnter:\n\t\tif d.focused {",
+    "new": "\tcase keyEnter:\n\t\tif true || d.focused {"
+  },
+  {
+    "name": "Let Escape close the viewer during a reconnect",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogKeys$",
+    "old": "\t\tif d.kind == dialogEnded {\n\t\t\treturn dialogActionClose",
+    "new": "\t\tif d.kind != dialogNone {\n\t\t\treturn dialogActionClose"
+  },
+  {
+    "name": "Take keys during the ended dialog's grace",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogKeys$",
+    "old": "if len(buttons) == 0 || now.Before(d.keysAt) {",
+    "new": "if len(buttons) == 0 || false && now.Before(d.keysAt) {"
+  },
+  {
+    "name": "Replace the cause of the first end",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogStateOrder$",
+    "old": "\tif d.kind == dialogEnded {\n\t\treturn\n\t}\n\td.kind, d.cause",
+    "new": "\td.kind, d.cause"
+  },
+  {
+    "name": "Show the session after a reconnect that follows the end",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogStateOrder$",
+    "old": "\tif d.kind == dialogEnded {\n\t\treturn false\n\t}\n\td.kind = dialogNone",
+    "new": "\td.kind = dialogNone"
+  },
+  {
+    "name": "Leave OK unfocused on the ended dialog",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogEndReason$",
+    "old": "d.focus, d.focused, d.pressing = 0, true, false",
+    "new": "d.focus, d.focused, d.pressing = 0, d.focused, false"
+  },
+  {
+    "name": "Act on a release whose press began elsewhere",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogMouse$",
+    "old": "same := d.pressing && ok && d.pressed == i",
+    "new": "same := ok"
+  },
+  {
+    "name": "Show the reconnecting dialog at once without an attempt",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogReconnectingText$",
+    "old": "if d.attempt.Number == 0 && now.Sub(d.since) < dialogDelay {",
+    "new": "if false && d.attempt.Number == 0 && now.Sub(d.since) < dialogDelay {"
+  },
+  {
+    "name": "Round the countdown down",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogReconnectingText$",
+    "old": "n := int(math.Ceil(d.Seconds()))",
+    "new": "n := int(math.Floor(d.Seconds()))"
+  },
+  {
+    "name": "Name the last refusal of a failed reconnect",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogEndReason$",
+    "old": "\tcase errors.Is(cause, rdp.ErrReconnectFailed):",
+    "new": "\tcase false && errors.Is(cause, rdp.ErrReconnectFailed):"
+  },
+  {
+    "name": "Show the cancel's error as its detail",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogEndReason$",
+    "old": "\tcase errors.Is(cause, display.ErrReconnectCanceled):\n\t\tc.mark = formBorder",
+    "new": "\tcase false:\n\t\tc.mark = formBorder"
+  },
+  {
+    "name": "Wrap the detail wider than the panel",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogLayout$",
+    "old": "wrapText(c.detail, faces.text, inner)",
+    "new": "wrapText(c.detail, faces.text, inner+400)"
+  },
+  {
+    "name": "Hit-test buttons in window coordinates",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogLayout$",
+    "old": "\tp = p.Sub(l.panel.Min)\n",
+    "new": ""
+  },
+  {
+    "name": "Draw the focus outline one pixel wide",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogLayout$",
+    "old": "\t\t\tlook.edge, look.width = formAccent, l.px(2)",
+    "new": "\t\t\tlook.edge, look.width = formAccent, 1"
+  },
+  {
+    "name": "Leave the client open on Cancel",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestDialogCancelStopsReconnect$",
+    "old": "\t\t_ = g.client.CloseWithCause(display.ErrReconnectCanceled)\n",
+    "new": ""
+  },
+  {
+    "name": "Ignore reconnect attempts",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestDialogCancelStopsReconnect$",
+    "old": "\t\tg.dialog.attempted(a, time.Now())\n",
+    "new": ""
+  },
+  {
+    "name": "Keep the dialog after a recovery",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionEndBeforeAttach$",
+    "old": "\t\tg.dialog.reconnected()\n",
+    "new": ""
+  },
+  {
+    "name": "Miss the end of an attached session",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionEndBeforeAttach$",
+    "old": "\t\tg.dialog.ended(err, time.Now())\n",
+    "new": ""
+  },
+  {
+    "name": "Show no dialog when a reconnect starts",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionEndBeforeAttach$",
+    "old": "\t\tg.dialog.reconnecting(time.Now())\n\t\tif prevReconnecting",
+    "new": "\t\tif prevReconnecting"
+  },
+  {
+    "name": "Fit the dialog to the narrower ratio",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestFitScale$",
+    "old": "return max(float64(width)/windowW, float64(height)/windowH)",
+    "new": "return min(float64(width)/windowW, float64(height)/windowH)"
+  },
+  {
+    "name": "Leave the last frame undimmed",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionDialogWindow$/^Enter$",
+    "old": "vector.FillRect(screen, 0, 0, float32(b.Dx()), float32(b.Dy()), dialogDim, false)",
+    "new": "vector.FillRect(screen, 0, 0, float32(b.Dx()*0), float32(b.Dy()), dialogDim, false)"
+  },
+  {
+    "name": "Clear the last frame behind the dialog",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionDialogWindow$/^Enter$",
+    "old": "\tif g.dialog.active() {\n\t\t// The session's pointer",
+    "new": "\tif g.dialog.active() {\n\t\tscreen.Clear()\n\t\t// The session's pointer"
+  },
+  {
+    "name": "Ignore clicks on the dialog's buttons",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionDialogWindow$/^click_OK$",
+    "old": "\t\tnote(g.dialog.mouseUp(i, onButton))",
+    "new": "\t\tg.dialog.mouseUp(i, onButton)"
+  },
+  {
+    "name": "Send the dialog's input to the session too",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionDialogWindow$/^Enter$",
+    "old": "\t\treturn g.updateDialog(time.Now())\n",
+    "new": "\t\t_ = g.updateDialog(time.Now())\n"
+  },
+  {
+    "name": "Ignore Space on the dialog",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestSessionDialogWindow$/^Space$",
+    "old": "\t{ebiten.KeySpace, keyEnter},\n",
+    "new": ""
+  },
+  {
+    "name": "Ignore Enter on the dialog",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestSessionDialogWindow$/^Enter$",
+    "old": "\t{ebiten.KeyEnter, keyEnter},\n",
+    "new": ""
+  }
+]

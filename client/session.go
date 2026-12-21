@@ -88,6 +88,8 @@ func endMessage(cause error, fallback string) string {
 	switch {
 	case errors.Is(cause, display.ErrDisconnectShortcut):
 		return "Disconnected by user (Right Ctrl+F4)"
+	case errors.Is(cause, display.ErrReconnectCanceled):
+		return "Disconnected by user (reconnect canceled)"
 	case errors.Is(cause, rdp.ErrDisconnected):
 		if detail, ok := strings.CutPrefix(cause.Error(), rdp.ErrDisconnected.Error()); ok {
 			return "Disconnected by server" + detail

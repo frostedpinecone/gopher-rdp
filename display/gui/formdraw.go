@@ -310,23 +310,34 @@ func abs(n int) int {
 // drawButton draws a button. Connect, the default button, has an accent
 // outline; the focused button has a thicker one.
 func drawButton(dst *image.RGBA, f *connectForm, id formFocus, label string, l *formLayout, face font.Face) {
-	r := l.buttons[id-focusConnect]
-	fill(dst, r, formPanel)
+	look := buttonLook{bg: formPanel, edge: formBorder, width: 1, text: formText}
 	switch {
 	case f.focus == id && !f.busy:
-		outline(dst, r, l.px(2), formAccent)
+		look.edge, look.width = formAccent, l.px(2)
 	case id == focusConnect:
-		outline(dst, r, 1, formAccent)
+		look.edge = formAccent
 	default:
-		outline(dst, r, 1, formBorder)
 	}
-	textColor := formText
 	if f.busy {
-		textColor = formMuted
+		look.text = formMuted
 	}
+	paintButton(dst, l.buttons[id-focusConnect], label, face, look)
+}
+
+// buttonLook says how to draw a button: its background, the colour and
+// width of its outline, and the colour of its label.
+type buttonLook struct {
+	bg, edge, text color.Color
+	width          int
+}
+
+// paintButton draws a button in r as look says, with its label centred.
+func paintButton(dst *image.RGBA, r image.Rectangle, label string, face font.Face, look buttonLook) {
+	fill(dst, r, look.bg)
+	outline(dst, r, look.width, look.edge)
 	w := font.MeasureString(face, label).Round()
 	at := image.Pt(r.Min.X+(r.Dx()-w)/2, r.Min.Y+(r.Dy()-lineHeight(face))/2+ascent(face))
-	drawText(dst, face, label, at, textColor)
+	drawText(dst, face, label, at, look.text)
 }
 
 // wrapText breaks s into lines no wider than width, splitting words that

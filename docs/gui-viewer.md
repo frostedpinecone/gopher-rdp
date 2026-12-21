@@ -46,6 +46,33 @@ The form is drawn by the viewer itself, so screen readers cannot read
 it. With `-display` for several monitors, give the host and password as
 flags or in the profile as before.
 
+## Lost and ended connections
+
+When the connection drops or the session ends, a single viewer window
+keeps the session's last picture, dimmed, and shows a dialog over it.
+Keys and clicks go to the dialog, not to the remote desktop, and the
+keyboard grab is released.
+
+While the client reconnects, the dialog shows the attempt, the attempt
+limit, a countdown to the next attempt and the error that led to it.
+Click **Cancel** to stop reconnecting. To cancel with the keyboard, press
+Tab to focus Cancel, then Enter or Space. Enter, Space and Escape do
+nothing until then, so that typing meant for the remote desktop cannot
+stop the reconnect. A reconnect that resizes the desktop shows the
+dialog only if it takes longer than a second.
+
+When the session ends, the dialog is titled **Disconnected**. It says
+why in plain words, with the error below, such as
+`ERRINFO_LOGOFF_BY_USER` after a sign-out in the remote session. The
+window stays open until you click **OK** or press Enter, Space or
+Escape. The dialog ignores keys for its first half second, so a key
+typed just as it appears does not close it unread. Closing the dialog
+closes the viewer. To connect again, start the viewer again.
+
+Multi-monitor windows do not have the dialog yet. They keep showing
+the desktop while the client reconnects, and they close when the
+session ends. The terminal shows the reason.
+
 ## Size and scaling
 
 `-gui 1920x1080` requests a logical window size. In single-window mode
@@ -69,7 +96,7 @@ broker shares the remote session with the viewer processes.
 
 | Shortcut | Action |
 | --- | --- |
-| Right Ctrl+F4 | Disconnect the session. In a multi-monitor session this closes all viewer windows. It also exits the disconnected screen. |
+| Right Ctrl+F4 | Disconnect the session. In a multi-monitor session this closes all viewer windows. It also closes the dialog about a lost or ended connection. |
 | F11 | Toggle fullscreen for the focused window. Leaving fullscreen restores the initial resolution. |
 | Ctrl+V | With clipboard sharing enabled, offer the local clipboard to the remote desktop if it changed since it was last shared, and send V only after the server takes it, waiting at most a quarter of a second. A single window offers the text and the image of one copy together; multiple windows share text. A window also offers a changed local clipboard when it gains the focus, so pasting from the remote desktop's menus works too. |
 | Ctrl+Shift+R | Redraw the single viewer window from its local framebuffer. |

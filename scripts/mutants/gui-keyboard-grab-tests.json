@@ -228,7 +228,7 @@
     "file": "display/gui/gui.go",
     "package": "./display/gui",
     "run": "^TestKeyboardGrabWindow$",
-    "old": "g.grab.update(ebiten.IsFocused() && !g.disconnected.Load())",
+    "old": "g.grab.update(ebiten.IsFocused() && !inDialog)",
     "new": "g.grab.update(false)"
   },
   {
@@ -236,15 +236,15 @@
     "file": "display/gui/gui.go",
     "package": "./display/gui",
     "run": "^TestKeyboardGrabWindow$",
-    "old": "g.grab.update(ebiten.IsFocused() && !g.disconnected.Load())",
-    "new": "g.grab.update(true && !g.disconnected.Load())"
+    "old": "g.grab.update(ebiten.IsFocused() && !inDialog)",
+    "new": "g.grab.update(true && !inDialog)"
   },
   {
     "name": "Keep the session viewer's grab after a disconnect",
     "file": "display/gui/gui.go",
     "package": "./display/gui",
     "run": "^TestKeyboardGrabWindow$",
-    "old": "g.grab.update(ebiten.IsFocused() && !g.disconnected.Load())",
+    "old": "g.grab.update(ebiten.IsFocused() && !inDialog)",
     "new": "g.grab.update(ebiten.IsFocused())"
   },
   {
