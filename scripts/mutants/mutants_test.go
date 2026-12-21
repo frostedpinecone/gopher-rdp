@@ -7,10 +7,12 @@ package mutants_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -21,14 +23,15 @@ import (
 )
 
 // mutant is one case of a list: replace old with new once in file, then
-// run the tests of package that match run.
+// run the tests of package that match run. New is a pointer so that a
+// case without it differs from one that deletes old.
 type mutant struct {
 	Name    string  `json:"name"`
 	File    string  `json:"file"`
 	Package string  `json:"package"`
 	Run     *string `json:"run"`
 	Old     string  `json:"old"`
-	New     string  `json:"new"`
+	New     *string `json:"new"`
 }
 
 // TestMutantListsMatchCode checks every list's cases against the
@@ -68,13 +71,20 @@ type matcher struct {
 	tests map[string][]string
 }
 
-// check returns the problems of one list.
+// check returns the problems of one list, which, as the mutation runner
+// requires, holds one non-empty array of cases and nothing after it.
 func (m *matcher) check(data []byte) []string {
 	var cases []mutant
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&cases); err != nil {
 		return []string{"list does not parse: " + err.Error()}
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return []string{"list has more after its array"}
+	}
+	if len(cases) == 0 {
+		return []string{"list has no cases"}
 	}
 	var problems []string
 	names := map[string]bool{}
@@ -93,11 +103,11 @@ func (m *matcher) check(data []byte) []string {
 
 // caseProblems returns what is wrong with one case.
 func (m *matcher) caseProblems(c mutant) []string {
-	if c.Name == "" || c.File == "" || c.Package == "" || c.Old == "" {
-		return []string{"name, file, package and old are required"}
+	if c.Name == "" || c.File == "" || c.Package == "" || c.Old == "" || c.New == nil {
+		return []string{"name, file, package, old and new are required; new may be empty"}
 	}
 	var problems []string
-	if c.Old == c.New {
+	if c.Old == *c.New {
 		problems = append(problems, "new is the same as old")
 	}
 	src, err := m.root.ReadFile(c.File)
@@ -193,4 +203,52 @@ func (m *matcher) testNames(pkg string) ([]string, error) {
 	}
 	m.tests[dir] = names
 	return names, nil
+}
+
+// TestCheckRefusesUnusableLists gives the check the lists the mutation
+// runner refuses: an empty array, null, an array with a second value
+// after it and a case without new. A case that deletes its text, with
+// new present and empty, is accepted.
+func TestCheckRefusesUnusableLists(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/code.go", []byte("package code\n\nvar removed = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	m := &matcher{root: root, tests: map[string][]string{}}
+	deletion := `{"name": "Delete the variable", "file": "code.go", "package": ".", "old": "var removed = 1\n", "new": ""}`
+	if problems := checkList(t, m, "["+deletion+"]"); len(problems) != 0 {
+		t.Errorf("a case that deletes its text gave %q", problems)
+	}
+	for name, list := range map[string]string{
+		"an empty array":          "[]",
+		"null":                    "null",
+		"a second value after it": "[" + deletion + "]\n[]",
+		"a case without new":      `[{"name": "No replacement", "file": "code.go", "package": ".", "old": "var removed = 1\n"}]`,
+	} {
+		if problems := checkList(t, m, list); len(problems) == 0 {
+			t.Errorf("the check accepted %s: %s", name, list)
+		}
+	}
+}
+
+// checkList runs the check on list and fails the test, rather than
+// ending it, when the check panics.
+func checkList(t *testing.T, m *matcher, list string) (problems []string) {
+	t.Helper()
+	defer func() {
+		if v := recover(); v != nil {
+			t.Errorf("the check panicked on %s: %v", list, v)
+			problems = []string{"panicked"}
+		}
+	}()
+	return m.check([]byte(list))
 }

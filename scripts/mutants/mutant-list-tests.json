@@ -1,0 +1,34 @@
+[
+  {
+    "name": "Accept a list with no cases",
+    "file": "scripts/mutants/mutants_test.go",
+    "package": "./scripts/mutants",
+    "run": "^TestCheckRefusesUnusableLists$",
+    "old": "\tif len(cases) == 0 {\n",
+    "new": "\tif false && len(cases) == 0 {\n"
+  },
+  {
+    "name": "Accept more after the list",
+    "file": "scripts/mutants/mutants_test.go",
+    "package": "./scripts/mutants",
+    "run": "^TestCheckRefusesUnusableLists$",
+    "old": "\tif _, err := dec.Token(); !errors.Is(err, io.EOF) {\n",
+    "new": "\tif _, err := dec.Token(); false && !errors.Is(err, io.EOF) {\n"
+  },
+  {
+    "name": "Read a missing new as an empty one",
+    "file": "scripts/mutants/mutants_test.go",
+    "package": "./scripts/mutants",
+    "run": "^TestCheckRefusesUnusableLists$",
+    "old": "|| c.Old == \"\" || c.New == nil {\n",
+    "new": "|| c.Old == \"\" || c.New == nil && false {\n"
+  },
+  {
+    "name": "Refuse a case that deletes its text",
+    "file": "scripts/mutants/mutants_test.go",
+    "package": "./scripts/mutants",
+    "run": "^TestCheckRefusesUnusableLists$",
+    "old": "|| c.Old == \"\" || c.New == nil {\n",
+    "new": "|| c.Old == \"\" || c.New == nil || *c.New == \"\" {\n"
+  }
+]
