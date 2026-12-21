@@ -419,8 +419,10 @@ and run it again.
   checks which Share Data messages signal a server disconnect.
 - [Receive path cases](../scripts/mutants/client-receive-tests.json)
   check static virtual channel reassembly and its limits, bulk
-  compression, fast-path fragments, the receive loop's dispatch and the
-  pointer cache's bound.
+  compression, fast-path fragments, the receive loop's dispatch, the
+  pointer cache's bound, and the [current pointer](../client_pointer_test.go)
+  a late callback gets, its order with live updates, its reset on
+  reconnect and its clear when the session ends.
 - [Channel setup cases](../scripts/mutants/client-channels-tests.json)
   check the static channels the client requests and which handler takes
   each dynamic channel. [The tests](../client_channels_test.go) run

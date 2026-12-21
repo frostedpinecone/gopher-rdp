@@ -647,6 +647,16 @@
   client with no callback now decodes every update it receives, as
   viewers and the graphics pipeline already did: about 6 to 9 µs for a
   64×64 uncompressed tile in the existing benchmarks.
+- A pointer callback set after `Connect` gets the session's current
+  pointer at once. `OnPointer` calls it before returning, on the
+  goroutine that set it, and holds updates that arrive meanwhile until
+  that call returns. Before, a viewer that attached late showed the
+  system pointer until the server next changed it, even when the
+  session had hidden the pointer or set a shape. A reconnect now gives
+  the new connection the default pointer until its server shows
+  another, so the desktop window no longer keeps the old session's
+  hidden pointer. Code that sets `OnPointer` again to wait for the next
+  update gets the current pointer first.
 - A browser tab that connects to a server choosing another desktop size
   takes that size before its first frame and asks for a redraw of the
   whole desktop. It kept the size it asked for, so the server drew past

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -125,22 +126,32 @@ func screenSession(t *testing.T, opts *rdp.Options) (*rdp.Client, *rdptest.Serve
 	return c, server, server.Next(t, msgTimeout)
 }
 
-// screenSend writes packets and a default pointer update on the
-// session, and waits for the pointer update to arrive, so the client has
-// handled the packets before it. It returns the types of the pointer
-// updates the packets made.
+// screenMarkers counts the markers screenSend has sent, so that each is a
+// cached pointer index of its own: a new OnPointer callback gets the
+// current pointer at once, which is the marker before.
+var screenMarkers atomic.Uint32
+
+// screenSend writes packets and a marker, a cached pointer update the
+// client has no shape for, and waits for the marker to arrive, so the
+// client has handled the packets before it. It returns the types of the
+// other pointer updates the packets made, leaving out cached ones.
 func screenSend(t *testing.T, c *rdp.Client, peer *rdptest.Session, packets ...[]byte) []byte {
 	t.Helper()
-	done := make(chan struct{})
-	var types []byte
+	index := uint16(1000 + screenMarkers.Add(1))
+	done, seen := make(chan struct{}), make(chan byte, 16)
 	c.OnPointer(func(p *rdp.PointerUpdate) {
-		if p.Type == rdp.PointerDefault {
+		switch {
+		case p.Type == rdp.PointerCached && p.CacheIndex == index:
 			close(done)
-			return
+		case p.Type != rdp.PointerCached:
+			seen <- p.Type
 		}
-		types = append(types, p.Type)
 	})
-	marker := rdptest.ShareData(pdu.PDUType2Pointer, 0, []byte{1, 0, 0, 0, 0, 0x7f, 0, 0})
+	// Registering gave the current pointer at once; leave it out.
+	for len(seen) > 0 {
+		<-seen
+	}
+	marker := rdptest.ShareData(pdu.PDUType2Pointer, 0, slices.Concat(le16(7, 0), le16(index)))
 	for _, packet := range append(packets, marker) {
 		if _, err := peer.TLS.Write(packet); err != nil {
 			t.Fatal(err)
@@ -150,6 +161,10 @@ func screenSend(t *testing.T, c *rdp.Client, peer *rdptest.Session, packets ...[
 	case <-done:
 	case <-time.After(msgTimeout):
 		t.Fatal("the pointer update after the packets did not arrive")
+	}
+	var types []byte
+	for len(seen) > 0 {
+		types = append(types, <-seen)
 	}
 	return types
 }

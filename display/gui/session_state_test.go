@@ -10,6 +10,7 @@ import (
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
 	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
+	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 	"github.com/hajimehoshi/ebiten/v2"
 )
 
@@ -232,4 +233,65 @@ func checkRecovered(t *testing.T, g *game, l *stateListener) {
 	if n := l.reconnected.Load(); n != 1 {
 		t.Errorf("the listener heard of the reconnect %d times", n)
 	}
+}
+
+// TestSessionPointerAttachAndReconnect hides the session's pointer with
+// the window attached before or after: either way the window hides it. A
+// reconnect that brings no pointer update then gives the window the
+// default pointer back.
+func TestSessionPointerAttachAndReconnect(t *testing.T) {
+	for _, attach := range []string{"before", "after"} {
+		t.Run("attached "+attach, func(t *testing.T) {
+			server := rdptest.Listen(t)
+			opts := &rdp.Options{Host: "127.0.0.1", Port: server.Port(), Username: "test",
+				Width: windowW, Height: windowH, NoDPR: true, AutoReconnect: true, MaxReconnectAttempts: 1}
+			c, err := rdp.NewClient(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = c.Close() })
+			if err := c.Connect(); err != nil {
+				t.Fatal(err)
+			}
+			peer := server.Next(t, msgTimeout)
+			var g *game
+			hidden := make(chan struct{})
+			if attach == "before" {
+				g = newGame(c, opts, windowW, windowH)
+			} else {
+				c.OnPointer(func(u *rdp.PointerUpdate) {
+					if u.Type == rdp.PointerNull {
+						close(hidden)
+					}
+				})
+			}
+			if _, err := peer.TLS.Write(rdptest.ShareData(pdu.PDUType2Pointer, 0, le16(1, 0, 0, 0))); err != nil {
+				t.Fatal(err)
+			}
+			if attach == "after" {
+				select {
+				case <-hidden:
+				case <-time.After(msgTimeout):
+					t.Fatal("the hidden pointer never arrived")
+				}
+				g = newGame(c, opts, windowW, windowH)
+			}
+			for deadline := time.Now().Add(msgTimeout); !cursorHidden(g); time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("the window never hid the pointer the session hid")
+				}
+			}
+			awaitReconnect(t, c, c.GetOnReconnected(), peer.Raw.Close)
+			if cursorHidden(g) {
+				t.Error("after a reconnect with no pointer update the window still hides the pointer")
+			}
+		})
+	}
+}
+
+// cursorHidden reports whether the window hides the pointer.
+func cursorHidden(g *game) bool {
+	g.cursorMu.Lock()
+	defer g.cursorMu.Unlock()
+	return g.cursor.hidden
 }

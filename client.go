@@ -295,7 +295,8 @@ type Client struct {
 	onEndPaint        func()                // called after batch of display updates
 	paintDepth        int                   // nesting depth of beginPaint calls
 	paintEnd          func()                // the end paired with the open batch's begin
-	onPointer         func(*PointerUpdate)
+	onPointer         *pointerListener      // the OnPointer callback, nil when none is set
+	pointer           *PointerUpdate        // the current pointer, nil before the first and after the session
 	onResize          func(width, height int)
 	onDisconnect      func(error)
 	onReconnecting    func()
@@ -2070,6 +2071,7 @@ func (c *Client) clearDrawing() {
 	c.orderState = orders.InitialState()
 	c.glyphCache = orders.GlyphCache{}
 	c.pointerCache = [caps.PointerCacheSize]*PointerUpdate{}
+	c.resetPointer()
 	// Viewers read the screen from other goroutines under framebufMu.
 	c.framebufMu.Lock()
 	c.framebuf = nil
@@ -3088,15 +3090,45 @@ func (c *Client) handlePaletteUpdate(data []byte) {
 
 // handlePointerNull notifies the callback to hide the cursor.
 func (c *Client) handlePointerNull() {
-	if fn := loadCallback(c, &c.onPointer); fn != nil {
-		fn(&PointerUpdate{Type: PointerNull})
-	}
+	c.notifyPointer(&PointerUpdate{Type: PointerNull})
 }
 
 // handlePointerDefault notifies the callback to restore the default OS cursor.
 func (c *Client) handlePointerDefault() {
-	if fn := loadCallback(c, &c.onPointer); fn != nil {
-		fn(&PointerUpdate{Type: PointerDefault})
+	c.notifyPointer(&PointerUpdate{Type: PointerDefault})
+}
+
+// pointerListener is an OnPointer callback with the lock that holds its
+// live updates back until the pointer it was set with has reached it.
+type pointerListener struct {
+	fn func(*PointerUpdate)
+	mu sync.Mutex
+}
+
+// notifyPointer makes u the current pointer and gives it to the OnPointer
+// callback, after the pointer that callback was set with.
+func (c *Client) notifyPointer(u *PointerUpdate) {
+	c.cbMu.Lock()
+	c.pointer = u
+	l := c.onPointer
+	c.cbMu.Unlock()
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.fn(u)
+}
+
+// resetPointer gives a new connection the default pointer, which it has
+// until its server shows another, unless that is the current one already.
+// Only the goroutine that reconnects delivers pointers at that point.
+func (c *Client) resetPointer() {
+	c.cbMu.RLock()
+	current := c.pointer
+	c.cbMu.RUnlock()
+	if current != nil && current.Type != PointerDefault {
+		c.notifyPointer(&PointerUpdate{Type: PointerDefault})
 	}
 }
 
@@ -3144,13 +3176,9 @@ func (c *Client) handlePointerCached(data []byte) {
 		return
 	}
 	if int(idx) < len(c.pointerCache) && c.pointerCache[idx] != nil {
-		if fn := loadCallback(c, &c.onPointer); fn != nil {
-			fn(c.pointerCache[idx])
-		}
+		c.notifyPointer(c.pointerCache[idx])
 	} else {
-		if fn := loadCallback(c, &c.onPointer); fn != nil {
-			fn(&PointerUpdate{Type: PointerCached, CacheIndex: idx})
-		}
+		c.notifyPointer(&PointerUpdate{Type: PointerCached, CacheIndex: idx})
 	}
 }
 
@@ -3175,9 +3203,7 @@ func (c *Client) cacheAndNotifyPointer(pu *pointer.Update) {
 	}
 	copy(update.Data, pu.Data)
 	c.pointerCache[pu.CacheIndex] = update
-	if fn := loadCallback(c, &c.onPointer); fn != nil {
-		fn(update)
-	}
+	c.notifyPointer(update)
 }
 
 // handleSlowPathPointer dispatches slow-path pointer PDUs (PDUType2Pointer).
@@ -3728,10 +3754,26 @@ func (c *Client) endPaint() {
 // cache indexes below [caps.PointerCacheSize]. A cached pointer comes as
 // the update its shape first came in, so a viewer can reuse what it made
 // from it; the update must not be changed.
+//
+// When the session has already shown a pointer, OnPointer calls fn with
+// it before returning, on the goroutine that calls OnPointer, so that a
+// viewer set after Connect shows the current cursor. Updates that arrive
+// meanwhile wait for that call and follow it. A reconnect gives the new
+// connection the default pointer until its server shows another.
 func (c *Client) OnPointer(fn func(*PointerUpdate)) {
+	var l *pointerListener
+	if fn != nil {
+		l = &pointerListener{fn: fn}
+		l.mu.Lock()
+		defer l.mu.Unlock()
+	}
 	c.cbMu.Lock()
-	c.onPointer = fn
+	c.onPointer = l
+	current := c.pointer
 	c.cbMu.Unlock()
+	if l != nil && current != nil {
+		fn(current)
+	}
 }
 
 // OnResize sets the callback invoked after the server completes a
@@ -4474,6 +4516,10 @@ func (c *Client) endSession(cause error) {
 	c.disconnectCause = cause
 	c.state = StateDisconnected
 	c.stateMu.Unlock()
+	// A viewer set after the session ended has no pointer to show.
+	c.cbMu.Lock()
+	c.pointer = nil
+	c.cbMu.Unlock()
 	c.closeDone()
 	c.cancel()
 }

@@ -181,7 +181,7 @@
     "package": ".",
     "run": "^TestPointerCacheBound$",
     "old": "\t\t\tslog.Int(\"cacheIndex\", int(pu.CacheIndex)), slog.Int(\"cacheSize\", len(c.pointerCache)))\n\t\treturn\n",
-    "new": "\t\t\tslog.Int(\"cacheIndex\", int(pu.CacheIndex)), slog.Int(\"cacheSize\", len(c.pointerCache)))\n\t\tif fn := loadCallback(c, &c.onPointer); fn != nil {\n\t\t\tfn(&PointerUpdate{Type: PointerShape, CacheIndex: pu.CacheIndex})\n\t\t}\n\t\treturn\n"
+    "new": "\t\t\tslog.Int(\"cacheIndex\", int(pu.CacheIndex)), slog.Int(\"cacheSize\", len(c.pointerCache)))\n\t\tc.notifyPointer(&PointerUpdate{Type: PointerShape, CacheIndex: pu.CacheIndex})\n\t\treturn\n"
   },
   {
     "name": "Let a nested end close the paint",
@@ -238,5 +238,69 @@
     "run": "^TestPaintReplacedDuringBatch$",
     "old": "\tc.onBeginPaint, c.onEndPaint = begin, end\n",
     "new": "\tc.onBeginPaint = begin\n\t_ = end\n"
+  },
+  {
+    "name": "Give a new pointer callback no current pointer",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestPointerForLateCallback$",
+    "old": "\tif l != nil && current != nil {\n\t\tfn(current)\n",
+    "new": "\tif false && l != nil && current != nil {\n\t\tfn(current)\n"
+  },
+  {
+    "name": "Leave the current pointer unchanged",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestPointerForLateCallback|TestPointerReplacedDuringDelivery)$",
+    "old": "\tc.pointer = u\n",
+    "new": "\t_ = u\n"
+  },
+  {
+    "name": "Deliver a pointer update during a callback's replay",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestPointerDuringReplay$",
+    "old": "\tl.mu.Lock()\n\tdefer l.mu.Unlock()\n\tl.fn(u)\n",
+    "new": "\tl.fn(u)\n"
+  },
+  {
+    "name": "Replay the current pointer without holding the callback's lock",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestPointerDuringReplay$",
+    "old": "\t\tl = &pointerListener{fn: fn}\n\t\tl.mu.Lock()\n\t\tdefer l.mu.Unlock()\n",
+    "new": "\t\tl = &pointerListener{fn: fn}\n"
+  },
+  {
+    "name": "Keep the old session's pointer across a reconnect",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestPointerAfterReconnect$",
+    "old": "\tc.resetPointer()\n",
+    "new": ""
+  },
+  {
+    "name": "Announce the default pointer on every reconnect attempt",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestPointerAfterReconnect$",
+    "old": "\tif current != nil && current.Type != PointerDefault {\n",
+    "new": "\tif current != nil {\n"
+  },
+  {
+    "name": "Announce a default pointer to a session that never showed one",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestPointerAfterReconnect$",
+    "old": "\tif current != nil && current.Type != PointerDefault {\n",
+    "new": "\tif current == nil || current.Type != PointerDefault {\n"
+  },
+  {
+    "name": "Keep the pointer after the session ends",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestPointerAfterClose$",
+    "old": "\tc.cbMu.Lock()\n\tc.pointer = nil\n\tc.cbMu.Unlock()\n",
+    "new": ""
   }
 ]

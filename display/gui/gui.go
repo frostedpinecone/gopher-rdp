@@ -220,6 +220,10 @@ type game struct {
 	// pointers keeps the cursor made for each cached pointer shape by
 	// its cache index, with the update the shape came in.
 	pointers [caps.PointerCacheSize]cachedPointer
+	// cursorMu guards cursor and pointers: OnPointer gives setPointer the
+	// current pointer on the goroutine that registers it, not the
+	// client's receive goroutine.
+	cursorMu sync.Mutex
 
 	// Disconnect detection
 	disconnected atomic.Bool
@@ -490,7 +494,8 @@ type cachedPointer struct {
 // repeats a cached pointer as the update its shape came in, which then
 // reuses the image made for it.
 func (g *game) setPointer(u *rdp.PointerUpdate) {
-	defer g.lockPaint()()
+	g.cursorMu.Lock()
+	defer g.cursorMu.Unlock()
 	switch u.Type {
 	case rdp.PointerNull:
 		g.cursor = cursor{hidden: true}
@@ -695,7 +700,10 @@ func (g *game) Draw(screen *ebiten.Image) {
 		return
 	}
 	screen.DrawImage(g.screen, nil)
-	g.cursor.draw(screen)
+	g.cursorMu.Lock()
+	current := g.cursor
+	g.cursorMu.Unlock()
+	current.draw(screen)
 }
 
 // DrawFinalScreen scales the offscreen buffer to the physical screen:
