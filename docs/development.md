@@ -255,7 +255,10 @@ and run it again.
 - [Bitmap cases](../scripts/mutants/bitmap-tests.json) check surface limits,
   NSCodec row padding and ClearCodec layers, glyphs and column caches.
 - [Bulk compression cases](../scripts/mutants/bulk-tests.json) check MPPC
-  dictionary limits, ZGFX segment sizes, bit counts and overlapping matches.
+  dictionary limits and literal runs, ZGFX package tags, sizes and buffer
+  reuse, bit counts and overlapping matches. The [graphics channel test](../client_channels_test.go)
+  replays a drawing command after an incomplete message and checks recovery
+  on a new channel.
 - [Client and protocol cases](../scripts/mutants/client-protocol-tests.json)
   cover profile flags, frame acknowledgements, camera samples and Unix baud rates.
 - [Clipboard cases](../scripts/mutants/cliprdr-tests.json) check request
@@ -421,8 +424,9 @@ and run it again.
   complete a retry after a dropped TLS handshake. `FuzzSessionOutcome`
   checks which Share Data messages signal a server disconnect.
 - [Receive path cases](../scripts/mutants/client-receive-tests.json)
-  check static virtual channel reassembly and its limits, bulk
-  compression, fast-path fragments, the receive loop's dispatch, the
+  check static virtual channel reassembly and its limits, compressed
+  bitmap pixels, history flushes across paths, Share Data lengths before
+  and after the Font Map, fast-path fragments, the receive loop's dispatch, the
   pointer cache's bound, and the [current pointer](../client_pointer_test.go)
   a late callback gets, its order with live updates, its reset on
   reconnect and its clear when the session ends.

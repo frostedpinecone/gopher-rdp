@@ -406,5 +406,85 @@
     "run": "^FuzzDecompress$",
     "old": "d.history[d.historyIdx] = b",
     "new": "d.history[d.historyIdx] = 0"
+  },
+  {
+    "name": "Clear only the small MPPC window",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestWindowSwitch$",
+    "old": "clear(d.hist[:])",
+    "new": "clear(d.hist[:8192])"
+  },
+  {
+    "name": "Allow a switch to an exhausted small window by moving to the front",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestWindowSwitch$",
+    "old": "if d.off > len(window) {\n\t\td.Invalidate()\n\t\treturn nil, errDecompress",
+    "new": "if d.off > len(window) {\n\t\td.off = 0"
+  },
+  {
+    "name": "Change the final shortcut literal",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestSegmentPackage$",
+    "old": "{0b11111111, 8, 0, 0x66, 0}",
+    "new": "{0b11111111, 8, 0, 0x67, 0}"
+  },
+  {
+    "name": "Shift the second distance range",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestHistoryAfterError$",
+    "old": "{0b10010, 5, 1, 32, 7}",
+    "new": "{0b10010, 5, 1, 33, 7}"
+  },
+  {
+    "name": "Rely only on the final multipart output length",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestHistoryAfterError$",
+    "old": " || size > maxDecompressedSize",
+    "new": ""
+  },
+  {
+    "name": "Reallocate an empty output buffer with the same capacity",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestDecompressBufferReuse$",
+    "old": "dst = dst[:0]",
+    "new": "if len(dst) == 0 { dst = make([]byte, 0, cap(dst)) }\n\tdst = dst[:0]"
+  },
+  {
+    "name": "Skip the high bit of the last byte in a literal word",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestLiteralPrefix$",
+    "old": "0x8080808080808080",
+    "new": "0x0080808080808080"
+  },
+  {
+    "name": "Continue reading a failed MPPC window",
+    "file": "protocol/mppc/mppc.go",
+    "package": "./protocol/mppc",
+    "run": "^TestFailedPacketHistory$",
+    "old": "if d.needsFlush {",
+    "new": "if false && d.needsFlush {"
+  },
+  {
+    "name": "Accept an unrelated compression package",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": "./protocol/zgfx",
+    "run": "^TestSegmentPackage$",
+    "old": "if seg[0]&0x0f != 4 {",
+    "new": "if false && seg[0]&0x0f != 4 {"
+  },
+  {
+    "name": "Keep decoding after an incomplete graphics message",
+    "file": "protocol/zgfx/zgfx.go",
+    "package": ".",
+    "run": "^TestGraphicsChannelHistory$",
+    "old": "d.needsReset = err != nil",
+    "new": "d.needsReset = false"
   }
 ]

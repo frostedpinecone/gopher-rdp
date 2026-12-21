@@ -196,8 +196,8 @@
     "file": "client.go",
     "package": ".",
     "run": "^TestFinalization$",
-    "old": "\tpayload, _ = c.bulkDecompress(c.logPdu, payload, hdr.CompressedType)\n",
-    "new": "\tif p, ok := c.bulkDecompress(c.logPdu, payload, hdr.CompressedType); ok {\n\t\tpayload = p\n\t}\n"
+    "old": "decoded, ok := c.bulkDecompress(c.logPdu, payload, hdr.CompressedType)\n\tif !ok {\n\t\treturn nil",
+    "new": "decoded, ok := c.bulkDecompress(c.logPdu, payload, hdr.CompressedType)\n\tif !ok {\n\t\treturn payload"
   },
   {
     "name": "Send the connect-time toggle keys on",

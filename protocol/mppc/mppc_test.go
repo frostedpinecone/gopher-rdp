@@ -91,6 +91,80 @@ func TestPacketHistory(t *testing.T) {
 	}
 }
 
+// TestFailedPacketHistory checks that neither a cursor reset nor raw data
+// makes a failed dictionary usable. Only a flush can resume compression.
+func TestFailedPacketHistory(t *testing.T) {
+	for _, tc := range []struct {
+		flags byte
+		match []byte // distance zero, length three
+	}{
+		{0x60, []byte{0xf0, 0}},
+		{0x61, []byte{0xf8, 0}},
+	} {
+		for _, tail := range []byte{0x80, 0xf0} { // truncated literal or match
+			var d Decompressor
+			got, err := d.Decompress([]byte("ABC"), tc.flags)
+			if err != nil || string(got) != "ABC" {
+				t.Fatalf("seed returned %q, %v", got, err)
+			}
+			got, err = d.Decompress([]byte{'X', 'Y', 'Z', tail}, tc.flags)
+			if err == nil || got != nil {
+				t.Fatalf("accepted incomplete token %#x after literals", tail)
+			}
+			if got, err = d.Decompress([]byte("raw"), 0); err != nil || string(got) != "raw" {
+				t.Fatalf("raw packet returned %q, %v", got, err)
+			}
+			if got, err = d.Decompress(tc.match, tc.flags); err == nil || got != nil {
+				t.Errorf("flags %#x, tail %#x reused rejected data %q", tc.flags, tail, got)
+			}
+			got, err = d.Decompress(tc.match, tc.flags|0x80)
+			if err != nil || !bytes.Equal(got, []byte{0, 0, 0}) {
+				t.Fatalf("match with flush returned %x, %v", got, err)
+			}
+		}
+	}
+}
+
+// TestWindowSwitch checks the cursor and the high end of a large dictionary
+// when a small-window packet fails and a raw flush restores the stream.
+func TestWindowSwitch(t *testing.T) {
+	var d Decompressor
+	seed := append(make([]byte, 8192), 'A', 'B', 'C')
+	if got, err := d.Decompress(seed, 0x61); err != nil || !bytes.Equal(got, seed) {
+		t.Fatalf("large-window setup returned %d bytes, %v", len(got), err)
+	}
+	if got, err := d.Decompress([]byte{'a'}, 0x20); err == nil || got != nil || d.off != len(seed) {
+		t.Fatalf("small-window switch returned %q, %v, cursor %d", got, err, d.off)
+	}
+	if got, err := d.Decompress([]byte("raw"), 0x80); err != nil || string(got) != "raw" || d.off != 0 {
+		t.Fatalf("raw flush returned %q, %v, cursor %d", got, err, d.off)
+	}
+	// Match the old ABC at position 8192 using distance zero.
+	body := append(make([]byte, 8192), 0xf8, 0)
+	if got, err := d.Decompress(body, 0x21); err != nil || !bytes.Equal(got, make([]byte, len(seed))) {
+		t.Fatalf("large-window match after flush returned %d bytes, %v, tail %x", len(got), err, d.hist[8192:8195])
+	}
+}
+
+// TestLiteralPrefix checks the switch to a nine-bit literal at every byte
+// in the second word, both with space to spare and at the small window end.
+func TestLiteralPrefix(t *testing.T) {
+	for n := 8; n < 16; n++ {
+		low := bytes.Repeat([]byte{0x7f}, n)
+		// Seven zero literals keep the second word full at every offset.
+		body := append(bytes.Clone(low), 0xb3, 0x80, 0, 0, 0, 0, 0, 0, 0)
+		want := append(bytes.Clone(low), 0xe7, 0, 0, 0, 0, 0, 0, 0)
+		for _, start := range []int{0, 8192 - len(want)} {
+			d := Decompressor{off: start}
+			d.hist[8192] = 0x77
+			got, err := d.Decompress(body, 0x20)
+			if err != nil || !bytes.Equal(got, want) || d.off != start+len(want) || d.hist[8192] != 0x77 {
+				t.Fatalf("after %d low literals got %x, %v, cursor %d", n, got, err, d.off)
+			}
+		}
+	}
+}
+
 // TestOffsetRanges checks each prefix against a known three-byte match.
 func TestOffsetRanges(t *testing.T) {
 	for _, tc := range []struct {
@@ -150,7 +224,8 @@ func TestWindowEnd(t *testing.T) {
 		if out, err := d.Decompress([]byte{'Y'}, tc.flags); err == nil || out != nil || d.off != tc.size {
 			t.Fatalf("window %d accepted a literal past the end", tc.size)
 		}
-		d.off = tc.size - 2
+		// Check the overlong match independently of the failed literal.
+		d = Decompressor{off: tc.size - 2}
 		d.hist[d.off] = 0x77
 		out, err := d.Decompress(tc.match, tc.flags)
 		if err == nil || out != nil || d.off != tc.size-2 || d.hist[d.off] != 0x77 {

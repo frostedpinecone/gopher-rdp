@@ -664,6 +664,64 @@ func graphicsWorkers(t *testing.T) int {
 	return bytes.Count(stacks.Bytes(), []byte("egfx.(*Handler).ackWorker("))
 }
 
+// TestGraphicsChannelHistory replays a Create Surface command by distance.
+// Only a complete message can supply it. Reopening starts a new history.
+func TestGraphicsChannelHistory(t *testing.T) {
+	const name = "Microsoft::Windows::RDS::Graphics"
+	create := []byte{9, 0, 0, 0, 15, 0, 0, 0, 3, 0, 1, 0, 1, 0, 0x20}
+	multipart := slices.Concat([]byte{0xe1, 1, 0, 15, 0, 0, 0, 16, 0, 0, 0, 4}, create)
+	wrongSize := bytes.Clone(multipart)
+	wrongSize[3]++
+	two := bytes.Clone(multipart)
+	two[1] = 2
+	for _, tc := range []struct {
+		name string
+		data []byte
+		ok   bool
+	}{
+		{"complete", multipart, true},
+		{"wrong size", wrongSize, false},
+		{"short segment", slices.Concat(two, []byte{2, 0, 0, 0, 4}), false},
+		{"incomplete token", slices.Concat(two, []byte{3, 0, 0, 0, 0x24, 0x20, 0}), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newDynamicSession(t, nil)
+			defer s.c.closeHandlers()
+			open := func() {
+				if code, _ := s.create(7, name); code != 0 || s.c.egfxHandler == nil {
+					t.Fatalf("opening graphics channel returned %#x", code)
+				}
+			}
+			send := func(data []byte) { s.send(slices.Concat([]byte{0x30, 7}, data)) }
+			check := func(step string, want bool) {
+				t.Helper()
+				surfaces := s.c.egfxHandler.DumpSurfaces()
+				if _, got := surfaces[3]; got != want {
+					t.Fatalf("%s: surface 3 present=%t, want %t", step, got, want)
+				}
+			}
+			open()
+			send(multipart)
+			check("initial command", true)
+			remove := []byte{0xe0, 4, 10, 0, 0, 0, 10, 0, 0, 0, 3, 0}
+			send(remove)
+			check("initial deletion", false)
+			send(tc.data)
+			check("multipart command", tc.ok)
+			send(remove)
+			check("before replay", false)
+			// Distance 25 spans the Create (15) and Delete (10) commands.
+			send([]byte{0xe0, 0x24, 0x8e, 0x77, 0})
+			check("history match", tc.ok)
+			s.send([]byte{dvc.CmdClose << 4, 7})
+			open()
+			check("fresh channel", false)
+			send(multipart)
+			check("after reopen", true)
+		})
+	}
+}
+
 // TestGraphicsChannelWorker counts the graphics pipeline's ACK workers
 // as its channels open and close. Closing a channel stops its worker and
 // clears its handler, a second channel replaces the first one's, the

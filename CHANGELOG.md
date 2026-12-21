@@ -668,6 +668,15 @@
   so when the new server's offer left it out, colors came out wrong:
   an opaque rectangle the old session drew at 16 bpp stayed 16-bit on a
   connection that a fresh client would draw at 32.
+- Fixed stale pixels after a failed compressed update. The client now
+  drops interrupted fast-path bitmaps, checks compressed Share Data
+  lengths and honors MPPC history flushes even on raw packets. After a
+  decoding error, MPPC waits for a flush before accepting compressed
+  data again. Long runs of literal bytes decode faster.
+- The graphics channel now checks the RDP 8.0 package on every ZGFX
+  segment. After a decompression error, graphics updates on that
+  channel stop until a new channel opens. This prevents a later
+  command from replaying part of the rejected message.
 - A browser tab that connects to a server choosing another desktop size
   takes that size before its first frame and asks for a redraw of the
   whole desktop. It kept the size it asked for, so the server drew past

@@ -2,6 +2,7 @@
 package mppc
 
 import (
+	"encoding/binary"
 	"errors"
 	"slices"
 
@@ -38,18 +39,31 @@ const dictSize = 64 << 10
 // errDecompress indicates invalid MPPC data or a history overflow.
 var errDecompress = errors.New("mppc: decompression error")
 
+// errNeedsFlush indicates that the peer's history is no longer known.
+var errNeedsFlush = errors.New("mppc: waiting for a history flush")
+
 // Decompressor maintains one MPPC history across successive packets.
 type Decompressor struct {
-	hist [dictSize]byte
-	off  int
+	hist       [dictSize]byte
+	off        int
+	needsFlush bool
+}
+
+// Invalidate suspends compressed decoding after a lost packet. Raw packets
+// can still be delivered. A cursor reset alone retains the old dictionary.
+func (d *Decompressor) Invalidate() {
+	d.needsFlush = true
 }
 
 // Decompress expands one MPPC packet according to its compression flags.
 // An uncompressed payload is returned unchanged. Compressed output is a
-// separate slice that remains valid after subsequent calls.
+// separate slice that remains valid after subsequent calls. After an error,
+// compressed packets are rejected until a raw or compressed packet carries
+// [FlagFlush].
 func (d *Decompressor) Decompress(data []byte, ctype byte) ([]byte, error) {
 	if ctype&FlagFlush != 0 {
 		clear(d.hist[:])
+		d.needsFlush = false
 	}
 	if ctype&(FlagReset|FlagFlush) != 0 {
 		d.off = 0
@@ -57,7 +71,11 @@ func (d *Decompressor) Decompress(data []byte, ctype byte) ([]byte, error) {
 	if ctype&FlagCompressed == 0 {
 		return data, nil
 	}
+	if d.needsFlush {
+		return nil, errNeedsFlush
+	}
 	if ctype&0x0f > TypeRDP5 {
+		d.Invalidate()
 		return nil, errDecompress
 	}
 	if len(data) == 0 {
@@ -69,25 +87,37 @@ func (d *Decompressor) Decompress(data []byte, ctype byte) ([]byte, error) {
 		window = window[:8<<10]
 	}
 	if d.off > len(window) {
+		d.Invalidate()
 		return nil, errDecompress
 	}
 	start := d.off
 	end, ok := decode(window, start, data)
 	if !ok {
+		// In-place decoding may have already overwritten earlier bytes.
+		d.Invalidate()
 		return nil, errDecompress
 	}
 	d.off = end
 	return slices.Clone(window[start:end]), nil
 }
 
+// literalPrefix counts byte-aligned low literals up to the first high bit.
+func literalPrefix(data []byte) int {
+	n := 0
+	for len(data)-n >= 8 && binary.LittleEndian.Uint64(data[n:])&0x8080808080808080 == 0 {
+		n += 8
+	}
+	for n < len(data) && data[n] < 0x80 {
+		n++
+	}
+	return n
+}
+
 // decode appends literals and matches without wrapping the write cursor.
 // At most seven zero padding bits may follow the final token.
 func decode(window []byte, pos int, data []byte) (int, bool) {
 	// Leading low literals are already byte-aligned.
-	n := 0
-	for n < min(len(data), len(window)-pos) && data[n] < 0x80 {
-		n++
-	}
+	n := literalPrefix(data[:min(len(data), len(window)-pos)])
 	pos += copy(window[pos:], data[:n])
 	r, ok := bulk.NewReader(data[n:], 0)
 	if !ok {

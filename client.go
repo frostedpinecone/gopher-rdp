@@ -1831,13 +1831,37 @@ func (c *Client) decodeSharePDU(data []byte) (control uint16, kind uint8, payloa
 	if err != nil {
 		return 0, 0, nil, err
 	}
-	payload, _ = c.bulkDecompress(c.logPdu, payload, hdr.CompressedType)
+	payload = c.shareDataPayload(sc.TotalLength, hdr, payload)
 	if hdr.PDUType2 == pdu.PDUType2SetErrorInfo && len(payload) >= 4 {
 		if code := binary.LittleEndian.Uint32(payload); code != 0 {
 			return 0, 0, nil, fmt.Errorf("%w: server error info: 0x%08X (%s)", ErrDisconnected, code, pdu.ErrorInfoName(code))
 		}
 	}
 	return sc.PDUType, hdr.PDUType2, payload, nil
+}
+
+// shareDataPayload checks both wire lengths before expanding a compressed
+// packet and its expanded length before allowing dispatch. All three lengths
+// include the Share Control and Share Data headers (MS-RDPBCGR 2.2.8.1.1.1.2).
+func (c *Client) shareDataPayload(total uint16, hdr pdu.ShareDataHeader, payload []byte) []byte {
+	compressed := hdr.CompressedType&mppc.FlagCompressed != 0
+	if compressed && (total != hdr.CompressedLength || int(total) != pdu.ShareDataOverhead+len(payload)) {
+		c.mppcDecomp.Invalidate()
+		c.logPdu.LogAttrs(context.Background(), slog.LevelWarn, "invalid compressed Share Data length",
+			slog.Int("total", int(total)), slog.Int("compressed", int(hdr.CompressedLength)), slog.Int("payload", len(payload)))
+		return nil
+	}
+	decoded, ok := c.bulkDecompress(c.logPdu, payload, hdr.CompressedType)
+	if !ok {
+		return nil
+	}
+	if compressed && int(hdr.UncompressedLength) != pdu.ShareDataOverhead+len(decoded) {
+		c.mppcDecomp.Invalidate()
+		c.logPdu.LogAttrs(context.Background(), slog.LevelWarn, "invalid expanded Share Data length",
+			slog.Int("uncompressed", int(hdr.UncompressedLength)), slog.Int("payload", len(decoded)))
+		return nil
+	}
+	return decoded
 }
 
 // receiveLoop reads server PDUs in a background goroutine and dispatches them.
@@ -2497,6 +2521,7 @@ func (c *Client) handleFastPathPDU(actionByte byte, data []byte) {
 		var err error
 		data, err = c.crypto.DecryptFastPath(data)
 		if err != nil {
+			c.discardFastPathPDU()
 			c.logSec.LogAttrs(context.Background(), slog.LevelError, "fast-path decrypt error", slog.Any("err", err))
 			return
 		}
@@ -2504,6 +2529,7 @@ func (c *Client) handleFastPathPDU(actionByte byte, data []byte) {
 
 	updates, err := fastpath.DecodeUpdates(c.logFp, data)
 	if err != nil {
+		c.discardFastPathPDU()
 		c.logFp.LogAttrs(context.Background(), slog.LevelError, "fast-path decode error", slog.Any("err", err))
 		return
 	}
@@ -2518,8 +2544,17 @@ func (c *Client) handleFastPathPDU(actionByte byte, data []byte) {
 		// MPPC bulk decompression (MS-RDPBCGR 3.1.8.4.1)
 		if data, ok := c.bulkDecompress(c.logFp, u.Data, u.CompressionFlags); ok {
 			c.reassembleFastPath(u.Code, u.Frag, data)
+		} else {
+			c.fragBuf = c.fragBuf[:0]
 		}
 	}
+}
+
+// discardFastPathPDU drops a pending update when the lost packet could
+// contain both a continuation and changes to the shared MPPC history.
+func (c *Client) discardFastPathPDU() {
+	c.fragBuf = c.fragBuf[:0]
+	c.mppcDecomp.Invalidate()
 }
 
 // bulkDecompress expands MPPC-compressed data (MS-RDPBCGR 3.1.8.4) and
@@ -2527,20 +2562,22 @@ func (c *Client) handleFastPathPDU(actionByte byte, data []byte) {
 // compression, which the client does not support, and for corrupt data:
 // the caller must drop the PDU.
 func (c *Client) bulkDecompress(log *slog.Logger, data []byte, flags uint8) ([]byte, bool) {
-	if flags&mppc.FlagCompressed == 0 {
+	if flags == 0 {
 		return data, true
-	}
-	if flags&0x0F > mppc.TypeRDP5 {
-		log.LogAttrs(context.Background(), slog.LevelWarn, "unsupported bulk compression type", util.Hex2("ctype", flags))
-		return nil, false
 	}
 	decompressed, err := c.mppcDecomp.Decompress(data, flags)
 	if err != nil {
+		if flags&0x0F > mppc.TypeRDP5 {
+			log.LogAttrs(context.Background(), slog.LevelWarn, "unsupported bulk compression type", util.Hex2("ctype", flags))
+			return nil, false
+		}
 		log.LogAttrs(context.Background(), slog.LevelError, "MPPC decompress error", slog.Any("err", err))
 		return nil, false
 	}
-	log.LogAttrs(context.Background(), slog.LevelDebug, "MPPC decompressed",
-		slog.Int("compressed", len(data)), slog.Int("decompressed", len(decompressed)))
+	if flags&mppc.FlagCompressed != 0 {
+		log.LogAttrs(context.Background(), slog.LevelDebug, "MPPC decompressed",
+			slog.Int("compressed", len(data)), slog.Int("decompressed", len(decompressed)))
+	}
 	return decompressed, true
 }
 

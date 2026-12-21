@@ -58,12 +58,20 @@ pass-through independently.
 - [ClearCodec](../protocol/clearcodec/) can invoke
   [NSCodec](../protocol/nscodec/) for subregions.
 - [MPPC](../protocol/mppc/) expands RDP 4.0 and 5.0 compressed payloads
-  on the slow and fast paths. The [client](../client.go) shares one
-  compression history across both paths and drops PDUs that use RDP 6.0
-  or 6.1 bulk compression, which it does not support.
+  on the slow and fast paths. The [client](../client.go) does not request
+  session compression. If a server uses it, both paths share one history.
+  For compressed Share Data, the wire and expanded lengths include
+  both headers (18 bytes). A length mismatch, unsupported compression
+  (including RDP 6.0 and 6.1) or failed decode suspends compressed updates
+  until a packet carries `PACKET_FLUSHED`. Raw updates can still draw and
+  carry that flush. Losing a fast-path fragment drops the pending update.
 - [ZGFX](../protocol/zgfx/) expands single and multipart RDP 8.0 messages
   before the [graphics handler](../protocol/egfx/egfx.go) reads individual
-  graphics commands. Both decoders use the
+  graphics commands. Each segment must identify package 4. After a decode
+  error, the handler ignores further messages on that channel. Reconnect
+  if the server does not open a new graphics channel. Direct decoder
+  callers must discard partial output and call `Reset` only when the
+  sender also starts a fresh stream. Both decoders use the
   [bulk compression helpers](../protocol/internal/bulk/) to read match
   lengths and copy overlapping runs.
 - [Bitmap decoding](../protocol/rle/) handles interleaved RLE for 8-, 15-,
@@ -131,6 +139,8 @@ message that grows past it. Unfinished messages may declare up to
 - [Microsoft Windows protocol specifications](https://learn.microsoft.com/en-us/openspecs/windows_protocols/)
 - [MS-RDPBCGR core RDP specification](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/)
 - [MPPC history and compression flags](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/18a7c190-a540-43b3-bb55-98846dd5d16d)
+- [Share Data packet lengths](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/4b5d4c0d-a657-41e9-9c69-d58632f46d31)
+- [RDP 8.0 segment header](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/bfb13bde-5315-4e08-ba8c-3cb30e9571d8)
 - [RDP 8.0 bulk compression limits](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/2681e919-443d-4689-a1c6-9af4bfcc1d5a)
 - [Primary order state, flags and bounds](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/23f766d4-8343-4e6b-8281-071ddccc0272)
 - [GlyphIndex field widths](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/8e906465-a1da-4d06-91db-54beb7827381)

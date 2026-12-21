@@ -3,7 +3,7 @@
     "name": "Read a header shorter than eight bytes",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "\tif len(data) < 8 {\n\t\treturn\n\t}\n\ttotal, flags :=",
     "new": "\tif len(data) < 7 {\n\t\treturn\n\t}\n\ttotal, flags :="
   },
@@ -11,7 +11,7 @@
     "name": "Keep a partial message when another starts",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "\t\tc.dropMessage(channelID)\n\t\tif last {\n\t\t\treturn chunk, true",
     "new": "\t\tif last {\n\t\t\treturn chunk, true"
   },
@@ -19,7 +19,7 @@
     "name": "Start a message from a single chunk",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "\t\tif last {\n\t\t\treturn chunk, true\n\t\t}\n",
     "new": "\t\tif false && last {\n\t\t\treturn chunk, true\n\t\t}\n"
   },
@@ -27,7 +27,7 @@
     "name": "Allow one byte past the declared length",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "if len(m.data)+len(chunk) > m.total {",
     "new": "if len(m.data)+len(chunk) > m.total+1 {"
   },
@@ -35,7 +35,7 @@
     "name": "Refuse a message of exactly the declared length",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "if len(m.data)+len(chunk) > m.total {",
     "new": "if len(m.data)+len(chunk) >= m.total {"
   },
@@ -43,7 +43,7 @@
     "name": "Forget middle chunks",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "\tif !last {\n\t\tc.vcReassembly[channelID] = m\n\t\treturn nil, false",
     "new": "\tif !last {\n\t\t_ = m\n\t\treturn nil, false"
   },
@@ -51,7 +51,7 @@
     "name": "Keep the finished message reserved",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "\tc.dropMessage(channelID)\n\treturn m.data, true",
     "new": "\treturn m.data, true"
   },
@@ -59,7 +59,7 @@
     "name": "Allow a message one byte over 64 MiB",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "if total > maxChannelMessage ||",
     "new": "if total > maxChannelMessage+1 ||"
   },
@@ -67,7 +67,7 @@
     "name": "Allow a fifth 64 MiB message",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "c.vcReassemblyTotal+int(total) > maxChannelPending {",
     "new": "c.vcReassemblyTotal+int(total) > maxChannelPending+maxChannelMessage {"
   },
@@ -75,7 +75,7 @@
     "name": "Count received bytes instead of declared ones",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "\tc.vcReassemblyTotal += int(total)\n",
     "new": "\tc.vcReassemblyTotal += len(chunk)\n"
   },
@@ -83,7 +83,7 @@
     "name": "Keep dropped messages reserved",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit)$",
     "old": "\t\tc.vcReassemblyTotal -= m.total\n",
     "new": "\t\tc.vcReassemblyTotal -= min(m.total, 0)\n"
   },
@@ -91,23 +91,87 @@
     "name": "Read unsupported compression as plain data",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
-    "old": "\tif flags&mppc.FlagCompressed == 0 {\n\t\treturn data, true\n\t}",
-    "new": "\tif flags&mppc.FlagCompressed == 0 || flags&0x0F > mppc.TypeRDP5 {\n\t\treturn data, true\n\t}"
+    "run": "^TestSlowPathUnsupportedCompression$",
+    "old": "\tif flags == 0 {\n\t\treturn data, true\n\t}",
+    "new": "\tif flags == 0 || flags&0x0F > mppc.TypeRDP5 {\n\t\treturn data, true\n\t}"
   },
   {
     "name": "Read undecodable MPPC data as plain data",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^TestSlowPathUnsupportedCompression$",
     "old": "\t\tlog.LogAttrs(context.Background(), slog.LevelError, \"MPPC decompress error\", slog.Any(\"err\", err))\n\t\treturn nil, false",
     "new": "\t\tlog.LogAttrs(context.Background(), slog.LevelError, \"MPPC decompress error\", slog.Any(\"err\", err))\n\t\treturn data, true"
+  },
+  {
+    "name": "Skip compressed fast-path updates",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestFastPathCompressedBitmap$",
+    "old": "if data, ok := c.bulkDecompress(c.logFp, u.Data, u.CompressionFlags); ok {",
+    "new": "if u.CompressionFlags&mppc.FlagCompressed != 0 { continue }\n\t\tif data, ok := c.bulkDecompress(c.logFp, u.Data, u.CompressionFlags); ok {"
+  },
+  {
+    "name": "Ignore raw history flags",
+    "file": "client.go",
+    "package": ".",
+    "run": "^(TestBulkHistoryAcrossPaths|TestBulkRawFlush)$",
+    "old": "if flags == 0 {\n\t\treturn data, true",
+    "new": "if flags&mppc.FlagCompressed == 0 {\n\t\treturn data, true"
+  },
+  {
+    "name": "Keep a prefix after a failed fragment",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestFastPathInterruptedBitmap$",
+    "old": "c.reassembleFastPath(u.Code, u.Frag, data)\n\t\t} else {\n\t\t\tc.fragBuf = c.fragBuf[:0]",
+    "new": "c.reassembleFastPath(u.Code, u.Frag, data)"
+  },
+  {
+    "name": "Keep history after a truncated fast-path packet",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestFastPathInterruptedBitmap$",
+    "old": "c.fragBuf = c.fragBuf[:0]\n\tc.mppcDecomp.Invalidate()",
+    "new": "c.fragBuf = c.fragBuf[:0]"
+  },
+  {
+    "name": "Ignore compressed packet length",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCompressedShareLengths$",
+    "old": "total != hdr.CompressedLength || ",
+    "new": ""
+  },
+  {
+    "name": "Trust matching wire lengths without checking the input",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCompressedShareLengths$",
+    "old": " || int(total) != pdu.ShareDataOverhead+len(payload)",
+    "new": ""
+  },
+  {
+    "name": "Ignore expanded packet length",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCompressedShareLengths$",
+    "old": "if compressed && int(hdr.UncompressedLength)",
+    "new": "if false && compressed && int(hdr.UncompressedLength)"
+  },
+  {
+    "name": "Keep history from a wrong expanded length",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestCompressedShareLengths$",
+    "old": "pdu.ShareDataOverhead+len(decoded) {\n\t\tc.mppcDecomp.Invalidate()",
+    "new": "pdu.ShareDataOverhead+len(decoded) {"
   },
   {
     "name": "Forget the code of a fragmented update",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^(TestFastPathFragmentsAfterDispatch|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_OrphanFragments)$",
     "old": "\t\tc.fragCode = code\n",
     "new": "\t\t_ = code\n"
   },
@@ -115,7 +179,7 @@
     "name": "Dispatch fragments without a first one",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^(TestFastPathFragmentsAfterDispatch|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_OrphanFragments)$",
     "old": "\tif len(c.fragBuf) == 0 {\n\t\treturn // no FragFirst seen\n\t}",
     "new": "\tif false && len(c.fragBuf) == 0 {\n\t\treturn // no FragFirst seen\n\t}"
   },
@@ -123,7 +187,7 @@
     "name": "Refuse an update of exactly 64 MiB",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^TestFastPathReassemblyLimit$",
     "old": "if len(c.fragBuf)+len(data) > maxFragReassembly {",
     "new": "if len(c.fragBuf)+len(data) >= maxFragReassembly {"
   },
@@ -131,7 +195,7 @@
     "name": "Allow one byte past 64 MiB",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^TestFastPathReassemblyLimit$",
     "old": "if len(c.fragBuf)+len(data) > maxFragReassembly {",
     "new": "if len(c.fragBuf)+len(data) > maxFragReassembly+1 {"
   },
@@ -139,7 +203,7 @@
     "name": "Keep a dropped reassembly",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^TestFastPathReassemblyLimit$",
     "old": "\t\tc.fragBuf = c.fragBuf[:0]\n\t\treturn\n\t}\n\tc.fragBuf = append(c.fragBuf, data...)",
     "new": "\t\treturn\n\t}\n\tc.fragBuf = append(c.fragBuf, data...)"
   },
@@ -147,7 +211,7 @@
     "name": "Keep a dispatched reassembly",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^(TestFastPathFragmentsAfterDispatch|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_OrphanFragments)$",
     "old": "\t\tc.dispatchFastPathUpdate(c.fragCode, c.fragBuf)\n\t\tc.fragBuf = c.fragBuf[:0]",
     "new": "\t\tc.dispatchFastPathUpdate(c.fragCode, c.fragBuf)"
   },
@@ -155,7 +219,7 @@
     "name": "Read on after a Disconnect Provider Ultimatum",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^TestReceiveLoopDispatch$",
     "old": "if errors.Is(err, ErrDisconnected) {\n\t\t\treturn err\n\t\t}",
     "new": "if false && errors.Is(err, ErrDisconnected) {\n\t\t\treturn err\n\t\t}"
   },
@@ -163,7 +227,7 @@
     "name": "Treat the I/O channel as a virtual channel",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^TestReceiveLoopDispatch$",
     "old": "\t\tif channelID != c.ioChannelID {\n\t\t\tc.handleVirtualChannelData(channelID, userData)\n\t\t\treturn nil",
     "new": "\t\tif channelID == c.ioChannelID {\n\t\t\tc.handleVirtualChannelData(channelID, userData)\n\t\t\treturn nil"
   },
@@ -171,7 +235,7 @@
     "name": "End the loop without reporting the disconnect",
     "file": "client.go",
     "package": ".",
-    "run": "^(TestStaticChannelReassembly|TestStaticChannelMemoryLimit|TestSlowPathUnsupportedCompression|TestFastPathReassemblyLimit|TestFastPathFragmentsAfterDispatch|TestReceiveLoopDispatch|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_OrphanFragments|TestHandleFastPathPDU_BufferReuse)$",
+    "run": "^TestReceiveLoopDispatch$",
     "old": "\t\t\tif err := c.handleSlowPathPacket(data); err != nil {\n\t\t\t\tc.handleDisconnect(err)\n\t\t\t\treturn",
     "new": "\t\t\tif err := c.handleSlowPathPacket(data); err != nil {\n\t\t\t\treturn"
   },

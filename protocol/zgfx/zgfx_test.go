@@ -15,6 +15,7 @@ func TestDecompressOutputLimits(t *testing.T) {
 		src[0] = 0xe1
 		src[1] = 1 // one empty segment
 		src[7] = 1
+		src[11] = 4
 		binary.LittleEndian.PutUint32(src[3:7], size)
 		var d Decompressor
 		out, err := d.Decompress(nil, src)
@@ -25,6 +26,7 @@ func TestDecompressOutputLimits(t *testing.T) {
 	for _, size := range []int{maxSegmentSize, maxSegmentSize + 1} {
 		src := make([]byte, 2+size)
 		src[0] = 0xe0
+		src[1] = 4
 		var d Decompressor
 		_, err := d.Decompress(nil, src)
 		if (err != nil) != (size > maxSegmentSize) {
@@ -33,7 +35,7 @@ func TestDecompressOutputLimits(t *testing.T) {
 	}
 	// A distance-one match with an overflowing unary length must stop early.
 	bits := "1000100001" + strings.Repeat("1", 70) + "0" + strings.Repeat("0", 72)
-	src := []byte{0xe0, 0x20}
+	src := []byte{0xe0, 0x24}
 	for i := 0; i < len(bits); i += 8 {
 		var b byte
 		for j := 0; j < 8 && i+j < len(bits); j++ {
@@ -50,11 +52,11 @@ func TestDecompressOutputLimits(t *testing.T) {
 
 // TestDecompressUncompressedSingle checks raw history.
 func TestDecompressUncompressedSingle(t *testing.T) {
-	// Single segment, uncompressed: descriptor=0xE0, flags=0x00 (no COMPRESSED bit)
+	// Single segment, uncompressed RDP 8.0.
 	payload := []byte{0x48, 0x65, 0x6C, 0x6C, 0x6F} // "Hello"
 	src := make([]byte, 0, 1+1+len(payload))
 	src = append(src, 0xE0) // single segment descriptor
-	src = append(src, 0x00) // flags: not compressed
+	src = append(src, 0x04) // flags: not compressed
 	src = append(src, payload...)
 
 	d := &Decompressor{}
@@ -77,8 +79,8 @@ func TestDecompressUncompressedSingle(t *testing.T) {
 // TestDecompressMultipartUncompressed joins raw segments.
 func TestDecompressMultipartUncompressed(t *testing.T) {
 	// Multipart with 2 uncompressed segments
-	seg1 := []byte{0x00, 0x41, 0x42} // flags=0x00 uncompressed, "AB"
-	seg2 := []byte{0x00, 0x43, 0x44} // flags=0x00 uncompressed, "CD"
+	seg1 := []byte{0x04, 0x41, 0x42} // uncompressed "AB"
+	seg2 := []byte{0x04, 0x43, 0x44} // uncompressed "CD"
 
 	src := make([]byte, 0, 64)
 	src = append(src, 0xE1) // multipart descriptor
@@ -114,7 +116,7 @@ func TestDecompressCompressedLiteral(t *testing.T) {
 	// Padding = 7 bits
 
 	seg := []byte{
-		0x20,       // flags: COMPRESSED (bit 5 set)
+		0x24,       // flags: COMPRESSED (bit 5 set)
 		0x20, 0x80, // compressed data: literal 'A' in 9 bits + 7 padding
 		7, // padding bits
 	}
@@ -139,7 +141,7 @@ func TestDecompressCompressedShortcutLiteral(t *testing.T) {
 	// Padding = 3 bits
 
 	seg := []byte{
-		0x20, // flags: COMPRESSED
+		0x24, // flags: COMPRESSED
 		0xC0, // compressed data: 11000 + 3 padding bits
 		3,    // padding bits
 	}
@@ -158,7 +160,7 @@ func TestDecompressCompressedShortcutLiteral(t *testing.T) {
 
 // TestDecompressBufferReuse checks caller storage.
 func TestDecompressBufferReuse(t *testing.T) {
-	seg := []byte{0x00, 0x48, 0x49} // uncompressed "HI"
+	seg := []byte{0x04, 0x48, 0x49} // uncompressed "HI"
 	src := append([]byte{0xE0}, seg...)
 
 	d := &Decompressor{}
@@ -171,15 +173,75 @@ func TestDecompressBufferReuse(t *testing.T) {
 		t.Fatalf("got %x, want %x", got, []byte{0x48, 0x49})
 	}
 	// Verify the returned slice reused the original backing array
-	if cap(got) != 100 {
-		t.Fatalf("buffer was not reused: cap=%d, want 100", cap(got))
+	if cap(got) != cap(dst) || &got[0] != &dst[:1][0] {
+		t.Fatal("decoder replaced the supplied output buffer")
+	}
+}
+
+// TestSegmentPackage checks raw and compressed type tags at both positions
+// of a multipart message as well as a single segment.
+func TestSegmentPackage(t *testing.T) {
+	for _, seg := range [][]byte{{4, 'f'}, {0x24, 0xff, 0}} {
+		single := append([]byte{0xe0}, seg...)
+		part := append([]byte{byte(len(seg)), 0, 0, 0}, seg...)
+		multi := append([]byte{0xe1, 2, 0, 2, 0, 0, 0}, part...)
+		multi = append(multi, part...)
+		for _, tc := range []struct {
+			packet []byte
+			offset int
+			want   string
+			prefix string
+		}{
+			{single, 1, "f", ""},
+			{multi, 11, "ff", ""},
+			{multi, 11 + len(part), "ff", "f"},
+		} {
+			var d Decompressor
+			got, err := d.Decompress(nil, tc.packet)
+			if err != nil || string(got) != tc.want {
+				t.Fatalf("RDP 8.0 packet %x returned %q, %v", tc.packet, got, err)
+			}
+			d.Reset()
+			bad := bytes.Clone(tc.packet)
+			bad[tc.offset] ^= 5 // RDP 8.0 (4) to RDP 5.0 (1)
+			got, err = d.Decompress(nil, bad)
+			if err == nil || string(got) != tc.prefix || d.historyIdx != len(tc.prefix) || d.history[d.historyIdx] != 0 {
+				t.Errorf("packet %x returned %q, %v, cursor %d", bad, got, err, d.historyIdx)
+			}
+		}
+	}
+}
+
+// TestHistoryAfterError verifies the distance-44, length-13 example from
+// MS-RDPEGFX 3.1.9.1.2.5 before and after a decoder reset.
+func TestHistoryAfterError(t *testing.T) {
+	var d Decompressor
+	raw := append([]byte{0xe0, 4}, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQR"...)
+	match := []byte{0xe0, 0x24, 0x90, 0xcd, 0x40, 6}
+	for i := range 2 {
+		got, err := d.Decompress(nil, raw)
+		if err != nil || !bytes.Equal(got, raw[2:]) {
+			t.Fatalf("setup %d returned %q, %v", i, got, err)
+		}
+		if got, err = d.Decompress(got, match); err != nil || string(got) != "abcdefghijklm" {
+			t.Fatalf("distance 44 returned %q, %v", got, err)
+		}
+		// The message declares one byte beyond the limit but carries only A.
+		bad := []byte{0xe1, 1, 0, 1, 0, 0, 4, 2, 0, 0, 0, 4, 'A'}
+		at := d.historyIdx
+		got, err = d.Decompress(got, bad)
+		if err == nil || len(got) != 0 || d.historyIdx != at || d.history[at] != 0 {
+			t.Fatalf("oversized declaration yielded %q, %v, cursor %d", got, err, d.historyIdx)
+		}
+		if got, err = d.Decompress(got, match); err == nil || len(got) != 0 || d.historyIdx != at {
+			t.Fatalf("accepted match after error: %q, %v, cursor %d", got, err, d.historyIdx)
+		}
+		d.Reset()
 	}
 }
 
 // TestDecompressErrors checks malformed headers.
 func TestDecompressErrors(t *testing.T) {
-	d := &Decompressor{}
-
 	tests := []struct {
 		name string
 		src  []byte
@@ -190,6 +252,7 @@ func TestDecompressErrors(t *testing.T) {
 		{"short multipart", []byte{0xE1, 0x00}},
 	}
 	for _, tt := range tests {
+		var d Decompressor
 		_, err := d.Decompress(nil, tt.src)
 		if err == nil {
 			t.Errorf("%s: expected error, got nil", tt.name)

@@ -80,7 +80,6 @@ func TestStaticChannelReassembly(t *testing.T) {
 		{"declared length over 64 MiB", [][]byte{
 			channelChunk(64<<20+1, chunkFirst, "ab"), channelChunk(64<<20+1, chunkLast, "cd"),
 		}, nil},
-		{"short header", [][]byte{channelChunk(2, chunkFirst|chunkLast, "ok")[:7]}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, got := channelClient()
@@ -92,6 +91,19 @@ func TestStaticChannelReassembly(t *testing.T) {
 			}
 		})
 	}
+	t.Run("short header", func(t *testing.T) {
+		c, got := channelClient()
+		short := channelChunk(2, chunkFirst|chunkLast, "ok")[:7]
+		defer func() {
+			if v := recover(); v != nil {
+				t.Fatalf("reading a seven-byte header panicked: %v", v)
+			}
+		}()
+		c.handleVirtualChannelData(1004, short)
+		if len(*got) != 0 || c.vcReassemblyTotal != 0 {
+			t.Fatalf("short header delivered %q with %d bytes reserved", *got, c.vcReassemblyTotal)
+		}
+	})
 }
 
 // TestStaticChannelMemoryLimit counts the length each unfinished message
@@ -131,6 +143,55 @@ func TestSlowPathUnsupportedCompression(t *testing.T) {
 		if updates != want {
 			t.Fatalf("compression %#02x gave %d updates, want %d", compression, updates, want)
 		}
+	}
+}
+
+// TestCompressedShareLengths checks the bitmap itself and a later reference
+// to its pixels on either side of the Font Map.
+func TestCompressedShareLengths(t *testing.T) {
+	first := rdptest.ShareData(pdu.PDUType2Update, 0, rdptest.BitmapPayload(0, 0, []byte{1, 2, 3, 4}))
+	plain := rdptest.BitmapPayload(0, 0, []byte{7, 7, 7, 7})
+	// One literal and a distance-one match supply the four pixel bytes.
+	packet := rdptest.SharePDU(pdu.PDUType2Update, 0xe0, append(bytes.Clone(plain[:23]), 0xf0, 0x40))
+	// At the front, match all four pixels from the previous bitmap.
+	match := bulkBitmap(fastpath.FragSingle, 0x60, append(bytes.Clone(plain[:22]), 0xf0, 0x20))
+	replay := append([]byte{0, byte(2 + len(match))}, match...)
+	for _, when := range []string{"before", "after"} {
+		t.Run(when, func(t *testing.T) {
+			original, n := drawDuringActivation(t, first, when)
+			updated, m := drawDuringActivation(t, rdptest.ShareData(pdu.PDUType2Update, 0, plain), when)
+			if n != 1 || m != 1 || bytes.Equal(original, updated) {
+				t.Fatalf("control frames %x (%d calls) and %x (%d calls)", original, n, updated, m)
+			}
+			for _, tc := range []struct {
+				name                        string
+				total, expanded, compressed uint16
+			}{
+				{"complete", 43, 44, 43},
+				{"short total", 1, 44, 43},
+				{"short expanded", 43, 1, 43},
+				{"short compressed", 43, 44, 1},
+				{"long total", 44, 44, 43},
+				{"long expanded", 43, 45, 43},
+				{"long compressed", 43, 44, 44},
+				{"truncated input", 44, 44, 44},
+				{"trailing data", 42, 44, 42},
+			} {
+				data := bytes.Clone(packet)
+				binary.LittleEndian.PutUint16(data, tc.total)
+				binary.LittleEndian.PutUint16(data[12:], tc.expanded)
+				binary.LittleEndian.PutUint16(data[16:], tc.compressed)
+				want, count := original, 1
+				if tc.name == "complete" {
+					want, count = updated, 3
+				}
+				wire := slices.Concat(first, rdptest.SendData(1003, data), replay)
+				got, calls := drawDuringActivation(t, wire, when)
+				if calls != count || !bytes.Equal(got, want) {
+					t.Errorf("%s: %d calls and pixels %x, want %d and %x", tc.name, calls, got, count, want)
+				}
+			}
+		})
 	}
 }
 
@@ -265,19 +326,25 @@ func TestFastPathFragmentsAfterDispatch(t *testing.T) {
 // TestFastPathReassemblyLimit dispatches a fragmented update of exactly
 // 64 MiB and drops one whose last fragment goes past it.
 func TestFastPathReassemblyLimit(t *testing.T) {
-	full := bytes.Repeat([]byte{0}, 0xffff)
+	// Send one fragment per packet. Reuse the same input and preallocate
+	// the output so the test never builds a second 64 MiB message.
+	full := make([]byte, 16<<10-1)
+	next := pointerFragment(fastpath.FragNext, full)
+	buf := make([]byte, 0, maxFragReassembly+1)
 	n := maxFragReassembly / len(full)
 	for _, lastLen := range []int{maxFragReassembly - n*len(full), maxFragReassembly - n*len(full) + 1} {
 		t.Run(fmt.Sprint(lastLen), func(t *testing.T) {
 			var pointers int
-			c := &Client{logFp: discardLogger}
+			c := &Client{logFp: discardLogger, fragBuf: buf}
 			c.OnPointer(func(*PointerUpdate) { pointers++ })
-			data := pointerFragment(fastpath.FragFirst, full)
+			c.handleFastPathPDU(0, pointerFragment(fastpath.FragFirst, full))
 			for range n - 1 {
-				data = append(data, pointerFragment(fastpath.FragNext, full)...)
+				c.handleFastPathPDU(0, next)
 			}
-			data = append(data, pointerFragment(fastpath.FragLast, full[:lastLen])...)
-			c.handleFastPathPDU(0, data)
+			if len(c.fragBuf) != n*len(full) || pointers != 0 {
+				t.Fatalf("before final fragment: buffered %d bytes, %d updates", len(c.fragBuf), pointers)
+			}
+			c.handleFastPathPDU(0, pointerFragment(fastpath.FragLast, full[:lastLen]))
 			// A last fragment without a first one, here after the
 			// reassembly was dropped or completed, is discarded.
 			c.handleFastPathPDU(0, pointerFragment(fastpath.FragLast, full[:1]))

@@ -170,15 +170,22 @@ func SendData(channel uint16, data []byte) []byte {
 }
 
 // SharePDU builds a Share Data PDU of type pduType2 from the server.
+// Compressed fixtures default to equal packet lengths. Set bytes 12–13
+// to the expanded packet length when a match changes the size.
 func SharePDU(pduType2, compression byte, payload []byte) []byte {
-	b := binary.LittleEndian.AppendUint16(nil, u16(18+len(payload)))
+	size := u16(18 + len(payload))
+	plain, compressed := u16(len(payload)), uint16(0)
+	if compression&0x20 != 0 {
+		plain, compressed = size, size
+	}
+	b := binary.LittleEndian.AppendUint16(nil, size)
 	b = binary.LittleEndian.AppendUint16(b, pdu.TypeData)
 	b = binary.LittleEndian.AppendUint16(b, 1002)
 	b = binary.LittleEndian.AppendUint32(b, 0x10000)
 	b = append(b, 0, 1)
-	b = binary.LittleEndian.AppendUint16(b, u16(len(payload)))
+	b = binary.LittleEndian.AppendUint16(b, plain)
 	b = append(b, pduType2, compression)
-	b = binary.LittleEndian.AppendUint16(b, u16(len(payload)))
+	b = binary.LittleEndian.AppendUint16(b, compressed)
 	return append(b, payload...)
 }
 

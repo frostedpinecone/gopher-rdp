@@ -11,6 +11,7 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 	"github.com/frostedpinecone/gopher-rdp/protocol/fastpath"
 	"github.com/frostedpinecone/gopher-rdp/protocol/orders"
+	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 )
 
 // discardLogger drops every record.
@@ -23,6 +24,152 @@ func TestHandleFastPathPDU_MPPCWrap(_ *testing.T) {
 	// Three compressed bytes whose match source crosses the history boundary.
 	// The decoder must return normally, including when reached from the client.
 	c.handleFastPathPDU(0, []byte{0x83, 0x21, 3, 0, 0xff, 0xff, 0x30})
+}
+
+// bulkBitmap builds a fast-path bitmap entry with an explicit flags byte.
+func bulkBitmap(frag, flags byte, data []byte) []byte {
+	header := []byte{0x81 | frag<<4, flags}
+	header = binary.LittleEndian.AppendUint16(header, uint16(len(data)))
+	return append(header, data...)
+}
+
+// bulkClient records the pixels before the next update can reuse the buffer.
+func bulkClient(frames *[][]byte) *Client {
+	c := &Client{logFp: discardLogger, logPdu: discardLogger}
+	c.OnBitmap(func(u *BitmapUpdate) { *frames = append(*frames, bytes.Clone(u.Data)) })
+	return c
+}
+
+// TestFastPathCompressedBitmap requires one delivery of the expanded pixels.
+func TestFastPathCompressedBitmap(t *testing.T) {
+	var frames [][]byte
+	c := bulkClient(&frames)
+	want := []byte{1, 2, 3, 1, 2, 3}
+	plain := rdptest.BitmapPayload(0, 0, want)
+	// Low literals followed by an RDP 4.0 match of length and distance 3.
+	body := append(bytes.Clone(plain[:len(plain)-3]), 0xf0, 0xc0)
+	c.handleFastPathPDU(0, bulkBitmap(fastpath.FragSingle, 0x60, body))
+	if len(frames) != 1 || !bytes.Equal(frames[0], want) {
+		t.Fatalf("compressed bitmap delivered %x, want one frame of %x", frames, want)
+	}
+}
+
+// TestBulkHistoryAcrossPaths reads a fast-path match after a raw slow-path
+// bitmap. A flush must erase the previous pixels without storing the raw ones.
+func TestBulkHistoryAcrossPaths(t *testing.T) {
+	first, raw := []byte{1, 2, 3, 4}, []byte{5, 6, 7, 8}
+	seed := rdptest.BitmapPayload(0, 0, first)
+	// At offset 22 in the next bitmap, go back one bitmap (26 bytes).
+	match := append(bytes.Clone(seed[:22]), 0xf6, 0xa0)
+	for _, tc := range []struct {
+		flags byte
+		want  []byte
+	}{
+		{0, first},
+		{0x80, []byte{0, 0, 0, 0}},
+	} {
+		var frames [][]byte
+		c := bulkClient(&frames)
+		c.handleFastPathPDU(0, bulkBitmap(fastpath.FragSingle, 0x60, seed))
+		middle := rdptest.SharePDU(pdu.PDUType2Update, tc.flags, rdptest.BitmapPayload(0, 0, raw))
+		if err := c.handleSlowPathPDU(middle); err != nil {
+			t.Fatal(err)
+		}
+		c.handleFastPathPDU(0, bulkBitmap(fastpath.FragSingle, 0x20, match))
+		if want := [][]byte{first, raw, tc.want}; !slices.EqualFunc(frames, want, bytes.Equal) {
+			t.Errorf("slow-path flags %#x delivered %x, want %x", tc.flags, frames, want)
+		}
+	}
+}
+
+// TestBulkRawFlush checks that the raw packet also resets the write cursor.
+func TestBulkRawFlush(t *testing.T) {
+	var c Client
+	for i, packet := range []struct {
+		flags byte
+		data  []byte
+	}{
+		{0x60, bytes.Repeat([]byte{'a'}, 4097)},
+		{0x80, []byte("raw")},
+		{0x20, bytes.Repeat([]byte{'b'}, 4097)},
+	} {
+		got, ok := c.bulkDecompress(discardLogger, packet.data, packet.flags)
+		if !ok || !bytes.Equal(got, packet.data) {
+			t.Fatalf("packet %d returned %d bytes, ok=%t, want %d", i, len(got), ok, len(packet.data))
+		}
+	}
+}
+
+// TestBulkRejectedBitmap checks that a failed fast-path overwrite cannot
+// supply pixels to the slow path. A fresh compressed bitmap resumes drawing.
+func TestBulkRejectedBitmap(t *testing.T) {
+	first, second := []byte{1, 2, 3, 4}, []byte{5, 6, 7, 8}
+	seed := rdptest.BitmapPayload(0, 0, first)
+	// At the front, match four bytes at the current position in history.
+	match := append(bytes.Clone(seed[:22]), 0xf0, 0x20)
+	for _, broken := range []bool{false, true} {
+		var frames [][]byte
+		c := bulkClient(&frames)
+		c.handleFastPathPDU(0, bulkBitmap(fastpath.FragSingle, 0x60, seed))
+		change := rdptest.BitmapPayload(0, 0, second)
+		want := [][]byte{first, second, second, first}
+		if broken {
+			change = append(change, 0x80) // incomplete high literal
+			want = [][]byte{first, first}
+		}
+		c.handleFastPathPDU(0, bulkBitmap(fastpath.FragSingle, 0x60, change))
+		slow := rdptest.SharePDU(pdu.PDUType2Update, 0x60, match)
+		binary.LittleEndian.PutUint16(slow[12:], uint16(18+len(seed)))
+		if err := c.handleSlowPathPDU(slow); err != nil {
+			t.Fatal(err)
+		}
+		c.handleFastPathPDU(0, bulkBitmap(fastpath.FragSingle, 0xe0, seed))
+		if !slices.EqualFunc(frames, want, bytes.Equal) {
+			t.Errorf("broken=%t delivered %x, want %x", broken, frames, want)
+		}
+	}
+}
+
+// TestFastPathInterruptedBitmap never joins a stale prefix to a later tail.
+func TestFastPathInterruptedBitmap(t *testing.T) {
+	pixels := []byte{1, 2, 3, 4}
+	bitmap := rdptest.BitmapPayload(0, 0, pixels)
+	first := buildUpdate(fastpath.FragFirst, bitmap[:22])
+	last := buildUpdate(fastpath.FragLast, pixels)
+	for _, tc := range []struct {
+		name string
+		bad  []byte
+	}{
+		{"first", bulkBitmap(fastpath.FragFirst, 0x60, []byte{0x80})},
+		{"middle", bulkBitmap(fastpath.FragNext, 0x60, []byte{0x80})},
+		{"last", bulkBitmap(fastpath.FragLast, 0x60, []byte{0x80})},
+		{"unsupported", bulkBitmap(fastpath.FragNext, 0x22, []byte{1})},
+		{"truncated", []byte{0x31, 1, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var frames [][]byte
+			c := bulkClient(&frames)
+			c.handleFastPathPDU(0, first)
+			if !bytes.Equal(c.fragBuf, bitmap[:22]) {
+				t.Fatal("missing initial bitmap fragment")
+			}
+			c.handleFastPathPDU(0, tc.bad)
+			c.handleFastPathPDU(0, last)
+			if len(frames) != 0 {
+				t.Errorf("interrupted bitmap delivered %x", frames)
+			}
+			// A compressed successor without a flush still depends on the
+			// missing packet. A complete raw successor can draw immediately.
+			c.handleFastPathPDU(0, bulkBitmap(fastpath.FragSingle, 0x60, bitmap))
+			if len(frames) != 0 {
+				t.Fatalf("received pixels before recovery: %x", frames)
+			}
+			c.handleFastPathPDU(0, slices.Concat(first, last))
+			if len(frames) != 1 || !bytes.Equal(frames[0], pixels) {
+				t.Errorf("after complete successor got %x, want one frame of %x", frames, pixels)
+			}
+		})
+	}
 }
 
 // buildUpdate builds one uncompressed TS_FP_UPDATE fragment of a

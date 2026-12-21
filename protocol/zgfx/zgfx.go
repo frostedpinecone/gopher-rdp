@@ -23,37 +23,46 @@ const maxDecompressedSize = 64 << 20
 type Decompressor struct {
 	history    [historySize]byte
 	historyIdx int
+	needsReset bool
 	log        *slog.Logger
 }
 
-// Reset clears the history and returns the write cursor to the start.
+// Reset clears the history for a new compression stream. Only reset when
+// the sender also starts with an empty history, such as on a new channel.
 func (d *Decompressor) Reset() {
 	clear(d.history[:])
 	d.historyIdx = 0
+	d.needsReset = false
 }
 
 // SetLogger sets the logger for debug output.
 func (d *Decompressor) SetLogger(log *slog.Logger) { d.log = log }
 
 // Decompress expands one RDP_SEGMENTED_DATA message, reusing dst's storage.
-// On error, discard the output, which may contain a partial message.
+// On error, discard the possibly partial output. Further calls fail until
+// [Decompressor.Reset] because a later match could refer to rejected data.
 func (d *Decompressor) Decompress(dst, src []byte) ([]byte, error) {
 	dst = dst[:0]
-	if len(src) == 0 {
-		return dst, errShortInput
+	if d.needsReset {
+		return dst, errNeedsReset
 	}
 
-	switch src[0] {
-	case 0xe0:
+	var err error
+	switch {
+	case len(src) == 0:
+		err = errShortInput
+	case src[0] == 0xe0:
 		if d.log != nil {
 			d.log.LogAttrs(context.Background(), slog.LevelDebug, "zgfx decompress single", slog.Int("srcLen", len(src)))
 		}
-		return d.decompressSegment(dst, src[1:], maxSegmentSize)
-	case 0xe1:
-		return d.multipart(dst, src)
+		dst, err = d.decompressSegment(dst, src[1:], maxSegmentSize)
+	case src[0] == 0xe1:
+		dst, err = d.multipart(dst, src)
 	default:
-		return dst, errBadDescriptor
+		err = errBadDescriptor
 	}
+	d.needsReset = err != nil
+	return dst, err
 }
 
 // multipart checks the envelope, limiting growth to actual output.
@@ -100,6 +109,10 @@ func (d *Decompressor) multipart(dst, src []byte) ([]byte, error) {
 func (d *Decompressor) decompressSegment(dst, seg []byte, limit int) ([]byte, error) {
 	if len(seg) == 0 {
 		return dst, errShortInput
+	}
+	// Each segment names the RDP 8.0 package (MS-RDPEGFX 2.2.5.3).
+	if seg[0]&0x0f != 4 {
+		return dst, errBadPackage
 	}
 	if seg[0]&0x20 == 0 {
 		if len(seg)-1 > limit-len(dst) {
@@ -278,6 +291,8 @@ var (
 	errShortInput    = zgfxError("zgfx: input too short")
 	errTruncated     = zgfxError("zgfx: truncated data")
 	errBadDescriptor = zgfxError("zgfx: invalid descriptor byte")
+	errBadPackage    = zgfxError("zgfx: expected RDP 8.0 compression")
+	errNeedsReset    = zgfxError("zgfx: waiting for a new compression stream")
 	errBitsExhausted = zgfxError("zgfx: bits exhausted")
 	errBadToken      = zgfxError("zgfx: invalid Huffman token")
 	errBadPadding    = zgfxError("zgfx: invalid segment padding")
