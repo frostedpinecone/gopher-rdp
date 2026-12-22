@@ -57,6 +57,13 @@ an even number. The [combined desktop](https://learn.microsoft.com/en-us/openspe
 must then span 200 to 32,766 pixels on each axis, including any gaps.
 Leave `Monitors` empty to use `Width` and `Height` for one display.
 
+For multiple monitors the client checks the server's
+[extended client data flag](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/b2975bdc-6d56-49ee-9c57-f2ff3a0b6817)
+on every connection. If the flag is absent, `Connect` stops before
+sending the layout. The error matches both `ErrNotSupported` and
+`ErrMCSConnectFailed` with `errors.Is`. To try one screen, create a
+new client with an empty `Monitors` list and the desired dimensions.
+
 ## Connect and receive events
 
 Follow [ExampleClient_Connect](../example_test.go) for the call sequence.
@@ -133,6 +140,7 @@ when the retry count is unlimited.
 | The certificate verifier rejects the peer, including on a later handshake | `ErrTLSFailed` and the verifier's original error |
 | The server rejects the credentials | `ErrAuthFailed` and the server's reason |
 | NLA fails after sending credentials with `SingleAuthAttempt` enabled | `ErrAuthFailed` with the underlying failure |
+| The replacement server lacks support for the saved [monitor layout](#monitor-layouts) | `ErrNotSupported` and `ErrMCSConnectFailed` |
 | The server disconnects or logs off the session | `ErrDisconnected` with the server's reason |
 | The server redirects the session | `ErrServerRedirect` and a `*RedirectError` with the target. The caller decides whether to connect there. |
 

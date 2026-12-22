@@ -41,6 +41,10 @@ for full commands.
 | `-gui [WxH]` | none | Graphical desktop viewer (default 1600x900). Without a host or password it opens the [connection form](gui-viewer.md#connection-form) |
 | `-web [port]` | off | Web viewer (bare flag selects 8080) |
 
+Multiple monitors require [server support](library.md#monitor-layouts).
+If setup reports that the server does not support a multi-monitor
+layout, retry with `-display 1`.
+
 ## Session
 
 | Flag | Default | Description |
@@ -53,8 +57,9 @@ for full commands.
 The retry limit applies to unexpected connection loss. The first
 attempt waits up to a second and each later one up to twice as long, at
 most 30 seconds, so ten attempts wait one and a half to three minutes
-in all. Even with unlimited retries, rejected credentials, a server
-disconnect or a redirect stop automatic retries to that host.
+in all. Even with unlimited retries, recovery stops if the server
+rejects credentials, disconnects or redirects the session, or cannot
+accept the saved multi-monitor layout.
 
 ## Visual effects
 

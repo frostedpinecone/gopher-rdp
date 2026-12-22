@@ -144,6 +144,14 @@
     "new": ""
   },
   {
+    "name": "clearConnection: drop c.extendedClientData = false",
+    "file": "reconnect.go",
+    "package": ".",
+    "run": "^TestResetForReconnect$",
+    "old": "\tc.extendedClientData = false\n",
+    "new": ""
+  },
+  {
     "name": "clearConnection: drop c.tlsMinVersion = 0",
     "file": "reconnect.go",
     "package": ".",

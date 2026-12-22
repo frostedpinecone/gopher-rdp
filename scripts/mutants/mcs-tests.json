@@ -395,5 +395,21 @@
     "run": "^TestInitialMonitorReconnect$",
     "old": "c.clearConnection()\n\tc.closeHandlers()",
     "new": "c.clearConnection()\n\tc.opts.Monitors = nil\n\tc.closeHandlers()"
+  },
+  {
+    "name": "Send multiple monitors without extended client data support",
+    "file": "mcs.go",
+    "package": ".",
+    "run": "^TestMonitorRedial$",
+    "old": "if !c.extendedClientData {",
+    "new": "if false && !c.extendedClientData {"
+  },
+  {
+    "name": "Require extended data for a single monitor",
+    "file": "mcs.go",
+    "package": ".",
+    "run": "^TestMonitorRedial$",
+    "old": "if len(monitors) > 1 {",
+    "new": "if len(monitors) > 0 {"
   }
 ]

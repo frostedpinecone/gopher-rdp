@@ -402,6 +402,9 @@ func (c *Client) negotiateX224(requestedProtos uint32) error {
 	}
 
 	c.selectedProtocol = cc.SelectedProto
+	// Setup retries can redial without resetting the whole session.
+	// Only the current server's negotiation response grants support.
+	c.extendedClientData = cc.Flags&x224.ExtendedClientDataSupported != 0
 	c.logX224.LogAttrs(context.Background(), slog.LevelDebug, "server selected protocol",
 		slog.String("protocol", x224.ProtocolName(c.selectedProtocol)))
 

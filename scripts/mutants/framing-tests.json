@@ -286,5 +286,13 @@
     "run": "^TestLayoutArea$",
     "old": "if area > uint64(caps.MaxMonitorAreaSize) {",
     "new": "if false && area > uint64(caps.MaxMonitorAreaSize) {"
+  },
+  {
+    "name": "Accept an unexpected negotiation record in a confirmation",
+    "file": "protocol/x224/x224.go",
+    "package": "./protocol/x224",
+    "run": "^TestConfirmRecordType$",
+    "old": "return nil, fmt.Errorf(\"invalid X.224 negotiation record type 0x%02X\", cc.Type)",
+    "new": "return cc, nil"
   }
 ]

@@ -106,6 +106,13 @@ func Confirm(selected uint32, ok bool) []byte {
 	return slices.Concat([]byte{3, 0, 0, 19, 14, x224.TypeConnectionConfirm, 0, 0, 0x12, 0x34, 0}, record)
 }
 
+// ConfirmTLS selects TLS and accepts monitor layouts in Connect Initial.
+func ConfirmTLS() []byte {
+	reply := Confirm(x224.ProtocolSSL, true)
+	reply[12] = x224.ExtendedClientDataSupported // RDP_NEG_RSP flags
+	return reply
+}
+
 // DataTPDU wraps an MCS PDU in TPKT and X.224 Data headers.
 func DataTPDU(mcsPDU []byte) []byte {
 	b := binary.BigEndian.AppendUint16([]byte{3, 0}, u16(7+len(mcsPDU)))
@@ -357,7 +364,7 @@ func handshake(conn net.Conn, cert tls.Certificate, demand []byte) (*tls.Conn, [
 	if _, err := ReadTPKT(conn); err != nil {
 		return nil, nil, fmt.Errorf("rdptest: X.224 request: %w", err)
 	}
-	if _, err := conn.Write(Confirm(x224.ProtocolSSL, true)); err != nil {
+	if _, err := conn.Write(ConfirmTLS()); err != nil {
 		return nil, nil, err
 	}
 	server := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})

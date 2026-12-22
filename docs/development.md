@@ -405,6 +405,8 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   the order of TLS and CredSSP retries, the TLS-only and legacy fallbacks,
   refused credentials, certificate checks, the TLS time limit and that
   every failed attempt closes its connection. The
+  [monitor tests](../client_layout_test.go) redial without a session
+  reset and check which peers receive a layout. The
   [fake server](../client_connect_test.go) runs on a loopback port. The
   [lifetime tests](../client_connect_lifecycle_test.go) use in-memory
   sockets to check duplicate calls during setup, an active session and
@@ -458,8 +460,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   pixel after each of two recoveries. Other tests hold a bitmap callback
   or a heartbeat timeout open across the next retry.
 - [Refusal cases](../scripts/mutants/client-refusal-tests.json) check
-  that certificate and credential refusals, server disconnects and
-  redirects stop retries. The [local tests](../client_refusal_test.go)
+  that certificate and credential refusals, unsupported monitor layouts,
+  server disconnects and redirects stop retries.
+  The [local tests](../client_refusal_test.go)
   count connections, check the error delivered to the application and
   complete a retry after a dropped TLS handshake. `FuzzSessionOutcome`
   checks which Share Data messages signal a server disconnect.

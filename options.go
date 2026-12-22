@@ -101,6 +101,9 @@ type Options struct {
 	// When set, defines the pre-connect monitor topology sent via TS_UD_CS_MONITOR.
 	// Up to [MaxMonitors] monitors may span 200 to 32766 pixels on each
 	// axis. Exactly one monitor must be Primary and at position (0,0).
+	// Multiple monitors require the server to advertise extended client
+	// data support. Otherwise [Client.Connect] returns an error matching
+	// both [ErrNotSupported] and [ErrMCSConnectFailed].
 	// When nil, single-monitor behavior is used (Width x Height).
 	// [Client.ResizeMulti] replaces it, so that a reconnect keeps the layout.
 	Monitors []MonitorConfig

@@ -34,13 +34,15 @@ func (c *packetCapture) Write(data []byte) (int, error) {
 // Read supplies scripted server packets and returns EOF when exhausted.
 func (c *packetCapture) Read(buf []byte) (int, error) { return c.input.Read(buf) }
 
-// captureClient uses distinct user, I/O channel and share IDs.
+// captureClient starts after X.224 with extended client data enabled
+// and distinct user, I/O channel and share IDs.
 func captureClient() (*Client, *packetCapture) {
 	conn := &packetCapture{}
 	c := &Client{
 		opts: DefaultOptions(), logMcs: discardLogger,
-		tpktConn:      tpkt.NewConn(conn, discardLogger),
-		userChannelID: 1006, ioChannelID: 1003,
+		extendedClientData: true,
+		tpktConn:           tpkt.NewConn(conn, discardLogger),
+		userChannelID:      1006, ioChannelID: 1003,
 	}
 	c.shareID.Store(0x12345678)
 	return c, conn

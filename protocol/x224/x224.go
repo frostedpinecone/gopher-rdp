@@ -46,6 +46,10 @@ const (
 	ProtocolHybridEx uint32 = 0x00000008 // CredSSP with Early User Auth
 )
 
+// ExtendedClientDataSupported permits extended GCC blocks such as
+// Client Monitor Data in Connect Initial (MS-RDPBCGR 2.2.1.2.1).
+const ExtendedClientDataSupported byte = 0x01
+
 // Negotiation failure codes (MS-RDPBCGR 2.2.1.2.2)
 const (
 	FailSSLRequiredByServer     uint32 = 0x00000001
@@ -171,6 +175,8 @@ func DecodeConnectionConfirm(log *slog.Logger, data []byte) (*ConnectionConfirm,
 			cc.SelectedProto = binary.LittleEndian.Uint32(neg[4:8])
 		case TypeRDPNegFail:
 			cc.FailureCode = binary.LittleEndian.Uint32(neg[4:8])
+		default:
+			return nil, fmt.Errorf("invalid X.224 negotiation record type 0x%02X", cc.Type)
 		}
 	}
 

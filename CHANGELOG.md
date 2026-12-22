@@ -735,6 +735,12 @@
   `-display` before allocating the monitor list.
 - Connection setup now reports an error if the channel list is too
   large to encode. Previously the request could omit the list.
+- The client sends a multi-monitor layout only when the current server
+  advertises extended client data support. Otherwise setup returns
+  `ErrNotSupported` and automatic recovery stops. Single-monitor
+  connections still work without this flag.
+- The client rejects unexpected negotiation record types in an X.224
+  confirmation. A confirmation without the optional record remains valid.
 
 ## Inherited upstream history
 

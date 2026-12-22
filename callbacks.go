@@ -181,9 +181,10 @@ func (c *Client) OnDynChannel(fn func(name string, ch *dvc.DynChannel)) {
 
 // OnDisconnect sets the callback for a terminal disconnect. With automatic
 // reconnect enabled it reports exhausted retries, or the original failure
-// if the server ends or redirects the session, credentials are refused,
-// or the certificate verifier rejects the server. [Client.SessionDone]
-// closes first. Local Close and initial Connect failures are silent.
+// if the server ends or redirects the session, refuses credentials or
+// lacks support for the saved monitor layout, or if the certificate
+// verifier rejects the server. [Client.SessionDone] closes first.
+// Local Close and initial Connect failures are silent.
 func (c *Client) OnDisconnect(fn func(error)) {
 	c.cbMu.Lock()
 	c.onDisconnect = fn

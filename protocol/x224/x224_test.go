@@ -353,6 +353,22 @@ func TestFailureReason(t *testing.T) {
 	}
 }
 
+// TestConfirmRecordType distinguishes an omitted negotiation record
+// from a present record with an invalid type, even when the flag is set.
+func TestConfirmRecordType(t *testing.T) {
+	reply := []byte{14, TypeConnectionConfirm, 0, 0, 0, 0, 0, TypeRDPNegRsp, 1, 8, 0, 1, 0, 0, 0}
+	cc, err := DecodeConnectionConfirm(slog.Default(), reply)
+	if err != nil || cc.Flags != 1 || cc.SelectedProto != ProtocolSSL {
+		t.Fatalf("negotiation response: %+v, %v", cc, err)
+	}
+	for _, kind := range []byte{0, TypeRDPNegReq, 0xff} {
+		reply[7] = kind
+		if cc, err := DecodeConnectionConfirm(slog.Default(), reply); err == nil || cc != nil {
+			t.Errorf("accepted negotiation record type %#x as %+v", kind, cc)
+		}
+	}
+}
+
 // TestConfirmLengths distinguishes absent and partial negotiation data.
 func TestConfirmLengths(t *testing.T) {
 	header := []byte{6, TypeConnectionConfirm, 0, 0, 0, 0, 0}

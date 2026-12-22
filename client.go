@@ -112,13 +112,14 @@ type Client struct {
 	writeMu     sync.Mutex // serializes all outgoing writes
 
 	// Negotiated parameters
-	selectedProtocol uint32
-	tlsMinVersion    uint16        // override for TLS version probing; 0 = default
-	tlsMaxVersion    uint16        // override for TLS version probing; 0 = default
-	credsspVersion   int           // CredSSP version to advertise; 0 = use MaxCredSSPVersion
-	setupTimeout     time.Duration // limit for dialing and for the TLS handshake
-	setupLimit       time.Duration // limit for a whole connection attempt
-	setupDeadline    time.Time     // when the current attempt gives up
+	selectedProtocol   uint32
+	extendedClientData bool
+	tlsMinVersion      uint16        // override for TLS version probing; 0 = default
+	tlsMaxVersion      uint16        // override for TLS version probing; 0 = default
+	credsspVersion     int           // CredSSP version to advertise; 0 = use MaxCredSSPVersion
+	setupTimeout       time.Duration // limit for dialing and for the TLS handshake
+	setupLimit         time.Duration // limit for a whole connection attempt
+	setupDeadline      time.Time     // when the current attempt gives up
 
 	// MCS/GCC parameters
 	userChannelID   uint16

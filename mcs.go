@@ -106,6 +106,9 @@ func (c *Client) connectInitial(channels []mcs.ChannelDef) ([]byte, uint16, uint
 	}
 	var monitorBlock []byte
 	if len(monitors) > 1 {
+		if !c.extendedClientData {
+			return nil, 0, 0, errMonitorUnsupported
+		}
 		var err error
 		monitorBlock, width, height, err = encodeMonitorBlock(monitors)
 		if err != nil {

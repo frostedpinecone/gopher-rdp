@@ -254,5 +254,37 @@
     "run": "^TestConnectCancelChannels$",
     "old": "\t\tc.closeHandlers()\n",
     "new": ""
+  },
+  {
+    "name": "Treat any response flag as extended client data support",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestMonitorRedial$",
+    "old": "cc.Flags&x224.ExtendedClientDataSupported != 0",
+    "new": "cc.Flags != 0"
+  },
+  {
+    "name": "Require the extended client data flag to appear alone",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestMonitorRedial$",
+    "old": "cc.Flags&x224.ExtendedClientDataSupported != 0",
+    "new": "cc.Flags == x224.ExtendedClientDataSupported"
+  },
+  {
+    "name": "Keep monitor support when a redial withdraws it",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestMonitorRedial$",
+    "old": "cc.Flags&x224.ExtendedClientDataSupported != 0",
+    "new": "c.extendedClientData || cc.Flags&x224.ExtendedClientDataSupported != 0"
+  },
+  {
+    "name": "Keep monitor support when the new peer omits negotiation data",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestMonitorRedial$",
+    "old": "c.extendedClientData = cc.Flags&x224.ExtendedClientDataSupported != 0",
+    "new": "if cc.Type != 0 { c.extendedClientData = cc.Flags&x224.ExtendedClientDataSupported != 0 }"
   }
 ]

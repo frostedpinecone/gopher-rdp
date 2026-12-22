@@ -90,6 +90,7 @@ func newLiveSession(t *testing.T) *liveSession {
 	c.tlsConn = tls.Client(clientSide, &tls.Config{ServerName: "example.invalid", MinVersion: tls.VersionTLS12})
 	c.crypto = &sec.RDPCrypto{}
 	c.selectedProtocol, c.tlsMinVersion, c.tlsMaxVersion, c.credsspVersion = 2, tls.VersionTLS12, tls.VersionTLS13, 6
+	c.extendedClientData = true
 	c.userChannelID, c.ioChannelID = 1007, 1003
 	c.channelIDs, c.channelNames = []uint16{1004}, []string{"cliprdr"}
 	c.channelMap, c.channelOpts = map[uint16]string{1004: "cliprdr"}, map[uint16]uint32{1004: 1}
@@ -195,9 +196,10 @@ func TestResetForReconnect(t *testing.T) {
 			t.Errorf("the server's end reads %v, want EOF", err)
 		}
 		for name, cleared := range map[string]bool{
-			"transport":    c.conn == nil && c.tlsConn == nil && c.tpktConn == nil && c.crypto == nil,
-			"protocol":     c.selectedProtocol == 0 && c.tlsMinVersion == 0 && c.tlsMaxVersion == 0 && c.credsspVersion == 0,
-			"user channel": c.userChannelID == 0, "I/O channel": c.ioChannelID == 0,
+			"transport":            c.conn == nil && c.tlsConn == nil && c.tpktConn == nil && c.crypto == nil,
+			"protocol":             c.selectedProtocol == 0 && c.tlsMinVersion == 0 && c.tlsMaxVersion == 0 && c.credsspVersion == 0,
+			"extended client data": !c.extendedClientData,
+			"user channel":         c.userChannelID == 0, "I/O channel": c.ioChannelID == 0,
 			"channel IDs": c.channelIDs == nil, "channel names": c.channelNames == nil,
 			"channel map": c.channelMap == nil, "channel options": c.channelOpts == nil,
 			"channel handlers": c.channelHandlers == nil,

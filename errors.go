@@ -44,6 +44,9 @@ var errBitmapFormat = errors.New("unsupported bitmap layout")
 // desktop the protocol can describe.
 var errMonitorLayout = errors.New("invalid monitor layout")
 
+// errMonitorUnsupported stops retries with a layout the server cannot accept.
+var errMonitorUnsupported = fmt.Errorf("multi-monitor layout: %w", ErrNotSupported)
+
 // MCSDisconnectError carries the reason code sent by the server in an
 // MCS Disconnect Provider Ultimatum.
 type MCSDisconnectError struct {

@@ -1,6 +1,7 @@
 package rdp
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -16,6 +17,102 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
 	"github.com/frostedpinecone/gopher-rdp/protocol/x224"
 )
+
+// TestMonitorRedial negotiates on successive transports without a session
+// reset, as happens during setup retries. Each peer stops after X.224.
+func TestMonitorRedial(t *testing.T) {
+	layout := []MonitorConfig{
+		{Primary: true, Width: 1024, Height: 768},
+		{X: -800, Width: 800, Height: 600},
+	}
+	c, err := NewClient(&Options{Host: "example.invalid", Monitors: layout})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	reply := func(flags byte) []byte {
+		p := rdptest.Confirm(x224.ProtocolRDP, true)
+		p[12] = flags // RDP_NEG_RSP flags
+		return p
+	}
+	plain := []byte{3, 0, 0, 11, 6, x224.TypeConnectionConfirm, 0, 0, 0, 0, 0}
+	for _, tc := range []struct {
+		name   string
+		reply  []byte
+		count  int
+		refuse bool
+	}{
+		{"advertised", reply(0x01), 2, false},
+		{"withdrawn", reply(0), 2, true},
+		{"graphics only", reply(0x02), 2, true},
+		{"combined flags", reply(0x03), 2, false},
+		{"no record", plain, 2, true},
+		{"one monitor", reply(0), 1, false},
+		{"ordinary desktop", plain, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, peer := net.Pipe()
+			defer peer.Close()
+			conn := &packetCapture{Conn: raw}
+			conn.input.Reset(tc.reply)
+			c.dialContext = func(context.Context, string, string) (net.Conn, error) { return conn, nil }
+			c.opts.Monitors = layout[:tc.count]
+			err := c.connect()
+			if !errors.Is(err, ErrMCSConnectFailed) || conn.input.Len() != 0 || len(conn.packets) == 0 {
+				t.Fatalf("setup: %v, unread bytes %d, writes %d", err, conn.input.Len(), len(conn.packets))
+			}
+			if tc.refuse {
+				if !errors.Is(err, ErrNotSupported) || len(conn.packets) != 1 {
+					t.Errorf("got %v and %d writes, want unsupported layout after X.224 alone", err, len(conn.packets))
+				}
+				return
+			}
+			if !errors.Is(err, io.EOF) || len(conn.packets) != 2 || !bytes.Contains(conn.packets[1], []byte("Duca")) {
+				t.Fatalf("expected Connect Initial and EOF, got %d writes and %v", len(conn.packets), err)
+			}
+			got := rdptest.ClientMonitors(conn.packets[1])
+			if tc.count == 2 {
+				if len(got) != 2 || !got[0].Primary || got[1].X != -800 {
+					t.Errorf("advertised layout: %+v", got)
+				}
+			} else if len(got) != 0 {
+				t.Errorf("unexpected monitor block: %+v", got)
+			}
+		})
+	}
+}
+
+// TestReconnectMonitorRefusal stops recovery when the replacement
+// server cannot accept the saved layout, even with retries left.
+func TestReconnectMonitorRefusal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		raw, peer := net.Pipe()
+		defer peer.Close()
+		conn := &packetCapture{Conn: raw}
+		conn.input.Reset(rdptest.Confirm(x224.ProtocolRDP, true))
+		dials := 0
+		c := reconnectClient(t, func(context.Context, string, string) (net.Conn, error) {
+			dials++
+			if dials > 1 {
+				return nil, io.EOF
+			}
+			return conn, nil
+		})
+		defer c.Close()
+		c.opts.MaxReconnectAttempts = 2
+		c.opts.Monitors = []MonitorConfig{
+			{Primary: true, Width: 800, Height: 600},
+			{X: 800, Width: 800, Height: 600},
+		}
+		var reported []error
+		c.OnDisconnect(func(err error) { reported = append(reported, err) })
+		c.handleDisconnect(io.EOF)
+		err := checkRefusal(t, c, &reported, ErrNotSupported)
+		if !errors.Is(err, ErrMCSConnectFailed) || dials != 1 || len(conn.packets) != 1 {
+			t.Errorf("got %v, %d dials and %d writes, want one X.224 request", err, dials, len(conn.packets))
+		}
+	})
+}
 
 // TestInitialMonitorLimits checks public options and the last check
 // before the MCS write independently. A capture peer returns EOF only
@@ -124,7 +221,7 @@ func replacementConnectInitial(t *testing.T, peer net.Conn) []byte {
 	if _, err := rdptest.ReadTPKT(peer); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := peer.Write(rdptest.Confirm(x224.ProtocolSSL, true)); err != nil {
+	if _, err := peer.Write(rdptest.ConfirmTLS()); err != nil {
 		t.Fatal(err)
 	}
 	server := tls.Server(peer, &tls.Config{Certificates: []tls.Certificate{rdptest.Certificate(t)}, MinVersion: tls.VersionTLS12})

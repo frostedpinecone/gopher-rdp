@@ -80,6 +80,7 @@ func (c *Client) clearConnection() {
 	c.writeMu.Unlock()
 
 	c.selectedProtocol = 0
+	c.extendedClientData = false
 	c.tlsMinVersion = 0
 	c.tlsMaxVersion = 0
 	c.credsspVersion = 0
@@ -159,6 +160,9 @@ func (c *Client) clearDrawing() {
 // mayReconnect keeps explicit refusals and redirects out of the retry
 // loop, whether they arrived on the old connection or during setup.
 func (c *Client) mayReconnect(err error) bool {
+	if errors.Is(err, errMonitorUnsupported) {
+		return false
+	}
 	return !errors.Is(err, ErrDisconnected) && !errors.Is(err, ErrServerRedirect) && c.mayRetryAuth(err)
 }
 

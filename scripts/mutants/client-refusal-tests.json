@@ -222,5 +222,13 @@
     "run": "^TestServerEndsSession$/^active$/^disconnect$",
     "old": "c.endSession(err)\n\tc.closeMu.Unlock()\n\tc.closeTransport()",
     "new": "c.endSession(err)\n\tc.closeMu.Unlock()"
+  },
+  {
+    "name": "Retry a saved layout the replacement server cannot accept",
+    "file": "reconnect.go",
+    "package": ".",
+    "run": "^TestReconnectMonitorRefusal$",
+    "old": "if errors.Is(err, errMonitorUnsupported) {",
+    "new": "if false && errors.Is(err, errMonitorUnsupported) {"
   }
 ]

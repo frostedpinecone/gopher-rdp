@@ -26,6 +26,7 @@ func reconnectClient(t *testing.T, dial func(context.Context, string, string) (n
 		t.Fatal(err)
 	}
 	c.dialContext = dial
+	c.extendedClientData = true // The old server accepted monitor layouts.
 	c.OnReconnected(func() { t.Error("announced recovery after Close") })
 	c.OnDisconnect(func(err error) { t.Errorf("reported a failure after Close: %v", err) })
 	c.setState(StateConnected)
