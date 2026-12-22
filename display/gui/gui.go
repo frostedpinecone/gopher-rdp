@@ -260,6 +260,7 @@ func windowOptions() *ebiten.RunGameOptions {
 // window closes.
 func runWindow(g ebiten.Game, width, height int, noDPR bool, title string) error {
 	setWindow(width, height, noDPR)
+	hideWindow()
 	ebiten.SetWindowTitle(title)
 	return ebiten.RunGameWithOptions(g, windowOptions())
 }
@@ -631,6 +632,7 @@ func (g *game) scale() float64 {
 // Update handles the viewer's hotkeys and sends its input to the
 // session, or to the dialog while the window shows one.
 func (g *game) Update() error {
+	showWindow(g.log)
 	inDialog := g.dialog.active()
 	g.grab.update(ebiten.IsFocused() && !inDialog)
 	if disconnectPressed() {

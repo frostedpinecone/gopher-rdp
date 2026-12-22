@@ -135,6 +135,7 @@ func RunChild() error {
 	}
 	ebiten.SetWindowTitle(title)
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
+	hideWindow()
 	return ebiten.RunGameWithOptions(g, windowOptions())
 }
 
@@ -376,6 +377,7 @@ func (s brokerSink) resize(width, height int) {
 
 // Update handles the window's hotkeys and sends its input to the broker.
 func (g *childGame) Update() error {
+	showWindow(g.log)
 	if g.terminated.Load() {
 		return ebiten.Termination
 	}

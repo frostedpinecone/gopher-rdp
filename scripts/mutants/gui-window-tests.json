@@ -774,5 +774,13 @@
     "run": "^TestChildWindow$|^TestSessionWindow$",
     "old": "\t\tebiten.SetWindowSize(int(math.Round(float64(initialW)/scale)), int(math.Round(float64(initialH)/scale)))\n\t\treturn",
     "new": "\t\t_ = math.Round(float64(initialW+initialH) / scale)\n\t\treturn"
+  },
+  {
+    "name": "Show the window with its offer to synchronize resizes",
+    "file": "display/gui/windowsync_linux.go",
+    "package": "./display/gui",
+    "run": "^TestSyncOfferWindow$",
+    "old": "\t\t\tx.deleteProperty(display, w, counter)\n",
+    "new": "\t\t\t_ = x.deleteProperty\n"
   }
 ]

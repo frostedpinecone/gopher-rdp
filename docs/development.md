@@ -110,6 +110,15 @@ Check the child viewer window and the connection form for data races.
 just test-window -race
 ```
 
+Xvfb has no window manager. This check drags a viewer window's edge in
+KDE's KWin, started inside a private headless Sway, and requires the
+window to keep its new size. It needs sway, grim, kwin_wayland, Xwayland,
+xdotool, Python 3 and a GPU. The script's header says how it works.
+
+```bash
+scripts/kwin-resize-test.sh
+```
+
 The pcscd tests run the smart card backend against the installed pcscd.
 The [launcher](../scripts/pcscd-test.sh) starts a private pcscd as the
 current user under bubblewrap, with its socket in a temporary directory,

@@ -65,9 +65,16 @@ type windowList [1 << 12]uint
 // many items as Xlib reports are read.
 type longList [1 << 4]uint
 
-// xlib holds the libX11 functions the keyboard grab calls.
+// xlib holds the libX11 functions that the keyboard grab and showWindow
+// call.
 type xlib struct {
 	openDisplay          func(name uintptr) uintptr
+	closeDisplay         func(display uintptr) int32
+	defaultRoot          func(display uintptr) uint
+	grabServer           func(display uintptr) int32
+	ungrabServer         func(display uintptr) int32
+	deleteProperty       func(display uintptr, w, property uint) int32
+	sync                 func(display uintptr, discard bool) int32
 	internAtom           func(display uintptr, name string, onlyIfExists bool) uint
 	getInputFocus        func(display uintptr, focus *uint, revert *int32) int32
 	queryTree            func(display uintptr, w uint, root, parent *uint, children **windowList, n *uint32) int32
@@ -82,7 +89,7 @@ type xlib struct {
 	detectableAutoRepeat func(display uintptr, detectable bool, supported *int32) bool
 }
 
-// loadXlib loads libX11 and binds the functions the grab calls.
+// loadXlib loads libX11 and binds its functions.
 func loadXlib() (*xlib, error) {
 	lib, err := purego.Dlopen("libX11.so.6", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
 	if err != nil {
@@ -94,6 +101,12 @@ func loadXlib() (*xlib, error) {
 		fn   any
 	}{
 		{"XOpenDisplay", &x.openDisplay},
+		{"XCloseDisplay", &x.closeDisplay},
+		{"XDefaultRootWindow", &x.defaultRoot},
+		{"XGrabServer", &x.grabServer},
+		{"XUngrabServer", &x.ungrabServer},
+		{"XDeleteProperty", &x.deleteProperty},
+		{"XSync", &x.sync},
 		{"XInternAtom", &x.internAtom},
 		{"XGetInputFocus", &x.getInputFocus},
 		{"XQueryTree", &x.queryTree},

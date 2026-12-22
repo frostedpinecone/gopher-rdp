@@ -762,6 +762,9 @@
   sizes, in both viewers. Each window or tab uses the size the session
   can have: an even width and sides of at least 200 pixels. `-gui` with
   `-display` refuses sides above 8192 pixels.
+- Desktop viewer windows can be resized by dragging their edges in KDE
+  Plasma again. Since the update to Ebitengine 2.10 they jumped back to
+  their old size.
 
 ## Inherited upstream history
 

@@ -4,6 +4,7 @@ package gui
 
 import (
 	"image"
+	"log/slog"
 	"math"
 	"time"
 
@@ -69,6 +70,7 @@ type launcher struct {
 	form    *connectForm
 	connect ConnectFunc
 	results chan connectResult
+	log     *slog.Logger
 
 	// client and pending are set once a connection succeeds; pending
 	// becomes session at showAt.
@@ -104,7 +106,11 @@ func RunForm(opts *rdp.Options, width, height int, connect ConnectFunc) (*rdp.Cl
 		form:    newConnectForm(opts),
 		connect: connect,
 		results: make(chan connectResult, 1),
+		log:     slog.New(slog.DiscardHandler),
 		dirty:   true,
+	}
+	if opts.Logger != nil {
+		l.log = opts.Logger.With("component", "GUI")
 	}
 	err := runWindow(l, width, height, opts.NoDPR, formTitleBar)
 	return l.client, err
@@ -112,6 +118,7 @@ func RunForm(opts *rdp.Options, width, height int, connect ConnectFunc) (*rdp.Cl
 
 // Update handles form input and connection results, or runs the session.
 func (l *launcher) Update() error {
+	showWindow(l.log)
 	if l.session != nil {
 		return l.session.Update()
 	}
