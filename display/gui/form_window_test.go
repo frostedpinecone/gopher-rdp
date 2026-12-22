@@ -87,14 +87,18 @@ func TestConnectFormWindow(t *testing.T) {
 	})
 
 	c.focus()
-	c.typeText("server.example:3390")
-	c.tapKey("Tab")
+	// Backspace, Tab, Enter and Escape also work as quick taps.
+	c.typeText("server.example:3390x")
+	c.quickKey("BackSpace")
+	time.Sleep(inputHold)
+	c.quickKey("Tab")
+	time.Sleep(inputHold)
 	c.typeText("bob")
 	c.tapKey("Tab")
 	c.typeText("s3cret")
 	c.clickAt(center(l.fields[focusDomain]))
 	c.typeText("CORP")
-	c.tapKey("Return")
+	c.quickKey("Return")
 	c.expectSubmission("server.example 3390 bob CORP s3cret 1024x640")
 
 	f.err = "Connection failed: Test server refused attempt 1."
@@ -119,12 +123,10 @@ func TestConnectFormWindow(t *testing.T) {
 	c.tapKey("Return")
 	c.expectSubmission("server-x.example 3390 carol ACME n3w 1024x640")
 
-	c.run("keydown", "Escape")
+	c.quickKey("Escape")
 	if err := c.wait(); err != nil {
 		c.t.Fatalf("after Escape: %v", err)
 	}
-	// The display would repeat a held key into the next test's window.
-	c.run("keyup", "Escape")
 }
 
 // TestConnectFormSuccessWindow submits the connection form to a stand-in

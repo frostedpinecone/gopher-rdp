@@ -282,10 +282,11 @@ func (l *launcher) pressKeys(note func(formAction)) {
 // keyFires reports whether key was pressed this tick, or repeats on this
 // tick while held.
 func keyFires(key ebiten.Key, repeat bool) bool {
-	d := inpututil.KeyPressDuration(key)
-	if d == 1 {
+	// A key also released in this tick has a press but no duration.
+	if inpututil.IsKeyJustPressed(key) {
 		return true
 	}
+	d := inpututil.KeyPressDuration(key)
 	return repeat && d > formRepeatDelay && (d-formRepeatDelay)%formRepeatInterval == 0
 }
 

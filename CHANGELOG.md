@@ -791,6 +791,9 @@
 - The desktop viewers send a shortcut in the right order when its keys go
   down or up at almost the same moment. Ctrl+C could type a letter, and
   Ctrl+Pause always sent Break before Ctrl.
+- The desktop viewers no longer lose a very quick key tap, of which only
+  the release reached the session. The connection form also takes quick
+  taps of Backspace, Tab, Enter, Escape and the other editing keys.
 
 ## Inherited upstream history
 

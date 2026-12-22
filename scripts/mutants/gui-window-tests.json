@@ -796,8 +796,8 @@
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildWindow$|^TestSessionWindow$",
-    "old": "\t\tif slices.Contains(modifierKeys[:], key) {\n\t\t\tcontinue\n\t\t}\n\t\tif !unicode || controlKeys[key] || shortcut {\n\t\t\ts.pressKey(sink, key, unicode, synced)\n\t\t\ts.releaseKey(sink, key)\n\t\t} else if s.shortcutKeys[key] {\n\t\t\ts.releaseKey(sink, key)\n\t\t}\n\t}\n\tfor _, key := range modifierKeys {\n\t\ts.releaseKey(sink, key)\n\t}\n",
-    "new": "\t\tif slices.Contains(modifierKeys[:], key) {\n\t\t\ts.releaseKey(sink, key)\n\t\t\tcontinue\n\t\t}\n\t\tif !unicode || controlKeys[key] || shortcut {\n\t\t\ts.pressKey(sink, key, unicode, synced)\n\t\t\ts.releaseKey(sink, key)\n\t\t} else if s.shortcutKeys[key] {\n\t\t\ts.releaseKey(sink, key)\n\t\t}\n\t}\n"
+    "old": "\t\tif slices.Contains(modifierKeys[:], key) {\n\t\t\tcontinue\n\t\t}\n\t\tif !unicode || controlKeys[key] || shortcut {\n\t\t\t// A key that is down now but was also released in this tick\n\t\t\t// went up first; one that is up now went down first.\n\t\t\tif inpututil.KeyPressDuration(key) > 0 {\n\t\t\t\ts.releaseKey(sink, key)\n\t\t\t\ts.pressKey(sink, key, unicode, synced)\n\t\t\t} else {\n\t\t\t\ts.pressKey(sink, key, unicode, synced)\n\t\t\t\ts.releaseKey(sink, key)\n\t\t\t}\n\t\t} else if s.shortcutKeys[key] {\n\t\t\ts.releaseKey(sink, key)\n\t\t}\n\t}\n\tfor _, key := range modifierKeys {\n\t\ts.releaseKey(sink, key)\n\t}\n",
+    "new": "\t\tif slices.Contains(modifierKeys[:], key) {\n\t\t\ts.releaseKey(sink, key)\n\t\t\tcontinue\n\t\t}\n\t\tif !unicode || controlKeys[key] || shortcut {\n\t\t\t// A key that is down now but was also released in this tick\n\t\t\t// went up first; one that is up now went down first.\n\t\t\tif inpututil.KeyPressDuration(key) > 0 {\n\t\t\t\ts.releaseKey(sink, key)\n\t\t\t\ts.pressKey(sink, key, unicode, synced)\n\t\t\t} else {\n\t\t\t\ts.pressKey(sink, key, unicode, synced)\n\t\t\t\ts.releaseKey(sink, key)\n\t\t\t}\n\t\t} else if s.shortcutKeys[key] {\n\t\t\ts.releaseKey(sink, key)\n\t\t}\n\t}\n"
   },
   {
     "name": "Send Break before its Ctrl",
@@ -806,5 +806,37 @@
     "run": "^TestChildWindow$|^TestSessionWindow$",
     "old": "\tfor _, key := range modifierKeys {\n\t\ts.pressKey(sink, key, unicode, synced)\n\t}\n\tpollPause(sink)\n",
     "new": "\tpollPause(sink)\n\tfor _, key := range modifierKeys {\n\t\ts.pressKey(sink, key, unicode, synced)\n\t}\n"
+  },
+  {
+    "name": "Press a key only when it is held at the end of the tick",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "inpututil.IsKeyJustPressed(key) || keyRepeats(ticks)",
+    "new": "ticks == 1 || keyRepeats(ticks)"
+  },
+  {
+    "name": "Release a key pressed again in the same tick last",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "\t\t\tif inpututil.KeyPressDuration(key) > 0 {",
+    "new": "\t\t\tif false && inpututil.KeyPressDuration(key) > 0 {"
+  },
+  {
+    "name": "Release a tapped key before its press",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "\t\t\tif inpututil.KeyPressDuration(key) > 0 {",
+    "new": "\t\t\tif true || inpututil.KeyPressDuration(key) > 0 {"
+  },
+  {
+    "name": "Ignore quick taps in the connection form",
+    "file": "display/gui/launcher.go",
+    "package": "./display/gui",
+    "run": "^TestConnectFormWindow$",
+    "old": "\tif inpututil.IsKeyJustPressed(key) {\n\t\treturn true",
+    "new": "\tif inpututil.KeyPressDuration(key) == 1 {\n\t\treturn true"
   }
 ]

@@ -40,12 +40,9 @@ func TestSessionDialogWindow(t *testing.T) {
 			}
 			c.focus()
 			c.expect(msgSessionLocks, []byte{0x00})
-			// Keys reach the session before it ends. The key stays down
-			// until its press arrives: a quick first tap can be lost
-			// (roadmap #17).
-			c.run("keydown", "a")
+			// Keys reach the session before it ends, also a quick first tap.
+			c.quickKey("38")
 			c.expect(msgSessionKey, le16(0x1E, 0))
-			c.run("keyup", "a")
 			c.expect(msgSessionKey, le16(0x1E, 0x8000))
 			c.send(msgSessionFill, nil)
 			c.waitPixels(image.Pt(sessionTestW, sessionTestH), []pixelWant{{5, 5, white}})

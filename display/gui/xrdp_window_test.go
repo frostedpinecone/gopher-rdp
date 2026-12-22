@@ -254,10 +254,6 @@ func TestXrdpUnicodeWindow(t *testing.T) {
 	xdotoolRun(t, "exec", "--sync", "setxkbmap", "si")
 	t.Cleanup(func() { cleanupCommand(t, "setxkbmap", "us") })
 	c := startXrdpViewer(t, s, "unicode")
-	// A freshly focused window under Xvfb can lose the first character
-	// typed (roadmap #17), so a throwaway one goes first.
-	c.hold("type x")
-	time.Sleep(10 * inputHold)
 	s.ClearPresses()
 	// Keycode 108 is AltGr on the Slovenian layout, which goes as Right
 	// Alt; xrdp types @ with Shift and 2 on the session's US layout.

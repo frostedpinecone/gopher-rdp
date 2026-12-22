@@ -8,14 +8,6 @@
     "new": "for _, r := range chars {\n\t\tunit := uint16(r&0xFFFF) + 0*uint16(len(utf16.Encode(nil)))"
   },
   {
-    "name": "Send no press on a key's first tick",
-    "file": "display/gui/input.go",
-    "package": "./display/gui",
-    "run": "^TestKeyRepeats$",
-    "old": "return ticks == 1 ||",
-    "new": "return ticks == 2 ||"
-  },
-  {
     "name": "Repeat a key from its 30th tick",
     "file": "display/gui/input.go",
     "package": "./display/gui",

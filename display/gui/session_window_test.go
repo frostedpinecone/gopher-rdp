@@ -318,6 +318,7 @@ func TestSessionWindow(t *testing.T) {
 	c.expect(msgSessionKey, le16(0x1D, 0x0200))
 	c.checkBreak(msgSessionKey)
 	c.checkChords(msgSessionKey, msgSessionLocks, msgSessionReconnect)
+	c.checkTaps(msgSessionKey)
 	c.checkRemoteShortcuts(msgSessionKey)
 	checkSessionMouse(c)
 	c.checkResizeRequests(msgSessionResize)
@@ -329,6 +330,10 @@ func TestSessionWindow(t *testing.T) {
 // session window, and checks the events it sends.
 func checkSessionMouse(c *windowChild) {
 	c.t.Helper()
+	// An earlier run can leave the pointer where the check moves it, which
+	// would report no move.
+	c.run("mousemove", "--window", c.window, "60", "40")
+	time.Sleep(inputHold)
 	c.drain()
 	c.run("mousemove", "--window", c.window, "100", "50")
 	c.expect(msgSessionMouse, le16(100, 50, 0x0800))

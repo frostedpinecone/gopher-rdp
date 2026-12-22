@@ -137,8 +137,15 @@ func (s *inputState) pollKeys(sink inputSink, unicode, shortcut, synced bool) {
 			continue
 		}
 		if !unicode || controlKeys[key] || shortcut {
-			s.pressKey(sink, key, unicode, synced)
-			s.releaseKey(sink, key)
+			// A key that is down now but was also released in this tick
+			// went up first; one that is up now went down first.
+			if inpututil.KeyPressDuration(key) > 0 {
+				s.releaseKey(sink, key)
+				s.pressKey(sink, key, unicode, synced)
+			} else {
+				s.pressKey(sink, key, unicode, synced)
+				s.releaseKey(sink, key)
+			}
 		} else if s.shortcutKeys[key] {
 			s.releaseKey(sink, key)
 		}
@@ -152,7 +159,9 @@ func (s *inputState) pollKeys(sink inputSink, unicode, shortcut, synced bool) {
 // or repeats, and if it is held after a Synchronize event, synced.
 func (s *inputState) pressKey(sink inputSink, key ebiten.Key, unicode, synced bool) {
 	entry := keyMap[key]
-	if ticks := inpututil.KeyPressDuration(key); keyRepeats(ticks) || synced && ticks > 0 {
+	ticks := inpututil.KeyPressDuration(key)
+	// A key also released in this tick has a press but no duration.
+	if inpututil.IsKeyJustPressed(key) || keyRepeats(ticks) || synced && ticks > 0 {
 		sink.key(entry.scancode, true, entry.extended)
 		s.shortcutKeys[key] = unicode && !controlKeys[key]
 	}
@@ -255,10 +264,10 @@ func sendChars(sink inputSink, chars []rune) {
 	}
 }
 
-// keyRepeats reports whether a key held for ticks ticks sends a press
-// on this one: its first, then each repeat.
+// keyRepeats reports whether a key held for ticks ticks repeats its press
+// on this one.
 func keyRepeats(ticks int) bool {
-	return ticks == 1 || ticks > repeatDelay && (ticks-repeatDelay)%repeatInterval == 0
+	return ticks > repeatDelay && (ticks-repeatDelay)%repeatInterval == 0
 }
 
 // wheelSlack lets wheel offsets that add up to just under a step, as

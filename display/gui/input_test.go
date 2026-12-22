@@ -92,8 +92,8 @@ func TestSendChars(t *testing.T) {
 	}
 }
 
-// TestKeyRepeats checks on which ticks a held key sends a press: the
-// first, then every second tick after 30.
+// TestKeyRepeats checks on which ticks a held key repeats: every second
+// tick after 30.
 func TestKeyRepeats(t *testing.T) {
 	var got []int
 	for ticks := range 37 {
@@ -101,7 +101,7 @@ func TestKeyRepeats(t *testing.T) {
 			got = append(got, ticks)
 		}
 	}
-	if want := []int{1, 32, 34, 36}; !slices.Equal(got, want) {
+	if want := []int{32, 34, 36}; !slices.Equal(got, want) {
 		t.Errorf("presses on ticks %v, want %v", got, want)
 	}
 }

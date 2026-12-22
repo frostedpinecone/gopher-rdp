@@ -100,6 +100,7 @@ func TestChildWindow(t *testing.T) {
 	checkResendLocks(c)
 	checkKeyboard(c)
 	c.checkChords(MsgKeyboard, MsgLockKeys, MsgResendLocks)
+	c.checkTaps(MsgKeyboard)
 	checkMouse(c)
 	checkDrag(c)
 	checkResize(c)
@@ -115,9 +116,14 @@ func TestChildUnicodeWindow(t *testing.T) {
 	requireWindowTest(t)
 	c := startWindowChild(t, false, rdp.KeyboardUnicode)
 	c.focus()
-	// A freshly focused window under Xvfb can lose the first character
-	// typed (roadmap #17), so a throwaway one goes first.
-	c.run("type", "x")
+	// The first key goes as a character even when tapped quickly. Keycode
+	// 38 is A.
+	c.quickKey("38")
+	c.expect(MsgUnicodeInput, le16('a', 0))
+	c.expect(MsgUnicodeInput, le16('a', 0x8000))
+	// xdotool types a character that no key has by changing the keyboard
+	// map for a moment. The viewer needs a while after its first key before
+	// it follows such a change.
 	time.Sleep(10 * inputHold)
 	c.drain()
 	c.run("type", "--delay", "100", "\u00e9\U0001F600")
@@ -353,6 +359,40 @@ func (c *windowChild) checkChords(kind, locks, resend byte) {
 		c.expectInOrder(kinds, press[0], childMessage{kind, le16(0x46, 0x0100)}, childMessage{kind, le16(0x46, 0x8100)})
 		c.run("keyup", "--delay", "0", "127", "37")
 		c.expectInOrder(kinds, release[0])
+	}
+}
+
+// quickKey presses and releases a key in one go, which the viewer mostly
+// reads in one tick.
+func (c *windowChild) quickKey(key string) {
+	c.t.Helper()
+	c.run("key", "--delay", "0", key)
+}
+
+// checkTaps taps keys and a shortcut too quickly for a tick between their
+// press and release, and checks that both arrive in order. It then releases
+// a held key and presses it again as quickly, which leaves it pressed.
+func (c *windowChild) checkTaps(kind byte) {
+	c.t.Helper()
+	// Keycodes 38, 22 and 114 are A, Backspace and the right arrow.
+	const a, backspace, right = "38", "22", "114"
+	keyMsg := func(scancode, flags uint16) childMessage { return childMessage{kind, le16(scancode, flags)} }
+	for range 4 {
+		c.quickKey(a)
+		c.expectInOrder([]byte{kind}, keyMsg(0x1E, 0), keyMsg(0x1E, 0x8000))
+		c.quickKey(backspace)
+		c.expectInOrder([]byte{kind}, keyMsg(0x0E, 0), keyMsg(0x0E, 0x8000))
+		c.quickKey(right)
+		c.expectInOrder([]byte{kind}, keyMsg(0x4D, 0x0100), keyMsg(0x4D, 0x8100))
+		c.quickKey("ctrl+c")
+		c.expectInOrder([]byte{kind}, keyMsg(0x1D, 0), keyMsg(0x2E, 0), keyMsg(0x2E, 0x8000), keyMsg(0x1D, 0x8000))
+
+		c.run("keydown", a)
+		c.expectInOrder([]byte{kind}, keyMsg(0x1E, 0))
+		c.run("keyup", "--delay", "0", a, "keydown", "--delay", "0", a)
+		c.expectInOrder([]byte{kind}, keyMsg(0x1E, 0x8000), keyMsg(0x1E, 0))
+		c.run("keyup", a)
+		c.expectInOrder([]byte{kind}, keyMsg(0x1E, 0x8000))
 	}
 }
 
