@@ -7,6 +7,8 @@ import (
 	"os/user"
 	"runtime"
 	"time"
+
+	"github.com/frostedpinecone/gopher-rdp/protocol/egfx"
 )
 
 // LevelTrace is a custom slog level for per-tile/pixel diagnostic dumps.
@@ -58,9 +60,13 @@ type Options struct {
 	DeviceScaleFactor  uint32 // Device scale (100, 140, or 180, 0 = don't send)
 	GFX                bool   // Enable RDPGFX graphics pipeline (EGFX)
 	NoAVC              bool   // Disable H.264/AVC codec (force RemoteFX/ClearCodec)
-	NoDPR              bool   // Use logical dimensions in a single-display viewer
-	Interpolate        bool   // Use bilinear interpolation instead of nearest-neighbor scaling
-	GrabKeyboard       bool   // Desktop viewer on Linux: send shortcuts such as Meta to the remote while focused
+	// NewH264Decoder makes the client offer H.264 and decode it into the
+	// framebuffer and the bitmap callbacks. The client calls it for each
+	// stream. An OnH264Frame callback takes precedence, NoAVC turns both off.
+	NewH264Decoder func() (egfx.H264Decoder, error)
+	NoDPR          bool // Use logical dimensions in a single-display viewer
+	Interpolate    bool // Use bilinear interpolation instead of nearest-neighbor scaling
+	GrabKeyboard   bool // Desktop viewer on Linux: send shortcuts such as Meta to the remote while focused
 
 	// Experience (visual effects)
 	Wallpaper          bool // Show desktop wallpaper

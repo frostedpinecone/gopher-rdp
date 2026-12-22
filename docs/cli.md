@@ -33,7 +33,7 @@ for full commands.
 | `-desktop-scale` | 0 | DPI zoom percent (100/125/150/175/200/225/250/300/350/400/450/500, 0 = off) |
 | `-device-scale` | 0 | Physical DPI tier (100, 140, or 180) |
 | `-no-gfx` | false | Disable RDPGFX graphics pipeline (EGFX) |
-| `-no-avc` | false | Disable H.264/AVC pass-through |
+| `-no-avc` | false | Do not offer H.264/AVC to the server |
 | `-no-dpr` | false | Use logical dimensions for a single display |
 | `-interpolate` | false | Request bilinear interpolation when scaling |
 | `-grab-keyboard` | on | Desktop viewer on Linux: send shortcuts such as the Windows key and Alt+Tab to the remote while it has the focus. `-grab-keyboard=false` keeps them local |

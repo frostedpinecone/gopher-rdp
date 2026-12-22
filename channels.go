@@ -252,11 +252,16 @@ func (c *Client) openGraphicsChannel(ch *dvc.DynChannel) {
 // connectGraphicsOutput routes the graphics pipeline's frames, bitmaps,
 // paint brackets and resets to the framebuffer and the callbacks.
 func (c *Client) connectGraphicsOutput(gfx *egfx.Handler) {
-	if loadCallback(c, &c.onH264Frame) != nil && !c.opts.NoAVC {
+	switch {
+	case c.opts.NoAVC:
+	case loadCallback(c, &c.onH264Frame) != nil:
 		gfx.SetAVCEnabled(true)
 		gfx.OnH264Frame(func(f *egfx.H264Frame) {
 			loadCallback(c, &c.onH264Frame)(f)
 		})
+	case c.opts.NewH264Decoder != nil:
+		gfx.SetAVCEnabled(true)
+		gfx.SetH264Decoder(c.opts.NewH264Decoder)
 	}
 	gfx.OnStridedBitmap(func(_ uint16, x, y, w, h int, data []byte, stride int) {
 		if c.framebuf != nil {

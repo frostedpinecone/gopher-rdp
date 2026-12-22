@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
@@ -14,6 +15,9 @@ const guiAvailable = false
 
 // guiDPR returns 1: without a viewer there is no screen to scale for.
 func guiDPR() float64 { return 1.0 }
+
+// setH264Decoder does nothing: this build draws no session itself.
+func setH264Decoder(*rdp.Options, *slog.Logger) {}
 
 // runGUIChild does nothing: this build starts no viewer windows.
 func runGUIChild() {}

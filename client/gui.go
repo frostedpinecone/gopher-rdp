@@ -4,10 +4,12 @@ package main
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
 	"github.com/frostedpinecone/gopher-rdp/display/gui"
+	"github.com/frostedpinecone/gopher-rdp/display/h264"
 )
 
 // guiAvailable reports that this build has the desktop viewer.
@@ -16,6 +18,22 @@ const guiAvailable = true
 // guiDPR returns the primary monitor's device pixel ratio via Ebiten.
 func guiDPR() float64 {
 	return gui.DPR()
+}
+
+// setH264Decoder gives the session the best H.264 decoder on this
+// computer. Without one, or with -no-avc or -no-gfx, the server uses the
+// other codecs.
+func setH264Decoder(opts *rdp.Options, logger *slog.Logger) {
+	if opts.NoAVC || !opts.GFX {
+		return
+	}
+	dec, err := h264.Find()
+	if err != nil {
+		logger.Info("H.264 is off", "component", "GUI", "reason", err)
+		return
+	}
+	logger.Info("H.264 decoder found", "component", "GUI", "decoder", dec.Name)
+	opts.NewH264Decoder = dec.New
 }
 
 // runGUIChild runs a viewer window and exits when the multi-display

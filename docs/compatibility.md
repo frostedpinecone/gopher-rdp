@@ -41,7 +41,7 @@ only been compiled.
 | --- | --- | --- | --- |
 | Display and keyboard input | Browser | Ebitengine | No display |
 | Multiple monitors | One tab per monitor | One window per monitor | Unavailable |
-| H.264 pass-through | Requires compatible decoding | Use decoded graphics | No viewer |
+| H.264 | Decoded by the browser (single display) | Decoded with OpenH264 on Linux and macOS, if installed | No viewer |
 | Sound playback | Browser audio | Desktop audio | No playback UI |
 | Microphone | Browser permission required | CLI rejects this combination | No capture UI |
 | Webcam | Browser capture and H.264 encoding (single-display web only) | No capture UI | No capture UI |

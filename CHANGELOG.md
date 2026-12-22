@@ -765,6 +765,9 @@
 - Desktop viewer windows can be resized by dragging their edges in KDE
   Plasma again. Since the update to Ebitengine 2.10 they jumped back to
   their old size.
+- The desktop viewer decodes H.264 when OpenH264 is installed on Linux or
+  macOS. `-no-avc` turns it off. Library users can supply a decoder with
+  `Options.NewH264Decoder`.
 
 ## Inherited upstream history
 

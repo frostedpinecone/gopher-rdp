@@ -1316,6 +1316,9 @@ func shiftToPrimary(monitors []rdp.MonitorConfig) []rdp.MonitorConfig {
 // disconnect.
 func runSession(f *cliFlags, opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Logger, useForm bool) int {
 	session := &sessionLog{done: make(chan struct{})}
+	if f.gui.set {
+		setH264Decoder(opts, logger)
+	}
 	if useForm {
 		// The window opens first and connects when the user submits
 		// the form.

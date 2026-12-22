@@ -359,6 +359,11 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   Right Ctrl+F4
   disconnect shortcut in both desktop viewers. Use the [GUI mutation command](#run-a-gui-mutation-case)
   below for individual cases.
+- [H.264 cases](../scripts/mutants/h264-tests.json) check which pixels an
+  update paints, decoder lifetimes, when the client offers H.264 and the
+  startup check. The OpenH264 tests skip without the library.
+  [h264-testclip.py](../scripts/h264-testclip.py) remakes the clips that
+  the check decodes. It needs ffmpeg with libx264.
 - [GUI keyboard grab cases](../scripts/mutants/gui-keyboard-grab-tests.json)
   check how the desktop viewers find their window, grab and release the
   keyboard as focus, the session and `-grab-keyboard` require, and hand

@@ -85,6 +85,20 @@ remote UI scaling independently of the local pixel ratio. The default
 image filter is nearest-neighbor. Try `-interpolate` if scaled edges
 look too sharp.
 
+## H.264
+
+The viewer offers H.264 to the server when it finds
+[OpenH264](https://github.com/cisco/openh264) 2.x on 64-bit Linux or macOS.
+Install your system's package, such as `openh264` on Arch Linux. At startup
+the viewer decodes a short built-in clip and uses the library only if the
+colours are right. The log (`-log`) names the decoder or says why H.264 is
+off. Without one the server uses its other codecs.
+
+Decoding runs on the processor, which can fall behind at 4K. Servers that
+send AVC444 lose some colour detail, visible on small coloured text. Use
+`-no-avc` in either case. It also keeps data from the server away from the
+OpenH264 library.
+
 ## Multiple windows
 
 `-display N[,P]` starts one window per monitor. Choose 1 to 16 monitors

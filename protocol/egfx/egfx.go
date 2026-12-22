@@ -159,6 +159,8 @@ type Handler struct {
 	onH264Frame     func(*H264Frame) // H.264 pass-through callback
 	progressive     *rfx.Decoder     // RemoteFX Progressive codec decoder
 	avcEnabled      bool             // advertise AVC support in CAPS_ADVERTISE
+	newH264         func() (H264Decoder, error)
+	h264            map[uint16]H264Decoder // surfaceID → the decoder of its stream
 
 	// Negotiated cap version from CAPS_CONFIRM. Used to gate v10+ features
 	// like RDPGFX_QOE_FRAME_ACKNOWLEDGE_PDU. Zero until caps are confirmed.
@@ -198,6 +200,7 @@ func NewHandler(sendFn func([]byte) error, log *slog.Logger) *Handler {
 		surfaces:    make(map[uint16]*Surface),
 		outputMap:   make(map[uint16][2]int),
 		cache:       make(map[uint16]*cacheEntry),
+		h264:        make(map[uint16]H264Decoder),
 		progressive: rfx.NewDecoder(log),
 		ackCh:       make(chan []byte, 32),
 		done:        make(chan struct{}),
@@ -235,9 +238,13 @@ func (h *Handler) ackWorker() {
 // Must be called when the handler is no longer needed (e.g. on disconnect
 // or when its channel closes). It waits for the goroutine to return,
 // after an ACK being written, so no ACK is written once it returns and
-// none can reach a later channel that reuses the ID.
+// none can reach a later channel that reuses the ID. It also closes the
+// H.264 decoders, so ProcessPDU must not be running.
 func (h *Handler) Close() {
-	h.closeOnce.Do(func() { close(h.done) })
+	h.closeOnce.Do(func() {
+		close(h.done)
+		h.closeH264()
+	})
 	<-h.stopped
 }
 
@@ -527,6 +534,7 @@ func (h *Handler) handleCreateSurface(data []byte) {
 	for i := range pixBuf {
 		pixBuf[i] = 0xFF
 	}
+	h.dropH264(surfID)
 	h.surfaces[surfID] = &Surface{
 		ID:     surfID,
 		Width:  w,
@@ -547,6 +555,7 @@ func (h *Handler) handleDeleteSurface(data []byte) {
 	}
 	delete(h.surfaces, surfID)
 	delete(h.outputMap, surfID)
+	h.dropH264(surfID)
 	h.progressive.ClearContext(uint32(surfID))
 	h.log.LogAttrs(context.Background(), slog.LevelInfo, "surface deleted", slog.Int("surfaceId", int(surfID)))
 }
@@ -719,6 +728,7 @@ func (h *Handler) handleResetGraphics(data []byte) {
 	}
 	clear(h.surfaces)
 	clear(h.outputMap)
+	h.closeH264()
 	h.progressive = rfx.NewDecoder(h.log)
 	h.frameDirtyRects = h.frameDirtyRects[:0]
 	clear(h.frameH264)

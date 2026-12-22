@@ -84,9 +84,10 @@ func parseAVC444(data []byte, base H264Frame) ([]*H264Frame, error) {
 	}
 }
 
-// handleAVC forwards complete H.264 frames immediately or at EndFrame.
+// handleAVC decodes H.264 frames onto the surface, or without a decoder
+// forwards complete ones immediately or at EndFrame.
 func (h *Handler) handleAVC(surfID, codecID uint16, rect image.Rectangle, data []byte) {
-	if h.onH264Frame == nil {
+	if h.onH264Frame == nil && h.newH264 == nil {
 		h.log.Warn("AVC data but no H.264 callback set", "codecId", codecID)
 		return
 	}
@@ -115,6 +116,10 @@ func (h *Handler) handleAVC(surfID, codecID uint16, rect image.Rectangle, data [
 			h.log.Debug("AVC444 frame", "codecMode", frame.CodecMode, "v2", frame.AVC444v2,
 				"nalLen", len(frame.NALData), "regions", len(frame.Regions))
 		}
+	}
+	if h.newH264 != nil {
+		h.decodeH264(rect, frames)
+		return
 	}
 	if h.inFrame {
 		h.frameH264 = append(h.frameH264, frames...)

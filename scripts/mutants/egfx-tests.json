@@ -140,8 +140,8 @@
     "file": "protocol/egfx/egfx.go",
     "package": "./protocol/egfx",
     "run": "^TestCloseWaitsForAcknowledgement$",
-    "old": "\th.closeOnce.Do(func() { close(h.done) })\n\t<-h.stopped\n",
-    "new": "\th.closeOnce.Do(func() { close(h.done) })\n"
+    "old": "\t\th.closeH264()\n\t})\n\t<-h.stopped\n",
+    "new": "\t\th.closeH264()\n\t})\n"
   },
   {
     "name": "Write a queued ACK after Close",

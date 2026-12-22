@@ -11,7 +11,7 @@ requirements and [architecture](architecture.md) for the session flow.
 |---------------|----------|
 | MS-RDPBCGR | Core protocol: X.224, MCS/GCC, licensing, capabilities, fast-path, slow-path, auto-reconnect |
 | MS-RDPEGDI | 16 primary drawing orders, bitmap caches, glyph caches |
-| MS-RDPEGFX | Graphics pipeline 8.x and 10.x: surfaces, codec dispatch, frame acknowledge, cache management, AVC420/AVC444 H.264 pass-through (web viewer) |
+| MS-RDPEGFX | Graphics pipeline 8.x and 10.x: surfaces, codec dispatch, frame acknowledge, cache management, AVC420/AVC444 H.264, passed to the browser or decoded for the desktop viewer |
 | MS-RDPRFX | RemoteFX Progressive codec: RLGR, DWT, ICT, tile caching, coefficient diff |
 | MS-RDPNSC | NSCodec: YCoCg transform, per-plane RLE |
 | MS-RDPEGFX (ClearCodec) | Residuals, bands, subcodecs and vertical bar caching |
@@ -48,8 +48,12 @@ pass-through independently.
   every destination, even when the first copy overlaps the source.
   [Uncompressed bitmaps](../protocol/egfx/wire.go) convert from BGRX to
   RGBA as the handler writes each surface row.
-  [H.264 updates](../protocol/egfx/avc.go) carry their own copy of the
-  encoded data so the handler can reuse the receive buffer before EndFrame.
+  [H.264 updates](../protocol/egfx/avc.go) for the browser carry their own
+  copy of the encoded data so the handler can reuse the receive buffer
+  before EndFrame.
+- With a [decoder](../protocol/egfx/h264.go), H.264 is drawn onto the surface
+  like the other codecs. [display/h264](../display/h264/h264.go) finds one for
+  the desktop viewer.
 - [RemoteFX](../protocol/rfx/progressive.go) checks the
   [region and tile lengths](../protocol/rfx/region.go) before changing
   cached tiles. Updates to the same tile run in order. Each

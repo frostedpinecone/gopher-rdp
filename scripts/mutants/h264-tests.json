@@ -1,0 +1,130 @@
+[
+  {
+    "name": "Paint the whole picture",
+    "file": "protocol/egfx/h264.go",
+    "package": "./protocol/egfx",
+    "run": "^TestH264Surface$",
+    "old": "\t\t}.Intersect(visible)",
+    "new": "\t\t}.Union(visible)"
+  },
+  {
+    "name": "Paint outside the update's rectangle",
+    "file": "protocol/egfx/h264.go",
+    "package": "./protocol/egfx",
+    "run": "^TestH264Surface$",
+    "old": "rect.Intersect(image.Rect(0, 0, pic.Width, pic.Height))",
+    "new": "image.Rect(0, 0, pic.Width, pic.Height)"
+  },
+  {
+    "name": "Paint outside the picture",
+    "file": "protocol/egfx/h264.go",
+    "package": "./protocol/egfx",
+    "run": "^TestH264Surface$",
+    "old": "rect.Intersect(image.Rect(0, 0, pic.Width, pic.Height))",
+    "new": "rect"
+  },
+  {
+    "name": "Show the extra chroma picture",
+    "file": "protocol/egfx/h264.go",
+    "package": "./protocol/egfx",
+    "run": "^TestH264Chroma$",
+    "old": "if frame.CodecMode != 2 && pic.valid()",
+    "new": "if pic.valid()"
+  },
+  {
+    "name": "Skip the extra chroma picture before decoding",
+    "file": "protocol/egfx/h264.go",
+    "package": "./protocol/egfx",
+    "run": "^TestH264Chroma$",
+    "old": "\tfor _, frame := range frames {\n",
+    "new": "\tfor _, frame := range frames[:1] {\n"
+  },
+  {
+    "name": "Paint a picture without all its samples",
+    "file": "protocol/egfx/h264.go",
+    "package": "./protocol/egfx",
+    "run": "^TestH264Errors$",
+    "old": "if frame.CodecMode != 2 && pic.valid()",
+    "new": "if frame.CodecMode != 2"
+  },
+  {
+    "name": "Share one decoder between surfaces",
+    "file": "protocol/egfx/h264.go",
+    "package": "./protocol/egfx",
+    "run": "^TestH264Lifetime$",
+    "old": "h.h264[frame.SurfaceID] = dec",
+    "new": "h.h264[1], h.h264[2] = dec, dec"
+  },
+  {
+    "name": "Keep the decoder of a deleted surface",
+    "file": "protocol/egfx/h264.go",
+    "package": "./protocol/egfx",
+    "run": "^TestH264Lifetime$",
+    "old": "\t\tdec.Close()\n\t\tdelete(h.h264, surfID)",
+    "new": "\t\tdelete(h.h264, surfID)"
+  },
+  {
+    "name": "Swap the chroma planes",
+    "file": "protocol/egfx/h264.go",
+    "package": "./protocol/egfx",
+    "run": "^TestH264Surface$",
+    "old": "int32(u[c])-128, int32(v[c])-128",
+    "new": "int32(v[c])-128, int32(u[c])-128"
+  },
+  {
+    "name": "Leave out a goroutine's last row",
+    "file": "protocol/egfx/h264.go",
+    "package": "./protocol/egfx",
+    "run": "^TestWriteYUVParallel$",
+    "old": "part.Max.Y = rect.Min.Y + rect.Dy()*(i+1)/workers",
+    "new": "part.Max.Y = rect.Min.Y + rect.Dy()*(i+1)/workers - 1"
+  },
+  {
+    "name": "Keep the decoders on a graphics reset",
+    "file": "protocol/egfx/egfx.go",
+    "package": "./protocol/egfx",
+    "run": "^TestH264Lifetime$",
+    "old": "\tclear(h.outputMap)\n\th.closeH264()\n",
+    "new": "\tclear(h.outputMap)\n"
+  },
+  {
+    "name": "Offer H.264 with NoAVC",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestH264Offer$",
+    "old": "\tcase c.opts.NoAVC:\n",
+    "new": "\tcase false:\n"
+  },
+  {
+    "name": "Decode although a callback takes the frames",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestH264Offer$",
+    "old": "case loadCallback(c, &c.onH264Frame) != nil:",
+    "new": "case loadCallback(c, &c.onH264Frame) != nil && c.opts.NewH264Decoder == nil:"
+  },
+  {
+    "name": "Wait for the next picture in the High profile",
+    "file": "display/h264/openh264_unix.go",
+    "package": "./display/h264",
+    "run": "^TestOpenH264$",
+    "old": "\tif d.info.ready != 1 {\n",
+    "new": "\tif false && d.info.ready != 1 {\n"
+  },
+  {
+    "name": "Take any decoder that loads",
+    "file": "display/h264/h264.go",
+    "package": "./display/h264",
+    "run": "^TestFindOrder$",
+    "old": "\t\t\terr = check(dec)",
+    "new": "\t\t\t_ = check"
+  },
+  {
+    "name": "Accept any colours",
+    "file": "display/h264/h264.go",
+    "package": "./display/h264",
+    "run": "^TestFindOrder$",
+    "old": "if diff := got[i] - want[i]; diff < -4 || diff > 4 {",
+    "new": "if diff := got[i] - want[i]; diff < -255 || diff > 255 {"
+  }
+]
