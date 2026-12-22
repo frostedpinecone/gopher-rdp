@@ -222,7 +222,8 @@ func (d *DiskDevice) openWritable(path string, flags int, info uint8) (*os.File,
 }
 
 // handleClose processes IRP_MJ_CLOSE, deleting a file marked for
-// deletion. DR_CLOSE_RSP carries 5 bytes of padding.
+// deletion if it is still at its path. DR_CLOSE_RSP carries 5 bytes of
+// padding.
 func (d *DiskDevice) handleClose(h *Handler, req *IORequest) {
 	d.mu.Lock()
 	of, ok := d.files[req.FileID]
@@ -230,20 +231,31 @@ func (d *DiskDevice) handleClose(h *Handler, req *IORequest) {
 	d.mu.Unlock()
 
 	if ok && of.f != nil {
-		d.closeFile(of)
+		if of.deleteOnClose && !d.readOnly && of.path != "." {
+			d.closeAndRemove(of)
+		} else {
+			d.closeFile(of)
+		}
 		d.log.LogAttrs(context.Background(), slog.LevelDebug, "Close",
 			slog.String("path", of.path),
 			slog.Bool("deleteOnClose", of.deleteOnClose),
 			slog.Int("fileID", int(req.FileID)))
-		if of.deleteOnClose && !d.readOnly && of.path != "." {
-			if err := d.root.Remove(of.path); err != nil {
-				d.log.LogAttrs(context.Background(), slog.LevelWarn, "delete on close failed",
-					slog.String("path", of.path), slog.Any("err", err))
-			} else {
-				d.log.LogAttrs(context.Background(), slog.LevelInfo, "deleted",
-					slog.String("path", of.path))
-			}
-		}
 	}
 	replyZeroed(h, req, StatusSuccess, lengthAndPadding)
+}
+
+// closeAndRemove closes an open file and deletes it, unless its path no
+// longer leads to it, and logs the outcome.
+func (d *DiskDevice) closeAndRemove(of *openFile) {
+	err := d.checkPath(of)
+	d.closeFile(of)
+	if err == nil {
+		err = d.root.Remove(of.path)
+	}
+	if err != nil {
+		d.log.LogAttrs(context.Background(), slog.LevelWarn, "delete on close failed",
+			slog.String("path", of.path), slog.Any("err", err))
+		return
+	}
+	d.log.LogAttrs(context.Background(), slog.LevelInfo, "deleted", slog.String("path", of.path))
 }

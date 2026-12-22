@@ -774,6 +774,10 @@
 - A shared folder is left unchanged when the server has too many files
   open in it. The refused request could empty an existing file or leave a
   new file or folder behind.
+- Deleting or renaming a file in a shared folder no longer affects a
+  different file that has taken its name. Open files follow a rename of
+  the file or its folder by the server and report their own size. If a
+  local program moved or replaced the file, the request is refused.
 
 ## Inherited upstream history
 

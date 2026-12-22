@@ -118,7 +118,7 @@ func TestFileInfoToAttributes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := fileInfoToAttributes(fi)
+			got := fileInfoToAttributes(fi.Name(), fi)
 
 			// Check that expected flags are present
 			if tc.wantAttr&FileAttrDirectory != 0 && got&FileAttrDirectory == 0 {

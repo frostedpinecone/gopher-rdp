@@ -133,7 +133,7 @@ func buildDirInfo(infoClass uint32, name string, info fs.FileInfo) []byte {
 	}
 	size := fileSize(info)
 	buf = le.AppendUint64(le.AppendUint64(buf, size), allocationSize(size))
-	buf = le.AppendUint32(le.AppendUint32(buf, fileInfoToAttributes(info)), length32(nameUTF16))
+	buf = le.AppendUint32(le.AppendUint32(buf, fileInfoToAttributes(info.Name(), info)), length32(nameUTF16))
 	switch infoClass {
 	case FileFullDirectoryInformation:
 		buf = le.AppendUint32(buf, 0) // EaSize

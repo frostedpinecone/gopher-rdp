@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"math"
+	"path/filepath"
 	"time"
 )
 
@@ -96,12 +97,12 @@ func (d *DiskDevice) handleQueryInfo(h *Handler, req *IORequest) {
 		replyZeroed(h, req, StatusNoSuchFile, lengthField)
 		return
 	}
-	fi, err := d.root.Stat(of.path)
+	fi, err := of.f.Stat()
 	if err != nil {
 		replyZeroed(h, req, osErrToNTStatus(err), lengthField)
 		return
 	}
-	buf, ok := fileInformation(infoClass, fi, of.deleteOnClose)
+	buf, ok := fileInformation(infoClass, filepath.Base(of.path), fi, of.deleteOnClose)
 	if !ok {
 		replyZeroed(h, req, StatusNotSupported, lengthField)
 		return
@@ -109,18 +110,19 @@ func (d *DiskDevice) handleQueryInfo(h *Handler, req *IORequest) {
 	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, withLength(buf))
 }
 
-// fileInformation returns a file's information in the given class
-// (MS-FSCC 2.4), or false for a class the drive does not answer.
+// fileInformation returns the information in the given class (MS-FSCC 2.4)
+// of the open file fi, now called name, or false for a class the drive does
+// not answer.
 // MS-RDPEFS 2.2.3.3.8 leaves out the Reserved fields of
 // FileBasicInformation and FileStandardInformation.
-func fileInformation(class uint32, fi fs.FileInfo, deletePending bool) ([]byte, bool) {
+func fileInformation(class uint32, name string, fi fs.FileInfo, deletePending bool) ([]byte, bool) {
 	le := binary.LittleEndian
 	switch class {
 	case FileBasicInformation:
 		// CreationTime, LastAccessTime, LastWriteTime, ChangeTime and FileAttributes.
 		ft := timeToFiletime(fi.ModTime())
 		buf := le.AppendUint64(le.AppendUint64(le.AppendUint64(le.AppendUint64(nil, ft), ft), ft), ft)
-		return le.AppendUint32(buf, fileInfoToAttributes(fi)), true
+		return le.AppendUint32(buf, fileInfoToAttributes(name, fi)), true
 	case FileStandardInformation:
 		// AllocationSize, EndOfFile, NumberOfLinks, DeletePending and Directory.
 		size := fileSize(fi)
@@ -128,7 +130,7 @@ func fileInformation(class uint32, fi fs.FileInfo, deletePending bool) ([]byte, 
 		return append(buf, boolByte(deletePending), boolByte(fi.IsDir())), true
 	case FileAttributeTagInformation:
 		// FileAttributes and ReparseTag.
-		return le.AppendUint32(le.AppendUint32(nil, fileInfoToAttributes(fi)), 0), true
+		return le.AppendUint32(le.AppendUint32(nil, fileInfoToAttributes(name, fi)), 0), true
 	default:
 		return nil, false
 	}
@@ -220,21 +222,28 @@ func (d *DiskDevice) setEndOfFile(of *openFile, data []byte) uint32 {
 // setDeletePending sets FILE_DISPOSITION_INFORMATION's DeletePending: the
 // file is deleted when it is closed. An empty buffer marks the file for
 // deletion, as Windows sends it for directories. The share's root cannot
-// be deleted.
+// be deleted, nor a file that is no longer at its path.
 func (d *DiskDevice) setDeletePending(of *openFile, data []byte) uint32 {
 	if d.readOnly || of.path == "." {
 		return StatusAccessDenied
 	}
+	pending := len(data) == 0 || data[0] != 0
+	if pending {
+		if err := d.checkPath(of); err != nil {
+			return osErrToNTStatus(err)
+		}
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	of.deleteOnClose = len(data) == 0 || data[0] != 0
+	of.deleteOnClose = pending
 	return StatusSuccess
 }
 
 // rename moves a file to RDP_FILE_RENAME_INFORMATION's FileName
 // (MS-RDPEFS 2.2.3.3.9.1): ReplaceIfExists(1), RootDirectory(1),
 // FileNameLength(4) and FileName. Without ReplaceIfExists an existing
-// target fails with STATUS_OBJECT_NAME_COLLISION (MS-FSCC 2.4.37).
+// target fails with STATUS_OBJECT_NAME_COLLISION (MS-FSCC 2.4.37). A file
+// that is no longer at its path is not renamed.
 func (d *DiskDevice) rename(of *openFile, data []byte) uint32 {
 	if d.readOnly || of.path == "." {
 		return StatusAccessDenied
@@ -255,12 +264,13 @@ func (d *DiskDevice) rename(of *openFile, data []byte) uint32 {
 			return StatusObjectNameCollision
 		}
 	}
+	if err := d.checkPath(of); err != nil {
+		return osErrToNTStatus(err)
+	}
 	if err := d.root.Rename(of.path, newPath); err != nil {
 		return osErrToNTStatus(err)
 	}
-	d.mu.Lock()
-	of.path = newPath
-	d.mu.Unlock()
+	d.moveOpenFiles(of.path, newPath)
 	return StatusSuccess
 }
 
@@ -278,7 +288,9 @@ func timeToFiletime(t time.Time) uint64 {
 }
 
 // fileInfoToAttributes converts an [fs.FileInfo] to NT file attributes.
-func fileInfoToAttributes(fi fs.FileInfo) uint32 {
+// The name is passed separately, since an open file's information keeps the
+// name it was opened with.
+func fileInfoToAttributes(name string, fi fs.FileInfo) uint32 {
 	attrs := uint32(0)
 	if fi.IsDir() {
 		attrs |= FileAttrDirectory
@@ -286,7 +298,7 @@ func fileInfoToAttributes(fi fs.FileInfo) uint32 {
 	if fi.Mode()&0200 == 0 {
 		attrs |= FileAttrReadOnly
 	}
-	if isHidden(fi.Name(), fi) {
+	if isHidden(name, fi) {
 		attrs |= FileAttrHidden
 	}
 	if attrs == 0 {

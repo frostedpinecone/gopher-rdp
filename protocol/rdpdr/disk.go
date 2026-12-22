@@ -34,6 +34,10 @@ const fsctlGetReparsePoint = 0x900A8
 // errNotDirectory reports opening as a directory something that is not one.
 var errNotDirectory = errors.New("not a directory")
 
+// errReplaced reports that an open file's path now leads to another file,
+// as after a local program renamed the open one and saved a new one.
+var errReplaced = fmt.Errorf("the path now holds another file: %w", fs.ErrPermission)
+
 // DiskDevice represents a redirected local directory.
 type DiskDevice struct {
 	id       uint32
@@ -51,7 +55,7 @@ type DiskDevice struct {
 // openFile tracks an open file handle.
 type openFile struct {
 	f             *os.File
-	path          string
+	path          string // where the server last knew the file; see checkPath
 	deleteOnClose bool
 
 	// Directory enumeration state
@@ -172,6 +176,40 @@ func (d *DiskDevice) file(id uint32) (*openFile, bool) {
 	defer d.mu.Unlock()
 	of, ok := d.files[id]
 	return of, ok && of.f != nil
+}
+
+// checkPath returns an error unless of's path still leads to the open file.
+// A rename or removal acts on the path, and a local program may have moved
+// the file or put another one there. The open handle keeps the file's
+// identity from being reused, so call this before closing it. A local change
+// between this check and the operation that follows goes unnoticed.
+func (d *DiskDevice) checkPath(of *openFile) error {
+	opened, err := of.f.Stat()
+	if err != nil {
+		return err
+	}
+	current, err := d.root.Stat(of.path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(opened, current) {
+		return errReplaced
+	}
+	return nil
+}
+
+// moveOpenFiles updates the paths of the open files at oldPath, and of
+// those below it when it is a directory, after its rename to newPath.
+func (d *DiskDevice) moveOpenFiles(oldPath, newPath string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, of := range d.files {
+		if of.path == oldPath {
+			of.path = newPath
+		} else if rest, ok := strings.CutPrefix(of.path, oldPath+string(filepath.Separator)); ok {
+			of.path = filepath.Join(newPath, rest)
+		}
+	}
 }
 
 // replyZeroed answers req with status and size zero bytes: the fixed

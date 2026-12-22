@@ -152,6 +152,94 @@
     "new": "\tif d.atOpenLimit() {\n\t\tif f, _, err := d.open(localPath, isDir, cr.disposition); err == nil {\n\t\t\td.closeFile(&openFile{f: f, path: localPath})\n\t\t}"
   },
   {
+    "name": "Accept another file at an open file's path",
+    "file": "protocol/rdpdr/disk.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLocalRename$",
+    "old": "if !os.SameFile(opened, current) {",
+    "new": "if false && !os.SameFile(opened, current) {"
+  },
+  {
+    "name": "Update only the renaming handle's path",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveRenameOpenFiles$",
+    "old": "\td.moveOpenFiles(of.path, newPath)",
+    "new": "\tof.path = newPath"
+  },
+  {
+    "name": "Leave the paths of files below a renamed directory",
+    "file": "protocol/rdpdr/disk.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveRenameOpenFiles$",
+    "old": "oldPath+string(filepath.Separator)); ok {",
+    "new": "oldPath+string(filepath.Separator)); false && ok {"
+  },
+  {
+    "name": "Move files whose name begins with a renamed directory's",
+    "file": "protocol/rdpdr/disk.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveRenameKeepsSimilarNames$",
+    "old": "strings.CutPrefix(of.path, oldPath+string(filepath.Separator))",
+    "new": "strings.CutPrefix(of.path, oldPath)"
+  },
+  {
+    "name": "Report the size of the file now at the path",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^(TestDriveRenameOpenFiles|TestDriveLocalRename)$",
+    "old": "\tfi, err := of.f.Stat()",
+    "new": "\tfi, err := d.root.Stat(of.path)"
+  },
+  {
+    "name": "Take the hidden attribute from the name at opening",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveRenameHidden$",
+    "old": "fileInformation(infoClass, filepath.Base(of.path), fi, of.deleteOnClose)",
+    "new": "fileInformation(infoClass, filepath.Base(fi.Name()), fi, of.deleteOnClose)"
+  },
+  {
+    "name": "Rename the file now at the path",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLocalRename$",
+    "old": "\tif err := d.checkPath(of); err != nil {\n\t\treturn osErrToNTStatus(err)\n\t}\n\tif err := d.root.Rename(",
+    "new": "\tif err := d.root.Rename("
+  },
+  {
+    "name": "Mark a file for deletion that is not at its path",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLocalRename$",
+    "old": "\tif pending {",
+    "new": "\tif false && pending {"
+  },
+  {
+    "name": "Check the path when a deletion is cancelled",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLocalRename$",
+    "old": "\tif pending {",
+    "new": "\tif true || pending {"
+  },
+  {
+    "name": "Delete the file now at the path on close",
+    "file": "protocol/rdpdr/disk_create.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLocalRenameBeforeClose$",
+    "old": "\terr := d.checkPath(of)\n",
+    "new": "\tvar err error\n"
+  },
+  {
+    "name": "Check the path only after closing the file",
+    "file": "protocol/rdpdr/disk_create.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveRenameOpenFiles$",
+    "old": "\terr := d.checkPath(of)\n\td.closeFile(of)\n",
+    "new": "\td.closeFile(of)\n\terr := d.checkPath(of)\n"
+  },
+  {
     "name": "Answer set information with Length 0",
     "file": "protocol/rdpdr/disk_info.go",
     "package": "./protocol/rdpdr",

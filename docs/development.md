@@ -604,8 +604,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   of failed replies, the job limit and the announce data.
 - [Drive redirection cases](../scripts/mutants/rdpdr-drive-tests.json)
   check [the drive](../protocol/rdpdr/drive_irp_test.go)'s create
-  dispositions, the fields of failed replies, offset limits, rename
-  collisions, search patterns and FILETIME conversion, and
+  dispositions, the open file limit, the fields of failed replies, offset
+  limits, rename collisions, [open files across renames](../protocol/rdpdr/drive_identity_test.go),
+  search patterns and FILETIME conversion, and
   [the RDPDR handler](../protocol/rdpdr/rdpdr_core_test.go)'s device
   order, printer ports, printer cache lengths and capability response.
   [FuzzDriveIRP](../protocol/rdpdr/rdpdr_fuzz_test.go) checks the reply
