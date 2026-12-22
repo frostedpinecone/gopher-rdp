@@ -532,8 +532,8 @@
     "file": "display/gui/broker.go",
     "package": "./display/gui",
     "run": "^TestBrokerResizeWhileReconnecting$",
-    "old": "\tif s.pending != nil {\n\t\tlatest = s.pending\n\t}\n\tif s.deferred != nil {\n\t\tlatest = s.deferred\n\t}\n\tmonitors := slices.Clone(latest)",
-    "new": "\tmonitors := slices.Clone(latest)\n\tfor i := range monitors {\n\t\tmonitors[i].Width = 320\n\t}"
+    "old": "\tw, h := disp.MonitorSize(int64(newW), int64(newH))\n\tmonitors := slices.Clone(latest)\n",
+    "new": "\tw, h := disp.MonitorSize(int64(newW), int64(newH))\n\tmonitors := slices.Clone(latest)\n\tfor i := range monitors {\n\t\tmonitors[i].Width = 320\n\t}\n"
   },
   {
     "name": "Confirm a size before the session has it",
@@ -582,5 +582,21 @@
     "run": "^TestBrokerDesktopSize$",
     "old": "\ts.mu.Lock()\n\ts.pending = nil\n",
     "new": "\ts.mu.Lock()\n"
+  },
+  {
+    "name": "Place the next monitor by the size a window asked for",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerMonitorSize$",
+    "old": "\tmonitors[childIdx].Width = int(w)\n",
+    "new": "\tmonitors[childIdx].Width = newW + 0*int(w)\n"
+  },
+  {
+    "name": "Request a size that rounds to the current one",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerMonitorSize$",
+    "old": "\tif slices.Equal(monitors, latest) {",
+    "new": "\tif false && slices.Equal(monitors, latest) {"
   }
 ]

@@ -26,6 +26,7 @@ import (
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
 	"github.com/frostedpinecone/gopher-rdp/display/web"
+	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
 )
 
 // version reports the CLI release version for -version and -help output.
@@ -1260,7 +1261,8 @@ func guiSize(val string) (int, int) {
 }
 
 // applyGUISize sizes the desktop for the desktop viewer. Several
-// monitors each get the -gui size. One window's size is logical, so
+// monitors each get the -gui size, as the session can use it: an even
+// width and sides of at least 200 pixels. One window's size is logical, so
 // the desktop is that size times the device pixel ratio, unless
 // -no-dpr fixes the ratio at 1, and each remote pixel is one screen
 // pixel, as in the web viewer.
@@ -1268,9 +1270,13 @@ func applyGUISize(f *cliFlags, opts *rdp.Options, monitors []rdp.MonitorConfig) 
 	guiW, guiH := guiSize(f.gui.val)
 	w, h := float64(guiW), float64(guiH)
 	if len(monitors) > 1 {
+		monW, monH := disp.MonitorSize(int64(guiW), int64(guiH))
+		if guiW > int(monW)+1 || guiH > int(monH) {
+			return fmt.Errorf("monitor size %dx%d is too large", guiW, guiH)
+		}
 		// -display monitors have no size until now.
 		for i := range monitors {
-			monitors[i].Width, monitors[i].Height = guiW, guiH
+			monitors[i].Width, monitors[i].Height = int(monW), int(monH)
 		}
 		positionMonitors(monitors)
 		opts.Monitors = shiftToPrimary(monitors)

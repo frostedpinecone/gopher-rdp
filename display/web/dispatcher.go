@@ -401,6 +401,8 @@ func (l desktopLayout) placed() desktopLayout {
 }
 
 // monitorLayout validates the full desktop before publishing any change.
+// Each monitor gets the size that the session can use, so that the next
+// one starts where it ends.
 // Other auto-detect monitors reserve the first known size until they attach.
 // The caller holds d.mu.
 func (d *Dispatcher) monitorLayout(index, w, h int) (desktopLayout, error) {
@@ -419,13 +421,15 @@ func (d *Dispatcher) monitorLayout(index, w, h int) (desktopLayout, error) {
 	var origin int32
 	layout := desktopLayout{rects: monitors, monitors: make([]disp.MonitorLayout, len(monitors))}
 	for i, m := range monitors {
-		mw, mh := m.Width, m.Height
-		if mw == 0 {
-			mw, mh = w, h
+		if m.Width == 0 {
+			m.Width, m.Height = w, h
 		}
-		if mw <= 0 || mw > math.MaxUint16 || mh <= 0 || mh > math.MaxUint16 ||
-			mw > math.MaxUint16-int(layout.width) {
+		mw, mh := disp.MonitorSize(int64(m.Width), int64(m.Height))
+		if mw > math.MaxUint16-layout.width {
 			return desktopLayout{}, fmt.Errorf("monitor %d exceeds desktop limits: %dx%d", i, mw, mh)
+		}
+		if monitors[i].Width != 0 {
+			monitors[i].Width, monitors[i].Height = int(mw), int(mh)
 		}
 		monitors[i].X, monitors[i].Y = int(layout.width), 0
 		entry := &layout.monitors[i]
@@ -435,8 +439,8 @@ func (d *Dispatcher) monitorLayout(index, w, h int) (desktopLayout, error) {
 			origin = entry.Left
 			entry.Flags = disp.MonitorLayoutPrimary
 		}
-		layout.width += uint16(mw)
-		layout.height = max(layout.height, uint16(mh))
+		layout.width += mw
+		layout.height = max(layout.height, mh)
 	}
 	for i := range layout.monitors {
 		layout.monitors[i].Left -= origin

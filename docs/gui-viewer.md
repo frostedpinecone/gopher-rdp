@@ -91,7 +91,9 @@ look too sharp.
 and a zero-based primary index `P` less than `N` (default 0). The client
 arranges the monitors left to right and shifts the primary to the
 origin. For multiple monitors, the combined width and height must each
-be 200 to 32,766 pixels. A broker shares the remote session with the
+be 200 to 32,766 pixels. Each monitor can have sides of 200 to 8192
+pixels and an even width: smaller sizes are raised, and an odd width loses
+one pixel. A broker shares the remote session with the
 viewer processes.
 
 ## Session shortcuts

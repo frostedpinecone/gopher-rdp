@@ -308,8 +308,9 @@ func TestMicrophonePackets(t *testing.T) {
 }
 
 // TestMonitorResize checks relative layout coordinates and the last
-// accepted layout after local validation or remote failure. Nothing is
-// redrawn before the server confirms a layout.
+// accepted layout after a remote failure. A size that comes to the
+// current one requests nothing, and nothing is redrawn before the
+// server confirms a layout.
 func TestMonitorResize(t *testing.T) {
 	d := &Dispatcher{monitors: []MonitorRect{{}, {Primary: true}}}
 	s := &monitorSession{dispatcher: d, index: 1}
@@ -325,10 +326,12 @@ func TestMonitorResize(t *testing.T) {
 		t.Fatalf("initial layout got %+v, want %+v", r.layouts, want)
 	}
 	before := d.Monitors()
-	s.index = 0
-	if err := s.resizeDesktop(r, 65535, 600); err == nil || len(r.layouts) != 1 || !slices.Equal(d.Monitors(), before) {
-		t.Fatalf("overflow changed layout to %+v, attempts %d, err %v", d.Monitors(), len(r.layouts), err)
+	for _, width := range []int{800, 801} {
+		if err := s.resizeDesktop(r, width, 600); err != nil || len(r.layouts) != 1 {
+			t.Fatalf("width %d requested the current layout again, %d attempts, err %v", width, len(r.layouts), err)
+		}
 	}
+	s.index = 0
 	r.errResize = errors.New("resize rejected")
 	if err := s.resizeDesktop(r, 640, 480); !errors.Is(err, r.errResize) || len(r.layouts) != 2 {
 		t.Fatalf("failed resize attempts %d, err %v", len(r.layouts), err)
@@ -395,21 +398,33 @@ func TestConfirmDesktop(t *testing.T) {
 	}
 }
 
-// TestDesktopLayout checks initial geometry at the 16-bit desktop limit.
+// TestDesktopLayout checks that each monitor starts where the one before
+// it ends, at the sizes that the session can use, and that a desktop
+// beyond 16 bits is refused.
 func TestDesktopLayout(t *testing.T) {
-	d := &Dispatcher{monitors: []MonitorRect{{Width: 640, Height: 600}, {Primary: true}}}
-	layout, err := d.monitorLayout(1, 64895, 480)
+	d := &Dispatcher{monitors: []MonitorRect{{Width: 641, Height: 600}, {Primary: true}, {Width: 180, Height: 150}}}
+	layout, err := d.monitorLayout(1, 9001, 480)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []rdp.MonitorConfig{
 		{X: -640, Width: 640, Height: 600},
-		{Primary: true, Width: 64895, Height: 480},
+		{Primary: true, Width: 8192, Height: 480},
+		{X: 8192, Width: 200, Height: 200},
 	}
-	if layout.width != 65535 || layout.height != 600 || !slices.Equal(layout.configs(), want) {
-		t.Fatalf("desktop %dx%d, monitors %+v", layout.width, layout.height, layout.configs())
+	rects := []MonitorRect{
+		{Width: 640, Height: 600}, {X: 640, Width: 8192, Height: 480, Primary: true}, {X: 8832, Width: 200, Height: 200},
 	}
-	if _, err := d.monitorLayout(1, 640, 65536); err == nil {
-		t.Fatal("accepted out-of-range monitor height")
+	if layout.width != 9032 || layout.height != 600 || !slices.Equal(layout.configs(), want) || !slices.Equal(layout.rects, rects) {
+		t.Fatalf("desktop %dx%d, monitors %+v, rects %+v", layout.width, layout.height, layout.configs(), layout.rects)
+	}
+	// Seven monitors of 8192 pixels and one of 8190 make 65534, the
+	// widest desktop of even widths. Eight of 8192 do not fit.
+	d.monitors = slices.Repeat([]MonitorRect{{Width: 8192, Height: 600}}, 8)
+	if layout, err := d.monitorLayout(0, 8190, 600); err != nil || layout.width != 65534 {
+		t.Fatalf("desktop width %d, %v, want 65534", layout.width, err)
+	}
+	if _, err := d.monitorLayout(0, 8192, 600); err == nil {
+		t.Fatal("accepted a desktop 65536 pixels wide")
 	}
 }

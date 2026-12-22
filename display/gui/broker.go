@@ -379,9 +379,11 @@ func forwardInput(sink inputSink, msgType byte, payload []byte, monX, monY int) 
 }
 
 // resizeMonitor requests a layout in which a child's monitor has a new
-// size. Later requests build on it, but the windows and the routing keep
-// the current layout until the session has the new one. mu orders the
-// requests of the children's readers.
+// size, as the session can use it, so that the next monitor starts where
+// this one ends. A size that comes to the same requests nothing. Later
+// requests build on it, but the windows and the routing keep the current
+// layout until the session has the new one. mu orders the requests of
+// the children's readers.
 func (s *brokerState) resizeMonitor(childIdx, newW, newH int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -392,11 +394,15 @@ func (s *brokerState) resizeMonitor(childIdx, newW, newH int) {
 	if s.deferred != nil {
 		latest = s.deferred
 	}
+	w, h := disp.MonitorSize(int64(newW), int64(newH))
 	monitors := slices.Clone(latest)
-	monitors[childIdx].Width = newW
-	monitors[childIdx].Height = newH
+	monitors[childIdx].Width = int(w)
+	monitors[childIdx].Height = int(h)
 	positionMonitors(monitors)
-	s.log.Info("requesting monitor size", "monitor", childIdx, "width", newW, "height", newH)
+	if slices.Equal(monitors, latest) {
+		return
+	}
+	s.log.Info("requesting monitor size", "monitor", childIdx, "width", w, "height", h)
 	s.requestLayout(monitors)
 }
 

@@ -758,6 +758,10 @@
   resize, also one that reconnects. They take a new size only once the
   session has it, and keep a resize made during a reconnect until the
   session is back.
+- Monitors of a multi-display session stay adjacent at odd or very small
+  sizes, in both viewers. Each window or tab uses the size the session
+  can have: an even width and sides of at least 200 pixels. `-gui` with
+  `-display` refuses sides above 8192 pixels.
 
 ## Inherited upstream history
 

@@ -179,9 +179,9 @@
     "name": "Wrap the total desktop width",
     "file": "display/web/dispatcher.go",
     "package": "./display/web",
-    "run": "^TestMonitorResize$",
-    "old": "mw > math.MaxUint16-int(layout.width)",
-    "new": "false && mw > math.MaxUint16-int(layout.width)"
+    "run": "^TestDesktopLayout$",
+    "old": "if mw > math.MaxUint16-layout.width {",
+    "new": "if false && mw > math.MaxUint16-layout.width {"
   },
   {
     "name": "Publish rejected dimensions",
@@ -204,16 +204,16 @@
     "file": "display/web/dispatcher.go",
     "package": "./display/web",
     "run": "^TestDesktopLayout$",
-    "old": "max(layout.height, uint16(mh))",
-    "new": "uint16(mh)"
+    "old": "max(layout.height, mh)",
+    "new": "mh"
   },
   {
-    "name": "Truncate a monitor height",
+    "name": "Place monitors by the sizes their tabs asked for",
     "file": "display/web/dispatcher.go",
     "package": "./display/web",
     "run": "^TestDesktopLayout$",
-    "old": "mh > math.MaxUint16",
-    "new": "false && mh > math.MaxUint16"
+    "old": "mw, mh := disp.MonitorSize(int64(m.Width), int64(m.Height))",
+    "new": "_, _ = disp.MonitorSize(0, 0)\n\t\tmw, mh := uint16(m.Width), uint16(m.Height)"
   },
   {
     "name": "Drop valid size overrides",
@@ -462,5 +462,21 @@
     "run": "^TestMonitorsResize$",
     "old": "\td.sendSizes()\n\tif part.Width == 0 {",
     "new": "\tif part.Width == 0 {"
+  },
+  {
+    "name": "Keep the size a tab asked for",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^(TestDesktopLayout|TestMonitorsOddWidths)$",
+    "old": "monitors[i].Width, monitors[i].Height = int(mw), int(mh)",
+    "new": "_ = mw"
+  },
+  {
+    "name": "Request a size that rounds to the current one",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestMonitorResize$",
+    "old": "if slices.Equal(layout.rects, d.monitors) {",
+    "new": "if false && slices.Equal(layout.rects, d.monitors) {"
   }
 ]

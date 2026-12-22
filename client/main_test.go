@@ -310,6 +310,31 @@ func TestDisplayCount(t *testing.T) {
 	}
 }
 
+// TestDisplayMonitorSize gives two -display monitors a -gui size that
+// the session changes. The windows, the session's monitors and the
+// desktop all use the changed size, without a gap or an overlap.
+func TestDisplayMonitorSize(t *testing.T) {
+	for _, tt := range []struct {
+		gui  string
+		w, h int
+	}{{"801x601", 800, 601}, {"180x150", 200, 200}} {
+		f := parseFlags(t, "-host", "h", "-display", "2,1", "-gui="+tt.gui)
+		opts, monitors, err := buildOptions(f, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := applyGUISize(f, opts, monitors); err != nil {
+			t.Fatal(err)
+		}
+		windows := []rdp.MonitorConfig{{Width: tt.w, Height: tt.h}, {X: tt.w, Width: tt.w, Height: tt.h, Primary: true}}
+		layout := []rdp.MonitorConfig{{X: -tt.w, Width: tt.w, Height: tt.h}, {Width: tt.w, Height: tt.h, Primary: true}}
+		if !slices.Equal(monitors, windows) || !slices.Equal(opts.Monitors, layout) ||
+			int(opts.Width) != 2*tt.w || int(opts.Height) != tt.h {
+			t.Errorf("-gui %s: windows %+v, layout %+v, desktop %dx%d", tt.gui, monitors, opts.Monitors, opts.Width, opts.Height)
+		}
+	}
+}
+
 // TestDisplayLayout builds -display monitors with the given primary,
 // sizes them from -gui and moves the primary monitor to the origin.
 func TestDisplayLayout(t *testing.T) {
@@ -396,7 +421,7 @@ func TestGUISize(t *testing.T) {
 			t.Errorf("-gui %q gave %v, %v", tc.gui, opts, err)
 		}
 	}
-	tooLarge := [][]string{{"-display", "3", "-gui=30000x600"}}
+	tooLarge := [][]string{{"-display", "3", "-gui=30000x600"}, {"-display", "2", "-gui=600x9000"}, {"-display", "16", "-gui=8000x600"}}
 	if !guiAvailable {
 		tooLarge = append(tooLarge, []string{"-gui=65536x900"}, []string{"-gui=900x65536"})
 	}

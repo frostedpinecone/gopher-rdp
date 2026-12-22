@@ -492,8 +492,8 @@
     "name": "Size only the first monitor",
     "file": "client/main.go",
     "package": "./client",
-    "old": "\t\tfor i := range monitors {\n\t\t\tmonitors[i].Width, monitors[i].Height = guiW, guiH",
-    "new": "\t\tfor i := range monitors[:1] {\n\t\t\tmonitors[i].Width, monitors[i].Height = guiW, guiH"
+    "old": "\t\tfor i := range monitors {\n\t\t\tmonitors[i].Width, monitors[i].Height = int(monW), int(monH)",
+    "new": "\t\tfor i := range monitors[:1] {\n\t\t\tmonitors[i].Width, monitors[i].Height = int(monW), int(monH)"
   },
   {
     "name": "Leave monitors unpositioned",
@@ -750,5 +750,21 @@
     "run": "^TestDisplayCount$",
     "old": "if primary >= n {",
     "new": "d.primary = primary\n\tif primary >= n {"
+  },
+  {
+    "name": "Give the windows the size as typed",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestDisplayMonitorSize$",
+    "old": "monitors[i].Width, monitors[i].Height = int(monW), int(monH)",
+    "new": "monitors[i].Width, monitors[i].Height = guiW, guiH"
+  },
+  {
+    "name": "Shrink an oversized monitor",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestGUISize$",
+    "old": "if guiW > int(monW)+1 || guiH > int(monH) {",
+    "new": "if guiW > int(monW)+1 && guiH > int(monH) {"
   }
 ]

@@ -129,7 +129,9 @@ func TestBrokerResizeReconnect(t *testing.T) {
 	srv := rdptest.Listen(t)
 	s := loopbackBroker(t, srv)
 	expectFrames(t, s, srv.Next(t, msgTimeout), 320)
-	s.handleChildMessage(0, MsgChildResize, le16(40000, 240))
+	s.mu.Lock()
+	s.requestLayout([]MonitorInfo{{Width: 40000, Height: 240, Primary: true}, {X: 40000, Width: 320, Height: 240}})
+	s.mu.Unlock()
 	if s.pending != nil || s.deferred != nil || len(s.children[0].writeCh) != 0 {
 		t.Fatalf("kept the refused layout %+v %+v", s.pending, s.deferred)
 	}
@@ -137,6 +139,26 @@ func TestBrokerResizeReconnect(t *testing.T) {
 	next := srv.Next(t, msgTimeout)
 	expectWidths(t, s, next, 360, 320)
 	expectFrames(t, s, next, 360)
+}
+
+// TestBrokerMonitorSize resizes the first of two monitors to sizes that
+// the session changes. The child gets the changed size, and the second
+// monitor starts where the first one ends. A size that comes to the
+// current one requests nothing.
+func TestBrokerMonitorSize(t *testing.T) {
+	for _, tt := range []struct{ w, want int }{{361, 360}, {180, 200}} {
+		srv := rdptest.Listen(t)
+		s := loopbackBroker(t, srv)
+		srv.Next(t, msgTimeout)
+		s.handleChildMessage(0, MsgChildResize, EncodeResize(321, 240))
+		if s.pending != nil || s.deferred != nil {
+			t.Fatalf("requested the layout it has, %+v", s.pending)
+		}
+		s.handleChildMessage(0, MsgChildResize, EncodeResize(tt.w, 240))
+		next := srv.Next(t, msgTimeout)
+		expectWidths(t, s, next, tt.want, 320)
+		expectFrames(t, s, next, clampU16(tt.want))
+	}
 }
 
 // TestBrokerResizeWhileReconnecting resizes the second monitor while the

@@ -179,6 +179,9 @@ func (s *monitorSession) resizeDesktop(client inputClient, width, height int) er
 	if err != nil {
 		return err
 	}
+	if slices.Equal(layout.rects, d.monitors) {
+		return nil // the size rounds to the one already requested
+	}
 	return d.resizeTopology(client, layout)
 }
 

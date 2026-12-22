@@ -336,6 +336,36 @@ func TestMonitorsResize(t *testing.T) {
 	expectSize(t, v.attach(t, 1, 300, 200), 400, 300)
 }
 
+// TestMonitorsOddWidths attaches tabs of 321 and 401 pixels, which the
+// session rounds down. The monitors stay adjacent, each tab hears its
+// rounded size, and the edges of the second tab reach the first and last
+// column of its monitor.
+func TestMonitorsOddWidths(t *testing.T) {
+	srv := rdptest.Listen(t)
+	v := openMonitors(t, srv)
+	tab0 := v.attach(t, 0, 321, 240)
+	tabReady(t, srv.Next(t, 10*time.Second))
+	expectSize(t, tab0, 320, 240)
+	tab1 := v.attach(t, 1, 401, 240)
+	session := srv.Next(t, 10*time.Second)
+	layout := []rdptest.Monitor{{Width: 320, Height: 240, Primary: true}, {X: 320, Width: 400, Height: 240}}
+	if got := rdptest.ClientMonitors(session.ConnectInitial); !slices.Equal(got, layout) {
+		t.Fatalf("the client announced %+v, want %+v", got, layout)
+	}
+	tabReady(t, session)
+	expectSize(t, tab1, 400, 240)
+	waitConnected(t, tab1)
+	for x, want := range map[uint16]int{0: 320, 399: 719} {
+		msg := append(binary.LittleEndian.AppendUint16([]byte{0x02}, x), 20, 0, 0, 0x08)
+		if err := sendClientFrame(tab1, wsBinary, msg); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := clientUntilMouse(t, session); got != want {
+			t.Errorf("column %d of the second tab reached %d, want %d", x, got, want)
+		}
+	}
+}
+
 // TestMonitorsEndDuringRetry ends a session while the client retries a
 // lost connection, from the landing page or its disconnect link. The
 // tab is told, the client is closed and the session ends.
