@@ -27,12 +27,9 @@
   // WebGL GL_NEAREST/GL_LINEAR handles the downscale to CSS size.
   // With -no-dpr (?nodpr=1), skip DPR — canvas = logical, compositor upscales.
   //
-  // dpr is re-read on every window.resize tick so that dragging the browser
-  // window between monitors with different DPRs picks up the new value and
-  // re-sizes the RDP session accordingly. Real browsers report
-  // devicePixelRatio honestly (including fractional scales) and fire a
-  // resize event on cross-monitor moves, so no matchMedia listener is
-  // required the way WebKitGTK needs in web2.
+  // dpr is re-read when the window's size or scale changes, so that
+  // dragging the browser window between monitors with different DPRs picks
+  // up the new value and re-sizes the RDP session accordingly.
   var noDPR = params.get("nodpr") === "1";
   var dpr = noDPR ? 1 : (window.devicePixelRatio || 1);
   var W = parseInt(params.get("w")) || Math.round(window.innerWidth * dpr);
@@ -44,8 +41,13 @@
   var spinner = document.getElementById("spinner");
   canvas.width = W;
   canvas.height = H;
-  canvas.style.width = (W / dpr) + "px";
-  canvas.style.height = (H / dpr) + "px";
+
+  // scaleCanvas shows each of the session's pixels as one physical pixel.
+  function scaleCanvas() {
+    canvas.style.width = (W / dpr) + "px";
+    canvas.style.height = (H / dpr) + "px";
+  }
+  scaleCanvas();
 
   // WebGL rendering — GPU texture + fullscreen quad for hardware-quality filtering.
   // Falls back to Canvas 2D if WebGL is unavailable.
@@ -591,6 +593,7 @@
   var proto = location.protocol === "https:" ? "wss:" : "ws:";
   var ws = new WebSocket(proto + "//" + location.host + "/ws?w=" + W + "&h=" + H + "&monitor=" + (monIdx || "0") + avcParam + scaleParam + "&token=" + encodeURIComponent(params.get("token") || ""));
   ws.binaryType = "arraybuffer";
+  var reconnecting = false; // the session is recovering a lost connection
 
   // H.264 decoder state
   // AVC420 (mode=0) and AVC444-luma (mode=1) use separate decoders
@@ -782,7 +785,8 @@
       return;
     } else if (msgType === 0x0E) {
       // Session status: [0x0E][1] while the client reconnects, [0x0E][0] once it is back
-      if (buf[1] === 1) {
+      reconnecting = buf[1] === 1;
+      if (reconnecting) {
         spinner.style.display = "";
         overlayText.textContent = "Reconnecting...";
         overlay.classList.remove("hidden");
@@ -801,8 +805,7 @@
       H = newH;
       canvas.width = W;
       canvas.height = H;
-      canvas.style.width = (W / dpr) + "px";
-      canvas.style.height = (H / dpr) + "px";
+      scaleCanvas();
       if (gl) {
         glResize(W, H);
       } else {
@@ -1438,34 +1441,53 @@
 
   canvas.addEventListener("contextmenu", function(e) { e.preventDefault(); });
 
-  // Dynamic resize: detect window resize with 200ms debounce. The dpr
-  // variable is refreshed from window.devicePixelRatio at the top of the
-  // callback so cross-monitor drags pick up the new scale factor before
-  // computing the new RDP framebuffer size.
+  // Dynamic resize: request the window's size once it has held for 200ms.
+  // The canvas, W and H stay as they are until the session confirms a
+  // size, which can be another one, late or never. A window that returns
+  // to the session's size requests it again, as an earlier request can
+  // still change it.
   var resizeTimer = null;
-  window.addEventListener("resize", function() {
+  var requestedW = W, requestedH = H;
+
+  function requestSize() {
+    // The session takes no input until it is back.
+    if (reconnecting) {
+      resizeTimer = setTimeout(requestSize, 200);
+      return;
+    }
+    if (ws.readyState !== WebSocket.OPEN) return;
+    // Dragging the window to another monitor can change the scale.
+    dpr = noDPR ? 1 : (window.devicePixelRatio || 1);
+    scaleCanvas();
+    var newW = Math.round(window.innerWidth * dpr);
+    var newH = Math.round(window.innerHeight * dpr);
+    if (newW === requestedW && newH === requestedH) return;
+    requestedW = newW;
+    requestedH = newH;
+    // Send resize message: [0x04][w:u16 LE][h:u16 LE]
+    var buf = new Uint8Array(5);
+    buf[0] = 0x04;
+    buf[1] = newW & 0xFF; buf[2] = (newW >> 8) & 0xFF;
+    buf[3] = newH & 0xFF; buf[4] = (newH >> 8) & 0xFF;
+    ws.send(buf);
+  }
+
+  function windowChanged() {
     if (resizeTimer) clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(function() {
-      dpr = noDPR ? 1 : (window.devicePixelRatio || 1);
-      var newW = Math.round(window.innerWidth * dpr);
-      var newH = Math.round(window.innerHeight * dpr);
-      if (newW === W && newH === H) return;
-      if (ws.readyState !== WebSocket.OPEN) return;
-      // Send resize message: [0x04][w:u16 LE][h:u16 LE]
-      var buf = new Uint8Array(5);
-      buf[0] = 0x04;
-      buf[1] = newW & 0xFF; buf[2] = (newW >> 8) & 0xFF;
-      buf[3] = newH & 0xFF; buf[4] = (newH >> 8) & 0xFF;
-      ws.send(buf);
-      // Update local dimensions and resize canvas
-      W = newW;
-      H = newH;
-      canvas.width = W;
-      canvas.height = H;
-      canvas.style.width = (W / dpr) + "px";
-      canvas.style.height = (H / dpr) + "px";
-    }, 200);
-  });
+    resizeTimer = setTimeout(requestSize, 200);
+  }
+  window.addEventListener("resize", windowChanged);
+
+  // A new scale that leaves the size in CSS pixels alone fires no resize
+  // event. A query for the current scale changes once, so ask again.
+  function watchScale() {
+    window.matchMedia("(resolution: " + window.devicePixelRatio + "dppx)")
+      .addEventListener("change", function() {
+        watchScale();
+        windowChanged();
+      }, {once: true});
+  }
+  if (!noDPR) watchScale();
 })();
 </script>
 </body>

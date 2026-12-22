@@ -3,9 +3,12 @@
 package web
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"image/color"
+	"image/png"
 	"log/slog"
 	"net"
 	"net/http"
@@ -35,8 +38,9 @@ type browserPage struct {
 }
 
 // openBrowser starts headless Chromium with a private profile and home,
-// and connects to its page. The browser ends with the test.
-func openBrowser(t *testing.T) *browserPage {
+// and connects to its page. It adds flags to the command line. The
+// browser ends with the test.
+func openBrowser(t *testing.T, flags ...string) *browserPage {
 	t.Helper()
 	binary := os.Getenv("GOPHER_RDP_BROWSER")
 	if binary == "" {
@@ -50,9 +54,10 @@ func openBrowser(t *testing.T) *browserPage {
 	// The tests load only their own page, so the sandbox, which needs user
 	// namespaces that a confined test shell may lack, is turned off. The
 	// test's context ends Chromium before the cleanup waits for it.
-	cmd := exec.CommandContext(t.Context(), binary, "--headless", "--no-sandbox", "--disable-gpu",
-		"--remote-debugging-port=0", "--user-data-dir="+filepath.Join(dir, "profile"),
-		"--no-first-run", "--no-default-browser-check", "about:blank")
+	args := append([]string{"--headless", "--no-sandbox", "--disable-gpu",
+		"--remote-debugging-port=0", "--user-data-dir=" + filepath.Join(dir, "profile"),
+		"--no-first-run", "--no-default-browser-check"}, flags...)
+	cmd := exec.CommandContext(t.Context(), binary, append(args, "about:blank")...)
 	cmd.Env = append(os.Environ(), "HOME="+dir, "XDG_CONFIG_HOME="+dir, "XDG_CACHE_HOME="+dir,
 		"XDG_RUNTIME_DIR="+runtimeDir, "DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -740,6 +745,208 @@ func expectCursor(t *testing.T, page *browserPage, want string) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// resizePage drives a viewer page whose window changes size, and reads
+// what the page shows.
+type resizePage struct {
+	*browserPage
+	socket *viewerSocket
+}
+
+// recordQueries keeps the page's latest media query for its scale.
+const recordQueries = `
+	const matchMedia = window.matchMedia;
+	window.matchMedia = function(query) {
+		return window.scaleQuery = matchMedia.call(window, query);
+	};
+`
+
+// TestPageResize resizes the window of a page that draws with Canvas 2D
+// and one that draws with WebGL. Until the session confirms a size, the
+// page keeps its last frame and the pointer positions on it. It then
+// takes the confirmed size, also when that is not the one it asked for.
+func TestPageResize(t *testing.T) {
+	for _, tt := range []struct {
+		renderer string
+		flags    []string
+	}{
+		{"2d", nil},
+		{"webgl2", []string{"--use-angle=swiftshader", "--enable-unsafe-swiftshader"}},
+	} {
+		t.Run(tt.renderer, func(t *testing.T) {
+			p := resizePage{openBrowser(t, tt.flags...), serveViewerPage(t)}
+			p.window(320, 240, 1)
+			p.call("Page.enable", nil)
+			p.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": recordQueries})
+			p.call("Page.navigate", map[string]any{"url": p.socket.url + "/?w=320&h=240&kb=scancode"})
+			p.socket.next(t, 0x0D) // the renderer report the page sends on open
+			waitFor(t, p.browserPage, "!!document.querySelector('canvas').getContext('"+tt.renderer+"')")
+			red, green := color.RGBA{R: 255, A: 255}, color.RGBA{G: 255, A: 255}
+			p.paint(300, 200, red)
+			p.expectFrame(302, 202, red, 302, 202)
+
+			// Without an answer, each new size is requested once.
+			p.window(400, 300, 1)
+			p.expectRequest(400, 300)
+			p.expectFrame(302, 202, red, 302, 202)
+			p.window(360, 260, 1)
+			p.expectRequest(360, 260)
+			p.expectFrame(302, 202, red, 302, 202)
+			// The session may still take either size, so the first one is
+			// requested again.
+			p.window(320, 240, 1)
+			p.expectRequest(320, 240)
+			p.expectFrame(302, 202, red, 302, 202)
+
+			// The session takes another size than the page asked for.
+			p.window(500, 400, 1)
+			p.expectRequest(500, 400)
+			p.confirm(480, 380)
+			p.eval("window.dispatchEvent(new Event('resize'))", nil)
+			p.quiet("at a window size the session turned down")
+			p.paint(470, 370, green)
+			p.expectFrame(472, 372, green, 472, 372)
+			p.expectFrame(302, 202, color.RGBA{A: 255}, 302, 202)
+
+			// Another scale changes the size of the frame on the page, not
+			// the session's position under the pointer.
+			p.scale(500, 400, 2)
+			p.expectRequest(1000, 800)
+			p.expectFrame(236, 186, green, 472, 372)
+			p.confirm(1000, 800)
+			p.paint(900, 700, red)
+			p.expectFrame(451, 351, red, 902, 702)
+			p.scale(500, 400, 1)
+			p.expectRequest(500, 400)
+		})
+	}
+}
+
+// TestPageResizeReconnecting resizes the window twice while the session
+// is reconnecting, when it takes no input. The page asks for the last
+// size once the session is back.
+func TestPageResizeReconnecting(t *testing.T) {
+	p := resizePage{openBrowser(t), serveViewerPage(t)}
+	p.window(320, 240, 1)
+	p.call("Page.navigate", map[string]any{"url": p.socket.url + "/?w=320&h=240&kb=scancode"})
+	p.socket.next(t, 0x0D)
+	p.socket.out <- []byte{0x0E, 1}
+	waitFor(t, p.browserPage, "document.getElementById('overlay-text').textContent === 'Reconnecting...'")
+	p.window(400, 300, 1)
+	p.quiet("while reconnecting")
+	p.window(360, 260, 1)
+	p.quiet("while reconnecting")
+	p.socket.out <- []byte{0x0E, 0}
+	p.expectRequest(360, 260)
+	// A connection lost again, at the size it had, asks for nothing new.
+	p.socket.out <- []byte{0x0E, 1}
+	p.socket.out <- []byte{0x0E, 0}
+	p.quiet("after a second reconnect")
+}
+
+// window gives the page's window a size in CSS pixels and a scale.
+func (p resizePage) window(width, height, scale int) {
+	p.t.Helper()
+	p.call("Emulation.setDeviceMetricsOverride", map[string]any{
+		"width": width, "height": height, "deviceScaleFactor": scale, "mobile": false,
+	})
+}
+
+// scale changes the scale of a window that keeps its size in CSS pixels.
+// Headless Chromium applies it without an event, so this sends the one
+// that browsers give the page's media query once it stops matching.
+func (p resizePage) scale(width, height, scale int) {
+	p.t.Helper()
+	p.window(width, height, scale)
+	var stale bool
+	p.eval(`(q => { const stale = !q.matches; q.dispatchEvent(new Event("change")); return stale; })(window.scaleQuery)`, &stale)
+	if !stale {
+		p.t.Fatalf("the page watches a scale that still matches at scale %d", scale)
+	}
+}
+
+// expectRequest checks that the page asks for a w×h session, once.
+func (p resizePage) expectRequest(w, h uint16) {
+	p.t.Helper()
+	want := binary.LittleEndian.AppendUint16([]byte{0x04}, w)
+	want = binary.LittleEndian.AppendUint16(want, h)
+	if got := p.socket.next(p.t, 0x04); !bytes.Equal(got, want) {
+		p.t.Fatalf("the page requested % x, want % x", got, want)
+	}
+	p.quiet(fmt.Sprintf("after its request for %dx%d", w, h))
+}
+
+// quiet checks that the page requests no size for well over the 200 ms
+// that it waits for a window to settle.
+func (p resizePage) quiet(when string) {
+	p.t.Helper()
+	timeout := time.After(500 * time.Millisecond)
+	for {
+		select {
+		case msg := <-p.socket.messages:
+			if msg[0] == 0x04 {
+				p.t.Fatalf("%s, the page requested % x", when, msg)
+			}
+		case <-timeout:
+			return
+		}
+	}
+}
+
+// confirm tells the page that the session has size w×h, and waits until
+// the page has it.
+func (p resizePage) confirm(w, h uint16) {
+	p.t.Helper()
+	msg := binary.LittleEndian.AppendUint16([]byte{0x04}, w)
+	p.socket.out <- binary.LittleEndian.AppendUint16(msg, h)
+	waitFor(p.t, p.browserPage, fmt.Sprintf("(c => c.width === %d && c.height === %d)(document.querySelector('canvas'))", w, h))
+}
+
+// paint draws a square of 8×8 pixels at (x, y) in the session.
+func (p resizePage) paint(x, y uint16, c color.RGBA) {
+	p.t.Helper()
+	msg := []byte{0x01}
+	for _, v := range []uint16{x, y, 8, 8} {
+		msg = binary.LittleEndian.AppendUint16(msg, v)
+	}
+	p.socket.out <- append(msg, bytes.Repeat([]byte{c.R, c.G, c.B, c.A}, 64)...)
+}
+
+// expectFrame waits until the page shows a colour at (cssX, cssY) in CSS
+// pixels, and checks that the pointer there is at (x, y) in the session.
+func (p resizePage) expectFrame(cssX, cssY int, want color.RGBA, x, y int) {
+	p.t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for got := p.shown(cssX, cssY); got != want; got = p.shown(cssX, cssY) {
+		if time.Now().After(deadline) {
+			p.t.Fatalf("the page shows %v at (%d,%d), want %v", got, cssX, cssY, want)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	p.mouse("mouseMoved", float64(cssX), float64(cssY), false)
+	if gotX, gotY, _ := pointerFlags(p.socket.next(p.t, 0x02)); gotX != x || gotY != y {
+		p.t.Fatalf("the pointer at (%d,%d) is at (%d,%d) in the session, want (%d,%d)", cssX, cssY, gotX, gotY, x, y)
+	}
+}
+
+// shown returns the colour that the page shows at a position in CSS
+// pixels, read from a screenshot because WebGL discards what it drew.
+func (p resizePage) shown(x, y int) color.RGBA {
+	p.t.Helper()
+	var shot struct{ Data []byte }
+	raw := p.call("Page.captureScreenshot", map[string]any{
+		"format": "png", "clip": map[string]any{"x": x, "y": y, "width": 1, "height": 1, "scale": 1},
+	})
+	if err := json.Unmarshal(raw, &shot); err != nil {
+		p.t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(shot.Data))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	r, g, b, a := img.At(0, 0).RGBA()
+	return color.RGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: uint8(a >> 8)}
 }
 
 // waitFor waits until a JavaScript expression in the page is true.

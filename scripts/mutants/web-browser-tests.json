@@ -438,5 +438,69 @@
     "run": "^TestPageCursorHotspot$",
     "old": "cursorCache[idx] = {url: url, hotX: hotX, hotY: hotY};",
     "new": "cursorCache[idx] = {url: url, hotX: Math.round(hotX / dpr), hotY: Math.round(hotY / dpr)};"
+  },
+  {
+    "name": "Take the requested size before the session confirms it",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageResize$",
+    "old": "    requestedW = newW;\n",
+    "new": "    requestedW = W = canvas.width = newW;\n"
+  },
+  {
+    "name": "Skip a request for the size the session still has",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageResize$",
+    "old": "if (newW === requestedW && newH === requestedH) return;",
+    "new": "if (newW === W && newH === H) return;"
+  },
+  {
+    "name": "Request the same size again",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageResize$",
+    "old": "    requestedH = newH;\n",
+    "new": "    requestedH = 0;\n"
+  },
+  {
+    "name": "Keep the frame's old scale while a resize is pending",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageResize$",
+    "old": "(window.devicePixelRatio || 1);\n    scaleCanvas();",
+    "new": "(window.devicePixelRatio || 1);"
+  },
+  {
+    "name": "Watch only the first change of scale",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageResize$",
+    "old": "        watchScale();\n        windowChanged();",
+    "new": "        windowChanged();"
+  },
+  {
+    "name": "Ignore a change of scale alone",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageResize$",
+    "old": "  if (!noDPR) watchScale();\n",
+    "new": "  if (!noDPR) window.matchMedia(\"(resolution: 1dppx)\");\n"
+  },
+  {
+    "name": "Resize while the session reconnects",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageResizeReconnecting$",
+    "old": "    if (reconnecting) {\n      resizeTimer",
+    "new": "    if (false && reconnecting) {\n      resizeTimer"
+  },
+  {
+    "name": "Drop a resize made during a reconnect",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageResizeReconnecting$",
+    "old": "      resizeTimer = setTimeout(requestSize, 200);\n      return;",
+    "new": "      return;"
   }
 ]

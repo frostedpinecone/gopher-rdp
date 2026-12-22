@@ -747,6 +747,10 @@
   one.
 - The desktop viewers request a new session size when only the display
   scale changes, as when a window moves to another monitor.
+- The web viewer keeps its picture and pointer positions while a resize is
+  pending or after the server refuses it. A window resized during a
+  reconnect gets its size once the session is back, and a change of only
+  the display scale also requests a new size.
 
 ## Inherited upstream history
 
