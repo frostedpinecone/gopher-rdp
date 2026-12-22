@@ -176,15 +176,18 @@ func TestForwardInput(t *testing.T) {
 
 // TestResizeWatch checks the debounce of window resizes: the first size
 // is only recorded, even off the session's by a pixel, a new one is
-// requested after 200 ms, a newer one replaces it, a size that rounds
-// to the pending one leaves its timer alone, and the session's own size
-// requests nothing. reset cancels a pending request and forgets the
-// window's size.
+// requested after 200 ms, a newer one replaces it, and a size that
+// rounds to the pending one leaves its timer alone.
 func TestResizeWatch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var r inputRecorder
 		var w resizeWatch
 		w.layout(641, 400, 2, 1280, 800, &r) // the first size
+		time.Sleep(2 * resizeDebounce)
+		synctest.Wait()
+		if got := r.recorded(); len(got) != 0 {
+			t.Fatalf("the first size requested %q", got)
+		}
 		w.layout(700, 400, 2, 1280, 800, &r)
 		time.Sleep(resizeDebounce - time.Millisecond)
 		w.layout(720, 400, 2, 1280, 800, &r) // replaces the pending request
@@ -200,16 +203,52 @@ func TestResizeWatch(t *testing.T) {
 		if got, want := r.recorded(), []string{"resize 1440x800"}; !slices.Equal(got, want) {
 			t.Fatalf("requested %q, want %q", got, want)
 		}
-		w.layout(640, 400, 2, 1280, 800, &r) // back to the session's size
-		w.layout(800, 500, 1, 1280, 800, &r)
-		w.reset()                            // cancels the request for 800x500
-		w.layout(900, 600, 1, 1280, 800, &r) // the first size after a reset
-		time.Sleep(2 * resizeDebounce)
-		synctest.Wait()
-		if got := r.recorded(); len(got) != 1 {
-			t.Errorf("requested %q, want only the first request", got)
-		}
 	})
+}
+
+// TestResizeWatchReturn follows a window that goes back to an earlier
+// size. Each step holds a window size for a while, in a session that
+// still has size cur; every window starts at 640×400.
+func TestResizeWatchReturn(t *testing.T) {
+	const hold = 2 * resizeDebounce
+	type step struct {
+		width float64
+		cur   int
+		hold  time.Duration
+	}
+	for _, tt := range []struct {
+		name  string
+		steps []step
+		want  []string
+	}{
+		{"before the request", []step{{800, 640, 0}, {640, 640, hold}}, nil},
+		{"then the same change again", []step{{800, 640, 0}, {640, 640, hold}, {800, 640, hold}},
+			[]string{"resize 800x400"}},
+		{"after a confirmed resize", []step{{800, 640, hold}, {640, 800, hold}, {800, 640, hold}},
+			[]string{"resize 800x400", "resize 640x400", "resize 800x400"}},
+		{"before the session answers", []step{{800, 640, hold}, {640, 640, hold}},
+			[]string{"resize 800x400", "resize 640x400"}},
+		{"with an answer due and another size pending", []step{{800, 640, hold}, {700, 640, 0}, {640, 640, hold}},
+			[]string{"resize 800x400", "resize 640x400"}},
+		{"to a width the session rounded", []step{{801, 640, hold}, {900, 800, 0}, {800, 800, hold}},
+			[]string{"resize 801x400"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var r inputRecorder
+				var w resizeWatch
+				w.layout(640, 400, 1, 640, 400, &r)
+				for _, s := range tt.steps {
+					w.layout(s.width, 400, 1, s.cur, 400, &r)
+					time.Sleep(s.hold)
+					synctest.Wait()
+				}
+				if got := r.recorded(); !slices.Equal(got, tt.want) {
+					t.Errorf("requested %q, want %q", got, tt.want)
+				}
+			})
+		})
+	}
 }
 
 // TestSignedFields checks the protocol's signed and clamped fields

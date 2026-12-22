@@ -36,32 +36,56 @@
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestResizeWatch$",
-    "old": "if first || w <= 0",
-    "new": "if false && first || w <= 0"
+    "old": "if first || size.X <= 0",
+    "new": "if false && first || size.X <= 0"
   },
   {
     "name": "Restart the timer for the pending size",
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestResizeWatch$",
-    "old": " || w == r.pendingW && h == r.pendingH {",
-    "new": " || false && w == r.pendingW && h == r.pendingH {"
+    "old": " || size == r.wanted {",
+    "new": " || false && size == r.wanted {"
   },
   {
-    "name": "Keep the window size across a reset",
+    "name": "Keep a pending resize when the size returns",
     "file": "display/gui/input.go",
     "package": "./display/gui",
-    "run": "^TestResizeWatch$",
-    "old": "\tr.lastW, r.lastH = 0, 0\n",
-    "new": "\t_, _ = r.lastW, r.lastH\n"
+    "run": "^TestResizeWatchReturn$",
+    "old": "if r.timer != nil && !r.timer.Stop() {",
+    "new": "if r.timer != nil && false {"
   },
   {
-    "name": "Keep a pending resize across a reset",
+    "name": "Remember a cancelled size",
     "file": "display/gui/input.go",
     "package": "./display/gui",
-    "run": "^TestResizeWatch$",
-    "old": "func (r *resizeWatch) reset() {\n\tif r.timer != nil {",
-    "new": "func (r *resizeWatch) reset() {\n\tif false && r.timer != nil {"
+    "run": "^TestResizeWatchReturn$",
+    "old": "r.timer, r.wanted = nil, image.Point{}",
+    "new": "r.timer = nil"
+  },
+  {
+    "name": "Forget a request that was sent",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestResizeWatchReturn$",
+    "old": "\t\tr.sent = r.wanted\n",
+    "new": "\t\t_ = r.sent\n"
+  },
+  {
+    "name": "Return to the session's size without waiting for its answer",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestResizeWatchReturn$",
+    "old": "if size == cur && r.answered(cur) {",
+    "new": "if size == cur {"
+  },
+  {
+    "name": "Compare the session with the unrounded request only",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestResizeWatchReturn$",
+    "old": " || image.Pt(int(w), int(h)) == cur",
+    "new": " || false && image.Pt(int(w), int(h)) == cur"
   },
   {
     "name": "Decode child positions as unsigned",

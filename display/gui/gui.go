@@ -650,11 +650,9 @@ func (g *game) Update() error {
 		g.clip.syncLocal()
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
-		w, h := toggleFullscreen(g.initialW, g.initialH, g.scale())
-		g.input.resize(w, h)
+		toggleFullscreen(g.initialW, g.initialH, g.scale())
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "hotkey: fullscreen",
-			slog.Bool("fullscreen", ebiten.IsFullscreen()), slog.Int("width", w), slog.Int("height", h))
-		g.resizing.reset()
+			slog.Bool("fullscreen", ebiten.IsFullscreen()))
 	}
 	if ctrlPressed() && shiftPressed() {
 		// Diagnostics: Ctrl+Shift+D dumps the framebuffer, the screen and

@@ -741,6 +741,10 @@
   connections still work without this flag.
 - The client rejects unexpected negotiation record types in an X.224
   confirmation. A confirmation without the optional record remains valid.
+- The desktop viewers keep the session at the window's size when a resize
+  is undone, repeated or refused. After F11 they request the size the
+  window gets, which a tiling window manager may choose, not the expected
+  one.
 
 ## Inherited upstream history
 

@@ -116,8 +116,8 @@
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildWindow$|^TestSessionWindow$",
-    "old": "func() { sink.resize(w, h) })",
-    "new": "func() { sink.resize(r.pendingW, r.pendingH) })"
+    "old": "func() { sink.resize(size.X, size.Y) })",
+    "new": "func() { sink.resize(r.wanted.X, r.wanted.Y) })"
   },
   {
     "name": "Ignore typed characters in the form",
@@ -758,5 +758,21 @@
     "run": "^(TestSessionScreenWindow|TestSessionGraphicsWindow)$",
     "old": "\t\tg.bitmapsInFrame = true\n",
     "new": "\t\t_ = g.bitmapsInFrame\n"
+  },
+  {
+    "name": "Request the fullscreen size before the window has it",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "\t\ttoggleFullscreen(g.initialW, g.initialH, ebiten.Monitor().DeviceScaleFactor())\n",
+    "new": "\t\ttoggleFullscreen(g.initialW, g.initialH, ebiten.Monitor().DeviceScaleFactor())\n\t\tsink.resize(ebiten.Monitor().Size())\n"
+  },
+  {
+    "name": "Leave the window's size to the window manager after fullscreen",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "\t\tebiten.SetWindowSize(int(math.Round(float64(initialW)/scale)), int(math.Round(float64(initialH)/scale)))\n\t\treturn",
+    "new": "\t\t_ = math.Round(float64(initialW+initialH) / scale)\n\t\treturn"
   }
 ]

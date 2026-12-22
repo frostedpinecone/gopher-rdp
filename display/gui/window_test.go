@@ -102,6 +102,7 @@ func TestChildWindow(t *testing.T) {
 	checkMouse(c)
 	checkDrag(c)
 	checkResize(c)
+	checkFullscreen(c, MsgChildResize, windowW, windowH)
 	checkDisconnect(c)
 }
 
@@ -464,6 +465,61 @@ func checkResize(c *windowChild) {
 		{40, 30, black}, {349, 249, black}, {350, 250, white},
 		{359, 259, white},
 	})
+}
+
+// checkFullscreen switches a window of 360×260 to fullscreen and back
+// with F11, then to 360×260 again. The window has no window manager, so
+// it gets the screen's size and then its initial one, and each size is
+// requested once in a message of the given kind.
+func checkFullscreen(c *windowChild, kind byte, initialW, initialH uint16) {
+	c.t.Helper()
+	screen := strings.Fields(c.run("getdisplaygeometry"))
+	if len(screen) != 2 {
+		c.t.Fatalf("display geometry %q", screen)
+	}
+	screenW, errW := strconv.ParseUint(screen[0], 10, 16)
+	screenH, errH := strconv.ParseUint(screen[1], 10, 16)
+	if err := errors.Join(errW, errH); err != nil {
+		c.t.Fatal(err)
+	}
+	for _, size := range [][2]uint16{{uint16(screenW), uint16(screenH)}, {initialW, initialH}} {
+		c.focus()
+		c.drain()
+		start := time.Now()
+		c.run("key", "F11")
+		c.expect(kind, le16(size[0], size[1]))
+		if elapsed := time.Since(start); elapsed < resizeDebounce {
+			c.t.Fatalf("F11 requested %dx%d after %v, before the window could settle", size[0], size[1], elapsed)
+		}
+		c.answerResize(kind, size[0], size[1])
+	}
+	c.run("windowsize", c.window, "360", "260")
+	c.expect(kind, le16(360, 260))
+	c.answerResize(kind, 360, 260)
+}
+
+// answerResize confirms a w×h session to a child viewer as the broker
+// would, and checks that no message of the given kind requests another.
+func (c *windowChild) answerResize(kind byte, w, h uint16) {
+	c.t.Helper()
+	if kind == MsgChildResize {
+		c.send(MsgResize, le16(w, h))
+	}
+	timer := time.NewTimer(2 * resizeDebounce)
+	defer timer.Stop()
+	for {
+		select {
+		case m, ok := <-c.messages:
+			if !ok {
+				c.t.Fatalf("the viewer exited after the request for %dx%d", w, h)
+			}
+			if m.kind == kind {
+				c.t.Fatalf("after the request for %dx%d the viewer sent %x", w, h, m.payload)
+			}
+		case <-timer.C:
+			return
+		}
+	}
 }
 
 // checkResizeRequests resizes the window to 400×300 and then 360×260,

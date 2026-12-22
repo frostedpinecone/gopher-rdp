@@ -4,6 +4,7 @@ package gui
 
 import (
 	"context"
+	"image"
 	"log/slog"
 	"math"
 	"sync/atomic"
@@ -11,6 +12,7 @@ import (
 	"unicode/utf16"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
 	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -234,58 +236,61 @@ func wheelSteps(rest *float64, offset float64) int {
 	return steps
 }
 
-// toggleFullscreen enters or leaves fullscreen and returns the session
-// size for the new state: the monitor's size in physical pixels, or the
-// initial size. scale converts logical to physical pixels.
-func toggleFullscreen(initialW, initialH int, scale float64) (width, height int) {
+// toggleFullscreen enters fullscreen, or leaves it and asks for a window
+// of the session's initial size. The window manager has the last word on
+// the window's size, so resizeWatch requests the session size once the
+// window has it. scale converts logical to physical pixels.
+func toggleFullscreen(initialW, initialH int, scale float64) {
 	if ebiten.IsFullscreen() {
 		ebiten.SetFullscreen(false)
 		ebiten.SetWindowSize(int(math.Round(float64(initialW)/scale)), int(math.Round(float64(initialH)/scale)))
-		return initialW, initialH
+		return
 	}
-	monW, monH := ebiten.Monitor().Size()
 	ebiten.SetFullscreen(true)
-	return int(math.Round(float64(monW) * scale)), int(math.Round(float64(monH) * scale))
 }
 
 // resizeWatch turns changes of a window's size into session resizes,
 // sent once the size has held for resizeDebounce.
 type resizeWatch struct {
-	timer              *time.Timer
-	pendingW, pendingH int
-	lastW, lastH       float64 // the window's last outside size
+	timer        *time.Timer // sends wanted, or has sent it
+	wanted       image.Point // the size timer was started for
+	sent         image.Point // the last size known to be sent
+	lastW, lastH float64     // the window's last outside size
 }
 
 // layout takes the window's outside size in logical pixels. The first
 // size only records the window, as the session already has its size.
-// After that, a size that differs from the session's, cur, schedules
-// sink.resize, replacing a pending request for another size.
+// After that, a new size replaces a pending request for another one. It
+// schedules sink.resize unless the session has that size, cur, and no
+// earlier request that could still change it.
 func (r *resizeWatch) layout(outW, outH, scale float64, curW, curH int, sink inputSink) {
 	if outW == r.lastW && outH == r.lastH {
 		return
 	}
 	first := r.lastW == 0 && r.lastH == 0
 	r.lastW, r.lastH = outW, outH
-	w, h := int(math.Round(outW*scale)), int(math.Round(outH*scale))
-	if first || w <= 0 || h <= 0 || w == curW && h == curH || w == r.pendingW && h == r.pendingH {
+	size := image.Pt(int(math.Round(outW*scale)), int(math.Round(outH*scale)))
+	if first || size.X <= 0 || size.Y <= 0 || size == r.wanted {
 		return
 	}
-	r.pendingW, r.pendingH = w, h
-	if r.timer != nil {
-		r.timer.Stop()
+	if r.timer != nil && !r.timer.Stop() {
+		r.sent = r.wanted
 	}
-	// The timer runs on its own goroutine, so it sends the size it was
-	// started for instead of reading pendingW and pendingH.
-	r.timer = time.AfterFunc(resizeDebounce, func() { sink.resize(w, h) })
+	r.timer, r.wanted = nil, image.Point{}
+	cur := image.Pt(curW, curH)
+	if size == cur && r.answered(cur) {
+		return
+	}
+	r.wanted = size
+	r.timer = time.AfterFunc(resizeDebounce, func() { sink.resize(size.X, size.Y) })
 }
 
-// reset cancels a pending resize and forgets the window's size, so that
-// a fullscreen switch does not also send the size its layout reports.
-func (r *resizeWatch) reset() {
-	if r.timer != nil {
-		r.timer.Stop()
-	}
-	r.lastW, r.lastH = 0, 0
+// answered reports whether a session of size cur has the size last sent,
+// which the client may have rounded, or none was sent. Otherwise that
+// request failed, was refused or is still on its way.
+func (r *resizeWatch) answered(cur image.Point) bool {
+	w, h := disp.MonitorSize(int64(r.sent.X), int64(r.sent.Y))
+	return r.sent == image.Point{} || r.sent == cur || image.Pt(int(w), int(h)) == cur
 }
 
 // clientSink sends input to the session's client. Input that fails, as

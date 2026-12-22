@@ -394,10 +394,8 @@ func (g *childGame) Update() error {
 	g.clip.focusChanged(ebiten.IsFocused())
 	sink := brokerSink{g}
 	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
-		w, h := toggleFullscreen(g.initialW, g.initialH, ebiten.Monitor().DeviceScaleFactor())
-		sink.resize(w, h)
-		g.log.Info("hotkey: fullscreen", "fullscreen", ebiten.IsFullscreen(), "width", w, "height", h)
-		g.resizing.reset()
+		toggleFullscreen(g.initialW, g.initialH, ebiten.Monitor().DeviceScaleFactor())
+		g.log.Info("hotkey: fullscreen", "fullscreen", ebiten.IsFullscreen())
 	}
 	if pastePressed() {
 		g.clip.syncLocal()
