@@ -65,19 +65,18 @@ func (d *DiskDevice) handleCreate(h *Handler, req *IORequest) {
 		replyZeroed(h, req, status, lengthAndPadding)
 		return
 	}
+	// Check the limit before opening, which can create or empty a file.
+	if d.atOpenLimit() {
+		d.log.LogAttrs(context.Background(), slog.LevelWarn, "open file limit reached", slog.Int("limit", maxOpenFiles))
+		replyZeroed(h, req, StatusTooManyOpenedFiles, lengthAndPadding)
+		return
+	}
 	f, info, err := d.open(localPath, isDir, cr.disposition)
 	if err != nil {
 		replyZeroed(h, req, osErrToNTStatus(err), lengthAndPadding)
 		return
 	}
-	of := &openFile{f: f, path: localPath, deleteOnClose: deleteOnClose}
-	fileID, ok := d.register(of)
-	if !ok {
-		d.closeFile(of)
-		d.log.LogAttrs(context.Background(), slog.LevelWarn, "open file limit reached", slog.Int("limit", maxOpenFiles))
-		replyZeroed(h, req, StatusTooManyOpenedFiles, lengthAndPadding)
-		return
-	}
+	fileID := d.register(&openFile{f: f, path: localPath, deleteOnClose: deleteOnClose})
 	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess,
 		append(binary.LittleEndian.AppendUint32(nil, fileID), info))
 }
@@ -109,17 +108,22 @@ func (d *DiskDevice) open(path string, isDir bool, disposition uint32) (*os.File
 	return f, info, err
 }
 
-// register stores an open file under a new file ID, unless maxOpenFiles
-// files are open already.
-func (d *DiskDevice) register(of *openFile) (uint32, bool) {
+// atOpenLimit reports whether maxOpenFiles files are open. Requests are
+// handled one at a time, so a create that passes this check has room for
+// its file until it registers it.
+func (d *DiskDevice) atOpenLimit() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if len(d.files) >= maxOpenFiles {
-		return 0, false
-	}
+	return len(d.files) >= maxOpenFiles
+}
+
+// register stores an open file under a new file ID.
+func (d *DiskDevice) register(of *openFile) uint32 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	id := d.allocFileID()
 	d.files[id] = of
-	return id, true
+	return id
 }
 
 // createDirectory handles a directory open for IRP_MJ_CREATE. Any

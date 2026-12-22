@@ -24,9 +24,8 @@ Replace the path with a dedicated folder you control. Keep `:ro` for
 read-only access. Repeat `drive` for additional folders. The server may
 shorten names in the device announcement.
 
-Use only disposable copies on writable shares. A failed open can still
-truncate a file, and deleting a file on close after a rename can remove
-a different file that now has the old name.
+Use only disposable copies on writable shares. Deleting a file on close
+after a rename can remove a different file that now has the old name.
 
 ## Browser media
 

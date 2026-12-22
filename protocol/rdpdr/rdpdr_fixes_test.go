@@ -359,17 +359,44 @@ func TestReadOnlyDriveHandles(t *testing.T) {
 	checkShare(t, dh.root, "file.txt", "hello")
 }
 
-// TestDriveOpenFileLimit checks that a server can hold 4096 handles open
-// and that the next open fails with STATUS_TOO_MANY_OPENED_FILES.
+// TestDriveOpenFileLimit checks that a server can hold 4096 handles open,
+// that the next create fails with STATUS_TOO_MANY_OPENED_FILES and leaves
+// the share as it was, and that closing one handle allows one more, also
+// after a create that failed.
 func TestDriveOpenFileLimit(t *testing.T) {
 	dh := newDriveHarness(t, false)
+	var last uint32
 	for range 4096 {
-		dh.open("file.txt", 0)
+		last = dh.open("sub/inner.txt", 0)
 	}
-	if status, out := dh.irp(IrpCreate, 0, 0, createReq("file.txt", FileOpen, 0)); status != StatusTooManyOpenedFiles ||
-		!bytes.Equal(out, make([]byte, 5)) {
-		t.Fatalf("status %#x, output %x", status, out)
+	create := func(path string, disposition, options, want uint32) {
+		t.Helper()
+		status, out := dh.irp(IrpCreate, 0, 0, createReq(path, disposition, options))
+		if status != want || len(out) != 5 || (want != StatusSuccess && !bytes.Equal(out, make([]byte, 5))) {
+			t.Fatalf("creating %q: status %#x, output %x; want %#x", path, status, out, want)
+		}
 	}
+	create("sub/inner.txt", FileOpen, 0, StatusTooManyOpenedFiles)
+	for _, tt := range []struct {
+		path                 string
+		disposition, options uint32
+		content              string
+	}{
+		{"file.txt", FileOverwrite, 0, "hello"},
+		{"file.txt", FileSupersede, 0, "hello"},
+		{"new.txt", FileCreate, 0, "-"},
+		{"newdir", FileCreate, FileDirectoryFile, "-"},
+	} {
+		create(tt.path, tt.disposition, tt.options, StatusTooManyOpenedFiles)
+		checkShare(t, dh.root, tt.path, tt.content)
+	}
+	if status, _ := dh.irp(IrpClose, 0, last, make([]byte, 32)); status != StatusSuccess {
+		t.Fatalf("close: status %#x", status)
+	}
+	create("missing", FileOpen, 0, StatusObjectNameNotFound)
+	create("new.txt", FileCreate, 0, StatusSuccess)
+	create("file.txt", FileOverwrite, 0, StatusTooManyOpenedFiles)
+	checkShare(t, dh.root, "file.txt", "hello")
 }
 
 // TestDosNameNonASCII checks that a device name's bytes outside ASCII

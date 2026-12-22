@@ -140,8 +140,16 @@
     "file": "protocol/rdpdr/disk_create.go",
     "package": "./protocol/rdpdr",
     "run": "^TestDriveOpenFileLimit$",
-    "old": "if len(d.files) >= maxOpenFiles {",
-    "new": "if len(d.files) > maxOpenFiles {"
+    "old": "return len(d.files) >= maxOpenFiles",
+    "new": "return len(d.files) > maxOpenFiles"
+  },
+  {
+    "name": "Check the open file limit after opening the file",
+    "file": "protocol/rdpdr/disk_create.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveOpenFileLimit$",
+    "old": "\tif d.atOpenLimit() {",
+    "new": "\tif d.atOpenLimit() {\n\t\tif f, _, err := d.open(localPath, isDir, cr.disposition); err == nil {\n\t\t\td.closeFile(&openFile{f: f, path: localPath})\n\t\t}"
   },
   {
     "name": "Answer set information with Length 0",

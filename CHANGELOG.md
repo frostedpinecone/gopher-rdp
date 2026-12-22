@@ -771,6 +771,9 @@
 - The desktop viewer decodes H.264 when OpenH264 is installed on Linux or
   macOS. `-no-avc` turns it off. Library users can supply a decoder with
   `Options.NewH264Decoder`.
+- A shared folder is left unchanged when the server has too many files
+  open in it. The refused request could empty an existing file or leave a
+  new file or folder behind.
 
 ## Inherited upstream history
 
