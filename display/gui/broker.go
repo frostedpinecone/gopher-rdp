@@ -4,10 +4,13 @@ package gui
 
 import (
 	"context"
+	"errors"
+	"image"
 	"io"
 	"log/slog"
 	"os"
 	"os/exec"
+	"slices"
 	"sync"
 	"time"
 
@@ -37,17 +40,13 @@ type childProc struct {
 // brokerState holds shared mutable state for the broker.
 type brokerState struct {
 	mu       sync.Mutex
-	monitors []MonitorInfo
+	monitors []MonitorInfo // the session's layout, which the windows show
+	pending  []MonitorInfo // accepted by the client, not confirmed yet
+	deferred []MonitorInfo // requested while the session was down
 	children []*childProc
 	client   *rdp.Client
 	opts     *rdp.Options
 	log      *slog.Logger
-
-	// During a resize, suppress bitmap forwarding to unchanged monitors.
-	// The server does a full deactivation-reactivation that repaints everything,
-	// but unchanged monitors already have correct content on screen.
-	resizingIdx int  // monitor being resized (-1 = none)
-	resizing    bool // true between ResizeMulti and repaint completes
 
 	clipMu       sync.Mutex
 	lastClipText string
@@ -65,12 +64,11 @@ func RunMulti(client *rdp.Client, opts *rdp.Options, monitors []MonitorInfo, chi
 	logger = logger.With("component", "GUI")
 
 	state := &brokerState{
-		monitors:    monitors,
-		children:    make([]*childProc, len(monitors)),
-		client:      client,
-		opts:        opts,
-		log:         logger,
-		resizingIdx: -1,
+		monitors: monitors,
+		children: make([]*childProc, len(monitors)),
+		client:   client,
+		opts:     opts,
+		log:      logger,
 	}
 	for i, mon := range monitors {
 		child, err := spawnChild(i, mon, state.opts, childLog, logger)
@@ -380,17 +378,34 @@ func forwardInput(sink inputSink, msgType byte, payload []byte, monX, monY int) 
 	return true
 }
 
-// resizeMonitor updates a monitor's dimensions, repositions all monitors,
-// updates RDP topology, and confirms resize to the child.
+// resizeMonitor requests a layout in which a child's monitor has a new
+// size. Later requests build on it, but the windows and the routing keep
+// the current layout until the session has the new one. mu orders the
+// requests of the children's readers.
 func (s *brokerState) resizeMonitor(childIdx, newW, newH int) {
 	s.mu.Lock()
-	s.monitors[childIdx].Width = newW
-	s.monitors[childIdx].Height = newH
-	s.repositionMonitors()
+	defer s.mu.Unlock()
+	latest := s.monitors
+	if s.pending != nil {
+		latest = s.pending
+	}
+	if s.deferred != nil {
+		latest = s.deferred
+	}
+	monitors := slices.Clone(latest)
+	monitors[childIdx].Width = newW
+	monitors[childIdx].Height = newH
+	positionMonitors(monitors)
+	s.log.Info("requesting monitor size", "monitor", childIdx, "width", newW, "height", newH)
+	s.requestLayout(monitors)
+}
 
-	offX, offY := primaryOriginOffset(s.monitors)
-	layouts := make([]disp.MonitorLayout, len(s.monitors))
-	for i, m := range s.monitors {
+// requestLayout asks the server for a layout. While the session is down,
+// the layout waits for the reconnect. s.mu is held.
+func (s *brokerState) requestLayout(monitors []MonitorInfo) {
+	offX, offY := primaryOriginOffset(monitors)
+	layouts := make([]disp.MonitorLayout, len(monitors))
+	for i, m := range monitors {
 		layouts[i] = disp.MonitorLayout{
 			Left:   clampI32(m.X - offX),
 			Top:    clampI32(m.Y - offY),
@@ -398,46 +413,104 @@ func (s *brokerState) resizeMonitor(childIdx, newW, newH int) {
 			Height: clampU32(m.Height),
 		}
 		if m.Primary {
-			layouts[i].Flags = 0x01
+			layouts[i].Flags = disp.MonitorLayoutPrimary
 		}
 	}
-
-	// Send resize confirmation to the child.
-	sendToChild(s.children[childIdx], MsgResize, EncodeResize(newW, newH))
-	// Suppress bitmap forwarding to unchanged monitors until reactivation completes.
-	s.resizingIdx = childIdx
-	s.resizing = true
-	s.mu.Unlock()
-
-	s.log.Info("monitor resized", "monitor", childIdx, "width", newW, "height", newH)
-
-	// Update server topology. The actual resize is asynchronous — the server
-	// does a deactivation-reactivation and fires OnResize when ready.
-	// RefreshRect is issued from the OnResize callback, not here.
-	if err := s.client.ResizeMulti(layouts); err != nil {
-		s.resizeFailed(err)
+	err := s.client.ResizeMulti(layouts)
+	switch {
+	case err == nil:
+		s.pending, s.deferred = monitors, nil
+	case errors.Is(err, rdp.ErrNotConnected):
+		s.deferred = monitors
+		s.log.Info("monitor layout waits for the connection")
+	default:
+		s.log.Error("ResizeMulti failed", "error", err)
 	}
 }
 
-// resizeFailed resumes all monitors immediately. A rejected request
-// will never receive a repaint from the server.
+// resizeFailed drops a layout that the client accepted but could not
+// send. The windows still have the current one.
 func (s *brokerState) resizeFailed(err error) {
 	s.mu.Lock()
-	s.resizing = false
-	s.resizingIdx = -1
+	s.pending = nil
 	s.mu.Unlock()
 	s.log.Error("ResizeMulti failed", "error", err)
 }
 
-// repositionMonitors places the monitors left to right from the
-// origin, keeping coordinates non-negative for bitmap routing, as the
-// server sends uint16 coordinates. s.mu is held.
-func (s *brokerState) repositionMonitors() {
+// adoptPending makes the pending layout current and tells each child its
+// size. s.mu is held.
+func (s *brokerState) adoptPending() {
+	s.monitors, s.pending = s.pending, nil
+	for i, m := range s.monitors {
+		sendToChild(s.children[i], MsgResize, EncodeResize(m.Width, m.Height))
+	}
+}
+
+// reconnecting makes a pending layout current before the replacement
+// connection, which announces it, can draw. The lost connection's
+// receive goroutine has ended.
+func (s *brokerState) reconnecting() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pending != nil {
+		s.adoptPending()
+	}
+}
+
+// reconnected requests the layout that waited for the connection.
+func (s *brokerState) reconnected() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.deferred != nil {
+		s.requestLayout(s.deferred)
+	}
+}
+
+// resized handles the server's new desktop of size w×h, on the client's
+// receive goroutine or before it starts. A desktop that kept the current
+// layout's size, and not the pending one's, means that the server has
+// not applied the pending layout, so that one goes on waiting.
+func (s *brokerState) resized(w, h int) {
+	s.log.Info("server confirmed resize", "width", w, "height", h)
+	desktop := image.Pt(w, h)
+	s.mu.Lock()
+	adopt := s.pending != nil && (desktopSize(s.pending) == desktop || desktopSize(s.monitors) != desktop)
+	if adopt {
+		s.adoptPending()
+	}
+	s.mu.Unlock()
+	if adopt {
+		// The server can draw the new desktop before this callback, and
+		// those bitmaps went out in the old layout.
+		if pix, w, h := s.client.FramebufferTopDown(); pix != nil {
+			s.routeBitmaps([]bitmapRect{{Width: w, Height: h, Data: pix}})
+		}
+	}
+	if err := s.client.RefreshRect(0, 0, w, h); err != nil {
+		s.log.Debug("RefreshRect after resize failed", "error", err)
+	}
+}
+
+// desktopSize returns the size of the desktop that monitors span from
+// the origin.
+func desktopSize(monitors []MonitorInfo) image.Point {
+	var size image.Point
+	for _, m := range monitors {
+		size.X = max(size.X, m.X+m.Width)
+		size.Y = max(size.Y, m.Y+m.Height)
+	}
+	return size
+}
+
+// positionMonitors places the monitors left to right from the origin,
+// keeping coordinates non-negative for bitmap routing, as the server
+// sends uint16 coordinates.
+func positionMonitors(monitors []MonitorInfo) {
 	xPos := 0
-	for i := range s.monitors {
-		s.monitors[i].X = xPos
-		s.monitors[i].Y = 0
-		xPos += s.monitors[i].Width
+	for i := range monitors {
+		monitors[i].X = xPos
+		monitors[i].Y = 0
+		xPos += monitors[i].Width
 	}
 }
 
@@ -484,16 +557,13 @@ func (s *brokerState) registerBrokerCallbacks() {
 			sample.Format.BitsPerSample, sample.Data))
 	})
 	s.client.OnResizeError(s.resizeFailed)
-	// The server confirmed a resize; its repaint takes several frames,
-	// so bitmaps reach every monitor again after two seconds.
-	s.client.OnResize(func(newW, newH int) {
-		s.log.Info("server confirmed resize", "width", newW, "height", newH)
-		time.AfterFunc(2*time.Second, func() {
-			s.mu.Lock()
-			s.resizing = false
-			s.resizingIdx = -1
-			s.mu.Unlock()
-		})
+	s.client.OnResize(s.resized)
+	prevReconnecting := s.client.GetOnReconnecting()
+	s.client.OnReconnecting(func() {
+		s.reconnecting()
+		if prevReconnecting != nil {
+			prevReconnecting()
+		}
 	})
 	prevDisconnect := s.client.GetOnDisconnect()
 	s.client.OnDisconnect(func(err error) {
@@ -505,6 +575,7 @@ func (s *brokerState) registerBrokerCallbacks() {
 	prevReconnected := s.client.GetOnReconnected()
 	s.client.OnReconnected(func() {
 		s.sendToAllChildren(MsgResendLocks, nil)
+		s.reconnected()
 		if prevReconnected != nil {
 			prevReconnected()
 		}
@@ -579,17 +650,9 @@ func (s *brokerState) routeBitmaps(rects []bitmapRect) {
 	monitors := make([]MonitorInfo, len(s.monitors))
 	copy(monitors, s.monitors)
 	children := s.children
-	resizing := s.resizing
-	resizingIdx := s.resizingIdx
 	s.mu.Unlock()
 
 	for i, mon := range monitors {
-		// During a resize, skip unchanged monitors — they already have
-		// correct content. The server repaints everything after
-		// deactivation-reactivation, but only the resized monitor needs it.
-		if resizing && i != resizingIdx {
-			continue
-		}
 		for _, rect := range rects {
 			clipped, ok := clipBitmapToMonitor(rect, mon)
 			if !ok {

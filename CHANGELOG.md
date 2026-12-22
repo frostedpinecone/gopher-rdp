@@ -754,6 +754,10 @@
 - Each tab of a multi-display web session gets the size of its own
   display after a resize, not the whole desktop's, and its pointer stays
   on that display. Tabs move only once the server confirms a layout.
+- Monitor windows of the desktop viewer all draw again right after a
+  resize, also one that reconnects. They take a new size only once the
+  session has it, and keep a resize made during a reconnect until the
+  session is back.
 
 ## Inherited upstream history
 

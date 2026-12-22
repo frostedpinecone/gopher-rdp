@@ -510,5 +510,77 @@
     "run": "^TestSessionEndBeforeAttach$",
     "old": "\tcase <-g.client.SessionDone():\n\t\tg.dialog.ended(",
     "new": "\tcase <-make(chan struct{}):\n\t\tg.dialog.ended("
+  },
+  {
+    "name": "Keep the old layout over a reconnect",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerResizeReconnect$",
+    "old": "\t\ts.reconnecting()\n",
+    "new": "\t\t_ = s.reconnecting\n"
+  },
+  {
+    "name": "Forget a layout requested while reconnecting",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerResizeWhileReconnecting$",
+    "old": "\t\ts.reconnected()\n",
+    "new": "\t\t_ = s.reconnected\n"
+  },
+  {
+    "name": "Request a new size without the other window's",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerResizeWhileReconnecting$",
+    "old": "\tif s.pending != nil {\n\t\tlatest = s.pending\n\t}\n\tif s.deferred != nil {\n\t\tlatest = s.deferred\n\t}\n\tmonitors := slices.Clone(latest)",
+    "new": "\tmonitors := slices.Clone(latest)\n\tfor i := range monitors {\n\t\tmonitors[i].Width = 320\n\t}"
+  },
+  {
+    "name": "Confirm a size before the session has it",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerResizeDuringDisconnect$",
+    "old": "\t\ts.deferred = monitors\n",
+    "new": "\t\ts.deferred = monitors\n\t\ts.monitors = monitors\n"
+  },
+  {
+    "name": "Keep a layout that the client refused",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerResizeReconnect$",
+    "old": "\tdefault:\n\t\ts.log.Error(\"ResizeMulti failed\", \"error\", err)",
+    "new": "\tdefault:\n\t\ts.deferred = monitors\n\t\ts.log.Error(\"ResizeMulti failed\", \"error\", err)"
+  },
+  {
+    "name": "Leave out what the server drew before it reported the desktop",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerReactivation$",
+    "old": "pix != nil {\n\t\t\ts.routeBitmaps(",
+    "new": "pix != nil && w < 0 {\n\t\t\ts.routeBitmaps("
+  },
+  {
+    "name": "Move the windows when the server keeps its desktop",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerDesktopSize$",
+    "old": "(desktopSize(s.pending) == desktop || desktopSize(s.monitors) != desktop)",
+    "new": "(true || desktopSize(s.monitors) != desktop)"
+  },
+  {
+    "name": "Keep the windows on a desktop of another size",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerDesktopSize$",
+    "old": "(desktopSize(s.pending) == desktop || desktopSize(s.monitors) != desktop)",
+    "new": "desktopSize(s.pending) == desktop"
+  },
+  {
+    "name": "Keep a layout that could not be sent",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerDesktopSize$",
+    "old": "\ts.mu.Lock()\n\ts.pending = nil\n",
+    "new": "\ts.mu.Lock()\n"
   }
 ]

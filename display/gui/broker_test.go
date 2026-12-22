@@ -11,15 +11,18 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
 	"github.com/frostedpinecone/gopher-rdp/display"
+	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 )
 
-// TestBrokerResizeDuringDisconnect checks that a rejected proposal cannot
-// rewrite the client's active desktop or the next connection's monitors.
+// TestBrokerResizeDuringDisconnect checks that a proposal made while the
+// session is down changes neither the client's desktop and monitors nor
+// what the window shows.
 func TestBrokerResizeDuringDisconnect(t *testing.T) {
 	opts := &rdp.Options{Host: "session.test", Width: 640, Height: 480}
 	c, err := rdp.NewClient(opts)
@@ -31,17 +34,215 @@ func TestBrokerResizeDuringDisconnect(t *testing.T) {
 	s := brokerState{
 		client: c, opts: opts, log: slog.New(slog.NewTextHandler(&log, nil)),
 		monitors: []MonitorInfo{{Width: 320, Height: 480, Primary: true}, {X: 320, Width: 320, Height: 480}},
-		children: []*childProc{{writeCh: make(chan []byte, 1)}, {}},
+		children: []*childProc{{writeCh: make(chan []byte, 2)}, {}},
 	}
 	s.resizeMonitor(0, 400, 480)
-	if !bytes.Contains(log.Bytes(), []byte("ResizeMulti failed")) {
-		t.Fatalf("expected a rejected layout, got %q", log.String())
+	if !bytes.Contains(log.Bytes(), []byte("waits for the connection")) {
+		t.Fatalf("expected a deferred layout, got %q", log.String())
 	}
 	if opts.Width != 640 || opts.Height != 480 || len(opts.Monitors) != 0 {
 		t.Errorf("rejected resize left %dx%d and %d monitors", opts.Width, opts.Height, len(opts.Monitors))
 	}
-	if s.resizing || s.resizingIdx != -1 {
-		t.Errorf("broker still waiting for a repaint of rejected monitor %d", s.resizingIdx)
+	if s.monitors[0].Width != 320 || len(s.children[0].writeCh) != 0 {
+		t.Errorf("the window heard of a layout the session lacks, %+v", s.monitors)
+	}
+}
+
+// loopbackBroker connects a broker for two 320×240 monitors to srv. Its
+// children only queue what the broker sends them.
+func loopbackBroker(t *testing.T, srv *rdptest.Server) *brokerState {
+	t.Helper()
+	opts := &rdp.Options{Host: "127.0.0.1", Port: srv.Port(), Username: "test", Width: 640, Height: 240,
+		Monitors: []rdp.MonitorConfig{{Width: 320, Height: 240, Primary: true}, {X: 320, Width: 320, Height: 240}}}
+	c, err := rdp.NewClient(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	s := &brokerState{client: c, opts: opts, log: slog.New(slog.DiscardHandler)}
+	for _, m := range opts.Monitors {
+		s.monitors = append(s.monitors, MonitorInfo(m))
+		s.children = append(s.children, &childProc{writeCh: make(chan []byte, 512)})
+	}
+	s.registerBrokerCallbacks()
+	if err := c.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// childGets returns the payload of the next message of one kind that the
+// broker queued for a child.
+func childGets(t *testing.T, s *brokerState, child int, kind byte) []byte {
+	t.Helper()
+	timeout := time.After(msgTimeout)
+	for {
+		select {
+		case msg := <-s.children[child].writeCh:
+			got, payload, err := ReadMsg(bytes.NewReader(msg), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got == kind {
+				return payload
+			}
+		case <-timeout:
+			t.Fatalf("child %d got no message %d", child, kind)
+		}
+	}
+}
+
+// expectWidths checks the widths that a connection announces and the
+// size that each child then hears.
+func expectWidths(t *testing.T, s *brokerState, peer *rdptest.Session, left, right int) {
+	t.Helper()
+	want := []rdptest.Monitor{{Width: left, Height: 240, Primary: true}, {X: left, Width: right, Height: 240}}
+	if got := rdptest.ClientMonitors(peer.ConnectInitial); !slices.Equal(got, want) {
+		t.Fatalf("the connection announced %+v, want %+v", got, want)
+	}
+	for i, w := range []int{left, right} {
+		if got := childGets(t, s, i, MsgResize); !bytes.Equal(got, EncodeResize(w, 240)) {
+			t.Fatalf("child %d got size % x, want %dx240", i, got, w)
+		}
+	}
+}
+
+// expectFrames draws a pixel at the origin of each monitor, given the
+// second one's place, and checks that each child draws it at its own.
+func expectFrames(t *testing.T, s *brokerState, peer *rdptest.Session, right uint16) {
+	t.Helper()
+	for i, x := range []uint16{0, right} {
+		if _, err := peer.TLS.Write(rdptest.Frame(x, 0, 0xFF)); err != nil {
+			t.Fatal(err)
+		}
+		if got := childGets(t, s, i, MsgBitmap); !bytes.Equal(got[:4], le16(0, 0)) {
+			t.Errorf("child %d drew at % x, want its origin", i, got[:4])
+		}
+	}
+}
+
+// TestBrokerResizeReconnect resizes the first monitor in a session whose
+// server has no display channel, so that the client reconnects with the
+// new layout. Both windows then draw again at once. A layout too wide
+// for a desktop is refused before that and leaves no trace.
+func TestBrokerResizeReconnect(t *testing.T) {
+	srv := rdptest.Listen(t)
+	s := loopbackBroker(t, srv)
+	expectFrames(t, s, srv.Next(t, msgTimeout), 320)
+	s.handleChildMessage(0, MsgChildResize, le16(40000, 240))
+	if s.pending != nil || s.deferred != nil || len(s.children[0].writeCh) != 0 {
+		t.Fatalf("kept the refused layout %+v %+v", s.pending, s.deferred)
+	}
+	s.handleChildMessage(0, MsgChildResize, le16(360, 240))
+	next := srv.Next(t, msgTimeout)
+	expectWidths(t, s, next, 360, 320)
+	expectFrames(t, s, next, 360)
+}
+
+// TestBrokerResizeWhileReconnecting resizes the second monitor while the
+// client reconnects for the first one's new size. The child hears no
+// size until the session has it, which the broker requests afterwards.
+func TestBrokerResizeWhileReconnecting(t *testing.T) {
+	srv := rdptest.Listen(t)
+	s := loopbackBroker(t, srv)
+	srv.Next(t, msgTimeout)
+	var once sync.Once
+	broker := s.client.GetOnReconnecting()
+	s.client.OnReconnecting(func() {
+		broker()
+		once.Do(func() { s.handleChildMessage(1, MsgChildResize, le16(400, 240)) })
+	})
+	s.handleChildMessage(0, MsgChildResize, le16(360, 240))
+	expectWidths(t, s, srv.Next(t, msgTimeout), 360, 320)
+	last := srv.Next(t, msgTimeout)
+	expectWidths(t, s, last, 360, 400)
+	expectFrames(t, s, last, 360)
+}
+
+// TestBrokerResizeTogether resizes both monitors at once, from the two
+// goroutines that read the children. The session ends with both sizes,
+// in one reconnect or two.
+func TestBrokerResizeTogether(t *testing.T) {
+	srv := rdptest.Listen(t)
+	s := loopbackBroker(t, srv)
+	srv.Next(t, msgTimeout)
+	var wg sync.WaitGroup
+	for i, w := range []uint16{360, 400} {
+		wg.Go(func() { s.handleChildMessage(i, MsgChildResize, le16(w, 240)) })
+	}
+	wg.Wait()
+	for range 2 {
+		peer := srv.Next(t, msgTimeout)
+		got := rdptest.ClientMonitors(peer.ConnectInitial)
+		if len(got) == 2 && got[0].Width == 360 && got[1].Width == 400 {
+			for i, w := range []int{360, 400} {
+				var got []byte
+				for !bytes.Equal(got, EncodeResize(w, 240)) {
+					got = childGets(t, s, i, MsgResize)
+				}
+			}
+			expectFrames(t, s, peer, 360)
+			return
+		}
+	}
+	t.Error("no connection announced both sizes")
+}
+
+// TestBrokerReactivation confirms a layout on the same connection, as a
+// server with a display channel does. It draws the second monitor's
+// first pixel before the client reports the new desktop, so that the
+// broker still routes it by the old layout. The child must then get its
+// size and that pixel at its new place.
+func TestBrokerReactivation(t *testing.T) {
+	srv := rdptest.Listen(t)
+	s := loopbackBroker(t, srv)
+	peer := srv.Next(t, msgTimeout)
+	expectFrames(t, s, peer, 320)
+	pending := []MonitorInfo{{Width: 360, Height: 240, Primary: true}, {X: 360, Width: 280, Height: 240}}
+	s.mu.Lock()
+	s.pending = pending
+	s.mu.Unlock()
+	rdptest.Reactivate(t, peer.TLS, rdptest.Frame(360, 0, 0xFF))
+	if got := childGets(t, s, 1, MsgResize); !bytes.Equal(got, EncodeResize(280, 240)) {
+		t.Fatalf("the second child got size % x, want 280x240", got)
+	}
+	screen := childGets(t, s, 1, MsgBitmap)
+	if !bytes.Equal(screen[:8], le16(0, 0, 280, 240)) || screen[8] == 0 {
+		t.Errorf("the second child got a screen of % x with % x at its origin, want 280x240 and the pixel", screen[:8], screen[8:12])
+	}
+	expectFrames(t, s, peer, 360)
+}
+
+// TestBrokerDesktopSize checks which layout the windows have after the
+// server reports a desktop, when the first of two monitors asked for a
+// width of 360, and after the client could not send that request.
+func TestBrokerDesktopSize(t *testing.T) {
+	c, err := rdp.NewClient(&rdp.Options{Host: "session.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name    string
+		report  func(s *brokerState)
+		width   int
+		pending bool
+	}{
+		{"applied", func(s *brokerState) { s.resized(680, 240) }, 360, false},
+		{"not applied", func(s *brokerState) { s.resized(640, 240) }, 320, true},
+		{"another size", func(s *brokerState) { s.resized(1024, 768) }, 360, false},
+		{"not sent", func(s *brokerState) { s.resizeFailed(rdp.ErrNotSupported) }, 320, false},
+	} {
+		s := &brokerState{client: c, log: slog.New(slog.DiscardHandler),
+			monitors: []MonitorInfo{{Width: 320, Height: 240}, {X: 320, Width: 320, Height: 240, Primary: true}},
+			pending:  []MonitorInfo{{Width: 360, Height: 240}, {X: 360, Width: 320, Height: 240, Primary: true}},
+			children: []*childProc{{writeCh: make(chan []byte, 1)}, {writeCh: make(chan []byte, 1)}}}
+		tt.report(s)
+		if s.monitors[0].Width != tt.width || s.monitors[1].X != tt.width || (s.pending != nil) != tt.pending {
+			t.Errorf("%s: layout %+v, pending %+v, want width %d", tt.name, s.monitors, s.pending, tt.width)
+		}
+		if told := len(s.children[0].writeCh) == 1; told != (tt.width == 360) {
+			t.Errorf("%s: the first child heard a size: %t", tt.name, told)
+		}
 	}
 }
 

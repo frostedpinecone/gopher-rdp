@@ -59,6 +59,8 @@ negotiate encoded H.264 frames for browser decoding.
 ## Multiple displays
 
 The [GUI broker](../display/gui/broker.go) coordinates child windows.
+It moves them to a new layout when the server confirms it, or before the
+replacement connection draws when the client reconnects to resize.
 The [web dispatcher](../display/web/dispatcher.go) attaches browser tabs
 to monitors in a shared session. All tabs share one Windows login.
 It connects the client without holding its own lock, which the
