@@ -390,8 +390,8 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   changes nothing outside its destination.
 - [Input and resize cases](../scripts/mutants/client-input-tests.json)
   check how mouse, wheel and refresh positions are clamped, the wheel's
-  events of one click each and their limit, the desktop
-  size a resize stores, the box a multi-monitor layout spans, the
+  events of one click each and their limit, the requested
+  size on reconnect, the box a multi-monitor layout spans, the
   layout a [replacement connection](../client_layout_test.go) announces
   after a multi-monitor resize, the Pause sequence and lock keys'
   Synchronize event the client sends, and the back and forward buttons'
@@ -471,7 +471,11 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   check the static channels the client requests and which handler takes
   each dynamic channel. [The tests](../client_channels_test.go) run
   `mcsConnect` against a scripted Connect Response and open channels
-  with real Create Requests.
+  with real Create Requests. The [resize tests](../client_resize_test.go)
+  request another layout during reactivation and graphics reset, then
+  compare Confirm Active and `OnResize` with the framebuffer. A simulated
+  clock checks that only the current connection's timer can trigger a
+  reconnect while display control is unavailable.
 - [Finalization cases](../scripts/mutants/client-finalization-tests.json)
   check the order in which [the client](../client_finalization_test.go)
   sends its finalization PDUs and reads the server's, the limit on PDUs

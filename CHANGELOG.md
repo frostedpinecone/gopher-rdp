@@ -715,6 +715,13 @@
   other channel resources before `Connect` returns. A second `Connect`
   during setup, an active session or recovery returns
   `ErrAlreadyConnected` and leaves the original connection alone.
+- Resizing during reactivation now keeps `OnResize`, the framebuffer and
+  the size reported to the server in agreement. A reconnect still
+  requests the viewer's latest layout.
+- A pending resize can no longer disconnect a replacement session
+  before its own five-second wait for display control ends. If the
+  channel changes during a resize, only the current channel sends
+  the queued layout.
 
 ## Inherited upstream history
 

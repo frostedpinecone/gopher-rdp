@@ -58,9 +58,14 @@ func (c *Client) resetForReconnect() {
 // clearConnection forgets the connection and what was negotiated on it:
 // the security protocol, channels, server data and the share.
 func (c *Client) clearConnection() {
+	// The transport is closed. Let any old display write finish before
+	// its handler could send on the replacement connection.
+	c.resizeMu.Lock()
 	c.closeMu.Lock()
 	c.conn = nil
+	c.takePendingResize()
 	c.closeMu.Unlock()
+	c.resizeMu.Unlock()
 
 	// Take writeMu to wait for any in-flight sendDataPDU/sendChannelData
 	// to finish, then zero the fields they read.
@@ -83,7 +88,6 @@ func (c *Client) clearConnection() {
 	c.channelHandlers = nil
 	c.vcReassembly = nil
 	c.vcReassemblyTotal = 0
-	c.takePendingResize()
 	c.serverCore = nil
 	c.serverSec = nil
 	c.shareID.Store(0)
@@ -247,19 +251,8 @@ func (c *Client) notifyReconnecting() {
 	}
 }
 
-// resizeViaReconnect performs a reconnect-based resize for servers that
-// don't support the DISP channel (pre-Win8/2012). The new dimensions must
-// already be stored in c.opts.Width/Height before calling this method.
+// resizeViaReconnect replaces the connection claimed by the resize timer.
 func (c *Client) resizeViaReconnect() {
-	c.closeMu.Lock()
-	if c.closed || c.reconnecting {
-		c.closeMu.Unlock()
-		return
-	}
-	c.reconnecting = true
-	c.setState(StateDisconnected)
-	close(c.done)
-	c.closeMu.Unlock()
 	// Stop dispatching updates before notifying the viewer.
 	c.closeTransport()
 	c.waitForReceiver()
@@ -285,7 +278,7 @@ func (c *Client) handleDisconnect(err error) {
 	if c.opts.AutoReconnect && c.mayReconnect(err) {
 		c.reconnecting = true
 		c.setState(StateDisconnected)
-		close(c.done)
+		c.closeDone()
 		conn := c.conn
 		c.closeMu.Unlock()
 		// Nothing the lost connection sends reaches the viewer after the

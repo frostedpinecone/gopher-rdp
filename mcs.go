@@ -81,11 +81,17 @@ func (c *Client) mcsConnect() error {
 // conference request requires, and returns the desktop size it asks for.
 func (c *Client) connectInitial(channels []mcs.ChannelDef) ([]byte, uint16, uint16, error) {
 	// Compute the virtual desktop before deriving the core DPI fields.
-	width, height := c.opts.Width, c.opts.Height
+	c.closeMu.Lock()
+	width, height := c.requestedWidth, c.requestedHeight
+	monitors := c.opts.Monitors
+	c.closeMu.Unlock()
+	if width == 0 {
+		width, height = c.opts.Width, c.opts.Height
+	}
 	var monitorBlock []byte
-	if len(c.opts.Monitors) > 1 {
+	if len(monitors) > 1 {
 		var err error
-		monitorBlock, width, height, err = encodeMonitorBlock(c.opts.Monitors)
+		monitorBlock, width, height, err = encodeMonitorBlock(monitors)
 		if err != nil {
 			return nil, 0, 0, err
 		}

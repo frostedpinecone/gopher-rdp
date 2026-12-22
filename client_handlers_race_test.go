@@ -18,8 +18,8 @@ import (
 // detector can see the failure, so the test builds only with -race.
 // Each method gets a reader of its own, which calls it until the
 // handlers stop changing: a lock another method takes would order the
-// reads and hide an unlocked one. Resize and ResizeMulti
-// find the client disconnected and stop after reading the handler.
+// reads and hide an unlocked one. For resize, replace a channel still
+// waiting for capabilities so requests stay queued on a live session.
 func TestHandlerAccessDuringReconnect(t *testing.T) {
 	layout := []disp.MonitorLayout{{Flags: disp.MonitorLayoutPrimary, Width: 640, Height: 480}}
 	for _, tc := range []struct {
@@ -43,10 +43,21 @@ func TestHandlerAccessDuringReconnect(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _ := connectedClient(t)
-			c.setState(StateDisconnected)
+			resize := tc.name == "Resize" || tc.name == "ResizeMulti"
+			if resize {
+				c.dispHandler = disp.NewHandler(nil, discardLogger)
+			} else {
+				c.setState(StateDisconnected)
+			}
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
+				if resize {
+					for range 200 {
+						storeHandler(c, &c.dispHandler, disp.NewHandler(nil, discardLogger))
+					}
+					return
+				}
 				replaceHandlers(c, 200)
 			}()
 			for {

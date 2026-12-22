@@ -172,12 +172,16 @@ type Client struct {
 
 	// Display control (MS-RDPEDISP)
 	dispHandler *disp.Handler
-	// pendingResize is the latest resize waiting for the display channel.
-	// resizeMu guards it with the readiness check and the saved size, and
-	// is held while it is flushed, so a resize requested meanwhile follows.
-	pendingResize resizeRequest
+	// resizeMu orders display writes, including the first flush. closeMu
+	// protects the queue, timer and connection identity, never the I/O.
 	resizeMu      sync.Mutex
-	connectedAt   time.Time // when the current connection was established
+	pendingResize resizeRequest
+	resizeTimer   *time.Timer
+	connectedAt   time.Time
+	// Only setup and the reader update opts.Width and opts.Height from
+	// the server. A viewer request survives reconnects separately, with
+	// opts.Monitors, under closeMu.
+	requestedWidth, requestedHeight uint16
 
 	// Share session
 	shareID    atomic.Uint32
@@ -375,6 +379,7 @@ func (c *Client) DisconnectCause() error {
 // closeDone ends the current connection under closeMu. The previous
 // connection may already have ended while a retry is pending.
 func (c *Client) closeDone() {
+	c.takePendingResize()
 	select {
 	case <-c.done:
 	default:

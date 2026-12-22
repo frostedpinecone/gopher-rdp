@@ -116,16 +116,16 @@
     "file": "resize.go",
     "package": ".",
     "run": "^TestHandlerAccessDuringReconnect$/^Resize$",
-    "old": "func (c *Client) Resize(width, height int) error {\n\tcontrol := loadHandler(c, &c.dispHandler)",
-    "new": "func (c *Client) Resize(width, height int) error {\n\tcontrol := c.dispHandler"
+    "old": "control := loadHandler(c, &c.dispHandler)",
+    "new": "control := c.dispHandler"
   },
   {
     "name": "Read the handler in ResizeMulti without the lock",
     "file": "resize.go",
     "package": ".",
     "run": "^TestHandlerAccessDuringReconnect$/^ResizeMulti$",
-    "old": "func (c *Client) ResizeMulti(monitors []disp.MonitorLayout) error {\n\tcontrol := loadHandler(c, &c.dispHandler)",
-    "new": "func (c *Client) ResizeMulti(monitors []disp.MonitorLayout) error {\n\tcontrol := c.dispHandler"
+    "old": "control := loadHandler(c, &c.dispHandler)",
+    "new": "control := c.dispHandler"
   },
   {
     "name": "Read the camera handler without the lock",

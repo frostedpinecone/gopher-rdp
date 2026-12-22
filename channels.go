@@ -160,13 +160,19 @@ func (c *Client) openDisplayChannel(ch *dvc.DynChannel) {
 	ch.SetHandler(control.ProcessPDU)
 	control.OnReady(func() { c.flushPendingResize(control) })
 	ch.OnClose(func() {
+		c.closeMu.Lock()
 		c.handlerMu.Lock()
 		if c.dispHandler == control {
 			c.dispHandler = nil
+			c.resizeAfterGrace()
 		}
 		c.handlerMu.Unlock()
+		c.closeMu.Unlock()
 	})
+	c.closeMu.Lock()
 	storeHandler(c, &c.dispHandler, control)
+	c.stopResizeTimer()
+	c.closeMu.Unlock()
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "display control channel opened", slog.Int("id", int(ch.ID)))
 }
 
@@ -177,8 +183,13 @@ func (c *Client) openDisplayChannel(ch *dvc.DynChannel) {
 func (c *Client) flushPendingResize(control *disp.Handler) {
 	c.resizeMu.Lock()
 	defer c.resizeMu.Unlock()
-	req := c.pendingResize
-	c.pendingResize = resizeRequest{}
+	c.closeMu.Lock()
+	if loadHandler(c, &c.dispHandler) != control {
+		c.closeMu.Unlock()
+		return
+	}
+	req := c.takePendingResize()
+	c.closeMu.Unlock()
 	if !req.pending() {
 		return
 	}

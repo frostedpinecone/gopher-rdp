@@ -188,8 +188,8 @@
     "file": "channels.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
-    "old": "\treq := c.pendingResize\n\tc.pendingResize = resizeRequest{}\n\tif !req.pending() {",
-    "new": "\treq := c.pendingResize\n\tif !req.pending() {"
+    "old": "req := c.takePendingResize()",
+    "new": "req := c.pendingResize"
   },
   {
     "name": "Send a queued layout as one monitor",
@@ -428,16 +428,16 @@
     "file": "resize.go",
     "package": ".",
     "run": "^TestResizeWhileCapabilitiesArrive$",
-    "old": "\t\tc.pendingResize = req\n\t\tc.resizeMu.Unlock()\n\t\tif control == nil {",
-    "new": "\t\tc.resizeMu.Unlock()\n\t\tc.log.LogAttrs(context.Background(), slog.LevelDebug, \"display channel not ready, queuing resize\")\n\t\tc.resizeMu.Lock()\n\t\tc.pendingResize = req\n\t\tc.resizeMu.Unlock()\n\t\tif control == nil {"
+    "old": "\t\tc.pendingResize = req\n\t\tif arm {\n\t\t\tc.resizeAfterGrace()\n\t\t}\n\t\tc.closeMu.Unlock()\n\t\tc.resizeMu.Unlock()\n\t\tc.log.LogAttrs(context.Background(), slog.LevelDebug, \"display channel not ready, queuing resize\",\n\t\t\tslog.Int(\"width\", int(req.width)), slog.Int(\"height\", int(req.height)), slog.Int(\"monitors\", len(req.monitors)))\n",
+    "new": "\t\tc.closeMu.Unlock()\n\t\tc.resizeMu.Unlock()\n\t\tc.log.LogAttrs(context.Background(), slog.LevelDebug, \"display channel not ready, queuing resize\",\n\t\t\tslog.Int(\"width\", int(req.width)), slog.Int(\"height\", int(req.height)), slog.Int(\"monitors\", len(req.monitors)))\n\t\tc.resizeMu.Lock()\n\t\tc.closeMu.Lock()\n\t\tc.pendingResize = req\n\t\tif arm {\n\t\t\tc.resizeAfterGrace()\n\t\t}\n\t\tc.closeMu.Unlock()\n\t\tc.resizeMu.Unlock()\n"
   },
   {
     "name": "Let a single size keep a queued layout",
     "file": "resize.go",
     "package": ".",
     "run": "^TestResizeLatestQueued$",
-    "old": "\t\tc.pendingResize = req\n\t\tc.resizeMu.Unlock()\n\t\tif control == nil {",
-    "new": "\t\tif req.monitors != nil || c.pendingResize.monitors == nil {\n\t\t\tc.pendingResize = req\n\t\t}\n\t\tc.resizeMu.Unlock()\n\t\tif control == nil {"
+    "old": "\t\tc.pendingResize = req\n",
+    "new": "\t\tif req.monitors != nil || c.pendingResize.monitors == nil {\n\t\t\tc.pendingResize = req\n\t\t}\n"
   },
   {
     "name": "Keep the monitors of an earlier layout",
@@ -452,7 +452,7 @@
     "file": "resize.go",
     "package": ".",
     "run": "^TestResizeBeforeFlush$",
-    "old": "\tc.pendingResize = resizeRequest{} // this request supersedes it\n",
+    "old": "\t\tc.takePendingResize()\n",
     "new": ""
   },
   {
@@ -460,7 +460,55 @@
     "file": "channels.go",
     "package": ".",
     "run": "^TestResizeDuringFlush$",
-    "old": "\tc.resizeMu.Lock()\n\tdefer c.resizeMu.Unlock()\n\treq := c.pendingResize\n\tc.pendingResize = resizeRequest{}\n",
-    "new": "\tc.resizeMu.Lock()\n\treq := c.pendingResize\n\tc.pendingResize = resizeRequest{}\n\tc.resizeMu.Unlock()\n"
+    "old": "\tc.resizeMu.Lock()\n\tdefer c.resizeMu.Unlock()\n",
+    "new": ""
+  },
+  {
+    "name": "Report the requested size as the active desktop",
+    "file": "resize.go",
+    "package": ".",
+    "run": "^(TestResizeDuringReactivation|TestResizeDuringGraphicsReset|TestResizeDuringConfirmActive)$",
+    "old": "c.requestedWidth, c.requestedHeight = req.width, req.height",
+    "new": "c.requestedWidth, c.requestedHeight = req.width, req.height\n\tc.opts.Width, c.opts.Height = req.width, req.height"
+  },
+  {
+    "name": "Let a retired timer take the replacement connection",
+    "file": "resize.go",
+    "package": ".",
+    "run": "^TestResizeGraceAcrossReconnect$",
+    "old": "c.resizeTimer != timer || ",
+    "new": ""
+  },
+  {
+    "name": "Replace the fallback for every single resize",
+    "file": "resize.go",
+    "package": ".",
+    "run": "^TestResizeGraceAcrossReconnect$",
+    "old": "c.resizeTimer == nil || c.pendingResize.monitors != nil || req.monitors != nil",
+    "new": "true"
+  },
+  {
+    "name": "Leave the resize timer running after shutdown",
+    "file": "resize.go",
+    "package": ".",
+    "run": "^TestResizeGraceOnClose$",
+    "old": "\t\tc.resizeTimer.Stop()\n",
+    "new": ""
+  },
+  {
+    "name": "Lose the fallback when display control closes before capabilities",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestResizeGraceOnChannelChange$",
+    "old": "\t\t\tc.resizeAfterGrace()\n",
+    "new": ""
+  },
+  {
+    "name": "Allow an older display channel to drain the queue",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestResizeGraceOnChannelChange$",
+    "old": "if loadHandler(c, &c.dispHandler) != control {",
+    "new": "if false {"
   }
 ]

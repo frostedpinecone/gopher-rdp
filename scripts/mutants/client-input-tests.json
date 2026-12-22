@@ -76,8 +76,8 @@
     "file": "resize.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
-    "old": "\treturn c.requestResize(control, resizeRequest{width: w, height: h})",
-    "new": "\t_ = w\n\treturn c.requestResize(control, resizeRequest{width: clampUint16(width), height: h})"
+    "old": "\treturn c.requestResize(done, resizeRequest{width: w, height: h})",
+    "new": "\t_ = w\n\treturn c.requestResize(done, resizeRequest{width: clampUint16(width), height: h})"
   },
   {
     "name": "Share the caller's monitors",

@@ -158,9 +158,9 @@ func readyDisp(c *Client) *[][]byte {
 	return &sent
 }
 
-// TestResizeStoresRequestedSize keeps the desktop size the display
-// channel requests, so the framebuffer after reactivation matches the
-// server's desktop. Widths are even and both sides lie in [200, 8192].
+// TestResizeStoresRequestedSize checks that the next connection asks for
+// the same size as display control. Widths are even and both sides lie
+// in [200, 8192].
 func TestResizeStoresRequestedSize(t *testing.T) {
 	for _, tc := range []struct{ w, h, wantW, wantH int }{
 		{1919, 1080, 1918, 1080},
@@ -172,8 +172,9 @@ func TestResizeStoresRequestedSize(t *testing.T) {
 		if err := c.Resize(tc.w, tc.h); err != nil {
 			t.Fatal(err)
 		}
-		if int(c.opts.Width) != tc.wantW || int(c.opts.Height) != tc.wantH || len(*sent) != 1 {
-			t.Fatalf("Resize(%d, %d) stored %dx%d after %d layouts", tc.w, tc.h, c.opts.Width, c.opts.Height, len(*sent))
+		_, w, h, err := c.connectInitial(c.staticChannels())
+		if err != nil || int(w) != tc.wantW || int(h) != tc.wantH || len(*sent) != 1 {
+			t.Fatalf("Resize(%d, %d) reconnect %dx%d after %d layouts: %v", tc.w, tc.h, w, h, len(*sent), err)
 		}
 		layout := (*sent)[0][16:]
 		if w, h := binary.LittleEndian.Uint32(layout[12:]), binary.LittleEndian.Uint32(layout[16:]); int(w) != tc.wantW || int(h) != tc.wantH {
@@ -187,7 +188,10 @@ func TestResizeStoresRequestedSize(t *testing.T) {
 		if err := c.Resize(tc.w, tc.h); err != nil {
 			t.Fatal(err)
 		}
-		if r := c.takePendingResize(); int(r.width) != tc.wantW || int(r.height) != tc.wantH {
+		c.closeMu.Lock()
+		r := c.takePendingResize()
+		c.closeMu.Unlock()
+		if int(r.width) != tc.wantW || int(r.height) != tc.wantH {
 			t.Fatalf("queued %dx%d for Resize(%d, %d)", r.width, r.height, tc.w, tc.h)
 		}
 
@@ -197,7 +201,10 @@ func TestResizeStoresRequestedSize(t *testing.T) {
 		if err := c.Resize(tc.w, tc.h); err != nil {
 			t.Fatal(err)
 		}
-		if r := c.takePendingResize(); int(r.width) != tc.wantW || int(r.height) != tc.wantH {
+		c.closeMu.Lock()
+		r = c.takePendingResize()
+		c.closeMu.Unlock()
+		if int(r.width) != tc.wantW || int(r.height) != tc.wantH {
 			t.Fatalf("queued %dx%d before capabilities for Resize(%d, %d)", r.width, r.height, tc.w, tc.h)
 		}
 	}
@@ -218,8 +225,8 @@ func TestResizeMultiBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The right monitor's width becomes 1280, an even number.
-	if c.opts.Width != 1280+1920+1280 || c.opts.Height != 1180 {
-		t.Fatalf("desktop %dx%d, want 4480x1180", c.opts.Width, c.opts.Height)
+	if c.requestedWidth != 1280+1920+1280 || c.requestedHeight != 1180 {
+		t.Fatalf("requested desktop %dx%d, want 4480x1180", c.requestedWidth, c.requestedHeight)
 	}
 	if monitors[0].DesktopScaleFactor != 0 {
 		t.Fatal("ResizeMulti changed the caller's monitors")
@@ -235,11 +242,11 @@ func TestResizeMultiBounds(t *testing.T) {
 		wide[i] = disp.MonitorLayout{Left: int32(i * 8192), Width: 8192, Height: 600}
 	}
 	wide[0].Flags = disp.MonitorLayoutPrimary
-	if err := c.ResizeMulti(wide); err == nil || c.opts.Width != 4480 {
-		t.Fatalf("desktop wider than 65535 pixels: err %v, width %d", err, c.opts.Width)
+	if err := c.ResizeMulti(wide); err == nil || c.requestedWidth != 4480 {
+		t.Fatalf("desktop wider than 65535 pixels: err %v, width %d", err, c.requestedWidth)
 	}
-	if err := c.ResizeMulti(nil); err == nil || c.opts.Width != 4480 || c.opts.Height != 1180 {
-		t.Fatalf("empty layout: err %v, desktop %dx%d", err, c.opts.Width, c.opts.Height)
+	if err := c.ResizeMulti(nil); err == nil || c.requestedWidth != 4480 || c.requestedHeight != 1180 {
+		t.Fatalf("empty layout: err %v, desktop %dx%d", err, c.requestedWidth, c.requestedHeight)
 	}
 }
 

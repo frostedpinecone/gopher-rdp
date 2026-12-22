@@ -13,17 +13,18 @@ import (
 
 // Resize requests the server to change the session resolution dynamically
 // via MS-RDPEDISP. If the display control channel isn't ready yet, the
-// resize is queued and sent automatically when the channel opens. The
+// resize waits for capabilities. Without a display channel, the client
+// reconnects once the connection is five seconds old. The
 // display channel requests an even width and sides of 200 to 8192
-// pixels; the session's size follows that request. A single monitor
+// pixels. The active size changes when the server responds. A single monitor
 // replaces the layout of an earlier [Client.ResizeMulti].
 func (c *Client) Resize(width, height int) error {
-	control := loadHandler(c, &c.dispHandler)
+	done := c.Done()
 	if c.State() != StateConnected {
 		return ErrNotConnected
 	}
 	w, h := disp.MonitorSize(int64(width), int64(height))
-	return c.requestResize(control, resizeRequest{width: w, height: h})
+	return c.requestResize(done, resizeRequest{width: w, height: h})
 }
 
 // resizeRequest is a layout for the display channel: one width×height
@@ -42,45 +43,52 @@ func (r resizeRequest) pending() bool {
 // channel before falling back to a reconnect-based resize.
 const dispGracePeriod = 5 * time.Second
 
-// requestResize saves req as the session's size and monitors, so the
-// next reactivation or reconnect uses it, then sends it on control, the
-// display channel. Until the channel is ready req replaces any queued
-// request; without a channel, a single monitor waits for one during
-// dispGracePeriod and a layout reconnects at once.
-func (c *Client) requestResize(control *disp.Handler, req resizeRequest) error {
+// requestResize orders a request with the display channel's first flush.
+// Check the connection again after waiting for a previous write. The
+// reader can keep painting the current desktop while the request waits.
+func (c *Client) requestResize(done <-chan struct{}, req resizeRequest) error {
 	c.resizeMu.Lock()
-	c.opts.Width, c.opts.Height = req.width, req.height
-	c.opts.Monitors = nil
-	if req.monitors != nil {
-		c.opts.Monitors = monitorConfigs(req.monitors)
+	c.closeMu.Lock()
+	if c.done != done || c.State() != StateConnected {
+		c.closeMu.Unlock()
+		c.resizeMu.Unlock()
+		return ErrNotConnected
 	}
-	wait := dispGracePeriod - time.Since(c.connectedAt)
-	switch {
-	case control == nil && (req.monitors != nil || wait <= 0):
-		// Server doesn't support DISP (pre-Win8): reconnect with new dimensions.
-		c.pendingResize = resizeRequest{}
-		c.resizeMu.Unlock()
-		c.log.LogAttrs(context.Background(), slog.LevelInfo, "DISP not available, reconnect-based resize",
-			slog.Int("width", int(req.width)), slog.Int("height", int(req.height)))
-		go c.resizeViaReconnect()
-		return nil
-	case control == nil || !control.Ready():
-		// Windows can open the DISP channel seconds after the session
-		// starts, and sends its capabilities after that. A resize in that
-		// window waits instead of reconnecting, which would close Done()
-		// and end viewers that treat that as a disconnect.
+	control := loadHandler(c, &c.dispHandler)
+	if control == nil || !control.Ready() {
+		c.saveResize(req)
+		arm := control == nil && (c.resizeTimer == nil || c.pendingResize.monitors != nil || req.monitors != nil)
 		c.pendingResize = req
-		c.resizeMu.Unlock()
-		if control == nil {
-			time.AfterFunc(wait, c.resizeAfterGrace)
+		if arm {
+			c.resizeAfterGrace()
 		}
+		c.closeMu.Unlock()
+		c.resizeMu.Unlock()
 		c.log.LogAttrs(context.Background(), slog.LevelDebug, "display channel not ready, queuing resize",
 			slog.Int("width", int(req.width)), slog.Int("height", int(req.height)), slog.Int("monitors", len(req.monitors)))
 		return nil
 	}
-	c.pendingResize = resizeRequest{} // this request supersedes it
-	c.resizeMu.Unlock()
-	return c.sendResize(control, req)
+	c.closeMu.Unlock()
+	defer c.resizeMu.Unlock()
+	if err := c.sendResize(control, req); err != nil {
+		return err
+	}
+	c.closeMu.Lock()
+	if c.done == done {
+		c.takePendingResize()
+		c.saveResize(req)
+	}
+	c.closeMu.Unlock()
+	return nil
+}
+
+// saveResize records the layout for the next Connect Initial under closeMu.
+func (c *Client) saveResize(req resizeRequest) {
+	c.requestedWidth, c.requestedHeight = req.width, req.height
+	c.opts.Monitors = nil
+	if req.monitors != nil {
+		c.opts.Monitors = monitorConfigs(req.monitors)
+	}
 }
 
 // sendResize sends req on the display channel, a single monitor with
@@ -101,39 +109,73 @@ func (c *Client) sendResize(control *disp.Handler, req resizeRequest) error {
 	return err
 }
 
-// takePendingResize returns and clears the queued resize.
+// stopResizeTimer retires the current fallback under closeMu.
+func (c *Client) stopResizeTimer() {
+	if c.resizeTimer != nil {
+		c.resizeTimer.Stop()
+		c.resizeTimer = nil
+	}
+}
+
+// takePendingResize retires the queue and its fallback under closeMu.
 func (c *Client) takePendingResize() resizeRequest {
-	c.resizeMu.Lock()
-	defer c.resizeMu.Unlock()
+	c.stopResizeTimer()
 	req := c.pendingResize
 	c.pendingResize = resizeRequest{}
 	return req
 }
 
-// resizeAfterGrace applies a resize queued during dispGracePeriod when the
-// DISP channel never opened. If it did open, its OnReady flush owns the
-// resize. The request already saved the size it reconnects with.
+// resizeAfterGrace arms one fallback under closeMu. Further single
+// requests share the connection's deadline. A multi-monitor layout
+// without display control needs an immediate reconnect.
 func (c *Client) resizeAfterGrace() {
-	if c.State() != StateConnected || loadHandler(c, &c.dispHandler) != nil {
+	if !c.pendingResize.pending() {
 		return
 	}
-	if c.takePendingResize().pending() {
-		c.resizeViaReconnect()
+	wait := time.Until(c.connectedAt.Add(dispGracePeriod))
+	if c.pendingResize.monitors != nil {
+		wait = 0
 	}
+	c.stopResizeTimer()
+	var timer *time.Timer
+	timer = time.AfterFunc(wait, func() {
+		c.resizeMu.Lock()
+		c.closeMu.Lock()
+		reconnect := c.claimResize(timer)
+		c.closeMu.Unlock()
+		c.resizeMu.Unlock()
+		if reconnect {
+			c.resizeViaReconnect()
+		}
+	})
+	c.resizeTimer = timer
+}
+
+// claimResize runs under closeMu. Stop cannot recall an already running
+// callback. Only the current timer can retire this connection and take
+// its request, and only while there is no display channel.
+func (c *Client) claimResize(timer *time.Timer) bool {
+	if c.resizeTimer != timer || c.State() != StateConnected || loadHandler(c, &c.dispHandler) != nil {
+		return false
+	}
+	c.reconnecting = true
+	c.setState(StateDisconnected)
+	c.closeDone()
+	return true
 }
 
 // ResizeMulti requests a multi-monitor layout change via MS-RDPEDISP.
 // Each monitor in the slice describes position, size, and flags. Exactly one
 // monitor must have the primary flag (0x01). The box that spans all
-// monitors, at the sizes the display channel requests, becomes the
-// session's size during reactivation. The layout also replaces
+// monitors sets the requested size for the next connection. The
+// server determines the active size. The layout also replaces
 // [Options.Monitors], so that a reconnect announces it. ResizeMulti
 // copies monitors, so the caller may reuse the slice.
 //
-// If the display control channel isn't ready yet, the layout is queued and
-// sent automatically when the channel opens.
+// An open display channel sends the latest layout when capabilities
+// arrive. Without a display channel, the client reconnects immediately.
 func (c *Client) ResizeMulti(monitors []disp.MonitorLayout) error {
-	control := loadHandler(c, &c.dispHandler)
+	done := c.Done()
 	if c.State() != StateConnected {
 		return ErrNotConnected
 	}
@@ -142,7 +184,7 @@ func (c *Client) ResizeMulti(monitors []disp.MonitorLayout) error {
 	if err != nil {
 		return err
 	}
-	return c.requestResize(control, resizeRequest{width: width, height: height, monitors: monitors})
+	return c.requestResize(done, resizeRequest{width: width, height: height, monitors: monitors})
 }
 
 // monitorConfigs returns a display channel layout as the monitors a

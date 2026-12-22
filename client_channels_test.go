@@ -375,6 +375,42 @@ func TestResizeWhileCapabilitiesArrive(t *testing.T) {
 				t.Errorf("sent %d monitors, want %d", count, tc.monitors)
 			}
 		})
+		t.Run("reopen/"+tc.name, func(t *testing.T) {
+			// Pause the caller at the state check, where it used to
+			// have cached a handler still waiting for capabilities.
+			s := newDynamicSession(t, nil)
+			c := s.c
+			defer c.closeHandlers()
+			c.setState(StateConnected)
+			s.create(6, disp.ChannelName)
+			done := make(chan error, 1)
+			var before int
+			func() {
+				c.stateMu.Lock()
+				defer c.stateMu.Unlock()
+				go func() { done <- tc.resize(c) }()
+				waitForStack(t, "(*Client).Resize", "(*Client).State(")
+				s.send([]byte{dvc.CmdClose << 4, 6})
+				s.create(5, disp.ChannelName)
+				s.send(slices.Concat([]byte{dvc.CmdData << 4, 5}, displayCaps()))
+				before = len(s.conn.packets)
+			}()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("resize blocked after the replacement channel opened")
+			}
+			sent := s.conn.packets[before:]
+			if len(sent) != 1 || c.pendingResize.pending() {
+				t.Fatalf("replacement sent %d layouts, pending width %d", len(sent), c.pendingResize.width)
+			}
+			if n, w := layoutSent(t, sent[0]); n != tc.monitors || w != 640 {
+				t.Errorf("replacement sent %d monitors, first width %d", n, w)
+			}
+		})
 	}
 }
 
@@ -417,8 +453,9 @@ func TestResizeLatestQueued(t *testing.T) {
 			if count, width := layoutSent(t, replies[0]); count != tc.monitors || width != tc.width {
 				t.Errorf("sent %d monitors, the first %d wide; want %d, %d wide", count, width, tc.monitors, tc.width)
 			}
-			if o := s.c.opts; len(o.Monitors) != tc.saved || o.Width != tc.w || o.Height != tc.h {
-				t.Errorf("saved %dx%d with %d monitors, want %dx%d with %d", o.Width, o.Height, len(o.Monitors), tc.w, tc.h, tc.saved)
+			_, w, h, err := s.c.connectInitial(s.c.staticChannels())
+			if err != nil || len(s.c.opts.Monitors) != tc.saved || w != tc.w || h != tc.h {
+				t.Errorf("reconnect %dx%d with %d monitors, want %dx%d with %d: %v", w, h, len(s.c.opts.Monitors), tc.w, tc.h, tc.saved, err)
 			}
 		})
 	}

@@ -116,8 +116,8 @@
     "file": "reconnect.go",
     "package": ".",
     "run": "^TestFailedAttemptCleanup$",
-    "old": "\t\tc.setState(StateDisconnected)\n\t\tc.closeDone()",
-    "new": "\t\tc.closeDone()"
+    "old": "\t\tc.setState(StateDisconnected)\n\t\tc.closeDone()\n\t\tc.closeMu.Unlock()",
+    "new": "\t\tc.closeDone()\n\t\tc.closeMu.Unlock()"
   },
   {
     "name": "Discard failed handlers without closing their devices",
@@ -148,8 +148,8 @@
     "file": "reconnect.go",
     "package": ".",
     "run": "^TestSessionBlockedReader$",
-    "old": "\t\tc.setState(StateDisconnected)\n\t\tclose(c.done)",
-    "new": "\t\tclose(c.done)"
+    "old": "\t\tc.setState(StateDisconnected)\n\t\tc.closeDone()\n\t\tconn := c.conn",
+    "new": "\t\tc.closeDone()\n\t\tconn := c.conn"
   },
   {
     "name": "Close devices while the receive callback is running",

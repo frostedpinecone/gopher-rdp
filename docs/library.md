@@ -161,9 +161,21 @@ Create a new client to connect again after closing.
 | Render strided graphics | `OnStridedBitmap` borrows surface memory until the callback returns. Respect the byte stride. Keep `OnBitmap` for other paths. |
 | Show the pointer | `OnPointer` reports hidden, default, shape or cached cursor updates. A new shape carries top-down RGBA pixels and a hotspot. When the session has already shown a pointer, `OnPointer` calls the new callback with it before returning, on the goroutine that called `OnPointer`; updates that arrive meanwhile follow that call. So guard what the callback changes against that goroutine as well, and expect the current pointer first if you set the callback again to wait for the next update. After a reconnect the callback gets the default pointer until the new connection's server shows another. |
 | Send input | Use `SendKeyboard`, `SendKeyboardExtended`, `SendUnicode`, `SendPause`, `SendMouse`, `SendMouseX` or `SendMouseWheel` and handle their errors. `SendMouseX` sends the back and forward buttons, `pdu.PtrXFlagsButton1` and `pdu.PtrXFlagsButton2` with `pdu.PtrXFlagsDown` for a press, and returns `ErrNotSupported` without sending anything when the server's input capabilities leave them out. Pause has no scancode of its own: `SendPause` sends its whole press and release. `SendMouseWheel` takes whole clicks, positive up or right, and sends each as one event of 120 units, at most 64 a call; keep the fractions a touchpad gives until they make a click. A sideways turn returns `ErrNotSupported` without sending anything when the server's input capabilities leave out horizontal wheel events. Each connection and reconnect starts with Caps Lock, Num Lock and Scroll Lock off: send the local states with `SendLockKeys` once connected, after `OnReconnected`, and when the window regains focus. Its Synchronize event also releases every key and button on the server, so press the ones still held again after it. Mouse positions outside 0 to 65535 stop at the nearest edge. Each `SendUnicode` event carries one UTF-16 unit, so send a character outside the Basic Multilingual Plane, such as most emoji, as its two surrogates. `SendKeyboard` always clears the extended-key flag, so send arrows, navigation keys, right-hand Ctrl and Alt, numpad Enter and divide, Print Screen, the Windows keys and the context menu key with `SendKeyboardExtended`. |
-| Change display layout | `Resize` or `ResizeMulti` requests the change. The display channel requests an even width and sides of 200 to 8192 pixels, and `OnResize` reports the resulting size. The server can answer a connection or a resize with another size than the one requested: the framebuffer and `Options.Width` and `Height` take the server's, and `OnResize` reports it once the exchange completes, also after connecting if it is registered before `Connect`. `ResizeMulti` also stores the layout in `Options.Monitors`, so a reconnect keeps it, and `Resize` replaces it with a single monitor. Before the display channel is ready, only the latest request waits for it. Use `RefreshRect` to request a redraw. |
+| Change display layout | `Resize` requests one monitor and `ResizeMulti` requests a layout. Display control requests an even width and sides of 200 to 8192 pixels. The server chooses the active size. A request leaves the framebuffer and `Options.Width` and `Height` at that size until the server changes it. Register `OnResize` before `Connect` to receive the chosen size after the initial exchange as well as later changes. Use `RefreshRect` to request a redraw. |
 | Play or capture sound | Handle `OnAudioData` and `OnAudioClose`. For input, use `OnAudioInputOpen`, `AudioInputFormat`, `SendAudioInput` and `OnAudioInputClose`. |
 | Handle a dynamic channel | Register `OnDynChannel` before connecting. |
+
+### Resize while display control starts
+
+Only the latest request waits for the display channel's capabilities.
+If the channel has yet to open, `Resize` waits until five seconds after
+the current connection started, then reconnects to request the new
+size. `ResizeMulti` reconnects immediately in that case. Each new
+connection gets its own deadline.
+
+A reconnect requests the latest layout even if the server chose a
+different size. `ResizeMulti` stores the monitors in `Options.Monitors`.
+A subsequent `Resize` clears that list and requests a single monitor.
 
 ### Capture a frame
 

@@ -18,6 +18,30 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/display"
 )
 
+// TestBrokerResizeDuringDisconnect checks that a rejected proposal cannot
+// rewrite the client's active desktop or the next connection's monitors.
+func TestBrokerResizeDuringDisconnect(t *testing.T) {
+	opts := &rdp.Options{Host: "session.test", Width: 640, Height: 480}
+	c, err := rdp.NewClient(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	var log bytes.Buffer
+	s := brokerState{
+		client: c, opts: opts, log: slog.New(slog.NewTextHandler(&log, nil)),
+		monitors: []MonitorInfo{{Width: 320, Height: 480, Primary: true}, {X: 320, Width: 320, Height: 480}},
+		children: []*childProc{{writeCh: make(chan []byte, 1)}, {}},
+	}
+	s.resizeMonitor(0, 400, 480)
+	if !bytes.Contains(log.Bytes(), []byte("ResizeMulti failed")) {
+		t.Fatalf("expected a rejected layout, got %q", log.String())
+	}
+	if opts.Width != 640 || opts.Height != 480 || len(opts.Monitors) != 0 {
+		t.Errorf("rejected resize left %dx%d and %d monitors", opts.Width, opts.Height, len(opts.Monitors))
+	}
+}
+
 // TestBrokerDisconnect reads the same request a monitor sends on Right
 // Ctrl+F4. The other monitor's writer runs late, after the broker has
 // handled the request. It must still deliver a disconnect before EOF.

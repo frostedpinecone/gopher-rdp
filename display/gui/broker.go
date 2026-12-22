@@ -73,7 +73,7 @@ func RunMulti(client *rdp.Client, opts *rdp.Options, monitors []MonitorInfo, chi
 		resizingIdx: -1,
 	}
 	for i, mon := range monitors {
-		child, err := spawnChild(i, mon, opts, childLog, logger)
+		child, err := spawnChild(i, mon, state.opts, childLog, logger)
 		if err != nil {
 			for _, started := range state.children[:i] {
 				state.stopChild(started)
@@ -387,7 +387,6 @@ func (s *brokerState) resizeMonitor(childIdx, newW, newH int) {
 	s.monitors[childIdx].Width = newW
 	s.monitors[childIdx].Height = newH
 	s.repositionMonitors()
-	s.updateOpts()
 
 	offX, offY := primaryOriginOffset(s.monitors)
 	layouts := make([]disp.MonitorLayout, len(s.monitors))
@@ -442,32 +441,6 @@ func primaryOriginOffset(monitors []MonitorInfo) (int, int) {
 		}
 	}
 	return 0, 0
-}
-
-// updateOpts computes the bounding box and updates opts.Width/Height/Monitors.
-// Must be called with s.mu held.
-func (s *brokerState) updateOpts() {
-	offX, offY := primaryOriginOffset(s.monitors)
-	var maxR, maxB int
-	configs := make([]rdp.MonitorConfig, len(s.monitors))
-	for i, m := range s.monitors {
-		configs[i] = rdp.MonitorConfig{
-			X: m.X - offX, Y: m.Y - offY,
-			Width: m.Width, Height: m.Height,
-			Primary: m.Primary,
-		}
-		maxR = max(maxR, m.X+m.Width)
-		maxB = max(maxB, m.Y+m.Height)
-	}
-	if len(configs) > 1 {
-		s.opts.Monitors = configs
-	}
-	if maxR > 0 {
-		s.opts.Width = clampU16(maxR)
-	}
-	if maxB > 0 {
-		s.opts.Height = clampU16(maxB)
-	}
 }
 
 // registerBrokerCallbacks registers the client callbacks that route the
