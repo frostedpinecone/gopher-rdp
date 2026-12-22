@@ -40,7 +40,7 @@ func TestPrinterIPPLongAttribute(t *testing.T) {
 	ph.dev = NewPrinterDevice(1, strings.Repeat("P", 70000), "Driver", "", srv.URL, false, slog.New(slog.DiscardHandler))
 	ph.request(IrpCreate, 0, nil)
 	ph.request(IrpWrite, 0, writeReq(0, []byte("doc")))
-	if status, _ := ph.request(IrpClose, 0, nil); status != StatusSuccess {
+	if status, _ := ph.request(IrpClose, 0, nil); status != StatusUnsuccessful {
 		t.Errorf("close: status %#x", status)
 	}
 	srv.mu.Lock()

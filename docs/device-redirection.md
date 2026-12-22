@@ -77,10 +77,15 @@ Append `:driver=HP LaserJet` to request a particular driver or `:default`
 to mark the printer as the default. In a shell, quote the entire argument
 if the driver name contains spaces. In a profile, leave the quotes out.
 
-Use a separate output directory for each session and printer. Two jobs
-can otherwise get the same filename and the second can overwrite the
-first. Check the saved file or printer queue before retrying. The remote
-application can report success even when saving or printing failed.
+A saved job never replaces an existing file: if its name is taken, it
+gets `_2`, `_3` and so on. The client tells the remote computer that a job
+failed when no destination took it. A combined entry succeeds if either
+one did, and the log (`-log`) names the one that failed.
+
+An IPP printer must confirm each job. If its reply is lost, unusable or
+later than 60 seconds, the client reports a failure without sending the
+job again, though the printer may still print it. Check the printer queue
+before retrying. The remote application may not show the failure.
 
 ## Ports and smartcards
 

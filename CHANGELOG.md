@@ -778,6 +778,13 @@
   different file that has taken its name. Open files follow a rename of
   the file or its folder by the server and report their own size. If a
   local program moved or replaced the file, the request is refused.
+- A saved print job no longer replaces another job or file with the same
+  name. Two sessions could overwrite each other's jobs.
+- The client tells the server that a print job failed when it was neither
+  saved nor accepted by the IPP printer. Previously it always reported
+  success.
+- IPP printing checks the printer's reply. A job the printer refused, and
+  an empty, incomplete or unrelated reply, counted as printed before.
 
 ## Inherited upstream history
 

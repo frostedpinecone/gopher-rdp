@@ -98,8 +98,9 @@ func parseIPP(t *testing.T, body []byte) ippRequest {
 }
 
 // ippServer records the bodies of the IPP requests it receives and
-// answers with status. It parses nothing itself: a failure on the
-// handler's goroutine would leave the client without a response.
+// answers with status and an IPP reply that accepts the job. It parses
+// nothing itself: a failure on the handler's goroutine would leave the
+// client without a response.
 type ippServer struct {
 	*httptest.Server
 	t      *testing.T
@@ -119,7 +120,13 @@ func newIPPServer(t *testing.T, status int) *ippServer {
 		s.mu.Lock()
 		s.bodies = append(s.bodies, body)
 		s.mu.Unlock()
+		w.Header().Set("Content-Type", "application/ipp")
 		w.WriteHeader(status)
+		if len(body) >= 8 {
+			if _, err := w.Write(ippReply(0, binary.BigEndian.Uint32(body[4:8]), acceptedJob)); err != nil {
+				t.Errorf("IPP reply: %v", err)
+			}
+		}
 	}))
 	t.Cleanup(s.Close)
 	return s

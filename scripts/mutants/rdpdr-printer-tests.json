@@ -84,7 +84,119 @@
     "file": "protocol/rdpdr/printer.go",
     "package": "./protocol/rdpdr",
     "run": "^TestPrinterRequests$",
-    "old": "\tif ok && len(job.buf) > 0 {",
-    "new": "\tif ok {"
+    "old": "\tcase ok && len(job.buf) > 0:",
+    "new": "\tcase ok:"
+  },
+  {
+    "name": "Replace a file with a saved print job's name",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^(TestWriteNewFile|TestPrinterSessionsShareDirectory)$",
+    "old": "os.O_WRONLY|os.O_CREATE|os.O_EXCL",
+    "new": "os.O_WRONLY|os.O_CREATE|os.O_TRUNC"
+  },
+  {
+    "name": "Give up when a print job's name is taken",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^(TestWriteNewFile|TestPrinterSessionsShareDirectory)$",
+    "old": "|| n > maxNameTries {",
+    "new": "|| n > 1 {"
+  },
+  {
+    "name": "Report success for a job nothing took",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterDeliveryStatus$",
+    "old": "\treturn StatusUnsuccessful\n",
+    "new": "\treturn StatusSuccess\n"
+  },
+  {
+    "name": "Require every destination to take a job",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterDeliveryStatus$",
+    "old": "\tif saved || submitted {",
+    "new": "\tif saved && submitted {"
+  },
+  {
+    "name": "Skip IPP for a job that was not saved",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterDeliveryStatus$",
+    "old": "\tsaved, submitted := p.saveJob(job), p.submitJob(job)",
+    "new": "\tsaved := p.saveJob(job)\n\tsubmitted := saved && p.submitJob(job)"
+  },
+  {
+    "name": "Report success for a dropped job",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterDroppedJobStatus$",
+    "old": "\t\tstatus = StatusDiskFull",
+    "new": "\t\tstatus = StatusSuccess"
+  },
+  {
+    "name": "Take an HTTP error with an accepting reply",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterDeliveryStatus$",
+    "old": "\tif resp.StatusCode != http.StatusOK {",
+    "new": "\tif false && resp.StatusCode != http.StatusOK {"
+  },
+  {
+    "name": "Take any content type as an IPP reply",
+    "file": "protocol/rdpdr/ipp_response.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterIPPReplies$",
+    "old": "err != nil || t != \"application/ipp\" {",
+    "new": "false && (err != nil || t != \"application/ipp\") {"
+  },
+  {
+    "name": "Take a refusal as an accepted job",
+    "file": "protocol/rdpdr/ipp_response.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterIPPReplies$",
+    "old": "\tif status > 0xFF {",
+    "new": "\tif false && status > 0xFF {"
+  },
+  {
+    "name": "Refuse the last success code",
+    "file": "protocol/rdpdr/ipp_response.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterIPPReplies$",
+    "old": "\tif status > 0xFF {",
+    "new": "\tif status >= 0xFF {"
+  },
+  {
+    "name": "Take another request's reply",
+    "file": "protocol/rdpdr/ipp_response.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterIPPReplies$",
+    "old": "; id != requestID {",
+    "new": "; false && id != requestID {"
+  },
+  {
+    "name": "Take a reply without its end",
+    "file": "protocol/rdpdr/ipp_response.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterIPPReplies$",
+    "old": "\tif err != nil {\n\t\treturn err\n\t}\n\tif id := attrs",
+    "new": "\tif false && err != nil {\n\t\treturn err\n\t}\n\tif id := attrs"
+  },
+  {
+    "name": "Take a reply without a job",
+    "file": "protocol/rdpdr/ipp_response.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterIPPReplies$",
+    "old": "; len(id) != 4 || binary.BigEndian.Uint32(id) == 0 {",
+    "new": "; len(id) == 4 && binary.BigEndian.Uint32(id) == 0 {"
+  },
+  {
+    "name": "Take job ID 0",
+    "file": "protocol/rdpdr/ipp_response.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterIPPReplies$",
+    "old": "; len(id) != 4 || binary.BigEndian.Uint32(id) == 0 {",
+    "new": "; len(id) != 4 {"
   }
 ]

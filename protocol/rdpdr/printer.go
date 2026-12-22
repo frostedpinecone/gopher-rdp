@@ -8,8 +8,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
-	"io"
+	"io/fs"
 	"log/slog"
 	"math"
 	"net/http"
@@ -28,6 +29,9 @@ const maxPrintJobs = 256
 // maxPrintBytes caps the print data held in memory across a printer's
 // open jobs, so that a server cannot exhaust the client's memory.
 const maxPrintBytes = 512 << 20
+
+// maxNameTries caps the names tried for a saved print job.
+const maxNameTries = 1000
 
 // ippTimeout bounds an IPP submission, which runs while the server waits
 // for the job's close.
@@ -204,8 +208,9 @@ func (p *PrinterDevice) addData(fileID uint32, data []byte) uint32 {
 	}
 }
 
-// handleClose ends a print job: it saves the job's data and submits it
-// over IPP, unless the job is empty; a dropped job holds no data.
+// handleClose ends a print job and delivers its data, unless the job is
+// empty. The reply reports a failure when no destination took the job, or
+// when the job was dropped for holding too much data.
 func (p *PrinterDevice) handleClose(h *Handler, req *IORequest) {
 	p.mu.Lock()
 	job, ok := p.jobs[req.FileID]
@@ -215,51 +220,108 @@ func (p *PrinterDevice) handleClose(h *Handler, req *IORequest) {
 	}
 	p.mu.Unlock()
 
-	if ok && len(job.buf) > 0 {
-		p.saveJob(job)
-		p.submitJob(job)
+	status := StatusSuccess
+	switch {
+	case ok && job.failed:
+		status = StatusDiskFull
+	case ok && len(job.buf) > 0:
+		status = p.deliver(job)
 	}
-	replyZeroed(h, req, StatusSuccess, lengthAndPadding)
+	replyZeroed(h, req, status, lengthAndPadding)
 }
 
-// saveJob writes a job's data to its file, when the printer has an
-// output directory.
-func (p *PrinterDevice) saveJob(job *printJob) {
-	if job.path == "" {
-		return
+// deliver saves a job and submits it over IPP, as far as the printer has
+// these destinations, and returns the status for the server. One delivery is
+// enough for success, since a server that retried a job after a failure
+// would print or save it twice; the log names the destination that failed.
+func (p *PrinterDevice) deliver(job *printJob) uint32 {
+	saved, submitted := p.saveJob(job), p.submitJob(job)
+	if saved || submitted {
+		return StatusSuccess
 	}
-	if err := os.WriteFile(job.path, job.buf, 0o644); err != nil {
+	return StatusUnsuccessful
+}
+
+// saveJob writes a job's data to a new file, when the printer has an
+// output directory, and reports whether it did.
+func (p *PrinterDevice) saveJob(job *printJob) bool {
+	if job.path == "" {
+		return false
+	}
+	path, err := writeNewFile(job.path, job.buf)
+	if err != nil {
 		p.log.LogAttrs(context.Background(), slog.LevelError, "print job write failed",
 			slog.String("path", job.path), slog.Any("err", err))
-		return
+		return false
 	}
 	p.log.LogAttrs(context.Background(), slog.LevelInfo, "print job saved",
-		slog.String("path", job.path), slog.Int("bytes", len(job.buf)))
+		slog.String("path", path), slog.Int("bytes", len(job.buf)))
+	return true
 }
 
-// submitJob sends a job to the printer's IPP URL, when it has one.
-func (p *PrinterDevice) submitJob(job *printJob) {
+// writeNewFile writes data to a file it creates at path or, when that name
+// is taken, at the first free one with _2, _3 and so on before the
+// extension, and returns the path it used. It never replaces a file, and
+// removes its own if it cannot write all the data.
+func writeNewFile(path string, data []byte) (string, error) {
+	f, err := createNewFile(path)
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return "", errors.Join(err, os.Remove(f.Name()))
+	}
+	return f.Name(), nil
+}
+
+// createNewFile creates the file for [writeNewFile].
+func createNewFile(path string) (*os.File, error) {
+	dir, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }() // only names the directory
+	name := filepath.Base(path)
+	ext := filepath.Ext(name)
+	base := strings.TrimSuffix(name, ext)
+	for n := 2; ; n++ {
+		f, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err == nil || !errors.Is(err, fs.ErrExist) || n > maxNameTries {
+			return f, err
+		}
+		name = fmt.Sprintf("%s_%d%s", base, n, ext)
+	}
+}
+
+// submitJob sends a job to the printer's IPP URL, when it has one, and
+// reports whether the printer confirmed it.
+func (p *PrinterDevice) submitJob(job *printJob) bool {
 	if p.ippURL == "" {
-		return
+		return false
 	}
 	if err := p.submitIPP(job); err != nil {
 		p.log.LogAttrs(context.Background(), slog.LevelError, "IPP submit failed",
 			slog.String("url", p.ippURL), slog.Any("err", err))
-		return
+		return false
 	}
 	p.log.LogAttrs(context.Background(), slog.LevelInfo, "IPP job submitted",
 		slog.String("url", p.ippURL), slog.Int("bytes", len(job.buf)))
+	return true
 }
 
 // submitIPP sends an IPP Print-Job request (RFC 8010) to the configured
-// URL, within the printer's IPP timeout.
+// URL, within the printer's IPP timeout, and returns an error unless the
+// reply confirms the job. It never repeats a request: after a lost or
+// unusable reply the printer may have the job.
 func (p *PrinterDevice) submitIPP(job *printJob) error {
 	var buf bytes.Buffer
 	buf.Grow(256 + len(job.buf))
 	// Version 2.0, operation Print-Job (0x0002), request ID, and the
 	// operation attributes group tag.
 	buf.Write([]byte{0x02, 0x00, 0x00, 0x02})
-	buf.Write(binary.BigEndian.AppendUint32(nil, p.ippReqID.Add(1)))
+	requestID := p.ippReqID.Add(1)
+	buf.Write(binary.BigEndian.AppendUint32(nil, requestID))
 	buf.WriteByte(0x01)
 	jobName := fmt.Sprintf("%s_%s", p.name, time.Now().Format("20060102_150405"))
 	for _, a := range []struct {
@@ -299,10 +361,7 @@ func (p *PrinterDevice) submitIPP(job *printJob) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("ipp: server returned %s", resp.Status)
 	}
-	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
-		return fmt.Errorf("ipp: read response: %w", err)
-	}
-	return nil
+	return checkIPPResponse(resp, requestID)
 }
 
 // ippWriteAttr writes a single IPP attribute: tag(1), nameLen(2), name,
