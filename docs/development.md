@@ -357,7 +357,10 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   the window cases.
 - [MCS cases](../scripts/mutants/mcs-tests.json) check BER and GCC lengths,
   UTF-16 fields, monitor coordinates, channel IDs, packet framing and the
-  color depth fields of the client core data.
+  color depth fields of the client core data. The [layout tests](../client_layout_test.go)
+  check the desktop bounds before the first write and capture all 16
+  monitors on reconnect. The [block length tests](../protocol/mcs/length_test.go)
+  call the encoders directly to reach sizes the client rejects earlier.
   An in-memory connection captures plain and encrypted writes.
 - [NLA cases](../scripts/mutants/nla-tests.json) check CredSSP version
   negotiation, pubKeyAuth in both directions and when the client sends
@@ -486,8 +489,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   the lock keys, all off, that the client sends then.
 - [CLI cases](../scripts/mutants/client-cli-tests.json) check how the
   [command line](../client/main_test.go) becomes arguments and options,
-  the profiles, the log file, the profiling server's Host check and the
-  exit status of runs that stop before a session.
+  the display count before allocation, the profiles, the log file, the
+  profiling server's Host check and the exit status of runs that stop
+  before a session.
 - [Option cases](../scripts/mutants/options-tests.json) check the
   defaults `Options.Validate` fills in and what [it refuses](../options_test.go):
   a missing host, unsupported scales, monitor layouts and redirected

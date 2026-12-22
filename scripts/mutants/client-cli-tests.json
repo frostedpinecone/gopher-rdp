@@ -734,5 +734,21 @@
     "run": "^TestBuildOptions$",
     "old": "\tif v < 0 || int64(v) > math.MaxInt64/int64(time.Second) {\n",
     "new": "\tif v < 0 || int64(v) >= math.MaxInt64/int64(time.Second) {\n"
+  },
+  {
+    "name": "Allow more than 16 displays at flag parsing",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestDisplayCount$",
+    "old": "if n > rdp.MaxMonitors {",
+    "new": "if false && n > rdp.MaxMonitors {"
+  },
+  {
+    "name": "Replace the primary on an invalid override",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestDisplayCount$",
+    "old": "if primary >= n {",
+    "new": "d.primary = primary\n\tif primary >= n {"
   }
 ]

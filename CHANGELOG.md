@@ -729,6 +729,12 @@
   reconnect and reports the error through `OnResizeError`.
 - The desktop broker resumes forwarding updates to all monitors when
   a resize request fails.
+- Initial monitor layouts now allow up to 16 monitors and a combined
+  desktop of 200 to 32,766 pixels on each axis. The client rejects
+  invalid layouts before sending Connect Initial. The CLI checks
+  `-display` before allocating the monitor list.
+- Connection setup now reports an error if the channel list is too
+  large to encode. Previously the request could omit the list.
 
 ## Inherited upstream history
 

@@ -99,7 +99,8 @@ type Options struct {
 
 	// Multi-monitor
 	// When set, defines the pre-connect monitor topology sent via TS_UD_CS_MONITOR.
-	// Exactly one monitor must be marked Primary and must be at position (0,0).
+	// Up to [MaxMonitors] monitors may span 200 to 32766 pixels on each
+	// axis. Exactly one monitor must be Primary and at position (0,0).
 	// When nil, single-monitor behavior is used (Width x Height).
 	// [Client.ResizeMulti] replaces it, so that a reconnect keeps the layout.
 	Monitors []MonitorConfig
@@ -166,6 +167,15 @@ type USBRedirect struct {
 	DevAddr uint8  // USB device address (used when VID/PID are 0)
 }
 
+// Client Monitor Data limits (MS-RDPBCGR 2.2.1.3.6) apply to the
+// virtual desktop as a whole, including on reconnect.
+const (
+	// MaxMonitors is the largest layout a connection can announce.
+	MaxMonitors    = 16
+	minMonitorSpan = 200
+	maxMonitorSpan = 32766
+)
+
 // MonitorConfig describes a single monitor in a multi-monitor topology.
 type MonitorConfig struct {
 	X, Y          int  // Position in virtual desktop (pixels)
@@ -196,9 +206,8 @@ func DefaultOptions() *Options {
 // Validate checks the options and fills in defaults for what is left
 // out: the port, screen size and depth, the smart card socket, a
 // silent logger and the local user name. It refuses a missing host, an
-// unsupported desktop scale, a monitor layout without exactly one
-// primary monitor at the origin, and redirected devices without a name
-// or a usable local path.
+// unsupported desktop scale, an invalid monitor count, position or
+// desktop span, and redirected devices without a name or usable path.
 func (o *Options) Validate() error {
 	if o.Host == "" {
 		return ErrNoHost
@@ -266,28 +275,37 @@ func (o *Options) checkHeartbeat() error {
 	return nil
 }
 
-// checkMonitors requires exactly one primary monitor, at the origin,
-// in a multi-monitor layout, and rounds each width down to an even
-// number.
+// checkMonitors normalizes the caller's widths only for a valid layout.
 func (o *Options) checkMonitors() error {
 	if len(o.Monitors) == 0 {
 		return nil
 	}
-	primaryCount := 0
+	if _, _, err := monitorDimensions(o.Monitors, nil); err != nil {
+		return err
+	}
 	for i := range o.Monitors {
 		m := &o.Monitors[i]
-		if m.Primary {
-			primaryCount++
-			if m.X != 0 || m.Y != 0 {
-				return ErrMonitorPrimaryPosition
-			}
-		}
 		m.Width &^= 1
 	}
-	if primaryCount != 1 {
-		return ErrMonitorPrimaryCount
+	return nil
+}
+
+// checkMonitorCount bounds a layout before it is copied or encoded.
+func checkMonitorCount(count int) error {
+	if count > MaxMonitors {
+		return fmt.Errorf("%w: %d monitors exceed the limit of %d", errMonitorLayout, count, MaxMonitors)
 	}
 	return nil
+}
+
+// monitorSpan checks the combined desktop before narrowing it to the
+// dimensions used by Connect Initial.
+func monitorSpan(width, height int64) (uint16, uint16, error) {
+	if width < minMonitorSpan || width > maxMonitorSpan || height < minMonitorSpan || height > maxMonitorSpan {
+		return 0, 0, fmt.Errorf("%w: desktop %dx%d must span %d to %d pixels on each axis",
+			errMonitorLayout, width, height, minMonitorSpan, maxMonitorSpan)
+	}
+	return uint16(width), uint16(height), nil
 }
 
 // checkRedirects requires every redirected drive, port and printer to

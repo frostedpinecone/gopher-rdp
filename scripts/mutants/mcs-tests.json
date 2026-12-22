@@ -312,12 +312,12 @@
     "new": "left, min(top, y)"
   },
   {
-    "name": "Allow the combined desktop width to wrap",
-    "file": "mcs.go",
+    "name": "Allow an initial desktop wider than 32766 pixels",
+    "file": "options.go",
     "package": ".",
-    "run": "^TestConnectMonitors$",
-    "old": "width > math.MaxUint16 || height <= 0",
-    "new": "height <= 0"
+    "run": "^TestInitialMonitorLimits$",
+    "old": "width > maxMonitorSpan || height < minMonitorSpan",
+    "new": "height < minMonitorSpan"
   },
   {
     "name": "Compute physical size from one monitor",
@@ -328,12 +328,12 @@
     "new": "coreData.DesktopPhysicalWidth = uint32(float64(c.opts.Width)"
   },
   {
-    "name": "Omit a monitor block that failed to encode",
+    "name": "Omit a network block that failed to encode",
     "file": "mcs.go",
     "package": ".",
     "run": "^TestRejectedSetup$",
-    "old": "if block == nil {\n\t\treturn nil, 0, 0,",
-    "new": "if false && block == nil {\n\t\treturn nil, 0, 0,"
+    "old": "if networkBlock == nil {",
+    "new": "if false && networkBlock == nil {"
   },
   {
     "name": "Send a conference with missing GCC data",
@@ -379,5 +379,21 @@
     "run": "^TestClientInfoPassword$",
     "old": "\tif c.opts.RequireNLA {\n\t\tpassword = \"\"\n",
     "new": "\tif false && c.opts.RequireNLA {\n\t\tpassword = \"\"\n"
+  },
+  {
+    "name": "Measure unrounded monitor widths",
+    "file": "mcs.go",
+    "package": ".",
+    "run": "^TestInitialMonitorLimits$",
+    "old": "x, w := m.X, m.Width&^1",
+    "new": "x, w := m.X, m.Width"
+  },
+  {
+    "name": "Forget the initial monitors on reconnect",
+    "file": "reconnect.go",
+    "package": ".",
+    "run": "^TestInitialMonitorReconnect$",
+    "old": "c.clearConnection()\n\tc.closeHandlers()",
+    "new": "c.clearConnection()\n\tc.opts.Monitors = nil\n\tc.closeHandlers()"
   }
 ]

@@ -18,8 +18,9 @@ Connection:
   -cookie string           Routing cookie
 
 Display:
-  -display N[,P]           Display count, P=primary index (default 0, -web or -gui)
-                           Resolution auto-detected from each browser tab
+  -display N[,P]           Use 1 to 16 displays with -web or -gui
+                           P is the zero-based primary index (default 0)
+                           Browser tabs report their own sizes
                            Example: -display 3,1 (3 displays, second is primary)
   -depth int               Color depth: 8, 15, 16, 24, 32 (default 32)
   -desktop-scale int       DPI zoom percent, 100-500 (default 0 = off)

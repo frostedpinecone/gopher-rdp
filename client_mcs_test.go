@@ -8,9 +8,11 @@ import (
 	"math"
 	"net"
 	"slices"
+	"strings"
 	"testing"
 	"unicode/utf16"
 
+	"github.com/frostedpinecone/gopher-rdp/protocol/mcs"
 	"github.com/frostedpinecone/gopher-rdp/protocol/sec"
 	"github.com/frostedpinecone/gopher-rdp/protocol/tpkt"
 	"github.com/frostedpinecone/gopher-rdp/protocol/x224"
@@ -250,19 +252,21 @@ func TestConnectMonitors(t *testing.T) {
 
 // TestRejectedSetup checks that the client stops before framing a nil PDU.
 func TestRejectedSetup(t *testing.T) {
-	// The first list fits its block but exceeds the surrounding GCC length.
-	// The second also exceeds the monitor block's own length.
-	for _, count := range []int{1630, 3277} {
-		c, conn := captureClient()
-		c.opts.Monitors = make([]MonitorConfig, count)
-		for i := range c.opts.Monitors {
-			c.opts.Monitors[i] = MonitorConfig{X: 2 * i, Width: 2, Height: 2, Primary: i == 0}
-		}
-		if err := c.mcsConnect(); !errors.Is(err, ErrMCSConnectFailed) || len(conn.packets) != 0 {
-			t.Errorf("%d monitors: %v, writes %d", count, err, len(conn.packets))
+	c, conn := captureClient()
+	// Use channel records to reach each wire length check. The monitor
+	// limit now rejects oversized layouts before encoding any blocks.
+	for _, tc := range []struct {
+		count int
+		want  string
+	}{
+		{2730, "GCC data too large"},
+		{5461, "network block too large"},
+	} {
+		data, _, _, err := c.connectInitial(make([]mcs.ChannelDef, tc.count))
+		if err == nil || !strings.Contains(err.Error(), tc.want) || data != nil {
+			t.Errorf("%d channels: %d bytes, error %v, want %q", tc.count, len(data), err, tc.want)
 		}
 	}
-	c, conn := captureClient()
 	c.userChannelID = 1000
 	if err := c.mcsJoinChannel(1003); !errors.Is(err, ErrMCSChannelJoinFailed) || len(conn.packets) != 0 {
 		t.Errorf("invalid join: %v, writes %d", err, len(conn.packets))

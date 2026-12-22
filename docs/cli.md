@@ -28,7 +28,7 @@ for full commands.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-display N[,P]` | one | Request N monitors. P is the primary index (default 0). Requires `-web` or `-gui` |
+| `-display N[,P]` | one | Request 1 to 16 monitors. P is the zero-based primary index (default 0) and must be less than N. Requires `-web` or `-gui` |
 | `-depth` | 32 | Color depth in bits per pixel (8, 15, 16, 24 or 32) |
 | `-desktop-scale` | 0 | DPI zoom percent (100/125/150/175/200/225/250/300/350/400/450/500, 0 = off) |
 | `-device-scale` | 0 | Physical DPI tier (100, 140, or 180) |

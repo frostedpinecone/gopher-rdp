@@ -87,10 +87,12 @@ look too sharp.
 
 ## Multiple windows
 
-`-display N,P` starts one window per monitor. The zero-based primary
-index `P` must be less than the monitor count `N`. The client arranges
-the monitors left to right and shifts the primary to the origin. A
-broker shares the remote session with the viewer processes.
+`-display N[,P]` starts one window per monitor. Choose 1 to 16 monitors
+and a zero-based primary index `P` less than `N` (default 0). The client
+arranges the monitors left to right and shifts the primary to the
+origin. For multiple monitors, the combined width and height must each
+be 200 to 32,766 pixels. A broker shares the remote session with the
+viewer processes.
 
 ## Session shortcuts
 

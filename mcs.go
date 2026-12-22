@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"slices"
 
 	"github.com/frostedpinecone/gopher-rdp/protocol/ber"
@@ -13,40 +12,57 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/protocol/x224"
 )
 
-// encodeMonitorBlock fits the layout to the 16-bit desktop dimensions.
-// The primary monitor is at the origin, so every valid coordinate is
-// within one desktop span of zero.
-func encodeMonitorBlock(monitors []MonitorConfig) ([]byte, uint16, uint16, error) {
-	defs := make([]mcs.MonitorDef, len(monitors))
+// monitorDimensions checks the layout at the widths sent on the wire.
+// When defs is supplied, fill it from those same checked coordinates.
+func monitorDimensions(monitors []MonitorConfig, defs *[MaxMonitors]mcs.MonitorDef) (uint16, uint16, error) {
+	if err := checkMonitorCount(len(monitors)); err != nil {
+		return 0, 0, err
+	}
 	var left, top, right, bottom int
+	primaryCount := 0
 	for i, m := range monitors {
-		x, w := m.X, m.Width
-		y, h := m.Y, m.Height
-		if x < -math.MaxUint16 || x > math.MaxUint16 || y < -math.MaxUint16 || y > math.MaxUint16 ||
-			w <= 0 || w > math.MaxUint16 || h <= 0 || h > math.MaxUint16 {
-			return nil, 0, 0, fmt.Errorf("invalid rectangle for monitor %d", i)
-		}
-		defs[i] = mcs.MonitorDef{
-			Left:   int32(x),
-			Top:    int32(y),
-			Right:  int32(x) + int32(w) - 1,
-			Bottom: int32(y) + int32(h) - 1,
-		}
+		var flags uint32
 		if m.Primary {
-			defs[i].Flags = mcs.MonitorPrimary
+			primaryCount++
+			if m.X != 0 || m.Y != 0 {
+				return 0, 0, ErrMonitorPrimaryPosition
+			}
+			flags = mcs.MonitorPrimary
+		}
+		// Check before adding. The primary at (0,0) puts every edge
+		// within one desktop span, even on 32-bit systems.
+		x, w := m.X, m.Width&^1
+		y, h := m.Y, m.Height
+		if x < -maxMonitorSpan || x > maxMonitorSpan || y < -maxMonitorSpan || y > maxMonitorSpan ||
+			w <= 0 || w > maxMonitorSpan || h <= 0 || h > maxMonitorSpan {
+			return 0, 0, fmt.Errorf("%w: invalid rectangle for monitor %d", errMonitorLayout, i)
+		}
+		if defs != nil {
+			defs[i] = mcs.MonitorDef{
+				Left: int32(x), Top: int32(y), Flags: flags,
+				Right: int32(x) + int32(w) - 1, Bottom: int32(y) + int32(h) - 1,
+			}
 		}
 		left, top = min(left, x), min(top, y)
 		right, bottom = max(right, x+w), max(bottom, y+h)
 	}
-	width, height := right-left, bottom-top
-	if width <= 0 || width > math.MaxUint16 || height <= 0 || height > math.MaxUint16 {
-		return nil, 0, 0, fmt.Errorf("invalid desktop size %dx%d", width, height)
+	if primaryCount != 1 {
+		return 0, 0, ErrMonitorPrimaryCount
 	}
-	block := (&mcs.ClientMonitorData{Monitors: defs}).EncodeBlock()
-	if block == nil {
-		return nil, 0, 0, fmt.Errorf("monitor block too large for %d monitors", len(monitors))
+	return monitorSpan(int64(right-left), int64(bottom-top))
+}
+
+// encodeMonitorBlock rechecks the layout because a reconnect can have
+// different monitors from the ones supplied to NewClient.
+func encodeMonitorBlock(monitors []MonitorConfig) ([]byte, uint16, uint16, error) {
+	var defs [MaxMonitors]mcs.MonitorDef
+	width, height, err := monitorDimensions(monitors, &defs)
+	if err != nil {
+		return nil, 0, 0, err
 	}
-	return block, uint16(width), uint16(height), nil
+	// At most 16 records of 20 bytes fit well within a GCC block.
+	block := (&mcs.ClientMonitorData{Monitors: defs[:len(monitors)]}).EncodeBlock()
+	return block, width, height, nil
 }
 
 // mcsConnect sends the MCS Connect Initial with the client's GCC data,
@@ -108,8 +124,12 @@ func (c *Client) connectInitial(channels []mcs.ChannelDef) ([]byte, uint16, uint
 	if c.opts.ConsoleSession {
 		clusterFlags |= mcs.RedirectedSessionIDFieldValid
 	}
+	networkBlock := (&mcs.ClientNetworkData{Channels: channels}).EncodeBlock()
+	if networkBlock == nil {
+		return nil, 0, 0, fmt.Errorf("network block too large for %d channels", len(channels))
+	}
 	clientData := slices.Concat(c.coreData(width, height).EncodeBlock(), (&mcs.ClientClusterData{Flags: clusterFlags}).EncodeBlock(),
-		secData.EncodeBlock(), (&mcs.ClientNetworkData{Channels: channels}).EncodeBlock(), monitorBlock)
+		secData.EncodeBlock(), networkBlock, monitorBlock)
 	gccRequest := mcs.EncodeGCCConferenceCreateRequest(clientData)
 	if gccRequest == nil {
 		return nil, 0, 0, fmt.Errorf("GCC data too large (%d bytes)", len(clientData))

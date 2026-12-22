@@ -201,7 +201,7 @@
   },
   {
     "name": "Allow a primary monitor off the origin in y",
-    "file": "options.go",
+    "file": "mcs.go",
     "package": ".",
     "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
     "old": "\t\t\tif m.X != 0 || m.Y != 0 {",
@@ -209,7 +209,7 @@
   },
   {
     "name": "Allow a primary monitor off the origin in x",
-    "file": "options.go",
+    "file": "mcs.go",
     "package": ".",
     "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
     "old": "\t\t\tif m.X != 0 || m.Y != 0 {",
@@ -225,7 +225,7 @@
   },
   {
     "name": "Allow two primary monitors",
-    "file": "options.go",
+    "file": "mcs.go",
     "package": ".",
     "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
     "old": "\tif primaryCount != 1 {",
@@ -233,7 +233,7 @@
   },
   {
     "name": "Allow no primary monitor",
-    "file": "options.go",
+    "file": "mcs.go",
     "package": ".",
     "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
     "old": "\tif primaryCount != 1 {",
@@ -422,5 +422,37 @@
     "run": "^TestValidateErrors$",
     "old": "o.checkHeartbeat, ",
     "new": ""
+  },
+  {
+    "name": "Allow 17 monitors on the initial connection",
+    "file": "options.go",
+    "package": ".",
+    "run": "^TestInitialMonitorLimits$",
+    "old": "MaxMonitors    = 16",
+    "new": "MaxMonitors    = 17"
+  },
+  {
+    "name": "Allow a desktop narrower than 200 pixels",
+    "file": "options.go",
+    "package": ".",
+    "run": "^TestInitialMonitorLimits$",
+    "old": "width < minMonitorSpan",
+    "new": "false && width < minMonitorSpan"
+  },
+  {
+    "name": "Allow a desktop shorter than 200 pixels",
+    "file": "options.go",
+    "package": ".",
+    "run": "^TestInitialMonitorLimits$",
+    "old": "height < minMonitorSpan",
+    "new": "false && height < minMonitorSpan"
+  },
+  {
+    "name": "Allow an initial desktop taller than 32766 pixels",
+    "file": "options.go",
+    "package": ".",
+    "run": "^TestInitialMonitorLimits$",
+    "old": "height > maxMonitorSpan",
+    "new": "false && height > maxMonitorSpan"
   }
 ]

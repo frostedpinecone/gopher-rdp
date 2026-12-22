@@ -124,9 +124,7 @@ func (a *audioFlag) config() *rdp.AudioConfig {
 	return &c
 }
 
-// displayFlag parses -display N[,P] where N is display count and P is
-// primary index (default 0). All display resolutions are auto-detected
-// from the browser.
+// displayFlag parses -display N[,P] where P is the primary index.
 type displayFlag struct {
 	count   int
 	primary int
@@ -138,25 +136,27 @@ func (d *displayFlag) String() string { return "" }
 
 // Set reads N or N,P.
 func (d *displayFlag) Set(s string) error {
-	d.set = true
-	d.primary = 0
+	primary := 0
 	// Parse "N,P" or "N"
 	if idx := strings.IndexByte(s, ','); idx >= 0 {
 		p, err := strconv.Atoi(s[idx+1:])
 		if err != nil || p < 0 {
 			return fmt.Errorf("display primary index: %q", s[idx+1:])
 		}
-		d.primary = p
+		primary = p
 		s = s[:idx]
 	}
 	n, err := strconv.Atoi(s)
 	if err != nil || n <= 0 {
 		return fmt.Errorf("display format: N[,P] (e.g. 3 or 3,1)")
 	}
-	if d.primary >= n {
-		return fmt.Errorf("primary index %d exceeds display count %d", d.primary, n)
+	if n > rdp.MaxMonitors {
+		return fmt.Errorf("display count %d exceeds the maximum of %d", n, rdp.MaxMonitors)
 	}
-	d.count = n
+	if primary >= n {
+		return fmt.Errorf("primary index %d must be less than display count %d", primary, n)
+	}
+	*d = displayFlag{count: n, primary: primary, set: true}
 	return nil
 }
 
@@ -670,7 +670,7 @@ func (f *cliFlags) defineConnection(fs *flag.FlagSet) {
 
 // defineDisplay registers the display, viewer and keyboard flags.
 func (f *cliFlags) defineDisplay(fs *flag.FlagSet) {
-	fs.Var(&f.displays, "display", "Display count N[,P], P=primary index (default 0)")
+	fs.Var(&f.displays, "display", "Display count N[,P] (1 to 16), P=primary index (default 0)")
 	fs.IntVar(&f.depth, "depth", 32, "Color depth (8, 15, 16, 24, or 32)")
 	fs.IntVar(&f.desktopScale, "desktop-scale", 0, "DPI scale: 100/125/150/175/200/225/250/300/350/400/450/500 (0 to disable)")
 	fs.IntVar(&f.deviceScale, "device-scale", 0, "Device scale factor (100, 140, or 180)")

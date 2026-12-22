@@ -2,7 +2,6 @@ package rdp
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"math"
 	"slices"
@@ -183,13 +182,6 @@ func (c *Client) claimResize(timer *time.Timer) bool {
 	return true
 }
 
-// A resize must also fit Client Monitor Data on a reconnect
-// (MS-RDPBCGR 2.2.1.3.6).
-const (
-	maxResizeMonitors = 16
-	maxResizeSpan     = 32766
-)
-
 // ResizeMulti requests a multi-monitor layout change via MS-RDPEDISP.
 // Each monitor in the slice describes position, size, and flags. Exactly one
 // monitor must have the primary flag (0x01) and be at (0,0). Up to 16
@@ -206,8 +198,8 @@ func (c *Client) ResizeMulti(monitors []disp.MonitorLayout) error {
 	if c.State() != StateConnected {
 		return ErrNotConnected
 	}
-	if len(monitors) > maxResizeMonitors {
-		return fmt.Errorf("%w: %d monitors exceed the limit of %d", errMonitorLayout, len(monitors), maxResizeMonitors)
+	if err := checkMonitorCount(len(monitors)); err != nil {
+		return err
 	}
 	if err := disp.ValidatePrimary(monitors); err != nil {
 		return err
@@ -253,9 +245,5 @@ func (c *Client) layoutSize(monitors []disp.MonitorLayout) (uint16, uint16, erro
 		left, top = min(left, int64(m.Left)), min(top, int64(m.Top))
 		right, bottom = max(right, int64(m.Left)+int64(w)), max(bottom, int64(m.Top)+int64(h))
 	}
-	width, height := right-left, bottom-top
-	if width > maxResizeSpan || height > maxResizeSpan {
-		return 0, 0, fmt.Errorf("%w: %d monitors span %dx%d", errMonitorLayout, len(monitors), width, height)
-	}
-	return uint16(width), uint16(height), nil
+	return monitorSpan(right-left, bottom-top)
 }

@@ -113,11 +113,11 @@
   },
   {
     "name": "Accept desktops wider than 32766 pixels",
-    "file": "resize.go",
+    "file": "options.go",
     "package": ".",
     "run": "^TestResizeInvalidReplacement$",
-    "old": "if width > maxResizeSpan || height > maxResizeSpan {",
-    "new": "if height > maxResizeSpan {"
+    "old": "width > maxMonitorSpan",
+    "new": "false && width > maxMonitorSpan"
   },
   {
     "name": "Accept an empty layout",
@@ -369,26 +369,26 @@
   },
   {
     "name": "Accept desktops taller than 32766 pixels",
-    "file": "resize.go",
+    "file": "options.go",
     "package": ".",
     "run": "^TestResizeInvalidReplacement$",
-    "old": "if width > maxResizeSpan || height > maxResizeSpan {",
-    "new": "if width > maxResizeSpan {"
+    "old": "height > maxMonitorSpan",
+    "new": "false && height > maxMonitorSpan"
   },
   {
     "name": "Queue more monitors than a reconnect can announce",
     "file": "resize.go",
     "package": ".",
     "run": "^TestResizeInvalidReplacement$",
-    "old": "if len(monitors) > maxResizeMonitors {",
-    "new": "if false && len(monitors) > maxResizeMonitors {"
+    "old": "if err := checkMonitorCount(len(monitors)); err != nil {",
+    "new": "if err := checkMonitorCount(len(monitors)); false && err != nil {"
   },
   {
     "name": "Refuse a desktop at the reconnect limit",
-    "file": "resize.go",
+    "file": "options.go",
     "package": ".",
     "run": "^TestResizeReconnectBoundary$",
-    "old": "if width > maxResizeSpan || height > maxResizeSpan {",
-    "new": "if width >= maxResizeSpan || height >= maxResizeSpan {"
+    "old": "width > maxMonitorSpan",
+    "new": "width >= maxMonitorSpan"
   }
 ]

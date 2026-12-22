@@ -43,10 +43,19 @@ supplied options. Finish configuring them before use.
 | Desktop viewer keyboard grab (`GrabKeyboard`, Linux) | Off | On |
 
 See [Options and validation](../options.go) for all settings, including
-monitor topology, logging, scaling and device descriptors. A monitor layout
-needs exactly one primary display at the origin. A `HeartbeatTimeout` of 0
-turns the heartbeat off; `NewClient` refuses a negative one and one under
-two nanoseconds, whose half, the keep-alive interval, would be zero.
+monitor topology, logging, scaling and device descriptors. A
+`HeartbeatTimeout` of 0 turns the heartbeat off. `NewClient` refuses
+a negative one and one under two nanoseconds, whose half, the
+keep-alive interval, would be zero.
+
+### Monitor layouts
+
+`Options.Monitors` accepts up to `rdp.MaxMonitors` (16) entries. Mark
+exactly one monitor as primary and place it at (0,0). Other monitors
+can have negative coordinates. The client rounds each width down to
+an even number. The [combined desktop](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/a8029f8e-01e1-4f19-af67-bcad5bdef624)
+must then span 200 to 32,766 pixels on each axis, including any gaps.
+Leave `Monitors` empty to use `Width` and `Height` for one display.
 
 ## Connect and receive events
 
@@ -167,10 +176,9 @@ Create a new client to connect again after closing.
 
 ### Resize while display control starts
 
-Give `ResizeMulti` exactly one primary monitor at (0,0). To fit the
-[monitor block on reconnect](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/a8029f8e-01e1-4f19-af67-bcad5bdef624),
-the layout can have up to 16 monitors and span up to 32,766 pixels
-on each axis. Invalid requests leave any queued resize in place.
+`ResizeMulti` checks the same [monitor count, primary position and
+desktop bounds](#monitor-layouts) so the layout fits on reconnect.
+Invalid requests leave any queued resize in place.
 
 Only the latest valid request waits for the display channel's capabilities.
 If the channel has yet to open, `Resize` waits until five seconds after

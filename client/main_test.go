@@ -57,6 +57,7 @@ func TestRun(t *testing.T) {
 		{[]string{"-host", "h", "-keyboard", "qwerty"}, 1, "Error: -keyboard must be"},
 		{[]string{"-host", "h", "-depth", "70000"}, 1, "Error: -depth 70000 is out of range"},
 		{[]string{"-host", "h", "-display", "2"}, 1, "Error: -display requires -web or -gui mode"},
+		{[]string{"-display", "17,16"}, 2, "display count 17 exceeds the maximum of 16"},
 		{[]string{"-host", "h", "-log", "-log-file", "missing/s.log"}, 1, "Failed to create missing/s.log"},
 		{[]string{"-host", "127.0.0.1", "-port", "1", "-user", "alice", "-pass", "x"}, 1,
 			"Connecting to 127.0.0.1:1 as alice..."},
@@ -289,6 +290,24 @@ func optionsEqual(a, b rdp.Options) bool {
 		a.FullWindowDrag == b.FullWindowDrag && a.MenuAnimations == b.MenuAnimations && a.Theming == b.Theming &&
 		a.CursorShadow == b.CursorShadow && a.CursorSettings == b.CursorSettings &&
 		a.FontSmoothing == b.FontSmoothing && a.DesktopComposition == b.DesktopComposition
+}
+
+// TestDisplayCount checks the limit before displayMonitors allocates
+// the list. An invalid override must leave the previous flag usable.
+func TestDisplayCount(t *testing.T) {
+	var d displayFlag
+	if err := d.Set("16,15"); err != nil || d.count != 16 || d.primary != 15 {
+		t.Fatalf("16 displays: %+v, %v", d, err)
+	}
+	old := d
+	for _, value := range []string{"17", "17,16", strconv.Itoa(math.MaxInt), "16,16"} {
+		if err := d.Set(value); err == nil || d != old {
+			t.Errorf("-display %s: %v, flag %+v, want the previous %+v", value, err, d, old)
+		}
+	}
+	if err := d.Set("1"); err != nil || d.count != 1 || d.primary != 0 {
+		t.Errorf("one display: %+v, %v", d, err)
+	}
 }
 
 // TestDisplayLayout builds -display monitors with the given primary,
