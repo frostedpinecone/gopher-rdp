@@ -188,8 +188,8 @@
     "file": "protocol/rdpdr/disk_info.go",
     "package": "./protocol/rdpdr",
     "run": "^(TestDriveRenameOpenFiles|TestDriveLocalRename)$",
-    "old": "\tfi, err := of.f.Stat()",
-    "new": "\tfi, err := d.root.Stat(of.path)"
+    "old": "\tfi, err := of.f.Stat()\n\tif err != nil {\n\t\treplyZeroed(",
+    "new": "\tfi, err := d.root.Stat(of.path)\n\tif err != nil {\n\t\treplyZeroed("
   },
   {
     "name": "Take the hidden attribute from the name at opening",
@@ -518,5 +518,61 @@
     "run": "^TestDosNameNonASCII$",
     "old": "\t\tif c > 0x7F {",
     "new": "\t\tif c > 0xFE {"
+  },
+  {
+    "name": "Refuse allocation sizes",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSetAllocation$",
+    "old": "\tcase FileAllocationInformation:\n\t\treturn d.setAllocation(of, data)\n",
+    "new": ""
+  },
+  {
+    "name": "Grow a file to its allocation size",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSetAllocation$",
+    "old": "fileSize(fi) > clusters {",
+    "new": "fileSize(fi) != clusters {"
+  },
+  {
+    "name": "Never shorten a file to its allocation size",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSetAllocation$",
+    "old": "fileSize(fi) > clusters {",
+    "new": "false && fileSize(fi) > clusters {"
+  },
+  {
+    "name": "Cut a file inside a cluster",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSetAllocation$",
+    "old": "clusters := allocationSize(size)",
+    "new": "clusters := size"
+  },
+  {
+    "name": "Accept a negative allocation size",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSetAllocation$",
+    "old": "fi.IsDir() || size > math.MaxInt64 || clusters > math.MaxInt64 {",
+    "new": "fi.IsDir() || clusters > math.MaxInt64 {"
+  },
+  {
+    "name": "Accept an allocation size for a directory",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSetAllocation$",
+    "old": "fi.IsDir() || size > math.MaxInt64 || clusters > math.MaxInt64 {",
+    "new": "size > math.MaxInt64 || clusters > math.MaxInt64 {"
+  },
+  {
+    "name": "Round an allocation size past the largest file",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSetAllocation$",
+    "old": "size > math.MaxInt64 || clusters > math.MaxInt64 {",
+    "new": "size > math.MaxInt64 {"
   }
 ]

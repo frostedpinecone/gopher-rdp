@@ -41,6 +41,7 @@ func FuzzDriveIRP(f *testing.F) {
 	f.Add(IrpQueryVolume, uint32(0), uint32(1), infoReq(FileFsVolumeInformation, nil))
 	f.Add(IrpSetInfo, uint32(0), uint32(1), infoReq(FileRenameInformation, renameReq(false, `\sub\x.txt`)))
 	f.Add(IrpSetInfo, uint32(0), uint32(1), infoReq(FileEndOfFileInformation, le64(3)))
+	f.Add(IrpSetInfo, uint32(0), uint32(1), infoReq(FileAllocationInformation, le64(3)))
 	f.Add(IrpDirControl, IrpMnQueryDir, uint32(2), dirReq(FileBothDirectoryInformation, true, `\sub\*.TXT`))
 	f.Add(IrpClose, uint32(0), uint32(2), make([]byte, 32))
 	f.Fuzz(func(t *testing.T, major, minor, fileID uint32, payload []byte) {

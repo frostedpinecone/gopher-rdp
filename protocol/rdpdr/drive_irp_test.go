@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -431,6 +432,42 @@ func TestDriveSetInformation(t *testing.T) {
 				t.Errorf("status %#x, want %#x", status, tt.status)
 			}
 			checkShare(t, dh.root, tt.path, tt.content)
+		})
+	}
+}
+
+// TestDriveSetAllocation checks that an allocation size only shortens a
+// file, to whole clusters, and that a refused one leaves it alone. Explorer
+// reserves space this way in each file it creates.
+func TestDriveSetAllocation(t *testing.T) {
+	long := strings.Repeat("x", 10000)
+	for _, tt := range []struct {
+		name     string
+		readOnly bool
+		path     string
+		buffer   []byte
+		status   uint32
+		size     int
+	}{
+		{"larger", false, "long.txt", le64(20000), StatusSuccess, 10000},
+		{"same clusters", false, "long.txt", le64(8193), StatusSuccess, 10000},
+		{"smaller", false, "long.txt", le64(4097), StatusSuccess, 8192},
+		{"none", false, "long.txt", le64(0), StatusSuccess, 0},
+		{"negative", false, "long.txt", le64(1<<64 - 1), StatusInvalidParameter, 10000},
+		{"past the largest file", false, "long.txt", le64(1<<63 - 1), StatusInvalidParameter, 10000},
+		{"short buffer", false, "long.txt", make([]byte, 7), StatusInvalidParameter, 10000},
+		{"directory", false, "sub", le64(0), StatusInvalidParameter, 10000},
+		{"read-only", true, "long.txt", le64(0), StatusAccessDenied, 10000},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dh := newDriveHarness(t, tt.readOnly)
+			dh.localSave("long.txt", long)
+			id := dh.open(tt.path, 0)
+			if status := dh.setInfo(id, FileAllocationInformation, tt.buffer); status != tt.status {
+				t.Errorf("status %#x, want %#x", status, tt.status)
+			}
+			dh.closeFile(id)
+			checkShare(t, dh.root, "long.txt", long[:tt.size])
 		})
 	}
 }

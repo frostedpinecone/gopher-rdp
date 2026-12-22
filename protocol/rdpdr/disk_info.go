@@ -192,6 +192,8 @@ func (d *DiskDevice) setInformation(fileID, class uint32, data []byte) uint32 {
 	switch class {
 	case FileEndOfFileInformation:
 		return d.setEndOfFile(of, data)
+	case FileAllocationInformation:
+		return d.setAllocation(of, data)
 	case FileDispositionInformation:
 		return d.setDeletePending(of, data)
 	case FileRenameInformation:
@@ -217,6 +219,32 @@ func (d *DiskDevice) setEndOfFile(of *openFile, data []byte) uint32 {
 		return StatusInvalidParameter
 	}
 	return osErrToNTStatus(of.f.Truncate(int64(size)))
+}
+
+// setAllocation applies FILE_ALLOCATION_INFORMATION's AllocationSize as
+// MS-FSA 2.1.5.15.1 describes: a file longer than that many whole clusters
+// is cut to fit, and any other file keeps its length. No space is reserved
+// for a larger size.
+func (d *DiskDevice) setAllocation(of *openFile, data []byte) uint32 {
+	if d.readOnly {
+		return StatusAccessDenied
+	}
+	if len(data) < 8 {
+		return StatusInvalidParameter
+	}
+	size := binary.LittleEndian.Uint64(data[0:8])
+	fi, err := of.f.Stat()
+	if err != nil {
+		return osErrToNTStatus(err)
+	}
+	clusters := allocationSize(size)
+	if fi.IsDir() || size > math.MaxInt64 || clusters > math.MaxInt64 {
+		return StatusInvalidParameter
+	}
+	if fileSize(fi) > clusters {
+		return osErrToNTStatus(of.f.Truncate(int64(clusters)))
+	}
+	return StatusSuccess
 }
 
 // setDeletePending sets FILE_DISPOSITION_INFORMATION's DeletePending: the

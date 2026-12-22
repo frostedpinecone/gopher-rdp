@@ -180,6 +180,7 @@ const (
 	FileRenameInformation        uint32 = 10
 	FileNamesInformation         uint32 = 12
 	FileDispositionInformation   uint32 = 13
+	FileAllocationInformation    uint32 = 19
 	FileEndOfFileInformation     uint32 = 20
 	FileAttributeTagInformation  uint32 = 35
 )
