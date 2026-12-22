@@ -40,6 +40,9 @@ func TestBrokerResizeDuringDisconnect(t *testing.T) {
 	if opts.Width != 640 || opts.Height != 480 || len(opts.Monitors) != 0 {
 		t.Errorf("rejected resize left %dx%d and %d monitors", opts.Width, opts.Height, len(opts.Monitors))
 	}
+	if s.resizing || s.resizingIdx != -1 {
+		t.Errorf("broker still waiting for a repaint of rejected monitor %d", s.resizingIdx)
+	}
 }
 
 // TestBrokerDisconnect reads the same request a monitor sends on Right

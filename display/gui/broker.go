@@ -415,8 +415,18 @@ func (s *brokerState) resizeMonitor(childIdx, newW, newH int) {
 	// does a deactivation-reactivation and fires OnResize when ready.
 	// RefreshRect is issued from the OnResize callback, not here.
 	if err := s.client.ResizeMulti(layouts); err != nil {
-		s.log.Error("ResizeMulti failed", "error", err)
+		s.resizeFailed(err)
 	}
+}
+
+// resizeFailed resumes all monitors immediately. A rejected request
+// will never receive a repaint from the server.
+func (s *brokerState) resizeFailed(err error) {
+	s.mu.Lock()
+	s.resizing = false
+	s.resizingIdx = -1
+	s.mu.Unlock()
+	s.log.Error("ResizeMulti failed", "error", err)
 }
 
 // repositionMonitors places the monitors left to right from the
@@ -473,6 +483,7 @@ func (s *brokerState) registerBrokerCallbacks() {
 		s.sendToPrimary(MsgAudio, EncodeAudio(sample.Format.Channels, sample.Format.SamplesPerSec,
 			sample.Format.BitsPerSample, sample.Data))
 	})
+	s.client.OnResizeError(s.resizeFailed)
 	// The server confirmed a resize; its repaint takes several frames,
 	// so bitmaps reach every monitor again after two seconds.
 	s.client.OnResize(func(newW, newH int) {

@@ -161,6 +161,16 @@ func (c *Client) OnResize(fn func(width, height int)) {
 	c.cbMu.Unlock()
 }
 
+// OnResizeError reports a queued resize that failed when display
+// capabilities arrived. The callback runs on the reader after the
+// request has been discarded and can submit a replacement. Immediate
+// errors are returned by [Client.Resize] or [Client.ResizeMulti].
+func (c *Client) OnResizeError(fn func(error)) {
+	c.cbMu.Lock()
+	c.onResizeError = fn
+	c.cbMu.Unlock()
+}
+
 // OnDynChannel sets the callback for when the server creates a dynamic
 // virtual channel.
 func (c *Client) OnDynChannel(fn func(name string, ch *dvc.DynChannel)) {

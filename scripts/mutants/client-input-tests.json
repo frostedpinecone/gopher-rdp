@@ -112,20 +112,20 @@
     "new": "right, bottom = max(right, int64(m.Left)+int64(m.Width)+0*int64(w)), max(bottom, int64(m.Top)+int64(h))"
   },
   {
-    "name": "Accept desktops wider than 65535 pixels",
+    "name": "Accept desktops wider than 32766 pixels",
     "file": "resize.go",
     "package": ".",
-    "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
-    "old": "if width > math.MaxUint16 || height > math.MaxUint16 {",
-    "new": "if height > math.MaxUint16 {"
+    "run": "^TestResizeInvalidReplacement$",
+    "old": "if width > maxResizeSpan || height > maxResizeSpan {",
+    "new": "if height > maxResizeSpan {"
   },
   {
     "name": "Accept an empty layout",
     "file": "resize.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
-    "old": "\tif len(monitors) == 0 {\n\t\treturn 0, 0, fmt.Errorf(\"%w: no monitors\", errMonitorLayout)",
-    "new": "\tif false && len(monitors) == 0 {\n\t\treturn 0, 0, fmt.Errorf(\"%w: no monitors\", errMonitorLayout)"
+    "old": "if err := disp.ValidatePrimary(monitors); err != nil {",
+    "new": "if err := disp.ValidatePrimary(monitors); err != nil && len(monitors) != 0 {"
   },
   {
     "name": "Drop the session's desktop scale",
@@ -358,5 +358,37 @@
     "run": "^TestEncodeInputFlags$",
     "old": "InputFlagMouseX|InputFlagMouseHWheel)",
     "new": "InputFlagMouseX)"
+  },
+  {
+    "name": "Queue layouts without a valid primary",
+    "file": "resize.go",
+    "package": ".",
+    "run": "^TestResizeInvalidReplacement$",
+    "old": "if err := disp.ValidatePrimary(monitors); err != nil {",
+    "new": "if err := disp.ValidatePrimary(monitors); false && err != nil {"
+  },
+  {
+    "name": "Accept desktops taller than 32766 pixels",
+    "file": "resize.go",
+    "package": ".",
+    "run": "^TestResizeInvalidReplacement$",
+    "old": "if width > maxResizeSpan || height > maxResizeSpan {",
+    "new": "if width > maxResizeSpan {"
+  },
+  {
+    "name": "Queue more monitors than a reconnect can announce",
+    "file": "resize.go",
+    "package": ".",
+    "run": "^TestResizeInvalidReplacement$",
+    "old": "if len(monitors) > maxResizeMonitors {",
+    "new": "if false && len(monitors) > maxResizeMonitors {"
+  },
+  {
+    "name": "Refuse a desktop at the reconnect limit",
+    "file": "resize.go",
+    "package": ".",
+    "run": "^TestResizeReconnectBoundary$",
+    "old": "if width > maxResizeSpan || height > maxResizeSpan {",
+    "new": "if width >= maxResizeSpan || height >= maxResizeSpan {"
   }
 ]

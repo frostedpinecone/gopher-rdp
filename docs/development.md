@@ -475,7 +475,10 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   request another layout during reactivation and graphics reset, then
   compare Confirm Active and `OnResize` with the framebuffer. A simulated
   clock checks that only the current connection's timer can trigger a
-  reconnect while display control is unavailable.
+  reconnect while display control is unavailable. The
+  [validation tests](../client_resize_validation_test.go) inspect the
+  next Connect Initial after a rejected layout, a failed write and
+  a connection loss while capabilities arrive.
 - [Finalization cases](../scripts/mutants/client-finalization-tests.json)
   check the order in which [the client](../client_finalization_test.go)
   sends its finalization PDUs and reads the server's, the limit on PDUs
@@ -541,7 +544,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   checks the replies to arbitrary server messages.
 - [Packet framing cases](../scripts/mutants/framing-tests.json) check dynamic
   channel fragments, monitor layouts, fast-path updates, TPKT writes and
-  X.224 negotiation with in-memory transports.
+  X.224 negotiation with in-memory transports. The
+  [display tests](../protocol/disp/disp_test.go) check both area factors,
+  large products and the pixel limit after normalizing each monitor.
 - [PPM cases](../scripts/mutants/ppm-tests.json) cover pixel output and write
   and close failures.
 - [Hex log attribute cases](../scripts/mutants/sloghex-tests.json) check

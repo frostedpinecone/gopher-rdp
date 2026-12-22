@@ -11,23 +11,27 @@ import (
 // testLogger captures protocol diagnostics during layout tests.
 var testLogger = slog.Default()
 
+// capsOffer builds a complete offer with both area factors.
+func capsOffer(count, a, b uint32) []byte {
+	var data []byte
+	for _, v := range []uint32{TypeCaps, 20, count, a, b} {
+		data = binary.LittleEndian.AppendUint32(data, v)
+	}
+	return data
+}
+
 // TestDecodeCaps checks the monitor count and area fields.
 func TestDecodeCaps(t *testing.T) {
-	data := make([]byte, 16)
-	binary.LittleEndian.PutUint32(data[0:4], TypeCaps)
-	binary.LittleEndian.PutUint32(data[4:8], 16)
-	binary.LittleEndian.PutUint32(data[8:12], 16)
-	binary.LittleEndian.PutUint32(data[12:16], 25600000)
-
-	caps, err := DecodeCaps(data)
-	if err != nil {
-		t.Fatalf("DecodeCaps error: %v", err)
-	}
-	if caps.MaxNumMonitors != 16 {
-		t.Errorf("maxMonitors = %d, want 16", caps.MaxNumMonitors)
-	}
-	if caps.MaxMonitorAreaSize != 25600000 {
-		t.Errorf("maxArea = %d, want 25600000", caps.MaxMonitorAreaSize)
+	for _, tc := range []struct{ count, a, b, want uint32 }{
+		{2, 800, 600, 960000},
+		{1, 65536, 65536, math.MaxUint32},
+		{1 << 30, 1 << 20, 1 << 20, math.MaxUint32},
+		{2, 800, 0, 0},
+	} {
+		caps, err := DecodeCaps(capsOffer(tc.count, tc.a, tc.b))
+		if err != nil || caps.MaxNumMonitors != tc.count || caps.MaxMonitorAreaSize != tc.want {
+			t.Errorf("offer %+v: caps %+v, error %v", tc, caps, err)
+		}
 	}
 }
 
@@ -41,7 +45,7 @@ func TestDecodeCapsTooShort(t *testing.T) {
 
 // TestDecodeCapsWrongType rejects an unexpected message type.
 func TestDecodeCapsWrongType(t *testing.T) {
-	data := make([]byte, 16)
+	data := make([]byte, 20)
 	binary.LittleEndian.PutUint32(data[0:4], 0x99)
 	_, err := DecodeCaps(data)
 	if err == nil {
@@ -134,13 +138,7 @@ func TestHandlerProcessCaps(t *testing.T) {
 		t.Error("should not be ready before caps")
 	}
 
-	data := make([]byte, 16)
-	binary.LittleEndian.PutUint32(data[0:4], TypeCaps)
-	binary.LittleEndian.PutUint32(data[4:8], 16)
-	binary.LittleEndian.PutUint32(data[8:12], 4)
-	binary.LittleEndian.PutUint32(data[12:16], 8294400)
-
-	h.ProcessPDU(data)
+	h.ProcessPDU(capsOffer(4, 1920, 1080))
 
 	if !h.Ready() {
 		t.Error("should be ready after caps")
@@ -159,13 +157,7 @@ func TestHandlerResizeMulti(t *testing.T) {
 		return nil
 	}, testLogger)
 
-	// Send caps first
-	capsData := make([]byte, 16)
-	binary.LittleEndian.PutUint32(capsData[0:4], TypeCaps)
-	binary.LittleEndian.PutUint32(capsData[4:8], 16)
-	binary.LittleEndian.PutUint32(capsData[8:12], 16)
-	binary.LittleEndian.PutUint32(capsData[12:16], 25600000)
-	h.ProcessPDU(capsData)
+	h.ProcessPDU(capsOffer(16, 1920, 1080))
 
 	monitors := []MonitorLayout{
 		{Flags: MonitorLayoutPrimary, Width: 1920, Height: 1080},
@@ -208,13 +200,7 @@ func TestHandlerResizeMulti(t *testing.T) {
 func TestHandlerResizeMultiNoPrimary(t *testing.T) {
 	h := NewHandler(func([]byte) error { return nil }, testLogger)
 
-	// Send caps
-	capsData := make([]byte, 16)
-	binary.LittleEndian.PutUint32(capsData[0:4], TypeCaps)
-	binary.LittleEndian.PutUint32(capsData[4:8], 16)
-	binary.LittleEndian.PutUint32(capsData[8:12], 16)
-	binary.LittleEndian.PutUint32(capsData[12:16], 25600000)
-	h.ProcessPDU(capsData)
+	h.ProcessPDU(capsOffer(16, 1920, 1080))
 
 	monitors := []MonitorLayout{
 		{Flags: 0, Width: 1920, Height: 1080},
@@ -234,13 +220,7 @@ func TestHandlerResizeMultiConstraints(t *testing.T) {
 		return nil
 	}, testLogger)
 
-	// Send caps
-	capsData := make([]byte, 16)
-	binary.LittleEndian.PutUint32(capsData[0:4], TypeCaps)
-	binary.LittleEndian.PutUint32(capsData[4:8], 16)
-	binary.LittleEndian.PutUint32(capsData[8:12], 16)
-	binary.LittleEndian.PutUint32(capsData[12:16], 25600000)
-	h.ProcessPDU(capsData)
+	h.ProcessPDU(capsOffer(16, 1920, 1080))
 
 	// Odd width and out-of-range dimensions
 	monitors := []MonitorLayout{
@@ -275,13 +255,7 @@ func TestHandlerResize(t *testing.T) {
 		t.Error("expected error before caps received")
 	}
 
-	// Send caps
-	capsData := make([]byte, 16)
-	binary.LittleEndian.PutUint32(capsData[0:4], TypeCaps)
-	binary.LittleEndian.PutUint32(capsData[4:8], 16)
-	binary.LittleEndian.PutUint32(capsData[8:12], 16)
-	binary.LittleEndian.PutUint32(capsData[12:16], 25600000)
-	h.ProcessPDU(capsData)
+	h.ProcessPDU(capsOffer(16, 1920, 1080))
 
 	if err := h.Resize(2560, 1440); err != nil {
 		t.Fatalf("Resize error: %v", err)
@@ -315,17 +289,19 @@ func TestCapsLength(t *testing.T) {
 			t.Error("capabilities unavailable in callback")
 		}
 	})
-	data := make([]byte, 16)
-	binary.LittleEndian.PutUint32(data, TypeCaps)
-	binary.LittleEndian.PutUint32(data[8:], 2)
-	for _, length := range []uint32{15, 20} {
+	data := capsOffer(2, 800, 600)
+	for _, length := range []uint32{16, 19, 21} {
 		binary.LittleEndian.PutUint32(data[4:], length)
 		h.ProcessPDU(data)
 		if h.Ready() || called != 0 {
-			t.Fatalf("invalid length %d triggered readiness", length)
+			t.Errorf("invalid length %d triggered readiness", length)
 		}
 	}
-	binary.LittleEndian.PutUint32(data[4:], 16)
+	binary.LittleEndian.PutUint32(data[4:], 20)
+	h.ProcessPDU(data[:16])
+	if h.Ready() || called != 0 {
+		t.Error("missing area factor triggered readiness")
+	}
 	h.ProcessPDU(data)
 	h.ProcessPDU(data)
 	if !h.Ready() || called != 1 {
@@ -340,7 +316,7 @@ func TestLayoutBounds(t *testing.T) {
 		sent = append(sent, data)
 		return nil
 	}, testLogger)
-	h.ProcessPDU([]byte{5, 0, 0, 0, 16, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0})
+	h.ProcessPDU(capsOffer(2, 1920, 1080))
 	input := []MonitorLayout{
 		{Flags: MonitorLayoutPrimary, Width: 801, Height: 600},
 		{Left: -1024, Top: -50, Width: 1024, Height: 768},
@@ -365,8 +341,47 @@ func TestLayoutBounds(t *testing.T) {
 	if err := h.ResizeMulti(three); err == nil || len(sent) != 1 {
 		t.Fatalf("above monitor limit: writes %d, err %v", len(sent), err)
 	}
+	for _, offset := range [][2]int32{{32, 0}, {0, -32}} {
+		input[0].Left, input[0].Top = offset[0], offset[1]
+		if err := h.ResizeMulti(input); err == nil || len(sent) != 1 {
+			t.Errorf("primary at %v: writes %d, err %v", offset, len(sent), err)
+		}
+	}
 	if buf := newLayout(math.MaxUint32/monitorLayoutSize + 1); buf != nil {
 		t.Fatalf("oversized layout allocated %d bytes", len(buf))
+	}
+}
+
+// TestLayoutArea checks the sum of normalized monitor areas. Each
+// control fills the offer exactly, then two extra pixels of width exceed it.
+func TestLayoutArea(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		send func(*Handler, uint32) error
+	}{
+		{"single", func(h *Handler, w uint32) error { return h.Resize(w, 600) }},
+		{"scaled", func(h *Handler, w uint32) error { return h.ResizeWithDPI(w, 600, 150, 140) }},
+		{"pair", func(h *Handler, w uint32) error {
+			return h.ResizeMulti([]MonitorLayout{
+				{Flags: MonitorLayoutPrimary, Width: 200, Height: 600},
+				{Left: 200, Width: w - 200, Height: 600},
+			})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writes := 0
+			h := NewHandler(func([]byte) error {
+				writes++
+				return nil
+			}, testLogger)
+			h.ProcessPDU(capsOffer(2, 400, 600))
+			if err := tc.send(h, 801); err != nil || writes != 1 {
+				t.Fatalf("at limit: writes %d, err %v", writes, err)
+			}
+			if err := tc.send(h, 802); err == nil || writes != 1 {
+				t.Errorf("over limit: writes %d, err %v", writes, err)
+			}
+		})
 	}
 }
 

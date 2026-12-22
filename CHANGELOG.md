@@ -722,6 +722,13 @@
   before its own five-second wait for display control ends. If the
   channel changes during a resize, only the current channel sends
   the queued layout.
+- Invalid monitor layouts no longer displace a queued resize or force
+  a reconnect. The client checks the server's monitor count and pixel
+  limit for single, scaled and multi-monitor requests. If sending a
+  queued request fails, the client keeps the previous layout for
+  reconnect and reports the error through `OnResizeError`.
+- The desktop broker resumes forwarding updates to all monitors when
+  a resize request fails.
 
 ## Inherited upstream history
 

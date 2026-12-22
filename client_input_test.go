@@ -150,11 +150,7 @@ func readyDisp(c *Client) *[][]byte {
 		sent = append(sent, slices.Clone(data))
 		return nil
 	}, discardLogger)
-	caps := binary.LittleEndian.AppendUint32(nil, disp.TypeCaps)
-	caps = binary.LittleEndian.AppendUint32(caps, 16)
-	caps = binary.LittleEndian.AppendUint32(caps, 16)
-	caps = binary.LittleEndian.AppendUint32(caps, 25600000)
-	c.dispHandler.ProcessPDU(caps)
+	c.dispHandler.ProcessPDU(displayCaps())
 	return &sent
 }
 
@@ -225,8 +221,8 @@ func TestResizeMultiBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The right monitor's width becomes 1280, an even number.
-	if c.requestedWidth != 1280+1920+1280 || c.requestedHeight != 1180 {
-		t.Fatalf("requested desktop %dx%d, want 4480x1180", c.requestedWidth, c.requestedHeight)
+	if r := c.pendingResize; r.width != 1280+1920+1280 || r.height != 1180 {
+		t.Fatalf("queued desktop %dx%d, want 4480x1180", r.width, r.height)
 	}
 	if monitors[0].DesktopScaleFactor != 0 {
 		t.Fatal("ResizeMulti changed the caller's monitors")
@@ -242,11 +238,11 @@ func TestResizeMultiBounds(t *testing.T) {
 		wide[i] = disp.MonitorLayout{Left: int32(i * 8192), Width: 8192, Height: 600}
 	}
 	wide[0].Flags = disp.MonitorLayoutPrimary
-	if err := c.ResizeMulti(wide); err == nil || c.requestedWidth != 4480 {
-		t.Fatalf("desktop wider than 65535 pixels: err %v, width %d", err, c.requestedWidth)
+	if err := c.ResizeMulti(wide); err == nil || c.pendingResize.width != 4480 {
+		t.Fatalf("desktop wider than 32766 pixels: err %v, width %d", err, c.pendingResize.width)
 	}
-	if err := c.ResizeMulti(nil); err == nil || c.requestedWidth != 4480 || c.requestedHeight != 1180 {
-		t.Fatalf("empty layout: err %v, desktop %dx%d", err, c.requestedWidth, c.requestedHeight)
+	if err := c.ResizeMulti(nil); err == nil || c.pendingResize.width != 4480 || c.pendingResize.height != 1180 {
+		t.Fatalf("empty layout: err %v, desktop %dx%d", err, c.pendingResize.width, c.pendingResize.height)
 	}
 }
 

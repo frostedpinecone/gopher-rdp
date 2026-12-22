@@ -100,7 +100,7 @@
     "file": "protocol/disp/disp.go",
     "package": "./protocol/disp",
     "run": "^TestCapsLength$",
-    "old": "if length < 16 || uint64(length) > uint64(len(data)) {",
+    "old": "if length < 20 || uint64(length) > uint64(len(data)) {",
     "new": "if uint64(length) > uint64(len(data)) {"
   },
   {
@@ -108,8 +108,8 @@
     "file": "protocol/disp/disp.go",
     "package": "./protocol/disp",
     "run": "^TestCapsLength$",
-    "old": "if length < 16 || uint64(length) > uint64(len(data)) {",
-    "new": "if length < 16 {"
+    "old": "if length < 20 || uint64(length) > uint64(len(data)) {",
+    "new": "if length < 20 {"
   },
   {
     "name": "Call the readiness hook for each packet",
@@ -148,8 +148,8 @@
     "file": "protocol/disp/disp.go",
     "package": "./protocol/disp",
     "run": "^TestLayoutBounds$",
-    "old": "if caps.MaxNumMonitors > 0 &&",
-    "new": "if false && caps.MaxNumMonitors > 0 &&"
+    "old": "if uint64(len(monitors)) > uint64(caps.MaxNumMonitors) {",
+    "new": "if false && uint64(len(monitors)) > uint64(caps.MaxNumMonitors) {"
   },
   {
     "name": "Wrap a layout size past the wire limit",
@@ -254,5 +254,37 @@
     "run": "^(TestDisplayChannelClose|TestDisplaySendWaitingDuringClose)$",
     "old": "\topen := h.channels[ch.ID] == ch\n",
     "new": "\topen := h.channels[ch.ID] != nil\n"
+  },
+  {
+    "name": "Overflow the display area before limiting it",
+    "file": "protocol/disp/disp.go",
+    "package": "./protocol/disp",
+    "run": "^TestDecodeCaps$",
+    "old": "min(uint64(count)*uint64(a), math.MaxUint32) * uint64(b)",
+    "new": "uint64(count) * uint64(a) * uint64(b)"
+  },
+  {
+    "name": "Allow the primary away from the origin",
+    "file": "protocol/disp/disp.go",
+    "package": "./protocol/disp",
+    "run": "^TestLayoutBounds$",
+    "old": "if m.Left != 0 || m.Top != 0 {",
+    "new": "if m.Left != 0 && m.Top != 0 {"
+  },
+  {
+    "name": "Check the pixel budget one monitor at a time",
+    "file": "protocol/disp/disp.go",
+    "package": "./protocol/disp",
+    "run": "^TestLayoutArea$",
+    "old": "area += uint64(w) * uint64(h)",
+    "new": "area = uint64(w) * uint64(h)"
+  },
+  {
+    "name": "Send layouts above the negotiated pixel limit",
+    "file": "protocol/disp/disp.go",
+    "package": "./protocol/disp",
+    "run": "^TestLayoutArea$",
+    "old": "if area > uint64(caps.MaxMonitorAreaSize) {",
+    "new": "if false && area > uint64(caps.MaxMonitorAreaSize) {"
   }
 ]

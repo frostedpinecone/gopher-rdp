@@ -3,6 +3,8 @@ package rdp
 import (
 	"errors"
 	"fmt"
+
+	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
 )
 
 // Client errors
@@ -24,8 +26,8 @@ var (
 	ErrNotSupported           = errors.New("not supported by the server")
 	ErrReconnectFailed        = errors.New("reconnect failed")
 	ErrHeartbeatTimeout       = errors.New("heartbeat timeout")
-	ErrMonitorPrimaryCount    = errors.New("exactly one primary monitor required")
-	ErrMonitorPrimaryPosition = errors.New("primary monitor must be at position (0,0)")
+	ErrMonitorPrimaryCount    = disp.ErrPrimaryCount
+	ErrMonitorPrimaryPosition = disp.ErrPrimaryPosition
 	ErrDriveNameRequired      = errors.New("drive name is required")
 	ErrServerRedirect         = errors.New("server redirection")
 )

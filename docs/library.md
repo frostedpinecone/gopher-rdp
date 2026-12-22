@@ -167,15 +167,28 @@ Create a new client to connect again after closing.
 
 ### Resize while display control starts
 
-Only the latest request waits for the display channel's capabilities.
+Give `ResizeMulti` exactly one primary monitor at (0,0). To fit the
+[monitor block on reconnect](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/a8029f8e-01e1-4f19-af67-bcad5bdef624),
+the layout can have up to 16 monitors and span up to 32,766 pixels
+on each axis. Invalid requests leave any queued resize in place.
+
+Only the latest valid request waits for the display channel's capabilities.
 If the channel has yet to open, `Resize` waits until five seconds after
 the current connection started, then reconnects to request the new
 size. `ResizeMulti` reconnects immediately in that case. Each new
 connection gets its own deadline.
 
-A reconnect requests the latest layout even if the server chose a
-different size. `ResizeMulti` stores the monitors in `Options.Monitors`.
-A subsequent `Resize` clears that list and requests a single monitor.
+The [server's offer](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpedisp/8989a211-984e-4ecc-80f3-60694fc4b476)
+limits the monitor count and total pixels after sizing each monitor.
+Check the error returned by either method. A nil error can mean the
+request is queued. Register `OnResizeError` to handle a later refusal
+or write failure when capabilities arrive. The callback runs on the
+reader and can submit another size.
+
+The client saves the layout after sending it or when reconnecting
+to request it. A failed send leaves the last usable layout intact.
+`ResizeMulti` stores the monitors in `Options.Monitors`. A successful
+single-monitor request clears that list.
 
 ### Capture a frame
 

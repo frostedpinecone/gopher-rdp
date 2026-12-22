@@ -253,6 +253,7 @@ type Client struct {
 	onPointer         *pointerListener      // the OnPointer callback, nil when none is set
 	pointer           *PointerUpdate        // the current pointer, nil before the first and after the session
 	onResize          func(width, height int)
+	onResizeError     func(error)
 	onDisconnect      func(error)
 	onReconnecting    func()
 	onReconnectTry    func(ReconnectAttempt)
@@ -379,7 +380,11 @@ func (c *Client) DisconnectCause() error {
 // closeDone ends the current connection under closeMu. The previous
 // connection may already have ended while a retry is pending.
 func (c *Client) closeDone() {
-	c.takePendingResize()
+	// A pending request may need to go out on the next connection.
+	req := c.takePendingResize()
+	if req.pending() && c.reconnecting && !c.closed && req.allowedBy(loadHandler(c, &c.dispHandler)) {
+		c.saveResize(req)
+	}
 	select {
 	case <-c.done:
 	default:

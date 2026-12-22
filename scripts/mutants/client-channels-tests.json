@@ -212,8 +212,8 @@
     "file": "channels.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
-    "old": "\tif !req.pending() {\n\t\treturn\n\t}\n",
-    "new": "\tif false && !req.pending() {\n\t\treturn\n\t}\n"
+    "old": "if !req.pending() {",
+    "new": "if false && !req.pending() {"
   },
   {
     "name": "Advertise no graphics capabilities",
@@ -460,8 +460,8 @@
     "file": "channels.go",
     "package": ".",
     "run": "^TestResizeDuringFlush$",
-    "old": "\tc.resizeMu.Lock()\n\tdefer c.resizeMu.Unlock()\n",
-    "new": ""
+    "old": "\terr := c.sendResize(control, req)\n",
+    "new": "\tc.resizeMu.Unlock()\n\terr := c.sendResize(control, req)\n\tc.resizeMu.Lock()\n"
   },
   {
     "name": "Report the requested size as the active desktop",
@@ -510,5 +510,37 @@
     "run": "^TestResizeGraceOnChannelChange$",
     "old": "if loadHandler(c, &c.dispHandler) != control {",
     "new": "if false {"
+  },
+  {
+    "name": "Save a queued layout before capabilities arrive",
+    "file": "resize.go",
+    "package": ".",
+    "run": "^TestResizeRejected$",
+    "old": "\t\tc.pendingResize = req\n",
+    "new": "\t\tc.pendingResize = req\n\t\tc.saveResize(req)\n"
+  },
+  {
+    "name": "Keep a failed flush for the next connection",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestResizeRejected$",
+    "old": "if err == nil {\n\t\tc.closeMu.Lock()\n\t\tc.saveResize(req)",
+    "new": "if true {\n\t\tc.closeMu.Lock()\n\t\tc.saveResize(req)"
+  },
+  {
+    "name": "Hide a queued resize failure from the viewer",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestResizeRejected$",
+    "old": "if fn := loadCallback(c, &c.onResizeError); fn != nil {",
+    "new": "if fn := loadCallback(c, &c.onResizeError); false && fn != nil {"
+  },
+  {
+    "name": "Ignore capabilities published just before a loss",
+    "file": "client.go",
+    "package": ".",
+    "run": "^TestResizeLossDuringOffer$",
+    "old": " && req.allowedBy(loadHandler(c, &c.dispHandler))",
+    "new": ""
   }
 ]

@@ -182,20 +182,32 @@ func (c *Client) openDisplayChannel(ch *dvc.DynChannel) {
 // after it.
 func (c *Client) flushPendingResize(control *disp.Handler) {
 	c.resizeMu.Lock()
-	defer c.resizeMu.Unlock()
 	c.closeMu.Lock()
 	if loadHandler(c, &c.dispHandler) != control {
 		c.closeMu.Unlock()
+		c.resizeMu.Unlock()
 		return
 	}
 	req := c.takePendingResize()
 	c.closeMu.Unlock()
 	if !req.pending() {
+		c.resizeMu.Unlock()
 		return
 	}
 	c.log.LogAttrs(context.Background(), slog.LevelDebug, "flushing queued resize",
 		slog.Int("width", int(req.width)), slog.Int("height", int(req.height)), slog.Int("monitors", len(req.monitors)))
-	_ = c.sendResize(control, req) // sendResize logs a failure
+	err := c.sendResize(control, req)
+	if err == nil {
+		c.closeMu.Lock()
+		c.saveResize(req)
+		c.closeMu.Unlock()
+	}
+	c.resizeMu.Unlock()
+	if err != nil {
+		if fn := loadCallback(c, &c.onResizeError); fn != nil {
+			fn(err)
+		}
+	}
 }
 
 // openGraphicsChannel handles the RDPGFX graphics pipeline

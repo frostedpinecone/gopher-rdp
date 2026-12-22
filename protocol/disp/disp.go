@@ -9,6 +9,7 @@ package disp
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -28,8 +29,10 @@ const (
 
 // CapsPDU represents the server's DISPLAYCONTROL_CAPS_PDU.
 type CapsPDU struct {
-	MaxNumMonitors     uint32
-	MaxMonitorAreaSize uint32 // max total pixels across all monitors
+	MaxNumMonitors uint32
+	// MaxMonitorAreaSize is the total pixel limit across all monitors.
+	// Larger offers saturate at MaxUint32, above any RDP desktop size.
+	MaxMonitorAreaSize uint32
 }
 
 // MonitorLayout represents a single monitor in DISPLAYCONTROL_MONITOR_LAYOUT.
@@ -50,9 +53,9 @@ type MonitorLayout struct {
 const monitorLayoutSize = 40
 
 // DecodeCaps parses a DISPLAYCONTROL_CAPS_PDU from channel data.
-// Wire format: type(4) + length(4) + maxNumMonitors(4) + maxMonitorArea(4)
+// The eight-byte header precedes the monitor count and two area factors.
 func DecodeCaps(data []byte) (*CapsPDU, error) {
-	if len(data) < 16 {
+	if len(data) < 20 {
 		return nil, fmt.Errorf("disp caps PDU too short: %d bytes", len(data))
 	}
 	pduType := binary.LittleEndian.Uint32(data[0:4])
@@ -60,13 +63,16 @@ func DecodeCaps(data []byte) (*CapsPDU, error) {
 		return nil, fmt.Errorf("disp: expected caps type 0x%08X, got 0x%08X", TypeCaps, pduType)
 	}
 	length := binary.LittleEndian.Uint32(data[4:8])
-	if length < 16 || uint64(length) > uint64(len(data)) {
+	if length < 20 || uint64(length) > uint64(len(data)) {
 		return nil, fmt.Errorf("disp: invalid caps length %d for %d bytes", length, len(data))
 	}
-	return &CapsPDU{
-		MaxNumMonitors:     binary.LittleEndian.Uint32(data[8:12]),
-		MaxMonitorAreaSize: binary.LittleEndian.Uint32(data[12:16]),
-	}, nil
+	count := binary.LittleEndian.Uint32(data[8:12])
+	a := binary.LittleEndian.Uint32(data[12:16])
+	b := binary.LittleEndian.Uint32(data[16:20])
+	// All three fields are 32-bit. Limit the intermediate product
+	// before multiplying by the last factor, which can also be zero.
+	area := min(uint64(count)*uint64(a), math.MaxUint32) * uint64(b)
+	return &CapsPDU{MaxNumMonitors: count, MaxMonitorAreaSize: uint32(min(area, math.MaxUint32))}, nil
 }
 
 // newLayout reserves one header and a fixed-size record per monitor.
@@ -146,7 +152,7 @@ func (h *Handler) ProcessPDU(data []byte) {
 		onReady := h.onReady
 		h.onReady = nil
 		h.mu.Unlock()
-		h.log.LogAttrs(context.Background(), slog.LevelInfo, "server caps", slog.Int("maxMonitors", int(caps.MaxNumMonitors)), slog.Int("maxArea", int(caps.MaxMonitorAreaSize)))
+		h.log.LogAttrs(context.Background(), slog.LevelInfo, "server caps", slog.Uint64("maxMonitors", uint64(caps.MaxNumMonitors)), slog.Uint64("maxArea", uint64(caps.MaxMonitorAreaSize)))
 		if onReady != nil {
 			onReady()
 		}
@@ -224,6 +230,34 @@ func monitorSide(v int64) uint16 {
 // MonitorLayoutPrimary is the flag for the primary monitor.
 const MonitorLayoutPrimary uint32 = 0x01
 
+// Primary monitor errors apply even before the server offers display control.
+var (
+	ErrPrimaryCount    = errors.New("exactly one primary monitor required")
+	ErrPrimaryPosition = errors.New("primary monitor must be at position (0,0)")
+)
+
+// ValidatePrimary checks that all coordinates are relative to one
+// primary monitor at the origin.
+func ValidatePrimary(monitors []MonitorLayout) error {
+	found := false
+	for _, m := range monitors {
+		if m.Flags&MonitorLayoutPrimary == 0 {
+			continue
+		}
+		if found {
+			return ErrPrimaryCount
+		}
+		if m.Left != 0 || m.Top != 0 {
+			return ErrPrimaryPosition
+		}
+		found = true
+	}
+	if !found {
+		return ErrPrimaryCount
+	}
+	return nil
+}
+
 // normalize applies the display channel's dimension and scale defaults.
 func (m *MonitorLayout) normalize() {
 	w, h := MonitorSize(int64(m.Width), int64(m.Height))
@@ -244,36 +278,45 @@ func (m *MonitorLayout) normalize() {
 	}
 }
 
+// ValidateLayout checks the monitor count, primary position and
+// combined pixel area at the dimensions display control will send.
+func (caps *CapsPDU) ValidateLayout(monitors []MonitorLayout) error {
+	if uint64(len(monitors)) > uint64(caps.MaxNumMonitors) {
+		return fmt.Errorf("disp: requested %d monitors, server supports %d", len(monitors), caps.MaxNumMonitors)
+	}
+	if err := ValidatePrimary(monitors); err != nil {
+		return err
+	}
+	var area uint64
+	for _, m := range monitors {
+		w, h := MonitorSize(int64(m.Width), int64(m.Height))
+		area += uint64(w) * uint64(h)
+		if area > uint64(caps.MaxMonitorAreaSize) {
+			return fmt.Errorf("disp: layout exceeds the server limit of %d pixels", caps.MaxMonitorAreaSize)
+		}
+	}
+	return nil
+}
+
 // ResizeMulti sends a monitor layout PDU for multiple monitors.
-// Exactly one monitor must have the PRIMARY flag (0x01). Each monitor's
-// width is forced even, dimensions are clamped to [200, 8192], and physical
-// dimensions are computed from 75 DPI when missing. The input is unchanged.
+// The primary monitor must be at (0,0). Each width is forced even,
+// dimensions are clamped to [200, 8192], and physical dimensions are
+// computed from 75 DPI when missing. The input is unchanged.
 func (h *Handler) ResizeMulti(monitors []MonitorLayout) error {
 	caps := h.Caps()
 	if caps == nil {
 		return fmt.Errorf("disp: not ready (no server caps received)")
 	}
-	if len(monitors) == 0 {
-		return fmt.Errorf("disp: no monitors provided")
-	}
-
-	if caps.MaxNumMonitors > 0 && uint64(len(monitors)) > uint64(caps.MaxNumMonitors) {
-		return fmt.Errorf("disp: requested %d monitors, server supports %d", len(monitors), caps.MaxNumMonitors)
+	if err := caps.ValidateLayout(monitors); err != nil {
+		return err
 	}
 	data := newLayout(len(monitors))
 	if data == nil {
 		return fmt.Errorf("disp: layout too large for %d monitors", len(monitors))
 	}
-	primaryCount := 0
 	for i, m := range monitors {
-		if m.Flags&MonitorLayoutPrimary != 0 {
-			primaryCount++
-		}
 		m.normalize()
 		m.encode(data[16+i*monitorLayoutSize:])
-	}
-	if primaryCount != 1 {
-		return fmt.Errorf("disp: exactly one primary monitor required, got %d", primaryCount)
 	}
 
 	h.log.LogAttrs(context.Background(), slog.LevelDebug, "sending monitor layout", slog.Int("monitors", len(monitors)))
@@ -282,9 +325,6 @@ func (h *Handler) ResizeMulti(monitors []MonitorLayout) error {
 
 // ResizeWithDPI sends a monitor layout PDU with DPI scale factors.
 func (h *Handler) ResizeWithDPI(width, height, desktopScale, deviceScale uint32) error {
-	if !h.Ready() {
-		return fmt.Errorf("disp: not ready (no server caps received)")
-	}
 	if desktopScale == 0 {
 		desktopScale = 100
 	}
@@ -298,15 +338,13 @@ func (h *Handler) ResizeWithDPI(width, height, desktopScale, deviceScale uint32)
 	physW := uint32(math.Round(float64(width) * 25.4 / dpi))
 	physH := uint32(math.Round(float64(height) * 25.4 / dpi))
 
-	monitors := []MonitorLayout{{
-		Flags:              0x01, // primary
+	return h.ResizeMulti([]MonitorLayout{{
+		Flags:              MonitorLayoutPrimary,
 		Width:              width,
 		Height:             height,
 		PhysicalWidth:      physW,
 		PhysicalHeight:     physH,
 		DesktopScaleFactor: desktopScale,
 		DeviceScaleFactor:  deviceScale,
-	}}
-	data := EncodeMonitorLayout(monitors)
-	return h.sendFn(data)
+	}})
 }

@@ -246,9 +246,10 @@ func TestSecondAudioPlaybackChannel(t *testing.T) {
 // displayCaps is a DISPLAYCONTROL_CAPS_PDU allowing 16 monitors.
 func displayCaps() []byte {
 	caps := binary.LittleEndian.AppendUint32(nil, disp.TypeCaps)
+	caps = binary.LittleEndian.AppendUint32(caps, 20)
 	caps = binary.LittleEndian.AppendUint32(caps, 16)
-	caps = binary.LittleEndian.AppendUint32(caps, 16)
-	return binary.LittleEndian.AppendUint32(caps, 25600000)
+	caps = binary.LittleEndian.AppendUint32(caps, 8192)
+	return binary.LittleEndian.AppendUint32(caps, 8192)
 }
 
 // TestDisplayChannelFlushesQueuedResize sends the single size or layout

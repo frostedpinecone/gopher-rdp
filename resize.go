@@ -17,7 +17,8 @@ import (
 // reconnects once the connection is five seconds old. The
 // display channel requests an even width and sides of 200 to 8192
 // pixels. The active size changes when the server responds. A single monitor
-// replaces the layout of an earlier [Client.ResizeMulti].
+// replaces the layout of an earlier [Client.ResizeMulti]. A failure
+// sending a queued request is reported to [Client.OnResizeError].
 func (c *Client) Resize(width, height int) error {
 	done := c.Done()
 	if c.State() != StateConnected {
@@ -39,6 +40,23 @@ func (r resizeRequest) pending() bool {
 	return r.width > 0 || r.monitors != nil
 }
 
+// allowedBy checks for an offer that arrived just before the connection
+// was lost, before its ready callback could flush the queue.
+func (r resizeRequest) allowedBy(control *disp.Handler) bool {
+	if control == nil {
+		return true
+	}
+	caps := control.Caps()
+	if caps == nil {
+		return true
+	}
+	monitors := r.monitors
+	if monitors == nil {
+		monitors = []disp.MonitorLayout{{Flags: disp.MonitorLayoutPrimary, Width: uint32(r.width), Height: uint32(r.height)}}
+	}
+	return caps.ValidateLayout(monitors) == nil
+}
+
 // dispGracePeriod is how long after connecting a resize waits for the DISP
 // channel before falling back to a reconnect-based resize.
 const dispGracePeriod = 5 * time.Second
@@ -56,7 +74,8 @@ func (c *Client) requestResize(done <-chan struct{}, req resizeRequest) error {
 	}
 	control := loadHandler(c, &c.dispHandler)
 	if control == nil || !control.Ready() {
-		c.saveResize(req)
+		// Capabilities may rule this request out. Leave the last
+		// usable layout intact until we can send the new one.
 		arm := control == nil && (c.resizeTimer == nil || c.pendingResize.monitors != nil || req.monitors != nil)
 		c.pendingResize = req
 		if arm {
@@ -164,20 +183,34 @@ func (c *Client) claimResize(timer *time.Timer) bool {
 	return true
 }
 
+// A resize must also fit Client Monitor Data on a reconnect
+// (MS-RDPBCGR 2.2.1.3.6).
+const (
+	maxResizeMonitors = 16
+	maxResizeSpan     = 32766
+)
+
 // ResizeMulti requests a multi-monitor layout change via MS-RDPEDISP.
 // Each monitor in the slice describes position, size, and flags. Exactly one
-// monitor must have the primary flag (0x01). The box that spans all
-// monitors sets the requested size for the next connection. The
-// server determines the active size. The layout also replaces
-// [Options.Monitors], so that a reconnect announces it. ResizeMulti
-// copies monitors, so the caller may reuse the slice.
+// monitor must have the primary flag (0x01) and be at (0,0). Up to 16
+// monitors may span at most 32766 pixels on either axis. ResizeMulti
+// copies monitors, so the caller may reuse the slice. The client saves
+// the layout in [Options.Monitors] after sending it or when reconnecting
+// to request it. The server determines the active size.
 //
 // An open display channel sends the latest layout when capabilities
 // arrive. Without a display channel, the client reconnects immediately.
+// A failure sending a queued request is reported to [Client.OnResizeError].
 func (c *Client) ResizeMulti(monitors []disp.MonitorLayout) error {
 	done := c.Done()
 	if c.State() != StateConnected {
 		return ErrNotConnected
+	}
+	if len(monitors) > maxResizeMonitors {
+		return fmt.Errorf("%w: %d monitors exceed the limit of %d", errMonitorLayout, len(monitors), maxResizeMonitors)
+	}
+	if err := disp.ValidatePrimary(monitors); err != nil {
+		return err
 	}
 	monitors = slices.Clone(monitors)
 	width, height, err := c.layoutSize(monitors)
@@ -206,9 +239,6 @@ func monitorConfigs(monitors []disp.MonitorLayout) []MonitorConfig {
 // scale and returns the size of the desktop they span, at the sizes the
 // display channel requests.
 func (c *Client) layoutSize(monitors []disp.MonitorLayout) (uint16, uint16, error) {
-	if len(monitors) == 0 {
-		return 0, 0, fmt.Errorf("%w: no monitors", errMonitorLayout)
-	}
 	left, top := int64(math.MaxInt64), int64(math.MaxInt64)
 	right, bottom := int64(math.MinInt64), int64(math.MinInt64)
 	for i := range monitors {
@@ -224,7 +254,7 @@ func (c *Client) layoutSize(monitors []disp.MonitorLayout) (uint16, uint16, erro
 		right, bottom = max(right, int64(m.Left)+int64(w)), max(bottom, int64(m.Top)+int64(h))
 	}
 	width, height := right-left, bottom-top
-	if width > math.MaxUint16 || height > math.MaxUint16 {
+	if width > maxResizeSpan || height > maxResizeSpan {
 		return 0, 0, fmt.Errorf("%w: %d monitors span %dx%d", errMonitorLayout, len(monitors), width, height)
 	}
 	return uint16(width), uint16(height), nil
