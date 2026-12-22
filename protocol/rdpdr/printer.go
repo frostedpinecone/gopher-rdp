@@ -14,7 +14,9 @@ import (
 	"io/fs"
 	"log/slog"
 	"math"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,6 +36,9 @@ const maxPrintBytes = 512 << 20
 
 // maxNameTries caps the names tried for a saved print job.
 const maxNameTries = 1000
+
+// ippPort is the port that ipp and ipps URLs stand for.
+const ippPort = "631"
 
 // ippTimeout bounds an IPP submission, which holds up the printer's later
 // jobs and the reply to the job's close.
@@ -71,9 +76,9 @@ type PrinterDevice struct {
 
 // printJob is an open print job: its data and where to save it.
 type printJob struct {
-	buf    []byte
-	path   string
-	failed bool // the job passed maxBuffered and is dropped on close
+	buf     []byte
+	path    string
+	failure uint32 // why the job was dropped, or StatusSuccess
 }
 
 // closedJob is a job that waits for delivery and the close to answer then.
@@ -181,21 +186,19 @@ func (p *PrinterDevice) handleCreate(h *Handler, req *IORequest) {
 		append(binary.LittleEndian.AppendUint32(nil, fileID), FileCreated))
 }
 
-// handleWrite adds data to a print job: at most the request's Length of the
-// data that arrived. A write that would take the data of all held jobs past
-// maxBuffered fails with STATUS_DISK_FULL, and the job is dropped.
+// handleWrite adds data to a print job: the request's Length of the data
+// that arrived. A write with less data than that fails with
+// STATUS_INVALID_PARAMETER, and one that would take the data of all held jobs
+// past maxBuffered with STATUS_DISK_FULL. Either leaves a gap in the
+// document, so the job is dropped.
 func (p *PrinterDevice) handleWrite(h *Handler, req *IORequest) {
-	if len(req.Payload) < 32 {
-		replyZeroed(h, req, StatusInvalidParameter, lengthAndPadding)
-		return
+	data, ok := printData(req.Payload)
+	var status uint32
+	if ok {
+		status = p.addData(req.FileID, data)
+	} else {
+		status = p.dropIncomplete(req.FileID)
 	}
-	length := binary.LittleEndian.Uint32(req.Payload[0:4])
-	// Offset at Payload[4:12], 20 bytes of padding, then the data.
-	data := req.Payload[32:]
-	if int64(length) < int64(len(data)) {
-		data = data[:length]
-	}
-	status := p.addData(req.FileID, data)
 	if status != StatusSuccess {
 		replyZeroed(h, req, status, lengthAndPadding)
 		return
@@ -204,9 +207,22 @@ func (p *PrinterDevice) handleWrite(h *Handler, req *IORequest) {
 		append(binary.LittleEndian.AppendUint32(nil, length32(data)), 0))
 }
 
+// printData returns the data of a DR_WRITE_REQ: Length, Offset, which a
+// printer ignores, 20 bytes of padding and the data. It returns false when
+// less than Length arrived.
+func printData(payload []byte) ([]byte, bool) {
+	if len(payload) < 32 {
+		return nil, false
+	}
+	length, data := binary.LittleEndian.Uint32(payload[0:4]), payload[32:]
+	if int64(length) > int64(len(data)) {
+		return nil, false
+	}
+	return data[:length], true
+}
+
 // addData appends data to an open job unless that takes the data of all
-// held jobs past maxBuffered; then it drops the job's data and marks it
-// failed.
+// held jobs past maxBuffered; then it drops the job.
 func (p *PrinterDevice) addData(fileID uint32, data []byte) uint32 {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -214,13 +230,12 @@ func (p *PrinterDevice) addData(fileID uint32, data []byte) uint32 {
 	switch {
 	case !ok:
 		return StatusInvalidDeviceRequest
-	case job.failed:
-		return StatusDiskFull
+	case job.failure != StatusSuccess:
+		return job.failure
 	case p.buffered+len(data) > p.maxBuffered:
 		p.log.LogAttrs(context.Background(), slog.LevelWarn, "print job dropped: too much print data held",
 			slog.Int("fileID", int(fileID)), slog.Int("limit", p.maxBuffered))
-		p.buffered -= len(job.buf)
-		job.buf, job.failed = nil, true
+		p.drop(job, StatusDiskFull)
 		return StatusDiskFull
 	default:
 		job.buf = append(job.buf, data...)
@@ -229,10 +244,30 @@ func (p *PrinterDevice) addData(fileID uint32, data []byte) uint32 {
 	}
 }
 
+// dropIncomplete drops the open job, if there is one, that a write with
+// missing data was for, and returns the status for the write.
+func (p *PrinterDevice) dropIncomplete(fileID uint32) uint32 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if job, ok := p.jobs[fileID]; ok && job.failure == StatusSuccess {
+		p.log.LogAttrs(context.Background(), slog.LevelWarn, "print job dropped: a write is missing data",
+			slog.Int("fileID", int(fileID)))
+		p.drop(job, StatusInvalidParameter)
+	}
+	return StatusInvalidParameter
+}
+
+// drop releases a job's data; its later writes and its close fail with
+// status. The caller must hold p.mu.
+func (p *PrinterDevice) drop(job *printJob, status uint32) {
+	p.buffered -= len(job.buf)
+	job.buf, job.failure = nil, status
+}
+
 // handleClose ends a print job and queues its data for delivery: a disk or
 // printer can be slow, and the session's reader must not wait for it. It
-// answers the close itself for an empty job, and for one that was dropped
-// for holding too much data, whose close fails.
+// answers the close itself for an empty job, and for a dropped one, whose
+// close fails.
 func (p *PrinterDevice) handleClose(h *Handler, req *IORequest) {
 	p.mu.Lock()
 	job, ok := p.jobs[req.FileID]
@@ -254,8 +289,8 @@ func (p *PrinterDevice) handleClose(h *Handler, req *IORequest) {
 	p.mu.Unlock()
 
 	status := StatusSuccess
-	if ok && job.failed {
-		status = StatusDiskFull
+	if ok {
+		status = job.failure
 	}
 	replyZeroed(h, req, status, lengthAndPadding)
 }
@@ -415,14 +450,13 @@ func (p *PrinterDevice) submitIPP(job *printJob) error {
 		return io.NopCloser(io.MultiReader(bytes.NewReader(buf.Bytes()), bytes.NewReader(job.buf)))
 	}
 
-	// net/http speaks http://, which ipp:// stands for.
-	httpURL := p.ippURL
-	if strings.HasPrefix(httpURL, "ipp://") {
-		httpURL = "http://" + httpURL[6:]
+	endpoint, err := ippEndpoint(p.ippURL)
+	if err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(p.session, p.ippTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, httpURL, body())
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, body())
 	if err != nil {
 		return fmt.Errorf("ipp: create request: %w", err)
 	}
@@ -438,6 +472,33 @@ func (p *PrinterDevice) submitIPP(job *printJob) error {
 		return fmt.Errorf("ipp: server returned %s", resp.Status)
 	}
 	return checkIPPResponse(resp, requestID)
+}
+
+// ippEndpoint returns the HTTP address behind a printer's URL: http for ipp
+// and https for ipps, on port 631 unless the URL names one (RFC 8010 5 and
+// RFC 7472). An http or https URL is its own address.
+func ippEndpoint(printer string) (string, error) {
+	u, err := url.Parse(printer)
+	if err != nil {
+		return "", fmt.Errorf("ipp: printer address: %w", err)
+	}
+	if u.Hostname() == "" {
+		return "", errors.New("ipp: printer address names no host")
+	}
+	switch u.Scheme {
+	case "http", "https":
+		return printer, nil
+	case "ipp":
+		u.Scheme = "http"
+	case "ipps":
+		u.Scheme = "https"
+	default:
+		return "", fmt.Errorf("ipp: printer address starts with %q, want ipp, ipps, http or https", u.Scheme)
+	}
+	if u.Port() == "" {
+		u.Host = net.JoinHostPort(u.Hostname(), ippPort)
+	}
+	return u.String(), nil
 }
 
 // ippWriteAttr writes a single IPP attribute: tag(1), nameLen(2), name,

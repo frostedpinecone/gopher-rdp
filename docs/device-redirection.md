@@ -77,6 +77,11 @@ Append `:driver=HP LaserJet` to request a particular driver or `:default`
 to mark the printer as the default. In a shell, quote the entire argument
 if the driver name contains spaces. In a profile, leave the quotes out.
 
+Printer addresses start with `ipp://`, `ipps://`, `http://` or `https://`.
+The first two use port 631 unless the address names another. For `ipps://`
+and `https://` the system must trust the printer's certificate, and many
+printers sign their own.
+
 A saved job never replaces an existing file: if its name is taken, it
 gets `_2`, `_3` and so on. The client tells the remote computer that a job
 failed when no destination took it. A combined entry succeeds if either

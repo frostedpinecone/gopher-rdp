@@ -20,16 +20,16 @@
     "file": "protocol/rdpdr/printer.go",
     "package": "./protocol/rdpdr",
     "run": "^TestPrinterMemoryLimit$",
-    "old": "\t\tp.buffered -= len(job.buf)\n\t\tjob.buf, job.failed = nil, true",
-    "new": "\t\tp.buffered -= 0\n\t\tjob.buf, job.failed = nil, true"
+    "old": "\tp.buffered -= len(job.buf)\n\tjob.buf, job.failure",
+    "new": "\tp.buffered -= 0\n\tjob.buf, job.failure"
   },
   {
     "name": "Take more data into a dropped job",
     "file": "protocol/rdpdr/printer.go",
     "package": "./protocol/rdpdr",
     "run": "^TestPrinterMemoryLimit$",
-    "old": "\tcase job.failed:\n\t\treturn StatusDiskFull",
-    "new": "\tcase false && job.failed:\n\t\treturn StatusDiskFull"
+    "old": "\tcase job.failure != StatusSuccess:",
+    "new": "\tcase false && job.failure != StatusSuccess:"
   },
   {
     "name": "Submit over IPP without a deadline",
@@ -68,8 +68,8 @@
     "file": "protocol/rdpdr/printer.go",
     "package": "./protocol/rdpdr",
     "run": "^TestPrinterRequests$",
-    "old": "\tif int64(length) < int64(len(data)) {\n\t\tdata = data[:length]\n\t}\n\tstatus := p.addData(",
-    "new": "\tif false && int64(length) < int64(len(data)) {\n\t\tdata = data[:length]\n\t}\n\tstatus := p.addData("
+    "old": "\treturn data[:length], true",
+    "new": "\treturn data, true"
   },
   {
     "name": "Swap the driver and printer name lengths",
@@ -132,7 +132,7 @@
     "file": "protocol/rdpdr/printer.go",
     "package": "./protocol/rdpdr",
     "run": "^TestPrinterDroppedJobStatus$",
-    "old": "\t\tstatus = StatusDiskFull",
+    "old": "\t\tstatus = job.failure",
     "new": "\t\tstatus = StatusSuccess"
   },
   {
@@ -310,5 +310,61 @@
     "run": "^TestPrinterQueue$",
     "old": "\treq.ContentLength = int64(buf.Len()) + int64(len(job.buf))\n",
     "new": ""
+  },
+  {
+    "name": "Take the data that arrived of a short printer write",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterIncompleteWrite$",
+    "old": "\tif int64(length) > int64(len(data)) {\n\t\treturn nil, false\n\t}",
+    "new": "\tif int64(length) > int64(len(data)) {\n\t\treturn data, true\n\t}"
+  },
+  {
+    "name": "Keep a print job with a gap",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterIncompleteWrite$",
+    "old": "\t\tp.drop(job, StatusInvalidParameter)",
+    "new": ""
+  },
+  {
+    "name": "Use HTTP's port for a printer URL without one",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestIPPEndpoint$",
+    "old": "\tif u.Port() == \"\" {",
+    "new": "\tif false && u.Port() == \"\" {"
+  },
+  {
+    "name": "Replace a printer URL's port",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestIPPEndpoint$",
+    "old": "\tif u.Port() == \"\" {",
+    "new": "\tif true || u.Port() == \"\" {"
+  },
+  {
+    "name": "Send ipps print jobs unencrypted",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestIPPEndpoint$",
+    "old": "\t\tu.Scheme = \"https\"",
+    "new": "\t\tu.Scheme = \"http\""
+  },
+  {
+    "name": "Take a printer URL without a host",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestIPPEndpoint$",
+    "old": "\tif u.Hostname() == \"\" {",
+    "new": "\tif false && u.Hostname() == \"\" {"
+  },
+  {
+    "name": "Tell the printer the HTTP address",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterIPPScheme$",
+    "old": "{0x45, \"printer-uri\", p.ippURL},",
+    "new": "{0x45, \"printer-uri\", \"http\" + strings.TrimPrefix(p.ippURL, \"ipp\")},"
   }
 ]

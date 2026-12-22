@@ -788,6 +788,10 @@
 - A slow or unreachable printer no longer freezes the session for up to 60
   seconds. Each printer delivers its jobs in the background, in order.
   Ending the session stops a submission and drops unfinished jobs.
+- `ipp://` printer addresses without a port use port 631, not 80, and
+  `ipps://` addresses work.
+- A print job that is missing data fails and is dropped. Previously the
+  client saved and printed it with a gap.
 - The desktop viewers send a shortcut in the right order when its keys go
   down or up at almost the same moment. Ctrl+C could type a letter, and
   Ctrl+Pause always sent Break before Ctrl.

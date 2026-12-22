@@ -190,6 +190,92 @@ func TestPrinterDroppedJobStatus(t *testing.T) {
 	}
 }
 
+// TestPrinterIncompleteWrite checks a write that carries less data than its
+// Length, or no complete header: it fails, and its job is dropped with the
+// data before it, so that neither destination gets a document with a gap.
+// Another job goes on.
+func TestPrinterIncompleteWrite(t *testing.T) {
+	full := writeReq(0, []byte("page"))
+	for name, short := range map[string][]byte{
+		"last byte missing": full[:len(full)-1],
+		"no data":           full[:32],
+		"cut in the header": full[:31],
+		"huge length":       slices.Concat(le32(0xffffffff), full[4:]),
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, srv := t.TempDir(), newIPPServer(t, http.StatusOK)
+			ph := newPrinterHarness(t, dir, srv.URL)
+			ph.request(IrpCreate, 0, nil)
+			if status, _ := ph.request(IrpWrite, 0, writeReq(0, []byte("header"))); status != StatusSuccess {
+				t.Fatalf("complete write: status %#x", status)
+			}
+			for _, w := range [][]byte{short, full} {
+				if status, out := ph.request(IrpWrite, 0, w); status != StatusInvalidParameter || !bytes.Equal(out, make([]byte, 5)) {
+					t.Errorf("write of %d bytes: status %#x, output %x", len(w), status, out)
+				}
+			}
+			if ph.dev.buffered != 0 {
+				t.Errorf("still holding %d bytes", ph.dev.buffered)
+			}
+			if status, _ := ph.request(IrpClose, 0, nil); status != StatusInvalidParameter {
+				t.Errorf("close: status %#x", status)
+			}
+			if status := ph.print("other"); status != StatusSuccess {
+				t.Errorf("next job: status %#x", status)
+			}
+			if got := savedJobs(t, dir); !slices.Equal(got, []string{"other"}) {
+				t.Errorf("saved %q", got)
+			}
+			if got := srv.received(); len(got) != 1 || string(got[0].document) != "other" {
+				t.Errorf("submitted %+v", got)
+			}
+		})
+	}
+}
+
+// TestIPPEndpoint checks the HTTP address behind each kind of printer URL.
+func TestIPPEndpoint(t *testing.T) {
+	for _, tt := range []struct{ printer, want string }{
+		{"ipp://printer.example/ipp/print", "http://printer.example:631/ipp/print"},
+		{"ipps://printer.example/ipp/print", "https://printer.example:631/ipp/print"},
+		{"ipp://printer.example:8631/q", "http://printer.example:8631/q"},
+		{"ipps://printer.example:443/q", "https://printer.example:443/q"},
+		{"IPP://printer.example:/q", "http://printer.example:631/q"},
+		{"ipp://[2001:db8::1]/q", "http://[2001:db8::1]:631/q"},
+		{"ipps://[2001:db8::1]:8631/q", "https://[2001:db8::1]:8631/q"},
+		{"ipp://[fe80::1%25eth0]/q", "http://[fe80::1%25eth0]:631/q"},
+		{"ipp://printer.example/a%2Fb%20c?tray=2&x=%41", "http://printer.example:631/a%2Fb%20c?tray=2&x=%41"},
+		{"ipp://printer.example", "http://printer.example:631"},
+		{"http://127.0.0.1:631/printers/office", "http://127.0.0.1:631/printers/office"},
+		{"http://printer.example/q", "http://printer.example/q"},
+		{"https://printer.example/q", "https://printer.example/q"},
+		{"ftp://printer.example/q", ""},
+		{"printer.example/q", ""},
+		{"ipp:///q", ""},
+		{"ipp://:631/q", ""},
+		{"ipp://printer.example:port/q", ""},
+	} {
+		got, err := ippEndpoint(tt.printer)
+		if got != tt.want || (err == nil) != (tt.want != "") {
+			t.Errorf("%s: %q, %v; want %q", tt.printer, got, err, tt.want)
+		}
+	}
+}
+
+// TestPrinterIPPScheme checks that a job for an ipp URL reaches the printer
+// and that its printer-uri keeps the URL as configured.
+func TestPrinterIPPScheme(t *testing.T) {
+	srv := newIPPServer(t, http.StatusOK)
+	printer := "ipp" + strings.TrimPrefix(srv.URL, "http") + "/printers/office"
+	if status := newPrinterHarness(t, "", printer).print("doc"); status != StatusSuccess {
+		t.Errorf("close: status %#x", status)
+	}
+	got := srv.received()
+	if len(got) != 1 || !slices.Contains(got[0].attrs, ippAttribute{0x45, "printer-uri", printer}) {
+		t.Errorf("received %+v", got)
+	}
+}
+
 // TestPrinterTimeoutStatus checks that a job whose only printer does not
 // answer in time fails, and that its archive is kept when it has one.
 func TestPrinterTimeoutStatus(t *testing.T) {
