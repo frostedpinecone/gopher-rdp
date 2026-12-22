@@ -59,7 +59,8 @@ adds the desktop viewer.
   input by scancode or Unicode.
 - A connection form in the desktop viewer for the computer and sign-in
   details that flags and the profile leave out.
-- RDP graphics pipeline, legacy drawing orders and browser H.264 pass-through.
+- RDP graphics pipeline and legacy drawing orders. H.264 is decoded by the
+  browser, or by OpenH264 in the desktop viewer where it is installed.
 - Clipboard, audio playback and optional browser microphone and camera input.
 - Directory, printer, serial, parallel, smartcard and Linux USB redirection.
 - Connection events, heartbeat monitoring and configurable reconnection.

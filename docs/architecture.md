@@ -54,7 +54,9 @@ that need a stable copy can request a [top-down snapshot](../screen.go).
 Legacy bitmap updates can be compressed. Graphics pipeline updates can
 refer to borrowed surface memory. A viewer must finish using that memory
 or copy it before returning from the callback. A web client may also
-negotiate encoded H.264 frames for browser decoding.
+negotiate encoded H.264 frames for browser decoding. The desktop viewer
+gives the client a [decoder](../display/h264/h264.go) instead, which draws
+onto the graphics pipeline's surfaces like the other codecs.
 
 ## Multiple displays
 

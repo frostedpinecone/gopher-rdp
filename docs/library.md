@@ -75,7 +75,10 @@ shutdown. It uses a placeholder host and no credentials.
 2. Call `rdp.NewClient(opts)` and handle validation errors. Arrange to call
    `Close` when finished.
 3. Register handlers before `Connect`. In particular, `OnH264Frame` affects
-   capability negotiation. Drawing callbacks can run before `Connect`
+   capability negotiation: the client offers H.264 and hands you the encoded
+   frames. To get decoded pixels instead, set `Options.NewH264Decoder`.
+   The callback takes precedence over it, and `NoAVC` turns both off.
+   Drawing callbacks can run before `Connect`
    returns: the server may draw before the Font Map that ends
    finalization. So can `OnResize`, when the server chose another
    desktop size. Do not hold a lock across `Connect` that these

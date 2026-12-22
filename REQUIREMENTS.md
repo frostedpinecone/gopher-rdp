@@ -60,6 +60,11 @@ which provides `wl-copy` and `wl-paste`, under Wayland, or `xclip` or
 `xsel` under X11. Without one it logs a warning and shares no clipboard.
 Windows and macOS use their built-in tools.
 
+For H.264 on 64-bit Linux or macOS, the desktop client can use
+[OpenH264](https://github.com/cisco/openh264) 2.x. It is optional and loaded
+when the client starts, so the build does not need it. Without it the server
+uses other codecs. See [H.264 in the desktop viewer](docs/gui-viewer.md#h264).
+
 ## Resources
 
 - [Install Go](https://go.dev/doc/install)

@@ -29,6 +29,7 @@ are separate steps.
 | `no local clipboard helper found` | On Linux, install wl-clipboard under Wayland or `xclip` or `xsel` under X11, as [the requirements](../REQUIREMENTS.md#build-and-run) describe. |
 | Pasting into the session gives an older clipboard | Check that `no-clipboard` is off in the profile. A paste waits at most a quarter of a second for the server to take the new clipboard; with a slower link, paste again. |
 | Oversized desktop | Compare browser or OS scale with the requested size. Try `-no-dpr` in single-display mode. |
+| Wrong colours or a slow picture in the desktop viewer | Try `-no-avc`. If that helps, the [H.264 decoder](gui-viewer.md#h264) is the cause. Include its name and version from the log in a report. |
 | Rendering fails after connection | Try `-no-avc`, then test `-no-gfx` separately to isolate the graphics path. |
 | Desktop freezes after `ZGFX decompress error` | The client drops later updates on that graphics channel. Reconnect if the server does not open a new channel. |
 | Some updates stop with `mppc: waiting for a history flush` | Uncompressed updates can still draw. Compressed updates resume when the server clears the shared history. Reconnect if the display stays stale. |
