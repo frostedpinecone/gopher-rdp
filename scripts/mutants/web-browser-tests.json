@@ -502,5 +502,13 @@
     "run": "^TestPageResizeReconnecting$",
     "old": "      resizeTimer = setTimeout(requestSize, 200);\n      return;",
     "new": "      return;"
+  },
+  {
+    "name": "Clear the frame when the session keeps its size",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageResize$",
+    "old": "if (newW === W && newH === H) return;",
+    "new": "if (false && newW === W && newH === H) return;"
   }
 ]

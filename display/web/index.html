@@ -801,6 +801,10 @@
       if (buf.length < 5) return;
       var newW = buf[1] | (buf[2] << 8);
       var newH = buf[3] | (buf[4] << 8);
+      // Reset H.264 decoder on resize (ResetGraphics)
+      resetH264Decoder();
+      // The same size again, as after a reconnect, keeps the frame.
+      if (newW === W && newH === H) return;
       W = newW;
       H = newH;
       canvas.width = W;
@@ -812,8 +816,6 @@
         ctx.fillStyle = "#000";
         ctx.fillRect(0, 0, W, H);
       }
-      // Reset H.264 decoder on resize (ResetGraphics)
-      resetH264Decoder();
       return;
     } else if (msgType === 0x05) {
       // Clipboard text from remote: [0x05][utf8...]

@@ -16,8 +16,10 @@ const (
 // watchRecovery tells a viewer's tabs when the client starts and ends
 // recovering a lost connection, and redraws the desktop once it has.
 // The recovery callbacks already set, such as the CLI's, run first.
-// tabs calls notify for each open tab.
-func watchRecovery(client *rdp.Client, tabs func(notify func(browserControls)), redraw func()) {
+// tabs calls notify for each open tab. resized gets the new connection's
+// desktop size before the tabs hear that it is back: the reconnect may
+// have been the client's way to resize, which reports no size itself.
+func watchRecovery(client *rdp.Client, tabs func(notify func(browserControls)), resized func(w, h int), redraw func()) {
 	lost := client.GetOnReconnecting()
 	client.OnReconnecting(func() {
 		if lost != nil {
@@ -30,6 +32,7 @@ func watchRecovery(client *rdp.Client, tabs func(notify func(browserControls)), 
 		if back != nil {
 			back()
 		}
+		resized(client.FramebufferDims())
 		tabs(func(b browserControls) { b.status(statusConnected) })
 		redraw()
 	})
@@ -57,4 +60,9 @@ func (t *currentTab) tabs(notify func(browserControls)) {
 	if s := t.session.Load(); s != nil {
 		notify(s.browserControls)
 	}
+}
+
+// resize tells the open tab the desktop's size.
+func (t *currentTab) resize(width, height int) {
+	t.tabs(func(b browserControls) { b.resize(width, height) })
 }

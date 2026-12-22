@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"image"
 	"io"
+	"log/slog"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -132,7 +134,8 @@ func (r *inputRecorder) RefreshRect(x, y, width, height int) error {
 
 // TestViewerInput checks extended keys, signed wheel motion and offsets.
 func TestViewerInput(t *testing.T) {
-	d := &Dispatcher{monitors: []MonitorRect{{}, {X: 800, Y: 40}}}
+	rects := []MonitorRect{{Width: 800, Height: 600}, {X: 800, Y: 40, Width: 800, Height: 560}}
+	d := &Dispatcher{active: desktopLayout{rects: rects}, desktop: image.Pt(1600, 600)}
 	for _, s := range []*monitorSession{{}, {dispatcher: d, index: 1}} {
 		var r inputRecorder
 		if err := s.handleInput(&r, []byte{1, 0x4d, 0, 0, 1}); err != nil {
@@ -171,7 +174,7 @@ func TestViewerInput(t *testing.T) {
 		if err := s.handleInput(&r, wheel); err != nil {
 			t.Fatal(err)
 		}
-		mon := d.monitors[s.index]
+		mon := rects[s.index]
 		if r.x != 5+mon.X || r.y != 10+mon.Y || r.delta != -120 || !r.horizontal {
 			t.Fatalf("wheel got (%d,%d) delta %d horizontal %t", r.x, r.y, r.delta, r.horizontal)
 		}
@@ -304,8 +307,9 @@ func TestMicrophonePackets(t *testing.T) {
 	}
 }
 
-// TestMonitorResize checks relative layout coordinates, redraw bounds and
-// the last accepted layout after local validation or remote failure.
+// TestMonitorResize checks relative layout coordinates and the last
+// accepted layout after local validation or remote failure. Nothing is
+// redrawn before the server confirms a layout.
 func TestMonitorResize(t *testing.T) {
 	d := &Dispatcher{monitors: []MonitorRect{{}, {Primary: true}}}
 	s := &monitorSession{dispatcher: d, index: 1}
@@ -320,9 +324,6 @@ func TestMonitorResize(t *testing.T) {
 	if len(r.layouts) != 1 || !slices.Equal(r.layouts[0], want) {
 		t.Fatalf("initial layout got %+v, want %+v", r.layouts, want)
 	}
-	if !slices.Equal(r.refreshes, []MonitorRect{{X: 800, Width: 800, Height: 600}}) {
-		t.Fatalf("redraw got %+v", r.refreshes)
-	}
 	before := d.Monitors()
 	s.index = 0
 	if err := s.resizeDesktop(r, 65535, 600); err == nil || len(r.layouts) != 1 || !slices.Equal(d.Monitors(), before) {
@@ -332,8 +333,65 @@ func TestMonitorResize(t *testing.T) {
 	if err := s.resizeDesktop(r, 640, 480); !errors.Is(err, r.errResize) || len(r.layouts) != 2 {
 		t.Fatalf("failed resize attempts %d, err %v", len(r.layouts), err)
 	}
-	if !slices.Equal(d.Monitors(), before) || len(r.refreshes) != 1 {
+	if !slices.Equal(d.Monitors(), before) || len(r.refreshes) != 0 {
 		t.Fatalf("rejected resize changed monitors to %+v or refreshed %+v", d.Monitors(), r.refreshes)
+	}
+}
+
+// TestConfirmDesktop starts from two tabs of 320×240 and 400×300, the
+// second on the primary monitor, whose first tab asks for 360×240. The
+// tabs keep their places until the server confirms a desktop, and then
+// follow what it has of the layout. A pointer far to the right in each
+// tab shows its last column, and one far down its last row.
+func TestConfirmDesktop(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		w, h int // the confirmed desktop; 0 for none
+		want [2]MonitorRect
+	}{
+		{"pending", 0, 0, [2]MonitorRect{{Width: 320, Height: 240}, {X: 320, Width: 400, Height: 300}}},
+		{"applied", 760, 300, [2]MonitorRect{{Width: 360, Height: 240}, {X: 360, Width: 400, Height: 300}}},
+		{"not applied", 720, 300, [2]MonitorRect{{Width: 320, Height: 240}, {X: 320, Width: 400, Height: 300}}},
+		{"smaller", 640, 200, [2]MonitorRect{{Width: 360, Height: 200}, {X: 360, Width: 280, Height: 200}}},
+		{"larger", 1024, 768, [2]MonitorRect{{Width: 360, Height: 240}, {X: 360, Width: 400, Height: 300}}},
+		{"without the second monitor", 360, 240, [2]MonitorRect{{Width: 360, Height: 240}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := NewDispatcher(&rdp.Options{}, []MonitorRect{{Width: 320, Height: 240}, {Width: 400, Height: 300, Primary: true}},
+				slog.New(slog.DiscardHandler), rdp.KeyboardScancode, nil)
+			var r inputRecorder
+			s := &monitorSession{dispatcher: d}
+			if err := s.resizeDesktop(&r, 320, 240); err != nil {
+				t.Fatal(err)
+			}
+			d.confirmDesktop(720, 300)
+			if err := s.resizeDesktop(&r, 360, 240); err != nil {
+				t.Fatal(err)
+			}
+			if tt.w > 0 {
+				d.confirmDesktop(tt.w, tt.h)
+			}
+			for i, want := range tt.want {
+				got := d.visible(i)
+				if got.X != want.X || got.Width != want.Width || got.Height != want.Height {
+					t.Errorf("monitor %d shows %+v, want %+v", i, got, want)
+				}
+				r.wheels = 0
+				s.index = i
+				if err := s.handleInput(&r, []byte{3, 0xff, 0x7f, 0xff, 0x7f, 1, 0, 0}); err != nil {
+					t.Fatal(err)
+				}
+				if want.Width == 0 {
+					if r.wheels != 0 {
+						t.Errorf("a wheel turn on monitor %d, outside the desktop, arrived at (%d,%d)", i, r.x, r.y)
+					}
+					continue
+				}
+				if x, y := want.X+want.Width-1, want.Height-1; r.wheels != 1 || r.x != x || r.y != y {
+					t.Errorf("a wheel turn beyond monitor %d arrived at (%d,%d), want (%d,%d)", i, r.x, r.y, x, y)
+				}
+			}
+		})
 	}
 }
 

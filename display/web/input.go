@@ -123,7 +123,9 @@ func handleKey(client inputClient, payload []byte) error {
 	return client.SendKeyboardExtended(key, pressed, flags&pdu.KbdFlagsExtended != 0)
 }
 
-// handlePointer translates monitor-local coordinates at the time of input.
+// handlePointer translates monitor-local coordinates at the time of
+// input. They stay on the tab's part of the desktop, and a tab without
+// one sends nothing, so that no input reaches another monitor.
 func (s *monitorSession) handlePointer(client inputClient, payload []byte) error {
 	wheel := payload[0] == 0x03
 	if len(payload) < 7 || wheel && len(payload) < 8 {
@@ -133,10 +135,13 @@ func (s *monitorSession) handlePointer(client inputClient, payload []byte) error
 	y := int(binary.LittleEndian.Uint16(payload[3:5]))
 	if d := s.dispatcher; d != nil {
 		d.mu.Lock()
-		mon := d.monitors[s.index]
+		part := d.visible(s.index)
 		d.mu.Unlock()
-		x += mon.X
-		y += mon.Y
+		if part.Width == 0 {
+			return nil
+		}
+		x = part.X + min(x, part.Width-1)
+		y = part.Y + min(y, part.Height-1)
 	}
 	buttons := binary.LittleEndian.Uint16(payload[5:7])
 	var err error
@@ -158,8 +163,8 @@ func (s *monitorSession) handlePointer(client inputClient, payload []byte) error
 	return err
 }
 
-// resizeDesktop applies a local resize or updates the virtual desktop
-// and requests fresh pixels for the affected monitor.
+// resizeDesktop applies a local resize or requests a new layout of the
+// virtual desktop. The tabs are redrawn when the server confirms it.
 func (s *monitorSession) resizeDesktop(client inputClient, width, height int) error {
 	if width == 0 || height == 0 {
 		return nil
@@ -169,16 +174,12 @@ func (s *monitorSession) resizeDesktop(client inputClient, width, height int) er
 		return client.Resize(width, height)
 	}
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	layout, err := d.monitorLayout(s.index, width, height)
-	if err == nil {
-		err = d.resizeTopology(client, layout)
-	}
-	mon := d.monitors[s.index]
-	d.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	return client.RefreshRect(mon.X, mon.Y, mon.Width, mon.Height)
+	return d.resizeTopology(client, layout)
 }
 
 // microphonePCM validates the browser's interleaved S16LE packet before

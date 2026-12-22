@@ -808,6 +808,12 @@ func TestPageResize(t *testing.T) {
 			p.paint(470, 370, green)
 			p.expectFrame(472, 372, green, 472, 372)
 			p.expectFrame(302, 202, color.RGBA{A: 255}, 302, 202)
+			// The same size again, as after a reconnect, keeps the frame.
+			p.confirm(480, 380)
+			p.socket.out <- []byte{0x0E, 1}
+			waitFor(t, p.browserPage, "document.getElementById('overlay-text').textContent === 'Reconnecting...'")
+			p.socket.out <- []byte{0x0E, 0}
+			p.expectFrame(472, 372, green, 472, 372)
 
 			// Another scale changes the size of the frame on the page, not
 			// the session's position under the pointer.

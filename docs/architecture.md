@@ -70,6 +70,8 @@ Each [viewer tab](../display/web/session.go) has its own output queues.
 The dispatcher clips [paint updates](../display/web/paint.go) to each
 monitor. The [input handler](../display/web/input.go) translates pointer
 coordinates back to the virtual desktop using the current monitor position.
+A new layout moves the tabs only when the server confirms its desktop
+size. Each tab then gets the size of its own part of that desktop.
 
 ## Disconnection
 

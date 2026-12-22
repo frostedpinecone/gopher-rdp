@@ -751,6 +751,9 @@
   pending or after the server refuses it. A window resized during a
   reconnect gets its size once the session is back, and a change of only
   the display scale also requests a new size.
+- Each tab of a multi-display web session gets the size of its own
+  display after a resize, not the whole desktop's, and its pointer stays
+  on that display. Tabs move only once the server confirms a layout.
 
 ## Inherited upstream history
 

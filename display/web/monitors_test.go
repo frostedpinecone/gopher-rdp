@@ -265,6 +265,77 @@ func TestMonitorsSurviveRDPDrop(t *testing.T) {
 	}
 }
 
+// expectSize reads a tab's messages until one gives it the size w×h, and
+// fails on a larger one: no tab may show more than its own monitor.
+func expectSize(t *testing.T, tab net.Conn, w, h int) {
+	t.Helper()
+	for {
+		msg := nextMessage(t, tab, wsMsgResize)
+		gotW, gotH := int(binary.LittleEndian.Uint16(msg[1:])), int(binary.LittleEndian.Uint16(msg[3:]))
+		if gotW == w && gotH == h {
+			return
+		}
+		if gotW > w || gotH > h {
+			t.Fatalf("the tab got the size %dx%d, want %dx%d", gotW, gotH, w, h)
+		}
+	}
+}
+
+// TestMonitorsResize resizes the first of two tabs. Each tab hears the
+// size of its own monitor, on a reactivation that changes nothing and
+// after the new layout, which this server without a display channel gets
+// in a new connection. The second tab's pixels and pointer then follow
+// its monitor to the right, and the first tab's pointer stays in its own.
+func TestMonitorsResize(t *testing.T) {
+	srv := rdptest.Listen(t)
+	v := openMonitors(t, srv)
+	tab0 := v.attach(t, 0, 320, 240)
+	tabReady(t, srv.Next(t, 10*time.Second))
+	tab1 := v.attach(t, 1, 400, 300)
+	session := srv.Next(t, 10*time.Second)
+	tabReady(t, session)
+	expectSize(t, tab0, 320, 240)
+	expectSize(t, tab1, 400, 300)
+	waitConnected(t, tab0)
+	waitConnected(t, tab1)
+	if err := session.Raw.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	rdptest.Reactivate(t, session.TLS)
+	expectSize(t, tab0, 320, 240)
+	expectSize(t, tab1, 400, 300)
+	tabReady(t, session)
+
+	if err := sendClientFrame(tab0, wsBinary, []byte{0x04, 0x68, 1, 0xF0, 0}); err != nil {
+		t.Fatal(err)
+	}
+	session = srv.Next(t, 10*time.Second)
+	tabReady(t, session)
+	expectSize(t, tab0, 360, 240)
+	expectSize(t, tab1, 400, 300)
+	waitConnected(t, tab0)
+	waitConnected(t, tab1)
+	writeServer(t, session.TLS, rdptest.Frame(360+5, 7, 0xa1))
+	if x, y := nextBitmapAt(t, tab1); x != 5 || y != 7 {
+		t.Errorf("tab 1 drew at (%d, %d), want (5, 7)", x, y)
+	}
+	for _, move := range []struct {
+		tab  net.Conn
+		x    uint16
+		want int
+	}{{tab1, 10, 370}, {tab0, 500, 359}} {
+		msg := append(binary.LittleEndian.AppendUint16([]byte{0x02}, move.x), 20, 0, 0, 0x08)
+		if err := sendClientFrame(move.tab, wsBinary, msg); err != nil {
+			t.Fatal(err)
+		}
+		if x, y := clientUntilMouse(t, session); x != move.want || y != 20 {
+			t.Errorf("a move to (%d, 20) in a tab reached the server at (%d, %d), want (%d, 20)", move.x, x, y, move.want)
+		}
+	}
+	// A tab reopened in a smaller window still shows its whole monitor.
+	expectSize(t, v.attach(t, 1, 300, 200), 400, 300)
+}
+
 // TestMonitorsEndDuringRetry ends a session while the client retries a
 // lost connection, from the landing page or its disconnect link. The
 // tab is told, the client is closed and the session ends.

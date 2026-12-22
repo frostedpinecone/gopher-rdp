@@ -116,8 +116,8 @@
     "file": "display/web/input.go",
     "package": "./display/web",
     "run": "^TestViewerInput$",
-    "old": "x += mon.X",
-    "new": "x += 0 * mon.X"
+    "old": "x = part.X + min(",
+    "new": "x = min("
   },
   {
     "name": "Send an incomplete wheel packet",
@@ -196,8 +196,8 @@
     "file": "display/web/input.go",
     "package": "./display/web",
     "run": "^TestMonitorResize$",
-    "old": "return err\n\t}\n\treturn client.RefreshRect",
-    "new": "return nil\n\t}\n\treturn client.RefreshRect"
+    "old": "layout, err := d.monitorLayout(s.index, width, height)\n\tif err != nil {\n\t\treturn err",
+    "new": "layout, err := d.monitorLayout(s.index, width, height)\n\tif err != nil {\n\t\treturn nil"
   },
   {
     "name": "Use only the last monitor height",
@@ -390,5 +390,77 @@
     "run": "^TestCursorQueueKeepsNewest$",
     "old": "\tselect {\n\tcase <-s.cursorCh:\n\tdefault:\n\t}\n",
     "new": ""
+  },
+  {
+    "name": "Move the tabs before the server confirms the layout",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestConfirmDesktop$",
+    "old": "\t\td.pending = layout.placed()\n\t}\n\treturn err",
+    "new": "\t\td.active = layout.placed()\n\t}\n\treturn err"
+  },
+  {
+    "name": "Move the tabs when the server keeps its desktop",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestConfirmDesktop$",
+    "old": "d.pending.size() == d.desktop || d.active.size() != d.desktop",
+    "new": "true || d.active.size() != d.desktop"
+  },
+  {
+    "name": "Keep the old places on a desktop of another size",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestConfirmDesktop$",
+    "old": "d.pending.size() == d.desktop || d.active.size() != d.desktop",
+    "new": "d.pending.size() == d.desktop"
+  },
+  {
+    "name": "Show a monitor beyond the desktop's right edge",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestConfirmDesktop$",
+    "old": "min(m.Width, d.desktop.X-m.X)",
+    "new": "min(m.Width, math.MaxUint16)"
+  },
+  {
+    "name": "Show a monitor beyond the desktop's bottom edge",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestConfirmDesktop$",
+    "old": "min(m.Height, d.desktop.Y-m.Y)",
+    "new": "min(m.Height, math.MaxUint16)"
+  },
+  {
+    "name": "Send input from a tab outside the desktop",
+    "file": "display/web/input.go",
+    "package": "./display/web",
+    "run": "^TestConfirmDesktop$",
+    "old": "if part.Width == 0 {\n\t\t\treturn nil",
+    "new": "if part.Width < 0 {\n\t\t\treturn nil"
+  },
+  {
+    "name": "Give each tab the desktop's size",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestMonitorsResize$",
+    "old": "s.resize(parts[i].Width, parts[i].Height)",
+    "new": "s.resize(d.desktop.X, d.desktop.Y)"
+  },
+  {
+    "name": "Skip the redraw after a confirmed layout",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestMonitorsResize$",
+    "old": "\t\td.confirmDesktop(newW, newH)\n\t\tredraw()\n",
+    "new": "\t\td.confirmDesktop(newW, newH)\n"
+  },
+  {
+    "name": "Leave a reopened tab at its window's size",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestMonitorsResize$",
+    "old": "\td.sendSizes()\n\tif part.Width == 0 {",
+    "new": "\tif part.Width == 0 {"
   }
 ]

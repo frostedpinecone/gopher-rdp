@@ -2,6 +2,7 @@ package web
 
 import (
 	"fmt"
+	"image"
 	"log/slog"
 	"math"
 	"net"
@@ -35,16 +36,21 @@ type Dispatcher struct {
 	// callbacks take mu, and some run before Connect returns.
 	attachMu sync.Mutex
 	mu       sync.Mutex
-	monitors []MonitorRect
+	monitors []MonitorRect     // as last requested; Width 0 until a tab gives it
 	sessions []*monitorSession // indexed by monitor, nil if disconnected
-	client   *rdp.Client
-	opts     *rdp.Options
-	log      *slog.Logger
-	kbMode   rdp.KeyboardMode
-	watch    func(*rdp.Client) // sees the client before it connects
-	done     chan struct{}     // closed when RDP session ends
-	closed   bool
-	once     sync.Once
+	pending  desktopLayout     // requested, not confirmed yet; empty for none
+	active   desktopLayout     // places the tabs on the server's desktop
+	desktop  image.Point       // the size of the server's desktop
+	// sizeMu orders the sizes sent to tabs. It is taken before mu.
+	sizeMu sync.Mutex
+	client *rdp.Client
+	opts   *rdp.Options
+	log    *slog.Logger
+	kbMode rdp.KeyboardMode
+	watch  func(*rdp.Client) // sees the client before it connects
+	done   chan struct{}     // closed when RDP session ends
+	closed bool
+	once   sync.Once
 }
 
 // audioInBufMs returns the requested microphone buffer duration.
@@ -135,9 +141,66 @@ func (d *Dispatcher) registerCallbacks(client *rdp.Client) {
 		d.notifyViewers(browserControls.stopAudioInput)
 	})
 
+	redraw := redrawDesktop(client, d.log)
 	client.OnResize(func(newW, newH int) {
-		d.notifyViewers(func(b browserControls) { b.resize(newW, newH) })
+		d.confirmDesktop(newW, newH)
+		redraw()
 	})
+	watchRecovery(client, d.notifyViewers, d.confirmDesktop, redraw)
+}
+
+// confirmDesktop places the tabs on the server's desktop of size w×h and
+// tells each its own size. A desktop that kept the active layout's size,
+// and not the pending one's, means that the server has not applied the
+// pending layout, so the tabs stay where they are. On a desktop of any
+// other size, they show what it has of the latest layout.
+func (d *Dispatcher) confirmDesktop(w, h int) {
+	d.mu.Lock()
+	d.desktop = image.Pt(w, h)
+	if d.pending.rects != nil && (d.pending.size() == d.desktop || d.active.size() != d.desktop) {
+		d.active, d.pending = d.pending, desktopLayout{}
+	}
+	want := d.active.size()
+	d.mu.Unlock()
+	if want != image.Pt(w, h) {
+		d.log.Warn("server chose another desktop size than the monitor layout",
+			"width", w, "height", h, "layoutWidth", want.X, "layoutHeight", want.Y)
+	}
+	d.sendSizes()
+}
+
+// sendSizes tells each tab the size of its part of the desktop. A tab
+// whose monitor lies outside the desktop hears nothing.
+func (d *Dispatcher) sendSizes() {
+	d.sizeMu.Lock()
+	defer d.sizeMu.Unlock()
+	d.mu.Lock()
+	sessions := slices.Clone(d.sessions)
+	parts := make([]MonitorRect, len(sessions))
+	for i := range parts {
+		parts[i] = d.visible(i)
+	}
+	d.mu.Unlock()
+	for i, s := range sessions {
+		if s != nil && parts[i].Width > 0 {
+			s.resize(parts[i].Width, parts[i].Height)
+		}
+	}
+}
+
+// visible returns the part of a monitor that the server's desktop has,
+// or the zero rectangle if there is none. The caller holds d.mu.
+func (d *Dispatcher) visible(index int) MonitorRect {
+	if index >= len(d.active.rects) {
+		return MonitorRect{}
+	}
+	m := d.active.rects[index]
+	m.Width = min(m.Width, d.desktop.X-m.X)
+	m.Height = min(m.Height, d.desktop.Y-m.Y)
+	if m.Width <= 0 || m.Height <= 0 {
+		return MonitorRect{}
+	}
+	return m
 }
 
 // routeBitmaps clips a complete batch to each connected monitor.
@@ -148,14 +211,15 @@ func (d *Dispatcher) routeBitmaps(batch []bitmapMsg) {
 		if s == nil {
 			continue
 		}
-		var visible []bitmapMsg
+		part := d.visible(i)
+		var clipped []bitmapMsg
 		for _, msg := range batch {
-			if clipped, ok := clipBitmapToMonitor(msg, d.monitors[i]); ok {
-				visible = append(visible, clipped)
+			if c, ok := clipBitmapToMonitor(msg, part); ok {
+				clipped = append(clipped, c)
 			}
 		}
-		if len(visible) > 0 {
-			s.queueBitmaps(visible)
+		if len(clipped) > 0 {
+			s.queueBitmaps(clipped)
 		}
 	}
 }
@@ -207,7 +271,7 @@ func (d *Dispatcher) Attach(monitorIndex int, conn *wsConn, w, h int) error {
 		d.attachMu.Unlock()
 		return net.ErrClosed
 	}
-	monRect := d.monitors[monitorIndex]
+	part := d.visible(monitorIndex)
 	old := d.sessions[monitorIndex]
 	d.sessions[monitorIndex] = s
 	d.mu.Unlock()
@@ -216,8 +280,12 @@ func (d *Dispatcher) Attach(monitorIndex int, conn *wsConn, w, h int) error {
 		old.conn.shutdown(old.log, false)
 	}
 
-	// Request full redraw for this monitor's area.
-	if err := client.RefreshRect(monRect.X, monRect.Y, monRect.Width, monRect.Height); err != nil {
+	// The tab's window can have another size than the monitor. Tell it
+	// before its first frame, then request a full redraw of its area.
+	d.sendSizes()
+	if part.Width == 0 {
+		d.log.Warn("monitor lies outside the server's desktop", "monitor", monitorIndex)
+	} else if err := client.RefreshRect(part.X, part.Y, part.Width, part.Height); err != nil {
 		d.log.Debug("RefreshRect failed", "monitor", monitorIndex, "error", err)
 	}
 
@@ -282,11 +350,11 @@ func (d *Dispatcher) connect(layout desktopLayout) (*rdp.Client, error) {
 		d.watch(client)
 	}
 	d.registerCallbacks(client)
-	watchRecovery(client, d.notifyViewers, redrawDesktop(client, d.log))
 	d.mu.Lock()
 	closed := d.closed
 	if !closed {
 		d.client = client
+		d.pending = layout.placed()
 	}
 	d.mu.Unlock()
 	if closed {
@@ -302,12 +370,7 @@ func (d *Dispatcher) connect(layout desktopLayout) (*rdp.Client, error) {
 	copy(d.monitors, layout.rects)
 	d.mu.Unlock()
 	d.log.Info("RDP connected", "width", cfg.Width, "height", cfg.Height)
-	// The monitor rectangles stay as announced: a server that ignored
-	// the layout leaves no way to place them on its desktop.
-	if w, h := client.FramebufferDims(); w != int(layout.width) || h != int(layout.height) {
-		d.log.Warn("server chose another desktop size than the monitor layout",
-			"width", w, "height", h, "layoutWidth", layout.width, "layoutHeight", layout.height)
-	}
+	d.confirmDesktop(client.FramebufferDims())
 	go func() {
 		<-client.SessionDone()
 		d.Close()
@@ -320,6 +383,21 @@ type desktopLayout struct {
 	width, height uint16
 	rects         []MonitorRect
 	monitors      []disp.MonitorLayout
+}
+
+// size returns the size of the desktop that l spans.
+func (l desktopLayout) size() image.Point {
+	return image.Pt(int(l.width), int(l.height))
+}
+
+// placed returns l with the size it reserves for each monitor whose tab
+// has not given one yet.
+func (l desktopLayout) placed() desktopLayout {
+	l.rects = slices.Clone(l.rects)
+	for i, m := range l.monitors {
+		l.rects[i].Width, l.rects[i].Height = int(m.Width), int(m.Height)
+	}
+	return l
 }
 
 // monitorLayout validates the full desktop before publishing any change.
@@ -382,8 +460,8 @@ func (l desktopLayout) configs() []rdp.MonitorConfig {
 	return configs
 }
 
-// resizeTopology publishes new offsets only after the client accepts the
-// layout. The caller holds d.mu.
+// resizeTopology records the layout once the client accepts it. The tabs
+// move when the server confirms it. The caller holds d.mu.
 func (d *Dispatcher) resizeTopology(client inputClient, layout desktopLayout) error {
 	var err error
 	if len(layout.monitors) == 1 {
@@ -393,6 +471,7 @@ func (d *Dispatcher) resizeTopology(client inputClient, layout desktopLayout) er
 	}
 	if err == nil {
 		copy(d.monitors, layout.rects)
+		d.pending = layout.placed()
 	}
 	return err
 }

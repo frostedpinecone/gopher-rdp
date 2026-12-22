@@ -56,7 +56,7 @@ func NewWebHandler(client *rdp.Client, logger *slog.Logger, width, height int, k
 	mux := http.NewServeMux()
 	var tab currentTab
 	if client != nil {
-		watchRecovery(client, tab.tabs, redrawDesktop(client, log))
+		watchRecovery(client, tab.tabs, tab.resize, redrawDesktop(client, log))
 	}
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -174,7 +174,7 @@ func (v *autoViewer) setup(client *rdp.Client) {
 	if v.watch != nil {
 		v.watch(client)
 	}
-	watchRecovery(client, v.tab.tabs, redrawDesktop(client, v.log))
+	watchRecovery(client, v.tab.tabs, v.tab.resize, redrawDesktop(client, v.log))
 }
 
 // viewerRedirect includes input, audio and scaling preferences on first load.
