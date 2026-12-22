@@ -53,10 +53,6 @@ type childGame struct {
 	// Disconnect detection
 	disconnected atomic.Bool
 	terminated   atomic.Bool
-
-	// Hotkey state
-	initialW int // RDP resolution at startup (for fullscreen restore)
-	initialH int
 }
 
 // childAudio plays the broker's audio samples, set up with the first.
@@ -117,8 +113,6 @@ func RunChild() error {
 		height:       height,
 		rgbaBuf:      make([]byte, width*height*4),
 		stdout:       os.Stdout,
-		initialW:     width,
-		initialH:     height,
 	}
 	g.clip = newClipboardSync(logger, false, func(text string, _ []byte) error {
 		g.sendMsg(MsgChildClipboard, []byte(text))
@@ -396,7 +390,7 @@ func (g *childGame) Update() error {
 	g.clip.focusChanged(ebiten.IsFocused())
 	sink := brokerSink{g}
 	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
-		toggleFullscreen(g.initialW, g.initialH, ebiten.Monitor().DeviceScaleFactor())
+		toggleFullscreen()
 		g.log.Info("hotkey: fullscreen", "fullscreen", ebiten.IsFullscreen())
 	}
 	if pastePressed() {

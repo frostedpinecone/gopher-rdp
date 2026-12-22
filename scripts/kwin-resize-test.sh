@@ -3,14 +3,15 @@
 # Repository:    gopher-rdp
 # Path:          scripts/kwin-resize-test.sh
 # Last changed:  2026-12-22
-# Summary:       Drag a desktop viewer window's edge in a private KWin and check that it resizes.
+# Summary:       Drag a desktop viewer window's edge in a private KWin, toggle fullscreen and check its size.
 #
 # Description:
 #   Xvfb has no window manager, so the window tests cannot show how a window behaves while
 #   KWin resizes it. This starts headless Sway with a virtual pointer, KWin with Xwayland
 #   inside it and the viewer inside that, all with a private home, runtime directory and
 #   session bus. It drags the right edge by 120 pixels. The window must follow, keep its size
-#   after the release, and request that size once. The viewer is the package's test binary,
+#   after the release, and request that size once. F11 twice must then give the same size
+#   back. The viewer is the package's test binary,
 #   which runs a session viewer without a server. Logs and a screenshot stay in the folder it
 #   prints after a failure. Needs Go, sway, grim, kwin_wayland, Xwayland, dbus-run-session,
 #   xdotool, python3 and a GPU render node.
@@ -56,6 +57,14 @@ if [[ ${1:-} == --drive ]]; then # runs inside Sway, in the work folder
 	echo release >&9
 	sleep 1
 	echo "after $(size)"
+	x key --window "$window" a # the first key after a click can get lost
+	sleep 0.5
+	x key --window "$window" F11
+	sleep 1.2
+	echo "fullscreen $(size)"
+	x key --window "$window" F11
+	sleep 1.2
+	echo "restored $(size)"
 	grim "$work/screen.png" || true
 	swaymsg -q exit
 	exit
@@ -163,10 +172,10 @@ print(" ".join(sizes))
 PY
 )
 echo "requested ${requests:-nothing}"
-want=$'before 640x400\ndragged 760x400\nafter 760x400'
-if [[ $(<"$work/result") != "$want" || $requests != 760x400 ]]; then
-	echo "kwin-resize-test.sh: the window did not keep the dragged size; see $work" >&2
+want=$'before 640x400\ndragged 760x400\nafter 760x400\nfullscreen 1280x900\nrestored 760x400'
+if [[ $(<"$work/result") != "$want" || $requests != "760x400 1280x900 760x400" ]]; then
+	echo "kwin-resize-test.sh: the window did not keep the dragged size, or F11 did not restore it; see $work" >&2
 	exit 1
 fi
 rm -rf "${work:?}"
-echo "The window kept the dragged size."
+echo "The window kept the dragged size, also after fullscreen."

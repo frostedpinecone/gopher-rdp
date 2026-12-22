@@ -320,7 +320,7 @@ func TestSessionWindow(t *testing.T) {
 	c.checkRemoteShortcuts(msgSessionKey)
 	checkSessionMouse(c)
 	c.checkResizeRequests(msgSessionResize)
-	checkFullscreen(c, msgSessionResize, sessionTestW, sessionTestH)
+	checkFullscreen(c, msgSessionResize)
 	c.disconnect(false)
 }
 

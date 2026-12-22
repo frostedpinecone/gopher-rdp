@@ -764,16 +764,16 @@
     "file": "display/gui/child.go",
     "package": "./display/gui",
     "run": "^TestChildWindow$|^TestSessionWindow$",
-    "old": "\t\ttoggleFullscreen(g.initialW, g.initialH, ebiten.Monitor().DeviceScaleFactor())\n",
-    "new": "\t\ttoggleFullscreen(g.initialW, g.initialH, ebiten.Monitor().DeviceScaleFactor())\n\t\tsink.resize(ebiten.Monitor().Size())\n"
+    "old": "\t\ttoggleFullscreen()\n",
+    "new": "\t\ttoggleFullscreen()\n\t\tsink.resize(ebiten.Monitor().Size())\n"
   },
   {
-    "name": "Leave the window's size to the window manager after fullscreen",
+    "name": "Ask for a size of its own when leaving fullscreen",
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildWindow$|^TestSessionWindow$",
-    "old": "\t\tebiten.SetWindowSize(int(math.Round(float64(initialW)/scale)), int(math.Round(float64(initialH)/scale)))\n\t\treturn",
-    "new": "\t\t_ = math.Round(float64(initialW+initialH) / scale)\n\t\treturn"
+    "old": "func toggleFullscreen() { ebiten.SetFullscreen(!ebiten.IsFullscreen()) }",
+    "new": "func toggleFullscreen() {\n\tebiten.SetFullscreen(!ebiten.IsFullscreen())\n\tif !ebiten.IsFullscreen() {\n\t\tebiten.SetWindowSize(640, 400)\n\t}\n}"
   },
   {
     "name": "Show the window with its offer to synchronize resizes",

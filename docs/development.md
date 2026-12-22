@@ -112,8 +112,9 @@ just test-window -race
 
 Xvfb has no window manager. This check drags a viewer window's edge in
 KDE's KWin, started inside a private headless Sway, and requires the
-window to keep its new size. It needs sway, grim, kwin_wayland, Xwayland,
-xdotool, Python 3 and a GPU. The script's header says how it works.
+window to keep its new size, also after F11 twice. It needs sway, grim,
+kwin_wayland, Xwayland, xdotool, Python 3 and a GPU. The script's header
+says how it works.
 
 ```bash
 scripts/kwin-resize-test.sh

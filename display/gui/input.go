@@ -236,18 +236,12 @@ func wheelSteps(rest *float64, offset float64) int {
 	return steps
 }
 
-// toggleFullscreen enters fullscreen, or leaves it and asks for a window
-// of the session's initial size. The window manager has the last word on
-// the window's size, so resizeWatch requests the session size once the
-// window has it. scale converts logical to physical pixels.
-func toggleFullscreen(initialW, initialH int, scale float64) {
-	if ebiten.IsFullscreen() {
-		ebiten.SetFullscreen(false)
-		ebiten.SetWindowSize(int(math.Round(float64(initialW)/scale)), int(math.Round(float64(initialH)/scale)))
-		return
-	}
-	ebiten.SetFullscreen(true)
-}
+// toggleFullscreen enters or leaves fullscreen. Ebitengine gives the
+// window back the size and place it had before. The viewer asks for no
+// size of its own: Ebitengine puts the window in the desktop's top left
+// corner for a moment, and KWin can cut a size requested then to fit the
+// screen there. resizeWatch requests the session size afterwards.
+func toggleFullscreen() { ebiten.SetFullscreen(!ebiten.IsFullscreen()) }
 
 // resizeWatch turns changes of a window's size into session resizes,
 // sent once the size has held for resizeDebounce.

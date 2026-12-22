@@ -115,7 +115,7 @@ viewer processes.
 | Shortcut | Action |
 | --- | --- |
 | Right Ctrl+F4 | Disconnect the session. In a multi-monitor session this closes all viewer windows. It also closes the dialog about a lost or ended connection. |
-| F11 | Toggle fullscreen for the focused window. Leaving fullscreen asks for the initial window size. The resolution follows the size the window gets. |
+| F11 | Toggle fullscreen for the focused window. Leaving fullscreen gives the window back the size it had before. The resolution follows the size the window gets. |
 | Ctrl+V | With clipboard sharing enabled, offer the local clipboard to the remote desktop if it changed since it was last shared, and send V only after the server takes it, waiting at most a quarter of a second. A single window offers the text and the image of one copy together; multiple windows share text. A window also offers a changed local clipboard when it gains the focus, so pasting from the remote desktop's menus works too. |
 | Ctrl+Shift+R | Redraw the single viewer window from its local framebuffer. |
 | Ctrl+Shift+D | Save diagnostic images in the current working directory in single-window mode. |

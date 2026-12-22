@@ -233,10 +233,6 @@ type game struct {
 	// pixel, which LayoutF finds and the dialog is drawn at.
 	viewScale float64
 
-	// Hotkey state
-	initialW int // RDP resolution at startup (for fullscreen restore)
-	initialH int
-
 	// DPR / scaling options
 	noDPR       bool // skip DPR scaling (RDP at logical resolution)
 	interpolate bool // use bilinear interpolation instead of nearest-neighbor
@@ -286,8 +282,6 @@ func newGame(client *rdp.Client, opts *rdp.Options, width, height int) *game {
 		width:        width,
 		height:       height,
 		rgbaBuf:      make([]byte, width*height*4),
-		initialW:     width,
-		initialH:     height,
 		viewScale:    1,
 		noDPR:        opts.NoDPR,
 		interpolate:  opts.Interpolate,
@@ -652,7 +646,7 @@ func (g *game) Update() error {
 		g.clip.syncLocal()
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
-		toggleFullscreen(g.initialW, g.initialH, g.scale())
+		toggleFullscreen()
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "hotkey: fullscreen",
 			slog.Bool("fullscreen", ebiten.IsFullscreen()))
 	}

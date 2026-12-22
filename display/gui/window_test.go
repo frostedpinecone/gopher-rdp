@@ -102,7 +102,7 @@ func TestChildWindow(t *testing.T) {
 	checkMouse(c)
 	checkDrag(c)
 	checkResize(c)
-	checkFullscreen(c, MsgChildResize, windowW, windowH)
+	checkFullscreen(c, MsgChildResize)
 	checkDisconnect(c)
 }
 
@@ -467,11 +467,11 @@ func checkResize(c *windowChild) {
 	})
 }
 
-// checkFullscreen switches a window of 360×260 to fullscreen and back
-// with F11, then to 360×260 again. The window has no window manager, so
-// it gets the screen's size and then its initial one, and each size is
-// requested once in a message of the given kind.
-func checkFullscreen(c *windowChild, kind byte, initialW, initialH uint16) {
+// checkFullscreen switches a window that was resized to 360×260 to
+// fullscreen and back with F11. It gets the screen's size and then
+// 360×260 again, not its initial size, and each size is requested once in
+// a message of the given kind.
+func checkFullscreen(c *windowChild, kind byte) {
 	c.t.Helper()
 	screen := strings.Fields(c.run("getdisplaygeometry"))
 	if len(screen) != 2 {
@@ -482,7 +482,7 @@ func checkFullscreen(c *windowChild, kind byte, initialW, initialH uint16) {
 	if err := errors.Join(errW, errH); err != nil {
 		c.t.Fatal(err)
 	}
-	for _, size := range [][2]uint16{{uint16(screenW), uint16(screenH)}, {initialW, initialH}} {
+	for _, size := range [][2]uint16{{uint16(screenW), uint16(screenH)}, {360, 260}} {
 		c.focus()
 		c.drain()
 		start := time.Now()
@@ -493,9 +493,6 @@ func checkFullscreen(c *windowChild, kind byte, initialW, initialH uint16) {
 		}
 		c.answerResize(kind, size[0], size[1])
 	}
-	c.run("windowsize", c.window, "360", "260")
-	c.expect(kind, le16(360, 260))
-	c.answerResize(kind, 360, 260)
 }
 
 // answerResize confirms a w×h session to a child viewer as the broker

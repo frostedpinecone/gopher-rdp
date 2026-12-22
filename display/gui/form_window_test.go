@@ -123,6 +123,8 @@ func TestConnectFormWindow(t *testing.T) {
 	if err := c.wait(); err != nil {
 		c.t.Fatalf("after Escape: %v", err)
 	}
+	// The display would repeat a held key into the next test's window.
+	c.run("keyup", "Escape")
 }
 
 // TestConnectFormSuccessWindow submits the connection form to a stand-in
