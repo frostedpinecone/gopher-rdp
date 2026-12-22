@@ -115,8 +115,9 @@ parallel LPT1:/dev/lp0
 smartcard
 ```
 
-On Linux, cancelling a serial read or write can discard queued bytes.
-Use a test device if losing that data would matter.
+A remote program can cancel its serial reads and writes without losing
+data: bytes that have arrived stay for its next read. They are discarded
+only when it asks for that.
 
 On Linux and macOS, the smartcard backend uses pcsc-lite. The default
 socket is `/var/run/pcscd/pcscd.comm`. Supply another socket with

@@ -11,7 +11,7 @@ standard library. The optional desktop viewer uses [Ebitengine](https://ebitengi
 
 **Keywords/tags** · Go, RDP, remote desktop, WebSocket, Ebitengine, device redirection
 
-**Status** · This fork has critical issues in [device redirection](docs/device-redirection.md)
+**Status** · This fork has known issues in [device redirection](docs/device-redirection.md)
 that can cause data loss. Use the experimental viewers with disposable data.
 
 ## Quick start

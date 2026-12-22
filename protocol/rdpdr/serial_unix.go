@@ -8,6 +8,8 @@ import (
 	"io"
 	"math"
 	"os"
+	"slices"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -87,18 +89,14 @@ const (
 	msrDCDOn  = 0x80
 )
 
-// Windows SERIAL_PURGE flags.
-const (
-	serialPurgeTxAbort = 0x00000001
-	serialPurgeRxAbort = 0x00000002
-	serialPurgeTxClear = 0x00000004
-	serialPurgeRxClear = 0x00000008
-)
-
 // SerialDevice represents a redirected serial port.
 type SerialDevice struct {
 	port
 	serialState
+
+	reading sync.Mutex // held by the read that is using the port; taken before mu
+	sending sync.Mutex // held by the write that is using the port; taken before mu
+	unread  []byte     // bytes an aborted read had taken, for the next one; guarded by mu
 }
 
 // sysIoctl runs an ioctl request on fd with arg.
@@ -152,7 +150,7 @@ func (s *SerialDevice) openPort() (uintptr, error) {
 		return invalidPortHandle, err
 	}
 	resetTermios(fd)
-	s.file = os.NewFile(uintptr(fd), s.path)
+	s.file, s.unread = os.NewFile(uintptr(fd), s.path), nil
 	return uintptr(fd), nil
 }
 
@@ -161,7 +159,8 @@ func (s *SerialDevice) openPort() (uintptr, error) {
 func applyTimeouts(uintptr, serialTimeouts) error { return nil }
 
 // timedRead reads into buf as the server's timeouts say, and before it
-// has set any, returns what arrives once at least one byte has.
+// has set any, returns what arrives once at least one byte has. Reads take
+// turns, since a file has one read deadline.
 func (s *SerialDevice) timedRead(ph portHandle, buf []byte) (int, uint32) {
 	s.mu.Lock()
 	t, set := parseTimeouts(s.timeouts), s.timeoutsSet
@@ -173,42 +172,96 @@ func (s *SerialDevice) timedRead(ph portHandle, buf []byte) (int, uint32) {
 	if set {
 		plan = t.readPlan(length32(buf))
 	}
-	if plan.immediate {
-		n, err := syscall.Read(int(ph.fd), buf)
-		switch {
-		case errors.Is(err, syscall.EAGAIN):
-			return 0, StatusSuccess
-		case err != nil:
+	s.reading.Lock()
+	defer s.reading.Unlock()
+	got, ok := s.takeUnread(ph, buf)
+	switch {
+	case !ok:
+		return 0, StatusCancelled
+	case plan.immediate:
+		n, err := syscall.Read(int(ph.fd), buf[got:])
+		if err != nil && !errors.Is(err, syscall.EAGAIN) && got == 0 {
 			return 0, StatusUnsuccessful
 		}
-		return max(n, 0), StatusSuccess
+		return got + max(n, 0), StatusSuccess
+	case plan.firstByte && got > 0:
+		return got, StatusSuccess
 	}
-	return readWithin(ph.file, buf, plan)
+	return s.readWithin(ph, buf, got, plan)
 }
 
-// readWithin reads into buf until it is full, a limit of plan passes, or,
-// with firstByte, anything has arrived. A passed limit completes the read
-// with STATUS_TIMEOUT and the bytes read so far, as the Windows serial
-// driver does.
-func readWithin(f *os.File, buf []byte, plan readPlan) (int, uint32) {
+// takeUnread moves bytes an aborted read left behind into buf and returns
+// their number, or false when an abort has retired the read on ph.
+func (s *SerialDevice) takeUnread(ph portHandle, buf []byte) (int, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ph.readAborts != s.readAborts {
+		return 0, false
+	}
+	if ph.file != s.file {
+		return 0, true // the port closed; reading the old file fails
+	}
+	n := copy(buf, s.unread)
+	s.unread = s.unread[n:]
+	return n, true
+}
+
+// startRead sets the deadline for the next bytes of a read on ph. It
+// returns StatusCancelled when an abort has retired the read, whose
+// deadline then stays passed.
+func (s *SerialDevice) startRead(ph portHandle, deadline time.Time) uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ph.readAborts != s.readAborts {
+		return StatusCancelled
+	}
+	if err := ph.file.SetReadDeadline(deadline); err != nil {
+		return StatusUnsuccessful
+	}
+	return StatusSuccess
+}
+
+// endRead returns the result of a read on ph whose deadline passed with
+// data in its buffer: STATUS_TIMEOUT and the data, or when an abort made
+// it pass, STATUS_CANCELLED, with the data kept for the next read.
+func (s *SerialDevice) endRead(ph portHandle, data []byte) (int, uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ph.readAborts == s.readAborts {
+		return len(data), StatusTimeout
+	}
+	if ph.file == s.file {
+		s.unread = slices.Concat(data, s.unread)
+	}
+	return 0, StatusCancelled
+}
+
+// readWithin reads into buf, which already holds got bytes, until it is
+// full, a limit of plan passes, or, with firstByte, anything has arrived.
+// A passed limit completes the read with STATUS_TIMEOUT and the bytes read
+// so far, as the Windows serial driver does.
+func (s *SerialDevice) readWithin(ph portHandle, buf []byte, got int, plan readPlan) (int, uint32) {
 	var total time.Time
 	if plan.total > 0 {
 		total = time.Now().Add(plan.total)
 	}
-	got := 0
 	for got < len(buf) {
 		deadline := total
 		if next := time.Now().Add(plan.interval); got > 0 && plan.interval > 0 && (deadline.IsZero() || next.Before(deadline)) {
 			deadline = next
 		}
-		if err := f.SetReadDeadline(deadline); err != nil {
+		switch s.startRead(ph, deadline) {
+		case StatusSuccess:
+		case StatusCancelled:
+			return s.endRead(ph, buf[:got])
+		default:
 			return got, StatusUnsuccessful
 		}
-		n, err := f.Read(buf[got:])
+		n, err := ph.file.Read(buf[got:])
 		got += n
 		switch {
 		case errors.Is(err, os.ErrDeadlineExceeded):
-			return got, StatusTimeout
+			return s.endRead(ph, buf[:got])
 		case errors.Is(err, io.EOF):
 			return got, StatusSuccess
 		case err != nil && got == 0:
@@ -221,30 +274,50 @@ func readWithin(f *os.File, buf []byte, plan readPlan) (int, uint32) {
 }
 
 // timedWrite writes data within the server's write limit, if it set one,
-// and completes a write the limit cut short with STATUS_TIMEOUT.
+// and completes a write the limit cut short with STATUS_TIMEOUT, or one an
+// abort cut short with STATUS_CANCELLED. Both return the count written.
 func (s *SerialDevice) timedWrite(ph portHandle, data []byte) (int, uint32) {
-	s.mu.Lock()
-	t, set := parseTimeouts(s.timeouts), s.timeoutsSet
-	s.mu.Unlock()
-	f := ph.file
-	if f == nil {
+	if ph.file == nil {
 		return 0, StatusUnsuccessful
 	}
-	var deadline time.Time
-	if limit := t.writeLimit(length32(data)); set && limit > 0 {
-		deadline = time.Now().Add(limit)
+	s.sending.Lock()
+	defer s.sending.Unlock()
+	if status := s.startWrite(ph, data); status != StatusSuccess {
+		return 0, status
 	}
-	if err := f.SetWriteDeadline(deadline); err != nil {
-		return 0, StatusUnsuccessful
-	}
-	n, err := f.Write(data)
+	n, err := ph.file.Write(data)
 	switch {
 	case errors.Is(err, os.ErrDeadlineExceeded):
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if ph.writeCancels != s.writeCancels {
+			return n, StatusCancelled
+		}
 		return n, StatusTimeout
 	case err != nil && n == 0:
 		return 0, StatusUnsuccessful
 	}
 	return n, StatusSuccess
+}
+
+// startWrite sets the deadline for writing data on ph. It returns
+// StatusCancelled when an abort has retired the write.
+func (s *SerialDevice) startWrite(ph portHandle, data []byte) uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ph.writeCancels != s.writeCancels {
+		return StatusCancelled
+	}
+	var deadline time.Time
+	if s.timeoutsSet {
+		if limit := parseTimeouts(s.timeouts).writeLimit(length32(data)); limit > 0 {
+			deadline = time.Now().Add(limit)
+		}
+	}
+	if err := ph.file.SetWriteDeadline(deadline); err != nil {
+		return StatusUnsuccessful
+	}
+	return StatusSuccess
 }
 
 // resetTermios sets the terminal to 9600/8N1 raw mode, reading at least
@@ -636,22 +709,67 @@ func handflow(t *syscall.Termios) (controlHS, flowReplace uint32) {
 	return controlHS, flowReplace
 }
 
-// ioctlPurge discards received data, data not yet sent, or both, as the
-// SERIAL_PURGE flags ask.
+// ioctlPurge ends the reads or writes in progress and waiting, discards
+// received data or data not yet sent, or any of these, as the SERIAL_PURGE
+// flags ask.
 func (s *SerialDevice) ioctlPurge(h *Handler, req *IORequest, input []byte, fd int) {
 	if len(input) < 4 {
 		replyZeroed(h, req, StatusInvalidParameter, lengthField)
 		return
 	}
 	flags := binary.LittleEndian.Uint32(input[0:4])
-	var errIn, errOut error
-	if flags&(serialPurgeRxAbort|serialPurgeRxClear) != 0 {
-		errIn = sysIoctl(fd, tcFlsh, tciflush)
+	replyResult(h, req, errors.Join(
+		s.purgeReads(fd, flags&serialPurgeRxAbort != 0, flags&serialPurgeRxClear != 0),
+		s.purgeWrites(fd, flags&serialPurgeTxAbort != 0, flags&serialPurgeTxClear != 0)))
+}
+
+// aborted is a deadline that has passed, which ends the read or write
+// waiting on a file.
+var aborted = time.Unix(1, 0)
+
+// purgeReads ends the port's reads with abort and discards received data
+// with clear. An abort waits for the read in progress to stop, so that it
+// takes no later byte and a clear also covers what it had taken.
+func (s *SerialDevice) purgeReads(fd int, abort, clearData bool) error {
+	if abort {
+		s.mu.Lock()
+		s.readAborts++
+		err := s.file.SetReadDeadline(aborted)
+		s.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		s.reading.Lock()
+		defer s.reading.Unlock()
 	}
-	if flags&(serialPurgeTxAbort|serialPurgeTxClear) != 0 {
-		errOut = sysIoctl(fd, tcFlsh, tcoflush)
+	if !clearData {
+		return nil
 	}
-	replyResult(h, req, errors.Join(errIn, errOut))
+	s.mu.Lock()
+	s.unread = nil
+	s.mu.Unlock()
+	return sysIoctl(fd, tcFlsh, tciflush)
+}
+
+// purgeWrites ends the port's writes with abort and discards data not yet
+// sent with clear. An abort waits for the write in progress to stop, so
+// that it adds nothing after a clear.
+func (s *SerialDevice) purgeWrites(fd int, abort, clearData bool) error {
+	if abort {
+		s.mu.Lock()
+		s.writeCancels++
+		err := s.file.SetWriteDeadline(aborted)
+		s.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		s.sending.Lock()
+		defer s.sending.Unlock()
+	}
+	if !clearData {
+		return nil
+	}
+	return sysIoctl(fd, tcFlsh, tcoflush)
 }
 
 // ioctlGetModemStatus returns the CTS, DSR, ring and carrier lines as
@@ -694,13 +812,17 @@ func (s *SerialDevice) ioctlGetDTRRTS(h *Handler, req *IORequest, fd int) {
 
 // ioctlGetCommStatus returns a SERIAL_STATUS: Errors, HoldReasons,
 // AmountInInQueue, AmountInOutQueue, EofReceived and WaitForImmediate,
-// 18 bytes, with the queue sizes the kernel reports.
+// 18 bytes, with the queue sizes the kernel reports and the bytes an
+// aborted read left behind.
 func (s *SerialDevice) ioctlGetCommStatus(h *Handler, req *IORequest, fd int) {
 	inQueue, errIn := ioctlGetInt(fd, tiocInQ)
 	outQueue, errOut := ioctlGetInt(fd, tiocOutQ)
 	if errIn != nil || errOut != nil {
 		inQueue, outQueue = 0, 0
 	}
+	s.mu.Lock()
+	inQueue += len(s.unread)
+	s.mu.Unlock()
 	status := binary.LittleEndian.AppendUint32(make([]byte, 8), queueBytes(inQueue))
 	status = append(binary.LittleEndian.AppendUint32(status, queueBytes(outQueue)), 0, 0)
 	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, withLength(status))

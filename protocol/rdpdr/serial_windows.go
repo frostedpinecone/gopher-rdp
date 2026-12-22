@@ -312,8 +312,14 @@ func (s *SerialDevice) signalIOCTL(h *Handler, req *IORequest, ioctl uint32, inp
 			replyZeroed(h, req, StatusInvalidParameter, lengthField)
 			break
 		}
+		flags := binary.LittleEndian.Uint32(input[0:4])
+		if flags&serialPurgeTxAbort != 0 {
+			s.mu.Lock()
+			s.writeCancels++ // the writes the driver does not have yet
+			s.mu.Unlock()
+		}
 		// SERIAL_PURGE flags are PurgeComm's.
-		replyResult(h, req, purgeComm(handle, binary.LittleEndian.Uint32(input[0:4])))
+		replyResult(h, req, purgeComm(handle, flags))
 	case ioctlSerialGetModemStatus:
 		msr, err := getCommModemStatus(handle)
 		if err != nil {

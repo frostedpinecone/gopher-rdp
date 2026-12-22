@@ -30,7 +30,10 @@ writes itself, with the same code on macOS, not tried there; on Windows
 it hands them to the serial driver, which has only been compiled. A
 port's writes wait in a queue of their own, so a device that stops
 taking data holds up only that port, and closing the port ends the
-write in progress. A parallel device that Go's poller cannot wait on
+write in progress. When a remote program cancels its serial reads or
+writes, the client ends them and keeps the received data unless it is
+also told to discard it. On Windows, the serial driver does this, which
+has only been compiled. A parallel device that Go's poller cannot wait on
 keeps a write that has started until the device takes the data or fails
 it. On Windows, closing a port cancels its pending I/O first, which has
 only been compiled.

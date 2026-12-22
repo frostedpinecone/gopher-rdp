@@ -33,16 +33,21 @@ type port struct {
 	file *os.File // owns fd when set, so that reads and writes can wait with deadlines
 
 	// The write queue, which one goroutine at a time runs in order.
-	closes  uint64        // how often the port closed, so that a write queued for one open never reaches the next
-	writes  []queuedWrite // writes waiting for the port, oldest first
-	queued  int           // bytes the waiting writes hold
-	writing bool          // a goroutine is running the queue
+	writeCancels uint64        // how often the port closed or its writes were aborted, which retires the writes queued before
+	writes       []queuedWrite // writes waiting for the port, oldest first
+	queued       int           // bytes the waiting writes hold
+	writing      bool          // a goroutine is running the queue
+
+	readAborts uint64 // how often the port's reads were aborted, which retires the reads started before
 }
 
 // portHandle is an open port's handle as a request found it.
 type portHandle struct {
 	fd   uintptr
 	file *os.File // owns fd when set
+
+	readAborts   uint64 // the port's readAborts then
+	writeCancels uint64 // the port's writeCancels then
 }
 
 // read reads from the port, through its file when it has one.
@@ -63,13 +68,13 @@ func (ph portHandle) write(data []byte) (int, error) {
 
 // queuedWrite is a write waiting in a port's queue.
 type queuedWrite struct {
-	h          *Handler
-	deviceID   uint32
-	completion uint32
-	closes     uint64                                 // the port's closes when it was queued
-	data       []byte                                 // the queue's own copy
-	write      func(portHandle, []byte) (int, uint32) // writes data and returns the count and status
-	immediate  bool                                   // an IMMEDIATE_CHAR, answered as an IOCTL
+	h            *Handler
+	deviceID     uint32
+	completion   uint32
+	writeCancels uint64                                 // the port's writeCancels when it was queued
+	data         []byte                                 // the queue's own copy
+	write        func(portHandle, []byte) (int, uint32) // writes data and returns the count and status
+	immediate    bool                                   // an IMMEDIATE_CHAR, answered as an IOCTL
 }
 
 // answer completes the write: a DR_WRITE_RSP with the count written and
@@ -79,7 +84,7 @@ func (w *queuedWrite) answer(written int, status uint32) {
 	switch {
 	case w.immediate:
 		replyZeroed(w.h, req, status, lengthField)
-	case status != StatusSuccess && status != StatusTimeout:
+	case status != StatusSuccess && status != StatusTimeout && status != StatusCancelled:
 		replyZeroed(w.h, req, status, lengthAndPadding)
 	default:
 		w.h.sendIOCompletion(w.deviceID, w.completion, status,
@@ -102,7 +107,12 @@ func (p *port) Name() string { return p.name }
 func (p *port) handle() (portHandle, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return portHandle{p.fd, p.file}, p.fd != invalidPortHandle
+	return p.current(), p.fd != invalidPortHandle
+}
+
+// current returns the port's handle as it is now. Caller holds p.mu.
+func (p *port) current() portHandle {
+	return portHandle{fd: p.fd, file: p.file, readAborts: p.readAborts, writeCancels: p.writeCancels}
 }
 
 // create answers IRP_MJ_CREATE: it opens the port with open unless it is
@@ -132,7 +142,7 @@ func (p *port) Close() {
 	p.mu.Lock()
 	fd, file := p.fd, p.file
 	p.fd, p.file = invalidPortHandle, nil
-	p.closes++
+	p.writeCancels++
 	p.mu.Unlock()
 	if fd == invalidPortHandle {
 		return
@@ -228,7 +238,7 @@ func (p *port) queueWrite(w queuedWrite, first bool) uint32 {
 			slog.Int("writes", len(p.writes)), slog.Int("bytes", p.queued))
 		return StatusInsufficientResources
 	}
-	w.closes = p.closes
+	w.writeCancels = p.writeCancels
 	if first {
 		p.writes = slices.Insert(p.writes, 0, w)
 	} else {
@@ -243,8 +253,8 @@ func (p *port) queueWrite(w queuedWrite, first bool) uint32 {
 }
 
 // runWrites writes the queued writes in order and answers each, until
-// the queue is empty. A write queued before the port last closed is
-// answered with STATUS_CANCELLED instead.
+// the queue is empty. A write queued before the port last closed or had
+// its writes aborted is answered with STATUS_CANCELLED instead.
 func (p *port) runWrites() {
 	for {
 		p.mu.Lock()
@@ -257,7 +267,7 @@ func (p *port) runWrites() {
 		p.writes[0] = queuedWrite{} // drop the queue's hold on the data
 		p.writes = p.writes[1:]
 		p.queued -= len(w.data)
-		ph, current := portHandle{p.fd, p.file}, w.closes == p.closes && p.fd != invalidPortHandle
+		ph, current := p.current(), w.writeCancels == p.writeCancels && p.fd != invalidPortHandle
 		p.mu.Unlock()
 		if !current {
 			w.answer(0, StatusCancelled)

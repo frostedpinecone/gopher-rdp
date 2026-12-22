@@ -164,8 +164,8 @@
     "file": "protocol/rdpdr/serial_unix.go",
     "package": "./protocol/rdpdr",
     "run": "^TestSerialPurge$",
-    "old": "\t\terrIn = sysIoctl(fd, tcFlsh, tciflush)",
-    "new": "\t\terrIn = sysIoctl(fd, tcFlsh, tcoflush)"
+    "old": "\treturn sysIoctl(fd, tcFlsh, tciflush)",
+    "new": "\treturn sysIoctl(fd, tcFlsh, tcoflush)"
   },
   {
     "name": "Report the output queue as the input queue",
@@ -300,8 +300,8 @@
     "file": "protocol/rdpdr/serial_unix.go",
     "package": "./protocol/rdpdr",
     "run": "^(TestSerialReadTotalTimeout|TestSerialReadPartialInput|TestSerialReadIntervalTimeout|TestSerialImmediateRead|TestSerialReadFirstByte|TestSerialReadWithoutLimits|TestSerialWriteTimeout|TestSerialTimeoutsRefused)$",
-    "old": "\t\tcase errors.Is(err, os.ErrDeadlineExceeded):\n\t\t\treturn got, StatusTimeout",
-    "new": "\t\tcase errors.Is(err, os.ErrDeadlineExceeded):\n\t\t\treturn got, StatusSuccess"
+    "old": "\t\treturn len(data), StatusTimeout",
+    "new": "\t\treturn len(data), StatusSuccess"
   },
   {
     "name": "Apply the gap before the first byte",
@@ -316,8 +316,8 @@
     "file": "protocol/rdpdr/serial_unix.go",
     "package": "./protocol/rdpdr",
     "run": "^(TestSerialReadTotalTimeout|TestSerialReadPartialInput|TestSerialReadIntervalTimeout|TestSerialImmediateRead|TestSerialReadFirstByte|TestSerialReadWithoutLimits|TestSerialWriteTimeout|TestSerialTimeoutsRefused)$",
-    "old": "\tif limit := t.writeLimit(length32(data)); set && limit > 0 {",
-    "new": "\tif limit := t.writeLimit(length32(data)); false && set && limit > 0 {"
+    "old": "limit > 0 {\n\t\t\tdeadline = time.Now().Add(limit)",
+    "new": "false && limit > 0 {\n\t\t\tdeadline = time.Now().Add(limit)"
   },
   {
     "name": "Return a read on its first byte without a plan saying so",
@@ -340,7 +340,7 @@
     "file": "protocol/rdpdr/port.go",
     "package": "./protocol/rdpdr",
     "run": "^TestPortWriteReopen$",
-    "old": "w.closes == p.closes && p.fd != invalidPortHandle",
+    "old": "w.writeCancels == p.writeCancels && p.fd != invalidPortHandle",
     "new": "p.fd != invalidPortHandle"
   },
   {
@@ -348,8 +348,8 @@
     "file": "protocol/rdpdr/port.go",
     "package": "./protocol/rdpdr",
     "run": "^TestPortWriteReopen$",
-    "old": "\tp.closes++\n",
-    "new": "\t_ = p.closes\n"
+    "old": "\tp.writeCancels++\n",
+    "new": "\t_ = p.writeCancels\n"
   },
   {
     "name": "Queue writes past the count limit",
@@ -438,5 +438,205 @@
     "run": "^TestParallelBlockingFallback$",
     "old": "syscall.SetNonblock(fd, false)",
     "new": "syscall.SetNonblock(fd, true)"
+  },
+  {
+    "name": "Discard received data on a receive abort",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortKeepsInput$",
+    "old": "flags&serialPurgeRxClear != 0),",
+    "new": "flags&(serialPurgeRxClear|serialPurgeRxAbort) != 0),"
+  },
+  {
+    "name": "Leave reads waiting on a receive abort",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortEndsReads$",
+    "old": "s.purgeReads(fd, flags&serialPurgeRxAbort != 0,",
+    "new": "s.purgeReads(fd, false,"
+  },
+  {
+    "name": "Abort reads on a receive clear",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialPurgeLeavesReads$",
+    "old": "s.purgeReads(fd, flags&serialPurgeRxAbort != 0,",
+    "new": "s.purgeReads(fd, flags&(serialPurgeRxAbort|serialPurgeRxClear) != 0,"
+  },
+  {
+    "name": "Abort reads on a transmit abort",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialPurgeLeavesReads$",
+    "old": "s.purgeReads(fd, flags&serialPurgeRxAbort != 0,",
+    "new": "s.purgeReads(fd, flags&(serialPurgeRxAbort|serialPurgeTxAbort) != 0,"
+  },
+  {
+    "name": "Count no read abort",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortEndsReads$",
+    "old": "\t\ts.readAborts++\n",
+    "new": ""
+  },
+  {
+    "name": "Leave a read's deadline alone on an abort",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortEndsReads$",
+    "old": "\t\terr := s.file.SetReadDeadline(aborted)\n",
+    "new": "\t\tvar err error\n"
+  },
+  {
+    "name": "Let a retired read set its deadline",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortBeforeStart$",
+    "old": "\tif ph.readAborts != s.readAborts {\n\t\treturn StatusCancelled",
+    "new": "\tif false && ph.readAborts != s.readAborts {\n\t\treturn StatusCancelled"
+  },
+  {
+    "name": "Let a retired read take what an aborted one left",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortReturnsPartialInput$/^short_read$",
+    "old": "\tif ph.readAborts != s.readAborts {\n\t\treturn 0, false",
+    "new": "\tif false && ph.readAborts != s.readAborts {\n\t\treturn 0, false"
+  },
+  {
+    "name": "Drop what an aborted read had taken",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortReturnsPartialInput$/^short_read$",
+    "old": "s.unread = slices.Concat(data, s.unread)",
+    "new": "s.unread = slices.Concat(data[:0], s.unread)"
+  },
+  {
+    "name": "Return what an aborted read left twice",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortReturnsPartialInput$/^short_read$",
+    "old": "\ts.unread = s.unread[n:]\n",
+    "new": ""
+  },
+  {
+    "name": "Wait for more after an aborted read's bytes in first-byte mode",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortReturnsPartialInput$/^first_byte_read$",
+    "old": "case plan.firstByte && got > 0:",
+    "new": "case false && plan.firstByte && got > 0:"
+  },
+  {
+    "name": "Leave an aborted read's bytes out of the comm status",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortReturnsPartialInput$/^short_read$",
+    "old": "\tinQueue += len(s.unread)\n",
+    "new": ""
+  },
+  {
+    "name": "Keep an aborted read's bytes through a clear",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortReturnsPartialInput$/^abort,_then_clear$",
+    "old": "\ts.mu.Lock()\n\ts.unread = nil\n",
+    "new": "\ts.mu.Lock()\n"
+  },
+  {
+    "name": "Keep an aborted read's bytes for the next open",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortReopen$",
+    "old": "s.file, s.unread = os.NewFile(uintptr(fd), s.path), nil",
+    "new": "s.file = os.NewFile(uintptr(fd), s.path)"
+  },
+  {
+    "name": "Clear before the aborted read has stopped",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortReturnsPartialInput$/^abort_and_clear$",
+    "old": "\t\ts.reading.Lock()\n\t\tdefer s.reading.Unlock()\n\t}",
+    "new": "\t}"
+  },
+  {
+    "name": "Discard unsent data on a transmit abort",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortEndsWrites$",
+    "old": "flags&serialPurgeTxClear != 0)))",
+    "new": "flags&(serialPurgeTxClear|serialPurgeTxAbort) != 0)))"
+  },
+  {
+    "name": "Keep unsent data on a transmit clear",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialPurgeLeavesWrites$",
+    "old": "flags&serialPurgeTxClear != 0)))",
+    "new": "false)))"
+  },
+  {
+    "name": "Leave writes waiting on a transmit abort",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortEndsWrites$",
+    "old": "s.purgeWrites(fd, flags&serialPurgeTxAbort != 0,",
+    "new": "s.purgeWrites(fd, false,"
+  },
+  {
+    "name": "Abort writes on a transmit clear",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialPurgeLeavesWrites$",
+    "old": "s.purgeWrites(fd, flags&serialPurgeTxAbort != 0,",
+    "new": "s.purgeWrites(fd, flags&(serialPurgeTxAbort|serialPurgeTxClear) != 0,"
+  },
+  {
+    "name": "Abort writes on a receive abort",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialPurgeLeavesWrites$",
+    "old": "s.purgeWrites(fd, flags&serialPurgeTxAbort != 0,",
+    "new": "s.purgeWrites(fd, flags&(serialPurgeTxAbort|serialPurgeRxAbort) != 0,"
+  },
+  {
+    "name": "Count no write abort",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortEndsWrites$",
+    "old": "\t\ts.writeCancels++\n",
+    "new": ""
+  },
+  {
+    "name": "Leave a write's deadline alone on an abort",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortEndsWrites$",
+    "old": "\t\terr := s.file.SetWriteDeadline(aborted)\n",
+    "new": "\t\tvar err error\n"
+  },
+  {
+    "name": "Answer an aborted write without its count",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortEndsWrites$",
+    "old": "status != StatusSuccess && status != StatusTimeout && status != StatusCancelled:",
+    "new": "status != StatusSuccess && status != StatusTimeout:"
+  },
+  {
+    "name": "Answer an aborted write as timed out",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortEndsWrites$",
+    "old": "\t\t\treturn n, StatusCancelled",
+    "new": "\t\t\treturn n, StatusTimeout"
+  },
+  {
+    "name": "Let a retired write set its deadline",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialAbortBeforeStart$",
+    "old": "\tif ph.writeCancels != s.writeCancels {\n\t\treturn StatusCancelled",
+    "new": "\tif false && ph.writeCancels != s.writeCancels {\n\t\treturn StatusCancelled"
   }
 ]

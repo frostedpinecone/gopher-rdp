@@ -65,6 +65,15 @@ const (
 	serialRTSState = 0x02 // SERIAL_RTS_STATE
 )
 
+// SERIAL_PURGE flags (ntddser.h): an abort ends the requests in one
+// direction, and a clear discards the data waiting there.
+const (
+	serialPurgeTxAbort = 0x01
+	serialPurgeRxAbort = 0x02
+	serialPurgeTxClear = 0x04
+	serialPurgeRxClear = 0x08
+)
+
 // serialState is what the GET IOCTLs of a SerialDevice return from the
 // device rather than the port, guarded by the port's mu.
 type serialState struct {

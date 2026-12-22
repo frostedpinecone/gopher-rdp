@@ -797,6 +797,10 @@
   another one writing to it.
 - Creating a file from Windows Explorer's New menu in a shared folder no
   longer reports error 0x80070032 ("The request is not supported").
+- Canceling a serial port read or write on Linux no longer discards
+  received or unsent data, unless the remote program asks for that too.
+  The canceled requests now end with `STATUS_CANCELLED`. A read used to
+  keep waiting and take the next byte.
 - The desktop viewers send a shortcut in the right order when its keys go
   down or up at almost the same moment. Ctrl+C could type a letter, and
   Ctrl+Pause always sent Break before Ctrl.

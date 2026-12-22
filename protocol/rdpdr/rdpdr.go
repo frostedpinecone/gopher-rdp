@@ -146,7 +146,8 @@ const (
 
 // NTSTATUS codes for port writes that never reach the port.
 const (
-	// StatusCancelled answers a write queued before its port closed.
+	// StatusCancelled answers a port's reads and writes that an abort
+	// ended, and a write queued before its port closed.
 	StatusCancelled uint32 = 0xC0000120
 	// StatusInsufficientResources answers a write its port's queue has
 	// no room for.
