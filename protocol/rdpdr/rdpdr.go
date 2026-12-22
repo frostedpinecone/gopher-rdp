@@ -285,7 +285,8 @@ func (h *Handler) AddSmartcard(deviceID uint32, backend ScardBackend) {
 
 // Close releases resources held by RDPDR devices: it cancels waiting
 // smart card calls and closes the smart card backend, and closes the
-// files of drives and the handles of serial and parallel ports.
+// files of drives and the handles of serial and parallel ports. Printers
+// drop unfinished jobs and stop submitting others.
 func (h *Handler) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()

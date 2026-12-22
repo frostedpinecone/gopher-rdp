@@ -12,8 +12,8 @@
     "file": "protocol/rdpdr/printer.go",
     "package": "./protocol/rdpdr",
     "run": "^TestPrinterMemoryLimit$",
-    "old": "\tif ok {\n\t\tp.buffered -= len(job.buf)\n\t}",
-    "new": "\tif ok {\n\t\tp.buffered -= 0\n\t}"
+    "old": "\t\tp.buffered -= len(c.job.buf)",
+    "new": "\t\tp.buffered -= 0"
   },
   {
     "name": "Keep counting a dropped job's data",
@@ -36,8 +36,8 @@
     "file": "protocol/rdpdr/printer.go",
     "package": "./protocol/rdpdr",
     "run": "^TestPrinterIPPTimeout$",
-    "old": "\tctx, cancel := context.WithTimeout(context.Background(), p.ippTimeout)",
-    "new": "\tctx, cancel := context.WithCancel(context.Background())"
+    "old": "\tctx, cancel := context.WithTimeout(p.session, p.ippTimeout)",
+    "new": "\tctx, cancel := context.WithCancel(p.session)"
   },
   {
     "name": "Write IPP lengths that wrap",
@@ -60,8 +60,8 @@
     "file": "protocol/rdpdr/printer.go",
     "package": "./protocol/rdpdr",
     "run": "^TestPrinterErrorReplies$",
-    "old": "\tif len(p.jobs) >= maxPrintJobs {",
-    "new": "\tif len(p.jobs) > maxPrintJobs {"
+    "old": "\tif p.held >= maxPrintJobs {",
+    "new": "\tif p.held > maxPrintJobs {"
   },
   {
     "name": "Take all of a printer write's data",
@@ -84,8 +84,8 @@
     "file": "protocol/rdpdr/printer.go",
     "package": "./protocol/rdpdr",
     "run": "^TestPrinterRequests$",
-    "old": "\tcase ok && len(job.buf) > 0:",
-    "new": "\tcase ok:"
+    "old": "\tif ok && len(job.buf) > 0 {",
+    "new": "\tif ok {"
   },
   {
     "name": "Replace a file with a saved print job's name",
@@ -198,5 +198,117 @@
     "run": "^TestPrinterIPPReplies$",
     "old": "; len(id) != 4 || binary.BigEndian.Uint32(id) == 0 {",
     "new": "; len(id) != 4 {"
+  },
+  {
+    "name": "Deliver print jobs on the session's reader",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterQueue$",
+    "old": "\t\t\tgo p.runQueue()\n\t\t}\n\t\tp.mu.Unlock()\n\t\treturn",
+    "new": "\t\t\tdefer p.runQueue()\n\t\t}\n\t\tp.mu.Unlock()\n\t\treturn"
+  },
+  {
+    "name": "Deliver every print job at once",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterQueue$",
+    "old": "\t\tif !p.delivering {",
+    "new": "\t\tif true {"
+  },
+  {
+    "name": "Deliver the newest print job first",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterQueue$",
+    "old": "\t\tp.queue = append(p.queue, closedJob{job, h, &IORequest{DeviceID: req.DeviceID, CompletionID: req.CompletionID}})",
+    "new": "\t\tp.queue = append([]closedJob{{job, h, &IORequest{DeviceID: req.DeviceID, CompletionID: req.CompletionID}}}, p.queue...)"
+  },
+  {
+    "name": "Stop counting a print job once it is queued",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterQueueLimits$",
+    "old": "\t\tif !p.delivering {",
+    "new": "\t\tp.held--\n\t\tif !p.delivering {"
+  },
+  {
+    "name": "Stop counting print data once it is queued",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterQueueLimits$",
+    "old": "\t\tif !p.delivering {",
+    "new": "\t\tp.buffered -= len(job.buf)\n\t\tif !p.delivering {"
+  },
+  {
+    "name": "Keep counting a delivered print job",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterQueueLimits$",
+    "old": "\t\tp.held--\n\t\tp.buffered",
+    "new": "\t\tp.buffered"
+  },
+  {
+    "name": "Keep counting a dropped print job after its close",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterQueueLimits$",
+    "old": "\tif ok {\n\t\tp.held--\n\t}",
+    "new": "\tif false && ok {\n\t\tp.held--\n\t}"
+  },
+  {
+    "name": "Submit on after the device closes",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterQueueShutdown$",
+    "old": "context.WithTimeout(p.session, p.ippTimeout)",
+    "new": "context.WithTimeout(context.Background(), p.ippTimeout)"
+  },
+  {
+    "name": "Answer a close after the device closes",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterQueueShutdown$",
+    "old": "\t\tif p.session.Err() == nil {",
+    "new": "\t\tif true {"
+  },
+  {
+    "name": "Drop the finished print jobs on close",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterQueueShutdown$",
+    "old": "\tclear(p.jobs)",
+    "new": "\tclear(p.jobs)\n\tp.queue = nil"
+  },
+  {
+    "name": "Keep the unfinished print jobs on close",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterQueueShutdown$",
+    "old": "\tclear(p.jobs)",
+    "new": ""
+  },
+  {
+    "name": "Keep counting unfinished print data on close",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterQueueShutdown$",
+    "old": "\tfor _, job := range p.jobs {\n\t\tp.buffered -= len(job.buf)\n\t}",
+    "new": ""
+  },
+  {
+    "name": "Send a redirected print job without its data",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterIPPRedirect$",
+    "old": "{ return body(), nil }",
+    "new": "{ return http.NoBody, nil }"
+  },
+  {
+    "name": "Send a print job without its length",
+    "file": "protocol/rdpdr/printer.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPrinterQueue$",
+    "old": "\treq.ContentLength = int64(buf.Len()) + int64(len(job.buf))\n",
+    "new": ""
   }
 ]

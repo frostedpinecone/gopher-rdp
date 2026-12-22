@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"math"
@@ -23,18 +24,19 @@ import (
 	"time"
 )
 
-// maxPrintJobs caps the print jobs a server can hold open.
+// maxPrintJobs caps the print jobs a printer holds: open, waiting for
+// delivery or being delivered.
 const maxPrintJobs = 256
 
-// maxPrintBytes caps the print data held in memory across a printer's
-// open jobs, so that a server cannot exhaust the client's memory.
+// maxPrintBytes caps the print data held in memory across those jobs, so
+// that a server cannot exhaust the client's memory.
 const maxPrintBytes = 512 << 20
 
 // maxNameTries caps the names tried for a saved print job.
 const maxNameTries = 1000
 
-// ippTimeout bounds an IPP submission, which runs while the server waits
-// for the job's close.
+// ippTimeout bounds an IPP submission, which holds up the printer's later
+// jobs and the reply to the job's close.
 const ippTimeout = 60 * time.Second
 
 // PrinterDevice represents a redirected printer.
@@ -48,8 +50,11 @@ type PrinterDevice struct {
 	log          *slog.Logger
 	mu           sync.Mutex
 	nextID       uint32
-	jobs         map[uint32]*printJob
-	buffered     int // print data held across open jobs
+	jobs         map[uint32]*printJob // open jobs
+	queue        []closedJob          // jobs waiting for delivery, oldest first
+	delivering   bool                 // a goroutine is running the queue
+	held         int                  // jobs open, waiting or being delivered
+	buffered     int                  // print data of the held jobs
 	ippReqID     atomic.Uint32
 	cachedConfig []byte // CachedPrinterConfigData from server (MS-RDPEPC 2.2.2.3)
 
@@ -57,6 +62,11 @@ type PrinterDevice struct {
 	// lowered by tests.
 	maxBuffered int
 	ippTimeout  time.Duration
+
+	// session ends when the device closes: it stops an IPP submission and
+	// keeps later completions from the server.
+	session    context.Context
+	endSession context.CancelFunc
 }
 
 // printJob is an open print job: its data and where to save it.
@@ -66,11 +76,19 @@ type printJob struct {
 	failed bool // the job passed maxBuffered and is dropped on close
 }
 
+// closedJob is a job that waits for delivery and the close to answer then.
+type closedJob struct {
+	job *printJob
+	h   *Handler
+	req *IORequest
+}
+
 // NewPrinterDevice creates a new printer device.
 func NewPrinterDevice(id uint32, name, driverName, outputDir, ippURL string, isDefault bool, log *slog.Logger) *PrinterDevice {
 	if driverName == "" {
 		driverName = "MS Publisher Imagesetter"
 	}
+	session, endSession := context.WithCancel(context.Background())
 	return &PrinterDevice{
 		id:          id,
 		name:        name,
@@ -82,6 +100,8 @@ func NewPrinterDevice(id uint32, name, driverName, outputDir, ippURL string, isD
 		jobs:        make(map[uint32]*printJob),
 		maxBuffered: maxPrintBytes,
 		ippTimeout:  ippTimeout,
+		session:     session,
+		endSession:  endSession,
 	}
 }
 
@@ -134,11 +154,11 @@ func (p *PrinterDevice) HandleIRP(h *Handler, req *IORequest) {
 	}
 }
 
-// handleCreate starts a print job, unless maxPrintJobs are open, and
-// returns its file ID.
+// handleCreate starts a print job, unless maxPrintJobs are open or not yet
+// delivered, and returns its file ID.
 func (p *PrinterDevice) handleCreate(h *Handler, req *IORequest) {
 	p.mu.Lock()
-	if len(p.jobs) >= maxPrintJobs {
+	if p.held >= maxPrintJobs {
 		p.mu.Unlock()
 		p.log.LogAttrs(context.Background(), slog.LevelWarn, "print job limit reached", slog.Int("limit", maxPrintJobs))
 		replyZeroed(h, req, StatusTooManyOpenedFiles, lengthAndPadding)
@@ -152,6 +172,7 @@ func (p *PrinterDevice) handleCreate(h *Handler, req *IORequest) {
 		path = filepath.Join(p.outputDir, fmt.Sprintf("%s_%s_%03d.prn", p.name, ts, fileID))
 	}
 	p.jobs[fileID] = &printJob{path: path}
+	p.held++
 	p.mu.Unlock()
 
 	p.log.LogAttrs(context.Background(), slog.LevelInfo, "print job created",
@@ -161,8 +182,8 @@ func (p *PrinterDevice) handleCreate(h *Handler, req *IORequest) {
 }
 
 // handleWrite adds data to a print job: at most the request's Length of the
-// data that arrived. A write that would take the data held across open jobs
-// past maxBuffered fails with STATUS_DISK_FULL, and the job is dropped.
+// data that arrived. A write that would take the data of all held jobs past
+// maxBuffered fails with STATUS_DISK_FULL, and the job is dropped.
 func (p *PrinterDevice) handleWrite(h *Handler, req *IORequest) {
 	if len(req.Payload) < 32 {
 		replyZeroed(h, req, StatusInvalidParameter, lengthAndPadding)
@@ -183,9 +204,9 @@ func (p *PrinterDevice) handleWrite(h *Handler, req *IORequest) {
 		append(binary.LittleEndian.AppendUint32(nil, length32(data)), 0))
 }
 
-// addData appends data to an open job unless that takes the data held
-// across open jobs past maxBuffered; then it drops the job's data and
-// marks it failed.
+// addData appends data to an open job unless that takes the data of all
+// held jobs past maxBuffered; then it drops the job's data and marks it
+// failed.
 func (p *PrinterDevice) addData(fileID uint32, data []byte) uint32 {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -208,26 +229,76 @@ func (p *PrinterDevice) addData(fileID uint32, data []byte) uint32 {
 	}
 }
 
-// handleClose ends a print job and delivers its data, unless the job is
-// empty. The reply reports a failure when no destination took the job, or
-// when the job was dropped for holding too much data.
+// handleClose ends a print job and queues its data for delivery: a disk or
+// printer can be slow, and the session's reader must not wait for it. It
+// answers the close itself for an empty job, and for one that was dropped
+// for holding too much data, whose close fails.
 func (p *PrinterDevice) handleClose(h *Handler, req *IORequest) {
 	p.mu.Lock()
 	job, ok := p.jobs[req.FileID]
 	delete(p.jobs, req.FileID)
+	if ok && len(job.buf) > 0 {
+		// The request's payload belongs to the reader; the reply needs
+		// only the IDs.
+		p.queue = append(p.queue, closedJob{job, h, &IORequest{DeviceID: req.DeviceID, CompletionID: req.CompletionID}})
+		if !p.delivering {
+			p.delivering = true
+			go p.runQueue()
+		}
+		p.mu.Unlock()
+		return
+	}
 	if ok {
-		p.buffered -= len(job.buf)
+		p.held--
 	}
 	p.mu.Unlock()
 
 	status := StatusSuccess
-	switch {
-	case ok && job.failed:
+	if ok && job.failed {
 		status = StatusDiskFull
-	case ok && len(job.buf) > 0:
-		status = p.deliver(job)
 	}
 	replyZeroed(h, req, status, lengthAndPadding)
+}
+
+// runQueue delivers the queued jobs in order and answers each one's close,
+// until the queue is empty. Once the device is closed it only delivers: a
+// late reply could reach the next connection.
+func (p *PrinterDevice) runQueue() {
+	for {
+		p.mu.Lock()
+		if len(p.queue) == 0 {
+			p.delivering = false
+			p.mu.Unlock()
+			return
+		}
+		c := p.queue[0]
+		p.queue[0] = closedJob{} // drop the queue's hold on the data
+		p.queue = p.queue[1:]
+		p.mu.Unlock()
+
+		status := p.deliver(c.job)
+		p.mu.Lock()
+		p.held--
+		p.buffered -= len(c.job.buf)
+		p.mu.Unlock()
+		if p.session.Err() == nil {
+			replyZeroed(c.h, c.req, status, lengthAndPadding)
+		}
+	}
+}
+
+// Close drops the unfinished jobs and stops an IPP submission in progress.
+// It does not wait: finished jobs are still saved to the output directory,
+// but no longer submitted over IPP, and nothing more is sent to the server.
+func (p *PrinterDevice) Close() {
+	p.endSession()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.held -= len(p.jobs)
+	for _, job := range p.jobs {
+		p.buffered -= len(job.buf)
+	}
+	clear(p.jobs)
 }
 
 // deliver saves a job and submits it over IPP, as far as the printer has
@@ -310,13 +381,12 @@ func (p *PrinterDevice) submitJob(job *printJob) bool {
 	return true
 }
 
-// submitIPP sends an IPP Print-Job request (RFC 8010) to the configured
-// URL, within the printer's IPP timeout, and returns an error unless the
-// reply confirms the job. It never repeats a request: after a lost or
-// unusable reply the printer may have the job.
+// submitIPP sends an IPP Print-Job request (RFC 8010) to the configured URL,
+// within the printer's IPP timeout and until the device closes, and returns
+// an error unless the reply confirms the job. It never repeats a request:
+// after a lost or unusable reply the printer may have the job.
 func (p *PrinterDevice) submitIPP(job *printJob) error {
 	var buf bytes.Buffer
-	buf.Grow(256 + len(job.buf))
 	// Version 2.0, operation Print-Job (0x0002), request ID, and the
 	// operation attributes group tag.
 	buf.Write([]byte{0x02, 0x00, 0x00, 0x02})
@@ -338,20 +408,26 @@ func (p *PrinterDevice) submitIPP(job *printJob) error {
 			return err
 		}
 	}
-	buf.WriteByte(0x03) // end of attributes
-	buf.Write(job.buf)
+	buf.WriteByte(0x03) // end of attributes, before the document
+	// Send the document from the job's own buffer: a copy would double the
+	// memory that maxBuffered counts.
+	body := func() io.ReadCloser {
+		return io.NopCloser(io.MultiReader(bytes.NewReader(buf.Bytes()), bytes.NewReader(job.buf)))
+	}
 
 	// net/http speaks http://, which ipp:// stands for.
 	httpURL := p.ippURL
 	if strings.HasPrefix(httpURL, "ipp://") {
 		httpURL = "http://" + httpURL[6:]
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), p.ippTimeout)
+	ctx, cancel := context.WithTimeout(p.session, p.ippTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, httpURL, &buf)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, httpURL, body())
 	if err != nil {
 		return fmt.Errorf("ipp: create request: %w", err)
 	}
+	req.ContentLength = int64(buf.Len()) + int64(len(job.buf))
+	req.GetBody = func() (io.ReadCloser, error) { return body(), nil } // for a redirect
 	req.Header.Set("Content-Type", "application/ipp")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

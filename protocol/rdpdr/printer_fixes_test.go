@@ -113,13 +113,9 @@ func TestPrinterIPPTimeout(t *testing.T) {
 	ph.dev.ippTimeout = 100 * time.Millisecond
 	ph.request(IrpCreate, 0, nil)
 	ph.request(IrpWrite, 0, writeReq(0, []byte("doc")))
-	done := make(chan uint32)
-	go func() {
-		ph.dev.HandleIRP(ph.h, &IORequest{DeviceID: 1, CompletionID: 9, MajorFn: IrpClose})
-		done <- 0
-	}()
+	ph.dev.HandleIRP(ph.h, &IORequest{DeviceID: 1, CompletionID: 9, MajorFn: IrpClose})
 	select {
-	case <-done:
+	case <-ph.sent:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the close waited for the IPP server")
 	}

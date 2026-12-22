@@ -785,6 +785,9 @@
   success.
 - IPP printing checks the printer's reply. A job the printer refused, and
   an empty, incomplete or unrelated reply, counted as printed before.
+- A slow or unreachable printer no longer freezes the session for up to 60
+  seconds. Each printer delivers its jobs in the background, in order.
+  Ending the session stops a submission and drops unfinished jobs.
 
 ## Inherited upstream history
 

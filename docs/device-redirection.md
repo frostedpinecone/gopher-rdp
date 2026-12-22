@@ -87,6 +87,13 @@ later than 60 seconds, the client reports a failure without sending the
 job again, though the printer may still print it. Check the printer queue
 before retrying. The remote application may not show the failure.
 
+Each printer works through its jobs in the background, one at a time and in
+order, so a slow printer does not hold up the session. Disconnect only once
+your jobs are printed: closing the session or losing the connection drops
+unfinished jobs and stops IPP submissions. Jobs the remote computer had
+finished sending are still saved if the printer has a directory, unless the
+client exits first.
+
 ## Ports and smartcards
 
 Map a remote name to an accessible local device. These are sample Unix

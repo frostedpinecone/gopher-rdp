@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // printerHarness is a handler with one redirected printer that records
@@ -21,16 +22,16 @@ type printerHarness struct {
 	t    *testing.T
 	h    *Handler
 	dev  *PrinterDevice
-	sent [][]byte
+	sent chan []byte
 }
 
 // newPrinterHarness redirects printer "TestPrn" with the given output
 // directory and IPP URL, either of which may be empty.
 func newPrinterHarness(t *testing.T, outDir, ippURL string) *printerHarness {
 	t.Helper()
-	ph := &printerHarness{t: t}
+	ph := &printerHarness{t: t, sent: make(chan []byte, 16)}
 	ph.h = NewHandler(func(p []byte) error {
-		ph.sent = append(ph.sent, slices.Clone(p))
+		ph.sent <- slices.Clone(p)
 		return nil
 	}, slog.New(slog.DiscardHandler), "PC")
 	ph.dev = NewPrinterDevice(1, "TestPrn", "Driver", outDir, ippURL, false, slog.New(slog.DiscardHandler))
@@ -38,16 +39,21 @@ func newPrinterHarness(t *testing.T, outDir, ippURL string) *printerHarness {
 }
 
 // request sends one request and returns the status and the output after
-// the DR_DEVICE_IOCOMPLETION header, failing unless exactly one
-// completion was sent.
+// the DR_DEVICE_IOCOMPLETION header of the next message sent, failing
+// when there is none within 10 seconds or another one is waiting.
 func (ph *printerHarness) request(major, fileID uint32, payload []byte) (status uint32, out []byte) {
 	ph.t.Helper()
-	ph.sent = nil
 	ph.dev.HandleIRP(ph.h, &IORequest{DeviceID: 1, FileID: fileID, CompletionID: 9, MajorFn: major, Payload: payload})
-	if len(ph.sent) != 1 || len(ph.sent[0]) < 16 {
-		ph.t.Fatalf("request %d sent %x", major, ph.sent)
+	var msg []byte
+	select {
+	case msg = <-ph.sent:
+	case <-time.After(10 * time.Second):
+		ph.t.Fatalf("request %d got no reply", major)
 	}
-	return binary.LittleEndian.Uint32(ph.sent[0][12:16]), ph.sent[0][16:]
+	if len(msg) < 16 || len(ph.sent) != 0 {
+		ph.t.Fatalf("request %d sent %x and %d more", major, msg, len(ph.sent))
+	}
+	return binary.LittleEndian.Uint32(msg[12:16]), msg[16:]
 }
 
 // ippAttribute is one attribute of an IPP request (RFC 8010 3.1.4).

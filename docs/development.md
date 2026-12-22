@@ -604,7 +604,8 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   of failed replies, the job limit, the announce data, and
   [delivery](../protocol/rdpdr/printer_delivery_test.go): the names of
   saved jobs, the status of a job's close and which IPP replies confirm a
-  job. `FuzzPrintJobReply` runs the reply check on arbitrary data.
+  job. The [queue tests](../protocol/rdpdr/printer_queue_test.go) cover the
+  order of jobs, their limits and shutdown. `FuzzPrintJobReply` runs the reply check on arbitrary data.
 - [Drive redirection cases](../scripts/mutants/rdpdr-drive-tests.json)
   check [the drive](../protocol/rdpdr/drive_irp_test.go)'s create
   dispositions, the open file limit, the fields of failed replies, offset

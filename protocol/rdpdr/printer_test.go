@@ -122,74 +122,7 @@ func TestPrinterDefaultDriver(t *testing.T) {
 // a file when it is closed.
 func TestPrinterCreateWriteClose(t *testing.T) {
 	outDir := t.TempDir()
-	var sent [][]byte
-	sendFn := func(data []byte) error {
-		cp := make([]byte, len(data))
-		copy(cp, data)
-		sent = append(sent, cp)
-		return nil
-	}
-
-	h := NewHandler(sendFn, slog.New(slog.DiscardHandler), "PC")
-	dev := NewPrinterDevice(1, "TestPrn", "Driver", outDir, "", false, slog.New(slog.DiscardHandler))
-
-	// CREATE
-	dev.HandleIRP(h, &IORequest{
-		DeviceID:     1,
-		CompletionID: 100,
-		MajorFn:      IrpCreate,
-	})
-
-	if len(sent) != 1 {
-		t.Fatalf("expected 1 response after CREATE, got %d", len(sent))
-	}
-	status := binary.LittleEndian.Uint32(sent[0][12:16])
-	if status != StatusSuccess {
-		t.Fatalf("CREATE status = 0x%08X, want SUCCESS", status)
-	}
-	// Extract fileID from output data (after 16-byte header)
-	fileID := binary.LittleEndian.Uint32(sent[0][16:20])
-
-	// WRITE
-	payload := make([]byte, 64)
-	binary.LittleEndian.PutUint32(payload[0:4], 5) // length = 5
-	copy(payload[32:], []byte("Hello"))
-
-	sent = sent[:0]
-	dev.HandleIRP(h, &IORequest{
-		DeviceID:     1,
-		FileID:       fileID,
-		CompletionID: 101,
-		MajorFn:      IrpWrite,
-		Payload:      payload,
-	})
-
-	if len(sent) != 1 {
-		t.Fatalf("expected 1 response after WRITE, got %d", len(sent))
-	}
-	status = binary.LittleEndian.Uint32(sent[0][12:16])
-	if status != StatusSuccess {
-		t.Fatalf("WRITE status = 0x%08X, want SUCCESS", status)
-	}
-	written := binary.LittleEndian.Uint32(sent[0][16:20])
-	if written != 5 {
-		t.Errorf("written = %d, want 5", written)
-	}
-
-	// CLOSE
-	sent = sent[:0]
-	dev.HandleIRP(h, &IORequest{
-		DeviceID:     1,
-		FileID:       fileID,
-		CompletionID: 102,
-		MajorFn:      IrpClose,
-	})
-
-	if len(sent) != 1 {
-		t.Fatalf("expected 1 response after CLOSE, got %d", len(sent))
-	}
-	status = binary.LittleEndian.Uint32(sent[0][12:16])
-	if status != StatusSuccess {
+	if status := newPrinterHarness(t, outDir, "").print("Hello"); status != StatusSuccess {
 		t.Fatalf("CLOSE status = 0x%08X, want SUCCESS", status)
 	}
 
@@ -273,34 +206,13 @@ func TestPrinterWriteInvalidFileID(t *testing.T) {
 	}
 }
 
-// runPrintJob drives CREATE → WRITE → CLOSE on a PrinterDevice.
+// runPrintJob drives CREATE → WRITE → CLOSE on a PrinterDevice and waits
+// for the reply to the close.
 func runPrintJob(t *testing.T, dev *PrinterDevice, docData []byte) {
 	t.Helper()
-	var sent [][]byte
-	sendFn := func(data []byte) error {
-		cp := make([]byte, len(data))
-		copy(cp, data)
-		sent = append(sent, cp)
-		return nil
-	}
-	h := NewHandler(sendFn, slog.New(slog.DiscardHandler), "PC")
-
-	// CREATE
-	dev.HandleIRP(h, &IORequest{DeviceID: 1, CompletionID: 100, MajorFn: IrpCreate})
-	if len(sent) != 1 {
-		t.Fatalf("expected 1 response after CREATE, got %d", len(sent))
-	}
-	fileID := binary.LittleEndian.Uint32(sent[0][16:20])
-
-	// WRITE
-	payload := make([]byte, 32+len(docData))
-	binary.LittleEndian.PutUint32(payload[0:4], uint32(len(docData)))
-	copy(payload[32:], docData)
-	sent = sent[:0]
-	dev.HandleIRP(h, &IORequest{DeviceID: 1, FileID: fileID, CompletionID: 101, MajorFn: IrpWrite, Payload: payload})
-
-	// CLOSE
-	dev.HandleIRP(h, &IORequest{DeviceID: 1, FileID: fileID, CompletionID: 102, MajorFn: IrpClose})
+	ph := newPrinterHarness(t, "", "")
+	ph.dev = dev
+	ph.print(string(docData))
 }
 
 // TestPrinterIPPSubmit checks the IPP Print-Job request a closed job
