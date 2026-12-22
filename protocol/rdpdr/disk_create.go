@@ -16,8 +16,8 @@ const maxOpenFiles = 4096
 // createRequest holds the fields of a DR_CREATE_REQ (MS-RDPEFS 2.2.1.4.1)
 // that the drive uses.
 type createRequest struct {
-	desiredAccess, disposition, options uint32
-	path                                string
+	desiredAccess, sharedAccess, disposition, options uint32
+	path                                              string
 }
 
 // parseCreate reads a DR_CREATE_REQ after its DeviceIoRequest header:
@@ -33,6 +33,7 @@ func parseCreate(p []byte) (createRequest, bool) {
 	}
 	return createRequest{
 		desiredAccess: binary.LittleEndian.Uint32(p[0:4]),
+		sharedAccess:  binary.LittleEndian.Uint32(p[16:20]),
 		disposition:   binary.LittleEndian.Uint32(p[20:24]),
 		options:       binary.LittleEndian.Uint32(p[24:28]),
 		path:          decodeUTF16LE(p[32 : 32+pathLen]),
@@ -51,6 +52,7 @@ func (d *DiskDevice) handleCreate(h *Handler, req *IORequest) {
 	d.log.LogAttrs(context.Background(), slog.LevelDebug, "Create",
 		slog.String("path", cr.path),
 		slog.String("desiredAccess", fmt.Sprintf("0x%X", cr.desiredAccess)),
+		slog.String("sharedAccess", fmt.Sprintf("0x%X", cr.sharedAccess)),
 		slog.String("disposition", fmt.Sprintf("0x%X", cr.disposition)),
 		slog.String("options", fmt.Sprintf("0x%X", cr.options)),
 		slog.Bool("deleteOnClose", deleteOnClose))
@@ -60,12 +62,21 @@ func (d *DiskDevice) handleCreate(h *Handler, req *IORequest) {
 		replyZeroed(h, req, StatusAccessDenied, lengthAndPadding)
 		return
 	}
-	isDir, status := d.openType(localPath, cr.options)
+	existing, err := d.root.Stat(localPath)
+	exists := err == nil
+	isDir, status := openType(exists && existing.IsDir(), cr.options)
 	if status != StatusSuccess {
 		replyZeroed(h, req, status, lengthAndPadding)
 		return
 	}
-	// Check the limit before opening, which can create or empty a file.
+	// Opening can create or empty a file, so the checks come first. A create
+	// that only makes new files fails by itself when there is one.
+	claim := cr.claim(exists, d.readOnly)
+	if exists && cr.disposition != FileCreate && d.inUse(existing, claim) {
+		d.log.LogAttrs(context.Background(), slog.LevelDebug, "file in use", slog.String("path", localPath))
+		replyZeroed(h, req, StatusSharingViolation, lengthAndPadding)
+		return
+	}
 	if d.atOpenLimit() {
 		d.log.LogAttrs(context.Background(), slog.LevelWarn, "open file limit reached", slog.Int("limit", maxOpenFiles))
 		replyZeroed(h, req, StatusTooManyOpenedFiles, lengthAndPadding)
@@ -76,17 +87,22 @@ func (d *DiskDevice) handleCreate(h *Handler, req *IORequest) {
 		replyZeroed(h, req, osErrToNTStatus(err), lengthAndPadding)
 		return
 	}
-	fileID := d.register(&openFile{f: f, path: localPath, deleteOnClose: deleteOnClose})
+	of := &openFile{f: f, path: localPath, claim: claim, deleteOnClose: deleteOnClose}
+	if of.id, err = f.Stat(); err != nil {
+		d.closeFile(of)
+		replyZeroed(h, req, osErrToNTStatus(err), lengthAndPadding)
+		return
+	}
+	fileID := d.register(of)
 	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess,
 		append(binary.LittleEndian.AppendUint32(nil, fileID), info))
 }
 
 // openType reports whether a create opens a directory: when its options say so,
-// or when they say neither and the share holds a directory there (MS-FSCC). A
-// directory opened as a file fails with STATUS_FILE_IS_A_DIRECTORY.
-func (d *DiskDevice) openType(path string, options uint32) (isDir bool, status uint32) {
-	fi, err := d.root.Stat(path)
-	existingDir := err == nil && fi.IsDir()
+// or when they say neither and the share holds a directory there, existingDir
+// (MS-FSCC). A directory opened as a file fails with
+// STATUS_FILE_IS_A_DIRECTORY.
+func openType(existingDir bool, options uint32) (isDir bool, status uint32) {
 	nonDir := options&FileNonDirectoryFile != 0
 	if nonDir && existingDir {
 		return false, StatusFileIsADirectory

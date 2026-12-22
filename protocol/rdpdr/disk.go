@@ -55,7 +55,9 @@ type DiskDevice struct {
 // openFile tracks an open file handle.
 type openFile struct {
 	f             *os.File
-	path          string // where the server last knew the file; see checkPath
+	path          string      // where the server last knew the file; see checkPath
+	id            fs.FileInfo // the file as opened, which identifies it for the sharing check
+	claim         shareClaim
 	deleteOnClose bool
 
 	// Directory enumeration state

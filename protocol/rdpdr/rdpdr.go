@@ -129,6 +129,7 @@ const (
 	StatusObjectNameNotFound   uint32 = 0xC0000034
 	StatusObjectNameCollision  uint32 = 0xC0000035
 	StatusNoSuchFile           uint32 = 0xC000000F
+	StatusSharingViolation     uint32 = 0xC0000043
 	StatusNotADirectory        uint32 = 0xC0000103
 	StatusFileIsADirectory     uint32 = 0xC00000BA
 	StatusNotSupported         uint32 = 0xC00000BB

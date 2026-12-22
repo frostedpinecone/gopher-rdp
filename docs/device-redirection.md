@@ -30,6 +30,11 @@ a file while the remote computer has it open, the client refuses to rename
 or delete it through that open file. The check and the operation are
 separate steps, so avoid changing the same files on both sides at once.
 
+Programs on the remote computer can open a file for themselves alone, or
+only let others read it, and the client refuses opens that conflict. This
+covers one session and one `drive` entry: programs on your computer and
+other sessions can still open the file.
+
 ## Browser media
 
 Use the [web viewer](web-viewer.md) for microphone or camera input. Add

@@ -240,6 +240,118 @@
     "new": "\td.closeFile(of)\n\terr := d.checkPath(of)\n"
   },
   {
+    "name": "Ignore sharing modes",
+    "file": "protocol/rdpdr/disk_create.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSharing$",
+    "old": "d.inUse(existing, claim) {",
+    "new": "false && d.inUse(existing, claim) {"
+  },
+  {
+    "name": "Check sharing only after opening the file",
+    "file": "protocol/rdpdr/disk_create.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSharing$",
+    "old": "\t\treplyZeroed(h, req, StatusSharingViolation, lengthAndPadding)",
+    "new": "\t\tif f, _, err := d.open(localPath, isDir, cr.disposition); err == nil {\n\t\t\td.closeFile(&openFile{f: f, path: localPath})\n\t\t}\n\t\treplyZeroed(h, req, StatusSharingViolation, lengthAndPadding)"
+  },
+  {
+    "name": "Report a sharing violation for a name collision",
+    "file": "protocol/rdpdr/disk_create.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSharingCreate$",
+    "old": "exists && cr.disposition != FileCreate && d.inUse",
+    "new": "exists && d.inUse"
+  },
+  {
+    "name": "Read SharedAccess from the attributes",
+    "file": "protocol/rdpdr/disk_create.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSharing$",
+    "old": "binary.LittleEndian.Uint32(p[16:20])",
+    "new": "binary.LittleEndian.Uint32(p[12:16])"
+  },
+  {
+    "name": "Check only what the new open does",
+    "file": "protocol/rdpdr/disk_share.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSharing$",
+    "old": "(c.uses&^other.allows != 0 || other.uses&^c.allows != 0)",
+    "new": "(c.uses&^other.allows != 0)"
+  },
+  {
+    "name": "Check only what the open files do",
+    "file": "protocol/rdpdr/disk_share.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSharing$",
+    "old": "(c.uses&^other.allows != 0 || other.uses&^c.allows != 0)",
+    "new": "(other.uses&^c.allows != 0)"
+  },
+  {
+    "name": "Let a file's attributes conflict",
+    "file": "protocol/rdpdr/disk_share.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSharing$",
+    "old": "c.uses != 0 && other.uses != 0 && (",
+    "new": "("
+  },
+  {
+    "name": "Apply a file's sharing to every file",
+    "file": "protocol/rdpdr/disk_share.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSharingIdentity$",
+    "old": "claim.conflicts(of.claim) && os.SameFile(of.id, file)",
+    "new": "claim.conflicts(of.claim) && (true || os.SameFile(of.id, file))"
+  },
+  {
+    "name": "Do not count overwriting as writing",
+    "file": "protocol/rdpdr/disk_share.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSharing$",
+    "old": " || overwrites {",
+    "new": " || false && overwrites {"
+  },
+  {
+    "name": "Do not count superseding as deleting",
+    "file": "protocol/rdpdr/disk_share.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSharing$",
+    "old": " || replaces {",
+    "new": " || false && replaces {"
+  },
+  {
+    "name": "Do not count delete on close as deleting",
+    "file": "protocol/rdpdr/disk_share.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSharing$",
+    "old": "cr.options&FileDeleteOnClose != 0",
+    "new": "false && cr.options&FileDeleteOnClose != 0"
+  },
+  {
+    "name": "Count creating with an overwrite disposition as writing",
+    "file": "protocol/rdpdr/disk_share.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSharingCreate$",
+    "old": "overwrites := exists && (",
+    "new": "overwrites := (exists || true) && ("
+  },
+  {
+    "name": "Share a read-only drive like a writable one",
+    "file": "protocol/rdpdr/disk_share.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSharingReadOnly$",
+    "old": "\tif readOnly {",
+    "new": "\tif false && readOnly {"
+  },
+  {
+    "name": "Let a reader of a read-only drive exclude others",
+    "file": "protocol/rdpdr/disk_share.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSharingReadOnly$",
+    "old": "\t\tc.allows |= fileShareRead\n",
+    "new": ""
+  },
+  {
     "name": "Answer set information with Length 0",
     "file": "protocol/rdpdr/disk_info.go",
     "package": "./protocol/rdpdr",

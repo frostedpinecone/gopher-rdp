@@ -792,6 +792,9 @@
   `ipps://` addresses work.
 - A print job that is missing data fails and is dropped. Previously the
   client saved and printed it with a gap.
+- Shared folders honor exclusive opens. A program on the remote computer
+  that opens a file for itself, or only lets others read it, no longer has
+  another one writing to it.
 - The desktop viewers send a shortcut in the right order when its keys go
   down or up at almost the same moment. Ctrl+C could type a letter, and
   Ctrl+Pause always sent Break before Ctrl.
