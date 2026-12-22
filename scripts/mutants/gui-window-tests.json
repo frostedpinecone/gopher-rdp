@@ -444,8 +444,8 @@
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildWindow$|^TestSessionWindow$",
-    "old": "\tif inpututil.IsKeyJustPressed(ebiten.KeyPause) {",
-    "new": "\tif false && inpututil.IsKeyJustPressed(ebiten.KeyPause) {"
+    "old": "\tif !inpututil.IsKeyJustPressed(ebiten.KeyPause) {",
+    "new": "\tif true || !inpututil.IsKeyJustPressed(ebiten.KeyPause) {"
   },
   {
     "name": "Send Pause from a child as plain Ctrl",
@@ -532,56 +532,56 @@
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildUnicodeWindow$",
-    "old": "\t\tif !asScancode && !s.shortcutKeys[key] {",
-    "new": "\t\tif !asScancode {"
+    "old": "\t\t} else if s.shortcutKeys[key] {",
+    "new": "\t\t} else if false && s.shortcutKeys[key] {"
   },
   {
     "name": "Mark no shortcut keys",
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildUnicodeWindow$",
-    "old": "\t\t\ts.shortcutKeys[key] = unicode && !controlKeys[key]\n",
-    "new": "\t\t\ts.shortcutKeys[key] = false && unicode && !controlKeys[key]\n"
+    "old": "\t\ts.shortcutKeys[key] = unicode && !controlKeys[key]\n",
+    "new": "\t\ts.shortcutKeys[key] = false && unicode && !controlKeys[key]\n"
   },
   {
     "name": "Keep shortcut keys marked after their release",
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildUnicodeWindow$",
-    "old": "\t\t\ts.shortcutKeys[key] = false\n",
-    "new": "\t\t\ts.shortcutKeys[key] = s.shortcutKeys[key]\n"
+    "old": "\t\ts.shortcutKeys[key] = false\n",
+    "new": "\t\ts.shortcutKeys[key] = s.shortcutKeys[key]\n"
   },
   {
     "name": "Send no keys as scancodes in scancode mode",
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildWindow$",
-    "old": "\t\tasScancode := !unicode || controlKeys[key] || shortcut\n",
-    "new": "\t\tasScancode := false && !unicode || controlKeys[key] || shortcut\n"
+    "old": "\t\tif !unicode || controlKeys[key] || shortcut {",
+    "new": "\t\tif false && !unicode || controlKeys[key] || shortcut {"
   },
   {
     "name": "Send Ctrl+Pause as Pause",
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildWindow$|^TestSessionWindow$",
-    "old": "\t\tif ebiten.IsKeyPressed(ebiten.KeyControlLeft) || ebiten.IsKeyPressed(ebiten.KeyControlRight) {",
-    "new": "\t\tif false && ebiten.IsKeyPressed(ebiten.KeyControlLeft) || ebiten.IsKeyPressed(ebiten.KeyControlRight) {"
+    "old": "\tif ebiten.IsKeyPressed(ebiten.KeyControlLeft) || ebiten.IsKeyPressed(ebiten.KeyControlRight) {",
+    "new": "\tif false && ebiten.IsKeyPressed(ebiten.KeyControlLeft) || ebiten.IsKeyPressed(ebiten.KeyControlRight) {"
   },
   {
     "name": "Send Break without the extended flag",
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildWindow$|^TestSessionWindow$",
-    "old": "\t\t\tsink.key(breakScancode, true, true)\n",
-    "new": "\t\t\tsink.key(breakScancode, true, false)\n"
+    "old": "\t\tsink.key(breakScancode, true, true)\n",
+    "new": "\t\tsink.key(breakScancode, true, false)\n"
   },
   {
     "name": "Leave Break pressed",
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildWindow$|^TestSessionWindow$",
-    "old": "\t\t\tsink.key(breakScancode, false, true)\n",
-    "new": "\t\t\tsink.key(breakScancode, true, true)\n"
+    "old": "\t\tsink.key(breakScancode, false, true)\n",
+    "new": "\t\tsink.key(breakScancode, true, true)\n"
   },
   {
     "name": "Send Break as Scroll Lock",
@@ -782,5 +782,29 @@
     "run": "^TestSyncOfferWindow$",
     "old": "\t\t\tx.deleteProperty(display, w, counter)\n",
     "new": "\t\t\t_ = x.deleteProperty\n"
+  },
+  {
+    "name": "Press modifiers in any order with their keys",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "\tfor _, key := range modifierKeys {\n\t\ts.pressKey(sink, key, unicode, synced)\n\t}\n\tpollPause(sink)\n\tfor key := range keyMap {\n\t\tif slices.Contains(modifierKeys[:], key) {\n\t\t\tcontinue\n",
+    "new": "\tpollPause(sink)\n\tfor key := range keyMap {\n\t\tif slices.Contains(modifierKeys[:], key) {\n\t\t\ts.pressKey(sink, key, unicode, synced)\n\t\t\tcontinue\n"
+  },
+  {
+    "name": "Release modifiers in any order with their keys",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "\t\tif slices.Contains(modifierKeys[:], key) {\n\t\t\tcontinue\n\t\t}\n\t\tif !unicode || controlKeys[key] || shortcut {\n\t\t\ts.pressKey(sink, key, unicode, synced)\n\t\t\ts.releaseKey(sink, key)\n\t\t} else if s.shortcutKeys[key] {\n\t\t\ts.releaseKey(sink, key)\n\t\t}\n\t}\n\tfor _, key := range modifierKeys {\n\t\ts.releaseKey(sink, key)\n\t}\n",
+    "new": "\t\tif slices.Contains(modifierKeys[:], key) {\n\t\t\ts.releaseKey(sink, key)\n\t\t\tcontinue\n\t\t}\n\t\tif !unicode || controlKeys[key] || shortcut {\n\t\t\ts.pressKey(sink, key, unicode, synced)\n\t\t\ts.releaseKey(sink, key)\n\t\t} else if s.shortcutKeys[key] {\n\t\t\ts.releaseKey(sink, key)\n\t\t}\n\t}\n"
+  },
+  {
+    "name": "Send Break before its Ctrl",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildWindow$|^TestSessionWindow$",
+    "old": "\tfor _, key := range modifierKeys {\n\t\ts.pressKey(sink, key, unicode, synced)\n\t}\n\tpollPause(sink)\n",
+    "new": "\tpollPause(sink)\n\tfor _, key := range modifierKeys {\n\t\ts.pressKey(sink, key, unicode, synced)\n\t}\n"
   }
 ]

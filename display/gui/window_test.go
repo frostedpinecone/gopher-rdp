@@ -99,6 +99,7 @@ func TestChildWindow(t *testing.T) {
 	checkLockKeys(c)
 	checkResendLocks(c)
 	checkKeyboard(c)
+	c.checkChords(MsgKeyboard, MsgLockKeys, MsgResendLocks)
 	checkMouse(c)
 	checkDrag(c)
 	checkResize(c)
@@ -125,6 +126,8 @@ func TestChildUnicodeWindow(t *testing.T) {
 		c.expect(MsgUnicodeInput, le16(unit, 0x8000))
 	}
 	checkShortcuts(c)
+	c.drain() // the lock keys' states of the first focus
+	c.checkChords(MsgKeyboard, MsgLockKeys, MsgResendLocks)
 	checkDisconnect(c)
 }
 
@@ -306,6 +309,50 @@ func (c *windowChild) checkBreak(kind byte) {
 	}
 	for _, want := range [][]byte{le16(0x1D, 0), le16(0x46, 0x0100), le16(0x46, 0x8100), le16(0x1D, 0x8000)} {
 		c.expect(kind, want)
+	}
+}
+
+// checkChords presses and releases shortcuts in one go, which the viewer
+// mostly reads in one tick, and checks that their modifiers are pressed
+// before the key and released after it. Halfway a resend message makes the
+// window send the lock keys' states and press the held keys again, in the
+// same order. xdotool sends the events in the wanted order too, so that a
+// tick that ends between them changes nothing.
+func (c *windowChild) checkChords(kind, locks, resend byte) {
+	c.t.Helper()
+	// Keycodes 37, 50 and 64 are Left Ctrl, Left Shift and Left Alt, 54 is
+	// C and 127 Pause.
+	mods := []string{"37", "50", "64"}
+	press := []childMessage{{kind, le16(0x1D, 0)}, {kind, le16(0x2A, 0)}, {kind, le16(0x38, 0)}}
+	release := []childMessage{{kind, le16(0x1D, 0x8000)}, {kind, le16(0x2A, 0x8000)}, {kind, le16(0x38, 0x8000)}}
+	c.t.Cleanup(func() {
+		// A check that fails leaves keys down, also for the next test. The
+		// test's own context has ended by now.
+		ctx, cancel := context.WithTimeout(context.Background(), msgTimeout)
+		defer cancel()
+		if err := exec.CommandContext(ctx, "xdotool", slices.Concat([]string{"keyup", "54", "127"}, mods)...).Run(); err != nil {
+			c.t.Log(err)
+		}
+	})
+	kinds := []byte{kind, locks}
+	if kind == MsgKeyboard {
+		kinds = append(kinds, MsgUnicodeInput)
+	}
+	for i := range 12 {
+		c.run(slices.Concat([]string{"keydown", "--delay", "0"}, mods, []string{"54"})...)
+		c.expectInOrder(kinds, append(slices.Clone(press), childMessage{kind, le16(0x2E, 0)})...)
+		if i%2 == 1 {
+			c.send(resend, nil)
+			c.expectInOrder(kinds, slices.Concat([]childMessage{{locks, []byte{0}}}, press, []childMessage{{kind, le16(0x2E, 0)}})...)
+		}
+		c.run(append([]string{"keyup", "--delay", "0", "54"}, mods...)...)
+		c.expectInOrder(kinds, append([]childMessage{{kind, le16(0x2E, 0x8000)}}, release...)...)
+	}
+	for range 3 {
+		c.run("keydown", "--delay", "0", "37", "127")
+		c.expectInOrder(kinds, press[0], childMessage{kind, le16(0x46, 0x0100)}, childMessage{kind, le16(0x46, 0x8100)})
+		c.run("keyup", "--delay", "0", "127", "37")
+		c.expectInOrder(kinds, release[0])
 	}
 }
 

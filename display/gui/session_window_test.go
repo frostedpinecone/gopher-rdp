@@ -317,6 +317,7 @@ func TestSessionWindow(t *testing.T) {
 	c.tapKey("127")
 	c.expect(msgSessionKey, le16(0x1D, 0x0200))
 	c.checkBreak(msgSessionKey)
+	c.checkChords(msgSessionKey, msgSessionLocks, msgSessionReconnect)
 	c.checkRemoteShortcuts(msgSessionKey)
 	checkSessionMouse(c)
 	c.checkResizeRequests(msgSessionResize)

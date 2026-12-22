@@ -344,8 +344,8 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   when its session ends before it attaches. Add `-tags gui` to `go test`.
 - [GUI window cases](../scripts/mutants/gui-window-tests.json) check bitmap
   placement and clipping, key and mouse flags, drags past the window's
-  edge, surrogate pairs and shortcuts in Unicode mode, the ISO key,
-  Pause and Break, the wheel's direction, the back and forward buttons,
+  edge, surrogate pairs and shortcuts in Unicode mode, the order of
+  shortcut keys that arrive together, the ISO key, Pause and Break, the wheel's direction, the back and forward buttons,
   the lock keys after focus
   changes and reconnects with held keys and buttons pressed again, resize
   requests and disconnects in a child viewer window, and typing over

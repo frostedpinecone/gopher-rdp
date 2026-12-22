@@ -788,6 +788,9 @@
 - A slow or unreachable printer no longer freezes the session for up to 60
   seconds. Each printer delivers its jobs in the background, in order.
   Ending the session stops a submission and drops unfinished jobs.
+- The desktop viewers send a shortcut in the right order when its keys go
+  down or up at almost the same moment. Ctrl+C could type a letter, and
+  Ctrl+Pause always sent Break before Ctrl.
 
 ## Inherited upstream history
 

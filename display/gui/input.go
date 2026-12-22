@@ -7,6 +7,7 @@ import (
 	"image"
 	"log/slog"
 	"math"
+	"slices"
 	"sync/atomic"
 	"time"
 	"unicode/utf16"
@@ -60,6 +61,14 @@ var mouseButtons = [...]struct {
 	{ebiten.MouseButton4, pdu.PtrXFlagsButton2, true}, // forward
 }
 
+// modifierKeys are the keys that change what other keys do while held.
+var modifierKeys = [...]ebiten.Key{
+	ebiten.KeyControlLeft, ebiten.KeyControlRight,
+	ebiten.KeyShiftLeft, ebiten.KeyShiftRight,
+	ebiten.KeyAltLeft, ebiten.KeyAltRight,
+	ebiten.KeyMetaLeft, ebiten.KeyMetaRight,
+}
+
 // breakScancode is Break's scancode, Ctrl+Pause, with the extended flag.
 const breakScancode = 0x46
 
@@ -104,17 +113,6 @@ func (s *inputState) poll(sink inputSink, mode rdp.KeyboardMode) {
 	if unicode && !shortcut {
 		sendChars(sink, ebiten.AppendInputChars(nil))
 	}
-	// Pause has no scancode and no release of its own; see
-	// [rdp.Client.SendPause]. With Ctrl held a keyboard sends Break
-	// instead, the extended scancode 0x46 pressed and released at once.
-	if inpututil.IsKeyJustPressed(ebiten.KeyPause) {
-		if ebiten.IsKeyPressed(ebiten.KeyControlLeft) || ebiten.IsKeyPressed(ebiten.KeyControlRight) {
-			sink.key(breakScancode, true, true)
-			sink.key(breakScancode, false, true)
-		} else {
-			sink.pause()
-		}
-	}
 	s.pollKeys(sink, unicode, shortcut, synced)
 	s.pollMouse(sink, synced)
 }
@@ -124,20 +122,64 @@ func (s *inputState) poll(sink inputSink, mode rdp.KeyboardMode) {
 // keys in controlKeys, and while a shortcut modifier is held those of
 // every key, whose release then goes as a scancode too. After the lock
 // keys' Synchronize event, synced, it presses the held keys again.
+//
+// Ebitengine does not tell the order of a tick's events, so a shortcut
+// pressed or released within one keeps its modifiers around its keys: their
+// presses go first and their releases last. Ebitengine too counts a modifier
+// as held in the tick of its release.
 func (s *inputState) pollKeys(sink inputSink, unicode, shortcut, synced bool) {
-	for key, entry := range keyMap {
-		asScancode := !unicode || controlKeys[key] || shortcut
-		if !asScancode && !s.shortcutKeys[key] {
+	for _, key := range modifierKeys {
+		s.pressKey(sink, key, unicode, synced)
+	}
+	pollPause(sink)
+	for key := range keyMap {
+		if slices.Contains(modifierKeys[:], key) {
 			continue
 		}
-		if ticks := inpututil.KeyPressDuration(key); asScancode && (keyRepeats(ticks) || synced && ticks > 0) {
-			sink.key(entry.scancode, true, entry.extended)
-			s.shortcutKeys[key] = unicode && !controlKeys[key]
+		if !unicode || controlKeys[key] || shortcut {
+			s.pressKey(sink, key, unicode, synced)
+			s.releaseKey(sink, key)
+		} else if s.shortcutKeys[key] {
+			s.releaseKey(sink, key)
 		}
-		if inpututil.IsKeyJustReleased(key) {
-			sink.key(entry.scancode, false, entry.extended)
-			s.shortcutKeys[key] = false
-		}
+	}
+	for _, key := range modifierKeys {
+		s.releaseKey(sink, key)
+	}
+}
+
+// pressKey sends a key's scancode press if the key was pressed in this tick
+// or repeats, and if it is held after a Synchronize event, synced.
+func (s *inputState) pressKey(sink inputSink, key ebiten.Key, unicode, synced bool) {
+	entry := keyMap[key]
+	if ticks := inpututil.KeyPressDuration(key); keyRepeats(ticks) || synced && ticks > 0 {
+		sink.key(entry.scancode, true, entry.extended)
+		s.shortcutKeys[key] = unicode && !controlKeys[key]
+	}
+}
+
+// releaseKey sends a key's scancode release if the key was released in this
+// tick.
+func (s *inputState) releaseKey(sink inputSink, key ebiten.Key) {
+	entry := keyMap[key]
+	if inpututil.IsKeyJustReleased(key) {
+		sink.key(entry.scancode, false, entry.extended)
+		s.shortcutKeys[key] = false
+	}
+}
+
+// pollPause sends the Pause key, which has no scancode and no release of
+// its own; see [rdp.Client.SendPause]. With Ctrl held a keyboard sends Break
+// instead, the extended scancode 0x46 pressed and released at once.
+func pollPause(sink inputSink) {
+	if !inpututil.IsKeyJustPressed(ebiten.KeyPause) {
+		return
+	}
+	if ebiten.IsKeyPressed(ebiten.KeyControlLeft) || ebiten.IsKeyPressed(ebiten.KeyControlRight) {
+		sink.key(breakScancode, true, true)
+		sink.key(breakScancode, false, true)
+	} else {
+		sink.pause()
 	}
 }
 
