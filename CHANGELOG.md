@@ -745,6 +745,8 @@
   is undone, repeated or refused. After F11 they request the size the
   window gets, which a tiling window manager may choose, not the expected
   one.
+- The desktop viewers request a new session size when only the display
+  scale changes, as when a window moves to another monitor.
 
 ## Inherited upstream history
 

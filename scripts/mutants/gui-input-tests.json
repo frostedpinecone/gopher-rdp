@@ -36,16 +36,16 @@
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestResizeWatch$",
-    "old": "if first || size.X <= 0",
-    "new": "if false && first || size.X <= 0"
+    "old": "\tif first {\n",
+    "new": "\tif false && first {\n"
   },
   {
     "name": "Restart the timer for the pending size",
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestResizeWatch$",
-    "old": " || size == r.wanted {",
-    "new": " || false && size == r.wanted {"
+    "old": "if size == r.last || size.X <= 0",
+    "new": "if false && size == r.last || size.X <= 0"
   },
   {
     "name": "Keep a pending resize when the size returns",
@@ -56,12 +56,20 @@
     "new": "if r.timer != nil && false {"
   },
   {
-    "name": "Remember a cancelled size",
+    "name": "Resize the session to a minimized window",
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestResizeWatchReturn$",
-    "old": "r.timer, r.wanted = nil, image.Point{}",
-    "new": "r.timer = nil"
+    "old": " || size.X <= 0 || size.Y <= 0 {",
+    "new": " {"
+  },
+  {
+    "name": "Ignore the display scale",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestResizeWatchScale$",
+    "old": "int(math.Round(outW*scale)), int(math.Round(outH*scale))",
+    "new": "int(math.Round(outW+0*scale)), int(math.Round(outH))"
   },
   {
     "name": "Forget a request that was sent",

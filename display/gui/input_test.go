@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"image"
 	"log/slog"
 	"runtime"
 	"slices"
@@ -232,6 +233,8 @@ func TestResizeWatchReturn(t *testing.T) {
 			[]string{"resize 800x400", "resize 640x400"}},
 		{"to a width the session rounded", []step{{801, 640, hold}, {900, 800, 0}, {800, 800, hold}},
 			[]string{"resize 801x400"}},
+		{"after it was minimized", []step{{800, 640, 0}, {0, 640, hold}, {800, 800, hold}},
+			[]string{"resize 800x400"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -249,6 +252,44 @@ func TestResizeWatchReturn(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestResizeWatchScale moves a window between displays of different
+// scales. The session follows the window's physical size, so it changes
+// with the scale alone, once for each change, and stays when the logical
+// size makes up for the scale.
+func TestResizeWatchScale(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var r inputRecorder
+		var w resizeWatch
+		curW, curH := 640, 400
+		for _, s := range []struct {
+			width, height, scale float64
+			want                 image.Point // the request; zero for none
+		}{
+			{640, 400, 1, image.Point{}}, // the first size
+			{640, 400, 2, image.Pt(1280, 800)},
+			{1280, 800, 1, image.Point{}},
+			{640, 400, 2, image.Point{}},
+			{640, 400, 1.25, image.Pt(800, 500)},
+			{640, 400, 1, image.Pt(640, 400)},
+		} {
+			before := len(r.recorded())
+			for range 3 { // a window reports its size on every frame
+				w.layout(s.width, s.height, s.scale, curW, curH, &r)
+				time.Sleep(2 * resizeDebounce)
+				synctest.Wait()
+			}
+			var want []string
+			if s.want != (image.Point{}) {
+				curW, curH = s.want.X, s.want.Y
+				want = []string{fmt.Sprintf("resize %dx%d", curW, curH)}
+			}
+			if got := r.recorded()[before:]; !slices.Equal(got, want) {
+				t.Errorf("%vx%v at scale %v requested %q, want %q", s.width, s.height, s.scale, got, want)
+			}
+		}
+	})
 }
 
 // TestSignedFields checks the protocol's signed and clamped fields

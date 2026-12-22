@@ -252,31 +252,32 @@ func toggleFullscreen(initialW, initialH int, scale float64) {
 // resizeWatch turns changes of a window's size into session resizes,
 // sent once the size has held for resizeDebounce.
 type resizeWatch struct {
-	timer        *time.Timer // sends wanted, or has sent it
-	wanted       image.Point // the size timer was started for
-	sent         image.Point // the last size known to be sent
-	lastW, lastH float64     // the window's last outside size
+	timer  *time.Timer // sends wanted, or has sent it
+	wanted image.Point // the size timer was started for
+	sent   image.Point // the last size known to be sent
+	last   image.Point // the window's last size in physical pixels
 }
 
-// layout takes the window's outside size in logical pixels. The first
+// layout takes the window's outside size in logical pixels and the
+// display's scale, either of which changes its physical size. The first
 // size only records the window, as the session already has its size.
 // After that, a new size replaces a pending request for another one. It
 // schedules sink.resize unless the session has that size, cur, and no
 // earlier request that could still change it.
 func (r *resizeWatch) layout(outW, outH, scale float64, curW, curH int, sink inputSink) {
-	if outW == r.lastW && outH == r.lastH {
+	size := image.Pt(int(math.Round(outW*scale)), int(math.Round(outH*scale)))
+	if size == r.last || size.X <= 0 || size.Y <= 0 {
 		return
 	}
-	first := r.lastW == 0 && r.lastH == 0
-	r.lastW, r.lastH = outW, outH
-	size := image.Pt(int(math.Round(outW*scale)), int(math.Round(outH*scale)))
-	if first || size.X <= 0 || size.Y <= 0 || size == r.wanted {
+	first := r.last == image.Point{}
+	r.last = size
+	if first {
 		return
 	}
 	if r.timer != nil && !r.timer.Stop() {
 		r.sent = r.wanted
 	}
-	r.timer, r.wanted = nil, image.Point{}
+	r.timer = nil
 	cur := image.Pt(curW, curH)
 	if size == cur && r.answered(cur) {
 		return
