@@ -67,11 +67,25 @@ func waitConnected(t *testing.T, tab net.Conn) {
 	}
 }
 
-// nextBitmapAt returns the position of the next bitmap the tab draws.
+// nextBitmapAt returns the position of the next pixel the tab draws, from
+// an [rdptest.Frame]. It skips the client's picture that a tab starts with.
 func nextBitmapAt(t *testing.T, tab net.Conn) (int, int) {
 	t.Helper()
+	for {
+		x, y, w, h, _ := nextBitmap(t, tab)
+		if w == 1 && h == 1 {
+			return x, y
+		}
+	}
+}
+
+// nextBitmap returns the place, size and pixels of the next bitmap the tab
+// draws.
+func nextBitmap(t *testing.T, tab net.Conn) (x, y, w, h int, pixels []byte) {
+	t.Helper()
 	msg := nextMessage(t, tab, wsMsgBitmap)
-	return int(binary.LittleEndian.Uint16(msg[1:])), int(binary.LittleEndian.Uint16(msg[3:]))
+	at := func(i int) int { return int(binary.LittleEndian.Uint16(msg[i:])) }
+	return at(1), at(3), at(5), at(7), msg[9:]
 }
 
 // clientUntilMouse reads what the client sends on s until a mouse event

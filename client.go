@@ -225,6 +225,7 @@ type Client struct {
 	clipBottom     int
 
 	// Framebuffer and bitmap cache
+	drawMu         sync.Mutex               // held while a packet's updates are drawn and delivered
 	framebufMu     sync.RWMutex             // protects framebuf during resize vs external reads
 	framebuf       *Framebuffer             // client-side screen buffer (bottom-up BGRX)
 	scrBltBuf      []byte                   // reusable scratch: ScrBlt source, read-back updates

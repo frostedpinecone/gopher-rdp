@@ -862,6 +862,18 @@
   and colours were wrong and most pictures were lost. Without WebGL it
   also converted a whole picture again for every changed area and fell
   behind.
+- A browser tab that joins a running session starts with the picture that
+  the client already has, and H.264 begins anew for it. Before, it relied on
+  a redraw that KRDP ignores, so a program that passed a connected client to
+  `NewWebHandler` could show a black or incomplete picture until something
+  changed, and never got H.264. This also applies to a second tab and to
+  the tabs of several monitors.
+- The web viewer's page decodes a small picture before it asks for H.264.
+  Some browsers, such as WebKitGTK 2.54.5, say that they support it and then
+  fail on every picture.
+- Added the library methods `RestartGraphics`, for a new receiver of the
+  picture in a running session, and `ReadFramebuffer`, which reads the
+  screen between two updates.
 
 ## Inherited upstream history
 

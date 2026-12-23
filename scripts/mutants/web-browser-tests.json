@@ -582,5 +582,21 @@
     "run": "^TestPageH264$/^webgl2$",
     "old": "    glFlush();\n  }\n\n  // startH264",
     "new": "  }\n\n  // startH264"
+  },
+  {
+    "name": "Ask for H.264 without decoding any",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageOffersH264$",
+    "old": "var avcParam = hasH264 ? \"&avc=1\" : \"\";",
+    "new": "var avcParam = typeof VideoDecoder !== \"undefined\" ? \"&avc=1\" : \"\";"
+  },
+  {
+    "name": "Wait for a decoder that never answers",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageOffersH264$",
+    "old": "    setTimeout(fail, 2000);\n",
+    "new": ""
   }
 ]

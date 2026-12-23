@@ -219,6 +219,17 @@ that sets them after `Connect` can start from it. To reuse storage, size a
 buffer from `FramebufferDims` and call `FramebufferWriteTopDown`. A
 zero-size result can mean a resize made the buffer too small.
 
+A viewer that joins a running session sets its drawing callbacks and then
+calls `ReadFramebuffer`. It gets the screen between two updates, so no
+update is lost or drawn twice around it. Do not call it from the client's
+callbacks. H.264 that went to an `OnH264Frame` callback is not in the
+framebuffer. After setting that callback to another receiver, or to nil,
+call `RestartGraphics`: the server then sends the whole picture again, and
+H.264 begins with a key picture. FreeRDP's shadow server cannot begin it
+anew, so with it the new receiver gets no H.264. `ErrNoRestart` from the
+[egfx package](../protocol/egfx/restart.go) means that the server's version
+of the graphics protocol is too old to start over.
+
 For a diagnostic image, `DumpFramebuffer` writes a PPM file in the
 current directory. A later dump at the same size overwrites the previous
 file. Use a private working directory and check the returned error.

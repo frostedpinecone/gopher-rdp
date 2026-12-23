@@ -55,6 +55,11 @@ pass-through independently.
   pictures of an AVC444 update to one decoder, since each can refer to any
   earlier one. It shows only the first of the two, which has half the
   colour resolution.
+- A new receiver of the picture, such as a second browser tab, cannot join
+  H.264 halfway. The client then [repeats its offer](../protocol/egfx/restart.go):
+  without H.264 until a frame has come, then with it. KRDP 6.8.4 starts over
+  and begins H.264 with a key picture. FreeRDP 3.33.1's shadow server goes on
+  with its old stream, so the client leaves H.264 off there.
 - With a [decoder](../protocol/egfx/h264.go), H.264 is drawn onto the surface
   like the other codecs. [display/h264](../display/h264/h264.go) finds one for
   the desktop viewer.

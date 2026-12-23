@@ -74,6 +74,20 @@ func (c *Client) FramebufferTopDown() (pix []byte, w, h int) {
 	return pix, w, h
 }
 
+// ReadFramebuffer calls fn with a copy of the framebuffer as top-down RGBA
+// pixels, between two updates: later ones are neither drawn nor delivered
+// to the callbacks until fn returns. A viewer that joins a running session
+// can thus take this picture and then the updates, once its callbacks are
+// set. Without a framebuffer fn is not called. The client's callbacks must
+// not call ReadFramebuffer or wait for a goroutine that does.
+func (c *Client) ReadFramebuffer(fn func(pixels []byte, width, height int)) {
+	c.drawMu.Lock()
+	defer c.drawMu.Unlock()
+	if pixels, w, h := c.FramebufferTopDown(); pixels != nil {
+		fn(pixels, w, h)
+	}
+}
+
 // palette returns a pointer to the framebuffer palette for 8bpp color lookup.
 func (c *Client) palette() *[256][3]byte {
 	if c.framebuf != nil {

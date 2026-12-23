@@ -166,6 +166,8 @@ func (c *Client) handleSlowPathPDU(data []byte) error {
 // pointer or carry session information, on an active desktop and during
 // finalization alike.
 func (c *Client) dispatchShareData(kind uint8, payload []byte) {
+	c.drawMu.Lock()
+	defer c.drawMu.Unlock()
 	switch kind {
 	case pdu.PDUType2Update:
 		c.handleUpdatePDU(payload)
@@ -210,6 +212,8 @@ func (c *Client) handleUpdatePDU(data []byte) {
 // actionByte is the first byte of the fast-path PDU containing security flags
 // in bits 6-7 (used for Standard RDP Security decryption).
 func (c *Client) handleFastPathPDU(actionByte byte, data []byte) {
+	c.drawMu.Lock()
+	defer c.drawMu.Unlock()
 	// Fast-path encryption: secFlags in bits 6-7 of the action byte
 	secFlags := (actionByte >> 6) & 0x03
 	if secFlags != 0 && c.crypto != nil {

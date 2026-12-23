@@ -121,6 +121,8 @@ func (h *Handler) handleAVC(surfID, codecID uint16, rect image.Rectangle, data [
 		h.decodeH264(rect, frames)
 		return
 	}
+	h.passed.Store(true)
+	h.checkKey(frames)
 	if h.inFrame {
 		h.frameH264 = append(h.frameH264, frames...)
 		return

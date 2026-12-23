@@ -126,5 +126,133 @@
     "run": "^TestFindOrder$",
     "old": "if diff := got[i] - want[i]; diff < -4 || diff > 4 {",
     "new": "if diff := got[i] - want[i]; diff < -255 || diff > 255 {"
+  },
+  {
+    "name": "Repeat an offer that the server ignores",
+    "file": "protocol/egfx/restart.go",
+    "package": "./protocol/egfx",
+    "run": "^TestRestartOffers$",
+    "old": "\tr.last = h.offered != want\n",
+    "new": "\tr.last = true\n"
+  },
+  {
+    "name": "Turn H.264 on again before a frame without it",
+    "file": "protocol/egfx/restart.go",
+    "package": "./protocol/egfx",
+    "run": "^TestRestartOffers$",
+    "old": "\t\tr.paused = true\n",
+    "new": "\t\th.logRestart(h.offerNext())\n"
+  },
+  {
+    "name": "Go on with H.264 that a new receiver cannot join",
+    "file": "protocol/egfx/restart.go",
+    "package": "./protocol/egfx",
+    "run": "^TestRestartWithoutKey$",
+    "old": "h.needsKey = h.passes && !first",
+    "new": "h.needsKey = false"
+  },
+  {
+    "name": "Take any picture for a key picture",
+    "file": "protocol/egfx/restart.go",
+    "package": "./protocol/egfx",
+    "run": "^TestRestartWithoutKey$",
+    "old": "nal[i]&0x1F == 5",
+    "new": "nal[i]&0x1F != 0"
+  },
+  {
+    "name": "Turn H.264 off against a restart on its way",
+    "file": "protocol/egfx/restart.go",
+    "package": "./protocol/egfx",
+    "run": "^TestRestartWithoutKey$",
+    "old": "\tif h.unanswered || h.restart != nil {\n\t\treturn // another restart is on its way\n\t}\n",
+    "new": ""
+  },
+  {
+    "name": "Offer H.264 to a receiver without it",
+    "file": "protocol/egfx/restart.go",
+    "package": "./protocol/egfx",
+    "run": "^TestRestartBeforeConfirm$",
+    "old": "&& (first || !h.offered):",
+    "new": "&& first:"
+  },
+  {
+    "name": "Restart a version that cannot start over",
+    "file": "protocol/egfx/restart.go",
+    "package": "./protocol/egfx",
+    "run": "^TestRestartBeforeConfirm$",
+    "old": "\tcase h.negotiatedCapVersion < CapVersion103:\n\t\treturn ErrNoRestart\n",
+    "new": ""
+  },
+  {
+    "name": "Forget that a new stream has not begun",
+    "file": "protocol/egfx/egfx.go",
+    "package": "./protocol/egfx",
+    "run": "^TestRestartOffers$",
+    "old": "\th.passed.Store(false)\n",
+    "new": ""
+  },
+  {
+    "name": "Offer H.264 against NoAVC",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestRestartGraphics$",
+    "old": "\tcase c.opts.NoAVC:\n\t\treturn nil, nil\n",
+    "new": ""
+  },
+  {
+    "name": "Draw a slow-path update during a read",
+    "file": "receive.go",
+    "package": ".",
+    "run": "^TestReadFramebuffer$",
+    "old": "func (c *Client) dispatchShareData(kind uint8, payload []byte) {\n\tc.drawMu.Lock()\n\tdefer c.drawMu.Unlock()\n",
+    "new": "func (c *Client) dispatchShareData(kind uint8, payload []byte) {\n"
+  },
+  {
+    "name": "Draw a fast-path update during a read",
+    "file": "receive.go",
+    "package": ".",
+    "run": "^TestReadFramebuffer$",
+    "old": "func (c *Client) handleFastPathPDU(actionByte byte, data []byte) {\n\tc.drawMu.Lock()\n\tdefer c.drawMu.Unlock()\n",
+    "new": "func (c *Client) handleFastPathPDU(actionByte byte, data []byte) {\n"
+  },
+  {
+    "name": "Draw graphics during a read",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestReadFramebuffer$",
+    "old": "\t\tc.drawMu.Lock()\n\t\tdefer c.drawMu.Unlock()\n\t\tgfx.ProcessPDU(data)\n",
+    "new": "\t\tgfx.ProcessPDU(data)\n"
+  },
+  {
+    "name": "Open a tab without the client's picture",
+    "file": "display/web/viewer.go",
+    "package": "./display/web",
+    "run": "^TestLateTab$",
+    "old": "\ts.queueDesktop(client, MonitorRect{Width: width, Height: height})\n",
+    "new": ""
+  },
+  {
+    "name": "Open a monitor's tab without the client's picture",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestLateTab$",
+    "old": "\t\ts.queueDesktop(client, part)\n",
+    "new": ""
+  },
+  {
+    "name": "Open a tab without restarting the graphics",
+    "file": "display/web/viewer.go",
+    "package": "./display/web",
+    "run": "^TestLateTabH264$",
+    "old": "\tif err := client.RestartGraphics(); err != nil {\n\t\tv.log.Debug(\"graphics not restarted\", \"error\", err)\n\t}\n",
+    "new": ""
+  },
+  {
+    "name": "Keep the H.264 of an earlier tab",
+    "file": "display/web/paint.go",
+    "package": "./display/web",
+    "run": "^TestLateTabH264$",
+    "old": "\t\tclient.OnH264Frame(nil) // an earlier tab may have taken it\n",
+    "new": ""
   }
 ]

@@ -55,7 +55,7 @@ func (c *Client) OnStridedBitmap(fn func(x, y, w, h int, data []byte, stride int
 // OnH264Frame sets the callback for H.264 pass-through frames.
 // When set, the client advertises AVC support in EGFX capabilities
 // and forwards raw H.264 NAL units instead of decoding them.
-// Must be set before Connect().
+// Set it before Connect, or call RestartGraphics after a change.
 func (c *Client) OnH264Frame(fn func(*egfx.H264Frame)) {
 	c.cbMu.Lock()
 	c.onH264Frame = fn

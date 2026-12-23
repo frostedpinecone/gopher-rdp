@@ -151,7 +151,9 @@ The shadow test plays a moving pattern on a private Xvfb screen that
 FreeRDP's shadow server shares on 127.0.0.1, and opens the web viewer's page
 on it in headless Chromium: with AVC444 on WebGL and on Canvas 2D, and with
 AVC420. It then stops the pattern and compares the page with the screen
-([shadow_browser_test.go](../display/web/shadow_browser_test.go)). It needs
+([shadow_browser_test.go](../display/web/shadow_browser_test.go)). A second
+test opens pages late, on a still screen: two that decode H.264 and two that
+cannot. It needs
 Chromium, Xvfb, `ffplay`, ImageMagick and `freerdp-shadow-cli3`, which
 `GOPHER_RDP_SHADOW` can name. A plain `go test` skips it. With `-v` it also
 logs the processor time that Chromium used. Set `GOPHER_RDP_SHADOW_OUT` to a
@@ -159,6 +161,18 @@ folder to keep both pictures.
 
 ```bash
 just test-shadow
+```
+
+The KRDP test opens the same late pages against KRDP, which ignores requests
+to redraw. The [script](../scripts/krdp-test.sh) starts krdpserver on
+127.0.0.1 in a KWin session of its own, without a screen, devices or the
+desktop's session bus, so a KRDP server that shares your desktop is left
+alone. It needs krdpserver, KWin, PipeWire, WirePlumber, Spectacle,
+`ffplay`, openssl, Chromium and a GPU. Extra arguments such as `-test.v` go
+to the test binary.
+
+```bash
+just test-krdp
 ```
 
 The xrdp tests sign the library's client in to a real RDP server: xrdp
@@ -395,8 +409,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   disconnect shortcut in both desktop viewers. Use the [GUI mutation command](#run-a-gui-mutation-case)
   below for individual cases.
 - [H.264 cases](../scripts/mutants/h264-tests.json) check which pixels an
-  update paints, decoder lifetimes, when the client offers H.264 and the
-  startup check. The OpenH264 tests skip without the library.
+  update paints, decoder lifetimes, when the client offers H.264, what a
+  viewer that joins a running session gets, and the startup check. The
+  OpenH264 tests skip without the library.
   [h264-testclip.py](../scripts/h264-testclip.py) remakes the clips that
   the check decodes. It needs ffmpeg with libx264.
 - [GUI keyboard grab cases](../scripts/mutants/gui-keyboard-grab-tests.json)

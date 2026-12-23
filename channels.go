@@ -228,6 +228,8 @@ func (c *Client) openGraphicsChannel(ch *dvc.DynChannel) {
 	}
 	ch.SetHandler(func(data []byte) {
 		c.log.LogAttrs(context.Background(), slog.LevelDebug, "RDPGFX DVC data received", slog.Int("len", len(data)))
+		c.drawMu.Lock()
+		defer c.drawMu.Unlock()
 		gfx.ProcessPDU(data)
 	})
 	ch.OnOpen(func() {
@@ -249,20 +251,49 @@ func (c *Client) openGraphicsChannel(ch *dvc.DynChannel) {
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "RDPGFX channel opened", slog.Int("id", int(ch.ID)))
 }
 
+// h264Output says where the graphics pipeline's H.264 goes: to the
+// OnH264Frame callback of the moment, or to decoders. With neither, the
+// client offers none.
+func (c *Client) h264Output() (pass func(*egfx.H264Frame), create func() (egfx.H264Decoder, error)) {
+	switch {
+	case c.opts.NoAVC:
+		return nil, nil
+	case loadCallback(c, &c.onH264Frame) != nil:
+		return func(f *egfx.H264Frame) {
+			if fn := loadCallback(c, &c.onH264Frame); fn != nil {
+				fn(f)
+			}
+		}, nil
+	default:
+		return nil, c.opts.NewH264Decoder
+	}
+}
+
+// RestartGraphics prepares the graphics pipeline for a new receiver of the
+// session's picture, such as a viewer that attaches to a running session.
+// Call it after changing the OnH264Frame callback. If that changes whether
+// the client takes H.264, or an earlier callback was given some, the server
+// sends the whole picture again, and H.264 begins with a key picture.
+// Otherwise nothing happens: the framebuffer then holds the picture. It
+// returns [egfx.ErrNoRestart] if the server's version cannot start over.
+func (c *Client) RestartGraphics() error {
+	if c.State() != StateConnected {
+		return ErrNotConnected
+	}
+	gfx := loadHandler(c, &c.egfxHandler)
+	if gfx == nil {
+		return nil // a channel that opens later takes the callback of then
+	}
+	return gfx.Restart(c.h264Output())
+}
+
 // connectGraphicsOutput routes the graphics pipeline's frames, bitmaps,
 // paint brackets and resets to the framebuffer and the callbacks.
 func (c *Client) connectGraphicsOutput(gfx *egfx.Handler) {
-	switch {
-	case c.opts.NoAVC:
-	case loadCallback(c, &c.onH264Frame) != nil:
-		gfx.SetAVCEnabled(true)
-		gfx.OnH264Frame(func(f *egfx.H264Frame) {
-			loadCallback(c, &c.onH264Frame)(f)
-		})
-	case c.opts.NewH264Decoder != nil:
-		gfx.SetAVCEnabled(true)
-		gfx.SetH264Decoder(c.opts.NewH264Decoder)
-	}
+	pass, create := c.h264Output()
+	gfx.SetAVCEnabled(pass != nil || create != nil)
+	gfx.OnH264Frame(pass)
+	gfx.SetH264Decoder(create)
 	gfx.OnStridedBitmap(func(_ uint16, x, y, w, h int, data []byte, stride int) {
 		if c.framebuf != nil {
 			c.framebuf.WriteRectStridedTopDown(x, y, w, h, data, stride)

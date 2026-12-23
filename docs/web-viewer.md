@@ -17,7 +17,7 @@ mouse and optional media input. There is no separate web build step.
 
 Closing a single display's tab ends the session, also while the client
 reconnects. If you open the address in a second tab, that one takes the
-session over.
+session over. It starts with the picture that the viewer already has.
 
 ## Lost and ended connections
 
@@ -72,7 +72,8 @@ need those options.
 - In a single display, the browser uses the viewport and device pixel
   ratio. `-no-dpr` requests logical pixels. `-interpolate` selects
   bilinear filtering. The renderer tries WebGL and falls back to Canvas 2D.
-- `-no-avc` turns off H.264 pass-through. This can help distinguish
+- The page asks for H.264 only after decoding a small test picture.
+  `-no-avc` turns off H.264 pass-through. This can help distinguish
   browser decoding problems from broader connection failures.
 - `-keyboard scancode` sends physical keys, including the key left of Z
   on ISO keyboards, the extra Brazilian and Japanese keys and Pause,

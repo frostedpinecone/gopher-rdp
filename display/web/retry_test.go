@@ -325,7 +325,12 @@ func TestTabReplaced(t *testing.T) {
 	session := srv.Next(t, 10*time.Second)
 	tabReady(t, session)
 	second := openMonitor(t, url, 0)
-	expectServerClose(t, first, "replaced tab")
+	if err := first.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(io.Discard, first); err != nil { // its first picture may be on the way
+		t.Errorf("the replaced tab's connection: %v, want its end", err)
+	}
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}

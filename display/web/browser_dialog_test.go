@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -427,14 +428,10 @@ func TestPageDialogConnecting(t *testing.T) {
 	t.Cleanup(server.Close)
 	page := openBrowser(t)
 	page.call("Page.navigate", map[string]any{"url": server.URL})
-	defer func() {
-		if answer != nil {
-			close(answer)
-		}
-	}()
+	refuse := sync.OnceFunc(func() { close(answer) }) // the page may connect only after this
+	defer refuse()
 	expectDialog(t, page, "connecting", "Connecting", "Connecting to the remote computer…", edgeAccent)
-	close(answer)
-	answer = nil
+	refuse()
 	expectDialog(t, page, "refused", "Disconnected", "This page could not connect to the viewer.", edgeError)
 }
 

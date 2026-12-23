@@ -3,10 +3,14 @@ package rdp
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 	"github.com/frostedpinecone/gopher-rdp/protocol/egfx"
+	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 )
 
 // blueH264 decodes everything to a blue picture of 4×4 pixels.
@@ -87,5 +91,102 @@ func TestH264Offer(t *testing.T) {
 				t.Errorf("the callback got %d frames, want them: %t", passed, tt.passedOn)
 			}
 		})
+	}
+}
+
+// TestRestartGraphics changes the H.264 receiver of a session and asks for
+// a restart. The client makes a new offer only with an open channel and a
+// version that can start over, and never offers H.264 against NoAVC.
+func TestRestartGraphics(t *testing.T) {
+	flags := func(packets [][]byte) []uint32 {
+		var got []uint32
+		offer := append(binary.LittleEndian.AppendUint32(nil, egfx.CapVersion107), 4, 0, 0, 0)
+		for _, p := range packets {
+			if _, flags, ok := bytes.Cut(p, offer); ok {
+				got = append(got, binary.LittleEndian.Uint32(flags))
+			}
+		}
+		return got
+	}
+	confirm := func(version uint32) []byte {
+		return graphicsPDU(egfx.CmdCapsConfirm, append(binary.LittleEndian.AppendUint32(nil, version), 4, 0, 0, 0, 0, 0, 0, 0))
+	}
+	for _, tt := range []struct {
+		name    string
+		noAVC   bool
+		version uint32 // 0: no graphics channel
+		want    []uint32
+		err     error
+	}{
+		{name: "no channel"},
+		{name: "version 10.7", version: egfx.CapVersion107, want: []uint32{0}},
+		{name: "version 8.1", version: egfx.CapVersion81, err: egfx.ErrNoRestart},
+		{name: "NoAVC", noAVC: true, version: egfx.CapVersion107},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newDynamicSession(t, func(o *Options) { o.NoAVC = tt.noAVC })
+			defer s.c.closeHandlers()
+			s.c.setState(StateConnected)
+			if tt.version != 0 {
+				s.create(7, "Microsoft::Windows::RDS::Graphics")
+				s.send(confirm(tt.version))
+			}
+			s.c.OnH264Frame(func(*egfx.H264Frame) {})
+			before := len(s.conn.packets)
+			if err := s.c.RestartGraphics(); !errors.Is(err, tt.err) {
+				t.Errorf("RestartGraphics: %v, want %v", err, tt.err)
+			}
+			if got := flags(s.conn.packets[before:]); !slices.Equal(got, tt.want) {
+				t.Errorf("offers with flags %#x, want %#x", got, tt.want)
+			}
+		})
+	}
+	c, _ := captureClient()
+	if err := c.RestartGraphics(); !errors.Is(err, ErrNotConnected) {
+		t.Errorf("without a connection: %v", err)
+	}
+}
+
+// TestReadFramebuffer reads the screen while each kind of update arrives.
+// The update is drawn and delivered only after the reader is done.
+func TestReadFramebuffer(t *testing.T) {
+	s := newDynamicSession(t, nil)
+	defer s.c.closeHandlers()
+	s.c.logFp, s.c.logPdu = discardLogger, discardLogger
+	s.c.ReadFramebuffer(func([]byte, int, int) { t.Error("read a screen that does not exist") })
+	s.c.framebuf = NewFramebuffer(4, 4)
+	delivered := make(chan struct{}, 1)
+	s.c.OnBitmap(func(*BitmapUpdate) { delivered <- struct{}{} })
+	s.c.OnStridedBitmap(func(int, int, int, int, []byte, int) { delivered <- struct{}{} })
+	s.create(7, "Microsoft::Windows::RDS::Graphics")
+	s.send(graphicsPDU(egfx.CmdCreateSurface, []byte{1, 0, 4, 0, 4, 0, egfx.PixelFormatXRGB8888}))
+	bitmap := rdptest.BitmapPayload(0, 0, []byte{0xff, 0x7f})
+	for name, update := range map[string]func(){
+		"slow path": func() { s.c.dispatchShareData(pdu.PDUType2Update, bitmap) },
+		"fast path": func() {
+			s.c.handleFastPathPDU(0, append([]byte{1, byte(len(bitmap)), 0}, bitmap...))
+		},
+		"graphics": func() {
+			s.send(graphicsPDU(egfx.CmdSolidFill, []byte{1, 0, 1, 2, 3, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0}))
+		},
+	} {
+		done := make(chan struct{})
+		s.c.ReadFramebuffer(func(pixels []byte, w, h int) {
+			if len(pixels) != w*h*4 || w != 4 || h != 4 {
+				t.Errorf("%s: %d bytes for %dx%d", name, len(pixels), w, h)
+			}
+			go func() { defer close(done); update() }()
+			select {
+			case <-delivered:
+				t.Errorf("%s: an update arrived during the read", name)
+			case <-time.After(50 * time.Millisecond):
+			}
+		})
+		select {
+		case <-delivered:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the update never arrived", name)
+		}
+		<-done
 	}
 }

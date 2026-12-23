@@ -3,11 +3,14 @@
 package web
 
 import (
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"image/color"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -40,9 +43,9 @@ func TestPageH264(t *testing.T) {
 			p.call("Page.enable", nil)
 			p.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": countH264})
 			openViewer(t, p.browserPage, p.socket, "scancode")
-			waitFor(t, p.browserPage, "!!document.querySelector('canvas').getContext('"+tt.renderer+"') && window.decodesH264 !== undefined")
+			waitFor(t, p.browserPage, "!!document.querySelector('canvas').getContext('"+tt.renderer+"') && window.supportsH264 !== undefined")
 			var decodes bool
-			if p.eval("window.decodesH264", &decodes); !decodes {
+			if p.eval("window.supportsH264", &decodes); !decodes {
 				t.Skip("this browser has no H.264 decoder")
 			}
 			// The left upper quarter is red in the first picture and green
@@ -78,7 +81,7 @@ func TestPageH264(t *testing.T) {
 // pictures that it draws, each of which converts the whole picture. It
 // also asks whether the browser decodes the page's H.264 profile.
 const countH264 = `
-	VideoDecoder.isConfigSupported({codec: "avc1.4d0028"}).then(r => { window.decodesH264 = r.supported; });
+	VideoDecoder.isConfigSupported({codec: "avc1.4d0028"}).then(r => { window.supportsH264 = r.supported; });
 	window.decoders = window.conversions = 0;
 	window.VideoDecoder = class extends window.VideoDecoder {
 		constructor(init) { super(init); window.decoders++; window.lastDecoder = this; }
@@ -88,6 +91,56 @@ const countH264 = `
 		if (source instanceof VideoFrame) window.conversions++;
 		return draw.call(this, source, ...rest);
 	};`
+
+// failingDecoder replaces the browser's H.264 decoder with one that accepts
+// its configuration and then fails, as WebKitGTK 2.54.5's does.
+const failingDecoder = `window.VideoDecoder = class {
+	constructor(init) { this.init = init; }
+	configure() {}
+	decode() { setTimeout(() => this.init.error(new DOMException("no", "EncodingError"))); }
+	flush() { return new Promise(() => {}); }
+	close() {}
+};`
+
+// TestPageOffersH264 opens the page in a browser whose decoder works and
+// in ones that say so and then fail, answer nothing or are missing. Only
+// the first page may ask for H.264.
+func TestPageOffersH264(t *testing.T) {
+	page := openBrowser(t)
+	page.call("Page.enable", nil)
+	for _, tt := range []struct {
+		name, script string
+		want         bool
+	}{
+		{"working", "", true},
+		{"failing", failingDecoder, false},
+		{"silent", `window.VideoDecoder = class { configure() {} decode() {} flush() { return Promise.resolve(); } close() {} };`, false},
+		{"missing", "delete window.VideoDecoder;", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			v := serveViewerPage(t)
+			added := page.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": tt.script})
+			var script struct{ Identifier string }
+			if err := json.Unmarshal(added, &script); err != nil {
+				t.Fatal(err)
+			}
+			openViewer(t, page, v, "scancode")
+			if got := strings.Contains(<-v.queries, "avc=1"); got != tt.want {
+				t.Errorf("the page asked for H.264: %t, want %t", got, tt.want)
+			}
+			page.call("Page.removeScriptToEvaluateOnNewDocument", map[string]any{"identifier": script.Identifier})
+		})
+	}
+}
+
+// TestPagePicture checks that the page tests decoders with the key picture
+// of the clip that display/h264 uses.
+func TestPagePicture(t *testing.T) {
+	joined := strings.ReplaceAll(string(indexHTML), "\" +\n    \"", "")
+	if !strings.Contains(joined, `"`+base64.StdEncoding.EncodeToString(readClip(t, "key.h264"))+`"`) {
+		t.Error("the page's test picture is not testclip/key.h264")
+	}
+}
 
 // readClip returns a picture of the clip that display/h264 tests decoders
 // with.

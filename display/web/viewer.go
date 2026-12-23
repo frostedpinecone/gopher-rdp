@@ -185,6 +185,13 @@ func (v *autoViewer) show(client *rdp.Client, s *monitorSession) {
 			v.log.Debug("RefreshRect after resize failed", "error", err)
 		}
 	})
+	// The client's picture lacks the H.264 that an earlier tab was given. In
+	// that case, or if H.264 is new to the session, the server starts over.
+	// Not every server heeds the request for a redraw: KRDP 6.8.4 ignores it.
+	s.queueDesktop(client, MonitorRect{Width: width, Height: height})
+	if err := client.RestartGraphics(); err != nil {
+		v.log.Debug("graphics not restarted", "error", err)
+	}
 	if err := client.RefreshRect(0, 0, width, height); err != nil {
 		v.log.Debug("RefreshRect failed", "error", err)
 	}

@@ -11,7 +11,8 @@ import (
 )
 
 // registerPaint collects a whole paint before queuing it. Updates outside
-// a paint are delivered immediately. Only standalone viewers use WebCodecs.
+// a paint are delivered immediately. Only standalone viewers use WebCodecs,
+// and only with a page that decodes H.264: video is nil without.
 func registerPaint(client *rdp.Client, send func([]bitmapMsg), video chan<- []byte, log *slog.Logger) {
 	var inPaint bool
 	var batch []bitmapMsg
@@ -48,6 +49,7 @@ func registerPaint(client *rdp.Client, send func([]bitmapMsg), video chan<- []by
 		}
 	})
 	if video == nil {
+		client.OnH264Frame(nil) // an earlier tab may have taken it
 		return
 	}
 	client.OnH264Frame(func(f *egfx.H264Frame) {

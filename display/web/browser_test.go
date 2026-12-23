@@ -196,6 +196,7 @@ func (p *browserPage) mouse(kind string, x, y float64, held bool) {
 // to the page; nil closes the connection.
 type viewerSocket struct {
 	url      string
+	queries  chan string // of the page's WebSocket addresses
 	messages chan []byte
 	out      chan []byte
 }
@@ -203,12 +204,13 @@ type viewerSocket struct {
 // serveViewerPage starts a server for the page and its WebSocket.
 func serveViewerPage(t *testing.T) *viewerSocket {
 	t.Helper()
-	v := &viewerSocket{messages: make(chan []byte, 256), out: make(chan []byte, 16)}
+	v := &viewerSocket{queries: make(chan string, 16), messages: make(chan []byte, 256), out: make(chan []byte, 16)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writePage(w, slog.New(slog.DiscardHandler), "viewer", indexHTML)
 	})
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
+		v.queries <- r.URL.RawQuery
 		conn, err := upgradeWebSocket(w, r)
 		if err != nil {
 			return

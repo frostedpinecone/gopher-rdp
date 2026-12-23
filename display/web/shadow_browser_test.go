@@ -90,6 +90,125 @@ func TestShadowPageVideo(t *testing.T) {
 	}
 }
 
+// TestShadowPageLate connects to the shadow server without H.264 and lets
+// its screen stand still. Pages that open later must show it: one that
+// decodes H.264, a second one that takes the session over, and ones that
+// cannot decode, though their browser says so. The second page gets no
+// H.264, since this server goes on with the first one's stream.
+func TestShadowPageLate(t *testing.T) {
+	server := os.Getenv(shadowEnv)
+	if server == "" {
+		t.Skipf("set %s to a freerdp-shadow-cli3 binary, as just test-shadow does", shadowEnv)
+	}
+	x := startScreen(t)
+	pattern := x.start("ffplay", "-loglevel", "error", "-noborder", "-left", "0", "-top", "0",
+		"-f", "lavfi", "-i", fmt.Sprintf("testsrc2=size=%dx%d:rate=20", shadowWidth, shadowHeight))
+	port := freePort(t)
+	x.start(server, "/bind-address:127.0.0.1", "/port:"+strconv.Itoa(port), "/sec:tls", "-auth")
+	waitListening(t, port)
+	checkLatePages(t, &rdp.Options{Host: "127.0.0.1", Port: port, Username: "test", Password: "test"}, func(signal syscall.Signal) {
+		if err := pattern.Signal(signal); err != nil {
+			t.Fatal(err)
+		}
+	}, x.picture, false)
+}
+
+// TestKRDPPageLate runs the checks of TestShadowPageLate against KRDP in the
+// private KWin session of scripts/krdp-test.sh. KRDP ignores requests to
+// redraw, and gives the second page a new H.264 stream.
+func TestKRDPPageLate(t *testing.T) {
+	dir := os.Getenv("GOPHER_RDP_KRDP_DIR")
+	if dir == "" {
+		t.Skip("run scripts/krdp-test.sh to test against KRDP")
+	}
+	port, err := strconv.Atoi(os.Getenv("GOPHER_RDP_KRDP_PORT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(os.Getenv("GOPHER_RDP_KRDP_PATTERN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	screen := func() image.Image {
+		name := filepath.Join(dir, "screen.png")
+		cmd := exec.CommandContext(t.Context(), "spectacle", "--background", "--nonotify", "--fullscreen", "--output", name)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("spectacle: %v: %s", err, out)
+		}
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return decodePicture(t, data)
+	}
+	checkLatePages(t, &rdp.Options{Host: "127.0.0.1", Port: port, Username: "test", Password: os.Getenv("GOPHER_RDP_KRDP_PASSWORD")}, func(signal syscall.Signal) {
+		if err := syscall.Kill(pid, signal); err != nil {
+			t.Fatal(err)
+		}
+	}, screen, true)
+}
+
+// checkLatePages connects to a server whose screen is shadowWidth by
+// shadowHeight and opens the pages of TestShadowPageLate. pattern stops and
+// continues the moving picture on that screen. After each page opened, the
+// picture must also go on moving there. again says whether the server gives
+// a second page H.264.
+func checkLatePages(t *testing.T, server *rdp.Options, pattern func(syscall.Signal), screen func() image.Image, again bool) {
+	t.Helper()
+	opts := rdp.DefaultOptions()
+	opts.Host, opts.Port, opts.Username, opts.Password = server.Host, server.Port, server.Username, server.Password
+	opts.Width, opts.Height, opts.GFX = shadowWidth, shadowHeight, true
+	opts.AutoReconnect = false
+	opts.HeartbeatTimeout = 0 // a still screen can send nothing for long
+	client, err := rdp.NewClient(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	viewer := httptest.NewServer(NewWebHandler(client, nil, shadowWidth, shadowHeight, rdp.KeyboardScancode))
+	t.Cleanup(viewer.Close)
+	time.Sleep(2 * time.Second)
+	pattern(syscall.SIGSTOP)
+	time.Sleep(500 * time.Millisecond) // for the last update
+	for _, tt := range []struct {
+		name, script string
+		h264         bool
+	}{
+		{"with H.264", "", true},
+		{"second with H.264", "", again},
+		{"with a failing decoder", failingDecoder, false},
+		{"second with a failing decoder", failingDecoder, false},
+	} {
+		// The former page stays open: closing the one that shows the session ends it.
+		page := openBrowser(t, "--use-angle=swiftshader", "--enable-unsafe-swiftshader")
+		resizePage{browserPage: page}.window(shadowWidth, shadowHeight, 1)
+		page.call("Page.enable", nil)
+		page.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": countH264 + tt.script})
+		page.call("Page.navigate", map[string]any{"url": viewer.URL + fmt.Sprintf("/?w=%d&h=%d&kb=scancode&nodpr=1", shadowWidth, shadowHeight)})
+		waitFor(t, page, "document.getElementById('overlay').classList.contains('hidden')")
+		if tt.h264 {
+			// The page draws one H.264 picture at least, not only the client's.
+			waitFor(t, page, "conversions > 0")
+		}
+		time.Sleep(500 * time.Millisecond) // for the pictures under way
+		before := screen()
+		t.Log(tt.name)
+		comparePictures(t, page.picture(), before)
+		pattern(syscall.SIGCONT)
+		time.Sleep(time.Second)
+		pattern(syscall.SIGSTOP)
+		time.Sleep(700 * time.Millisecond)
+		after := screen()
+		if mean, _ := difference(before, after); mean < 1 {
+			t.Fatal("the screen did not move, so this shows nothing about later updates")
+		}
+		comparePictures(t, page.picture(), after)
+	}
+}
+
 // openShadowPage opens the web viewer in page, connected to a server on a
 // loopback port, and waits until the session shows. It returns counters of
 // the H.264 updates and of those with a second picture.

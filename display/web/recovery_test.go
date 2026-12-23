@@ -299,7 +299,7 @@ func TestTabSurvivesRDPDrop(t *testing.T) {
 	first := srv.Next(t, 10*time.Second)
 	tabReady(t, first)
 	writeServer(t, first.TLS, rdptest.Frame(0, 0, 0x31))
-	nextMessage(t, tab, wsMsgBitmap)
+	nextBitmapAt(t, tab)
 
 	if err := first.Raw.Close(); err != nil {
 		t.Fatal(err)
@@ -325,7 +325,7 @@ func TestTabSurvivesRDPDrop(t *testing.T) {
 		t.Errorf("after recovery the client sent keys %#x, want only 0x11, pressed once it was back", keys)
 	}
 	writeServer(t, second.TLS, rdptest.Frame(0, 0, 0x72))
-	nextMessage(t, tab, wsMsgBitmap)
+	nextBitmapAt(t, tab)
 	obs.checkRecoveries(t, 1)
 	select {
 	case <-done:

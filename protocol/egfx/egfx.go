@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/frostedpinecone/gopher-rdp/protocol/internal/bitmap"
@@ -162,9 +163,19 @@ type Handler struct {
 	newH264         func() (H264Decoder, error)
 	h264            map[uint16]H264Decoder // surfaceID → the decoder of its stream
 
+	// offerMu guards the fields below, which Restart uses on its caller's
+	// goroutine. Only ProcessPDU's goroutine writes negotiatedCapVersion.
+	offerMu    sync.Mutex
+	offered    bool     // the last CAPS_ADVERTISE allowed H.264
+	unanswered bool     // it awaits its CAPS_CONFIRM
+	passes     bool     // H.264 goes to onH264Frame
+	restart    *restart // not finished, or nil
 	// Negotiated cap version from CAPS_CONFIRM. Used to gate v10+ features
 	// like RDPGFX_QOE_FRAME_ACKNOWLEDGE_PDU. Zero until caps are confirmed.
 	negotiatedCapVersion uint32
+
+	passed   atomic.Bool // onH264Frame got H.264 since the last CAPS_CONFIRM
+	needsKey bool        // the next H.264 must be a key picture
 	// Wall-clock millisecond timestamp captured at handleStartFrame. Used
 	// as the timestamp field of the QoE ack and to compute timeDiffSE.
 	frameStartMs int64
@@ -287,6 +298,9 @@ func (h *Handler) OnEndPaint(fn func()) {
 // The handler forwards raw AVC420 and AVC444 NAL units to this callback.
 func (h *Handler) OnH264Frame(fn func(*H264Frame)) {
 	h.onH264Frame = fn
+	h.offerMu.Lock()
+	h.passes = fn != nil
+	h.offerMu.Unlock()
 }
 
 // SetAVCEnabled controls whether the client advertises AVC support.
@@ -342,6 +356,14 @@ const (
 // SendCapsAdvertise offers RDPGFX versions from 10.7 down to 8.0.
 // Enabling AVC clears AVC_DISABLED for v10 and sets AVC420_ENABLED for v8.1.
 func (h *Handler) SendCapsAdvertise() error {
+	h.offerMu.Lock()
+	defer h.offerMu.Unlock()
+	return h.sendOffer(h.avcEnabled)
+}
+
+// sendOffer sends a CAPS_ADVERTISE that allows H.264 or not. The caller
+// holds offerMu.
+func (h *Handler) sendOffer(h264 bool) error {
 	type capEntry struct {
 		version uint32
 		flags   uint32
@@ -349,7 +371,7 @@ func (h *Handler) SendCapsAdvertise() error {
 
 	v10flags := uint32(CapsFlagAVCDisabled)
 	v81flags := uint32(0)
-	if h.avcEnabled {
+	if h264 {
 		v10flags = 0 // omit AVC_DISABLED → server may send H.264
 		v81flags = FlagAVC420Enabled
 	}
@@ -379,7 +401,11 @@ func (h *Handler) SendCapsAdvertise() error {
 		binary.LittleEndian.PutUint32(buf[off+8:], c.flags)
 		off += capsetSize
 	}
-	return h.sendFn(buf)
+	if err := h.sendFn(buf); err != nil {
+		return err
+	}
+	h.offered, h.unanswered = h264, true
+	return nil
 }
 
 // ProcessPDU handles raw data received on the RDPGFX DVC channel.
@@ -669,6 +695,7 @@ func (h *Handler) handleEndFrame(data []byte) {
 	if h.negotiatedCapVersion >= CapVersion10 && h.frameStartMs != 0 {
 		h.sendQoEFrameAck(frameID, displayMs)
 	}
+	h.frameShown()
 }
 
 // sendQoEFrameAck builds and dispatches a RDPGFX_QOE_FRAME_ACKNOWLEDGE_PDU.
@@ -747,7 +774,8 @@ func (h *Handler) handleResetGraphics(data []byte) {
 	}
 }
 
-// handleCapsConfirm records the negotiated protocol version.
+// handleCapsConfirm records the negotiated protocol version and goes on
+// with a restart.
 func (h *Handler) handleCapsConfirm(data []byte) {
 	if len(data) < 12 {
 		return
@@ -755,8 +783,13 @@ func (h *Handler) handleCapsConfirm(data []byte) {
 	version := binary.LittleEndian.Uint32(data[0:4])
 	// capsDataLength := binary.LittleEndian.Uint32(data[4:8])
 	// capsData/flags := binary.LittleEndian.Uint32(data[8:12])
-	h.negotiatedCapVersion = version
 	h.log.LogAttrs(context.Background(), slog.LevelInfo, "caps confirmed", sloghex.Hex8("version", version))
+	h.offerMu.Lock()
+	defer h.offerMu.Unlock()
+	first := h.negotiatedCapVersion == 0
+	h.negotiatedCapVersion, h.unanswered = version, false
+	h.passed.Store(false)
+	h.continueRestart(first)
 }
 
 // handleDeleteEncodingCtx retains coefficients shared by a surface.
