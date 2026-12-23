@@ -182,3 +182,37 @@ func TestSessionExitCode(t *testing.T) {
 		}
 	}
 }
+
+// TestSessionLogRetry cancels a reconnect, retries in vain and then with
+// success, and closes the window. The CLI reports each of the three ends
+// once and closes the last client.
+func TestSessionLogRetry(t *testing.T) {
+	var clients [3]*rdp.Client
+	for i := range clients {
+		c, err := rdp.NewClient(&rdp.Options{Host: "session.test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		clients[i] = c
+	}
+	s := &sessionLog{done: make(chan struct{})}
+	got := sessionMessages(t, func() {
+		s.watch(clients[0])
+		if err := clients[0].CloseWithCause(display.ErrReconnectCanceled); err != nil {
+			t.Fatal(err)
+		}
+		s.watch(clients[1])
+		s.connectFailed(io.ErrUnexpectedEOF)
+		s.watch(clients[2])
+		s.finishGUI(clients[0], nil)
+	})
+	want := []string{"Disconnected by user (reconnect canceled)", "Connection failed: unexpected EOF", "Disconnected by user (window closed)"}
+	if !slices.Equal(got, want) {
+		t.Errorf("CLI messages = %q, want %q", got, want)
+	}
+	select {
+	case <-clients[2].SessionDone():
+	default:
+		t.Error("the CLI left the last session open")
+	}
+}

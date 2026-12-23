@@ -5,14 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -77,94 +74,10 @@ func expectDone(t *testing.T, done <-chan struct{}) {
 	}
 }
 
-// What a testProxy does with a new connection.
-const (
-	proxyForward int32 = iota // connects it to the server
-	proxyRefuse               // closes it
-	proxyHold                 // keeps it open without an answer
-)
-
-// testProxy stands between the client and a server, which it makes
-// reachable or not.
-type testProxy struct {
-	port int
-	mode atomic.Int32
-	lost chan struct{} // reports each connection not forwarded
-
-	mu   sync.Mutex
-	held []net.Conn
-}
-
-// hangUp closes the held connections and refuses new ones.
-func (p *testProxy) hangUp() {
-	p.mode.Store(proxyRefuse)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, conn := range p.held {
-		_ = conn.Close()
-	}
-	p.held = nil
-}
-
-// newProxy starts a proxy that forwards to srv.
-func newProxy(t *testing.T, srv *rdptest.Server) *testProxy {
-	t.Helper()
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = ln.Close() })
-	addr, ok := ln.Addr().(*net.TCPAddr)
-	if !ok {
-		t.Fatalf("listening on %v", ln.Addr())
-	}
-	p := &testProxy{port: addr.Port, lost: make(chan struct{}, 64)}
-	t.Cleanup(p.hangUp)
-	target := net.JoinHostPort("127.0.0.1", strconv.Itoa(srv.Port()))
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			switch p.mode.Load() {
-			case proxyForward:
-				go forward(t, conn, target)
-				continue
-			case proxyRefuse:
-				_ = conn.Close()
-			default:
-				p.mu.Lock()
-				p.held = append(p.held, conn)
-				p.mu.Unlock()
-			}
-			p.lost <- struct{}{}
-		}
-	}()
-	return p
-}
-
-// forward copies between client and a new connection to target until
-// either side closes.
-func forward(t *testing.T, client net.Conn, target string) {
-	t.Helper()
-	server, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", target)
-	if err != nil {
-		_ = client.Close()
-		return
-	}
-	go func() {
-		_, _ = io.Copy(server, client)
-		_ = server.Close()
-	}()
-	_, _ = io.Copy(client, server)
-	_ = client.Close()
-}
-
-// options connects through the proxy.
-func (p *testProxy) options(srv *rdptest.Server) *rdp.Options {
+// proxyOptions connects to srv through proxy.
+func proxyOptions(srv *rdptest.Server, proxy *rdptest.Proxy) *rdp.Options {
 	opts := recoveryOptions(srv)
-	opts.Port = p.port
+	opts.Port = proxy.Port()
 	return opts
 }
 
@@ -215,11 +128,11 @@ func TestTabCancelReconnect(t *testing.T) {
 			t.Run(kind+"/"+during, func(t *testing.T) {
 				t.Parallel()
 				srv := rdptest.Listen(t)
-				proxy := newProxy(t, srv)
-				tab, done, client := startViewer(t, proxy.options(srv), monitors)
+				proxy := rdptest.NewProxy(t, srv)
+				tab, done, client := startViewer(t, proxyOptions(srv, proxy), monitors)
 				first := srv.Next(t, 10*time.Second)
 				tabReady(t, first)
-				proxy.mode.Store(map[string]int32{"wait": proxyRefuse, "attempt": proxyHold}[during])
+				proxy.Set(map[string]rdptest.ProxyMode{"wait": rdptest.ProxyRefuse, "attempt": rdptest.ProxyHold}[during])
 				if err := first.Raw.Close(); err != nil {
 					t.Fatal(err)
 				}
@@ -229,7 +142,7 @@ func TestTabCancelReconnect(t *testing.T) {
 				if a := nextAttempt(t, tab); a.Number != 1 || a.Limit != 3 || a.Delay < 500 || a.Delay > 1000 || !strings.HasSuffix(a.Error, "EOF.") {
 					t.Errorf("first attempt %+v, want 1 of 3 in 500 to 1000 ms after an EOF", a)
 				}
-				<-proxy.lost
+				<-proxy.Lost
 				if during == "wait" {
 					if a := nextAttempt(t, tab); a.Number != 2 {
 						t.Errorf("attempt %d, want 2", a.Number)
@@ -244,7 +157,7 @@ func TestTabCancelReconnect(t *testing.T) {
 					t.Errorf("the session ended with %v, want the cancel", cause)
 				}
 				select {
-				case <-proxy.lost:
+				case <-proxy.Lost:
 					t.Error("the client dialed again after the cancel")
 				case <-time.After(1500 * time.Millisecond): // attempt 2 would dial within a second
 				}
@@ -323,13 +236,13 @@ func TestTabEndReason(t *testing.T) {
 		t.Run(kind+"/exhausted", func(t *testing.T) {
 			t.Parallel()
 			srv := rdptest.Listen(t)
-			proxy := newProxy(t, srv)
-			opts := proxy.options(srv)
+			proxy := rdptest.NewProxy(t, srv)
+			opts := proxyOptions(srv, proxy)
 			opts.MaxReconnectAttempts = 1
 			tab, done, _ := startViewer(t, opts, monitors)
 			first := srv.Next(t, 10*time.Second)
 			tabReady(t, first)
-			proxy.mode.Store(proxyRefuse)
+			proxy.Set(rdptest.ProxyRefuse)
 			if err := first.Raw.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -351,7 +264,7 @@ func TestTabEndReason(t *testing.T) {
 				t.Fatal(err)
 			}
 			tab, done, _ := startViewer(t, opts, monitors)
-			expectEnd(t, tab, "Could not connect", "This page could not open the session.", "dial tcp 127.0.0.1:", false)
+			expectEnd(t, tab, "Could not connect", noSession, "dial tcp 127.0.0.1:", false)
 			if monitors == 1 { // the next tab of a dispatcher connects again
 				expectDone(t, done)
 			}

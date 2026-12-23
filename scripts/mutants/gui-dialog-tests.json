@@ -28,15 +28,15 @@
     "file": "display/gui/dialog.go",
     "package": "./display/gui",
     "run": "^TestDialogStateOrder$",
-    "old": "\tif d.kind == dialogEnded {\n\t\treturn\n\t}\n\td.kind, d.cause",
-    "new": "\td.kind, d.cause"
+    "old": "\tif d.over() {\n\t\treturn\n\t}\n\td.show(cause, now)",
+    "new": "\td.show(cause, now)"
   },
   {
     "name": "Show the session after a reconnect that follows the end",
     "file": "display/gui/dialog.go",
     "package": "./display/gui",
     "run": "^TestDialogStateOrder$",
-    "old": "\tif d.kind == dialogEnded {\n\t\treturn false\n\t}\n\td.kind = dialogNone",
+    "old": "\tif d.over() {\n\t\treturn false\n\t}\n\td.kind = dialogNone",
     "new": "\td.kind = dialogNone"
   },
   {
@@ -44,8 +44,8 @@
     "file": "display/gui/dialog.go",
     "package": "./display/gui",
     "run": "^TestDialogEndReason$",
-    "old": "d.focus, d.focused, d.pressing = 0, true, false",
-    "new": "d.focus, d.focused, d.pressing = 0, d.focused, false"
+    "old": "d.focus, d.focused, d.pressing = len(d.buttons())-1, true, false",
+    "new": "d.focus, d.focused, d.pressing = len(d.buttons())-1, d.focused, false"
   },
   {
     "name": "Act on a release whose press began elsewhere",
@@ -85,7 +85,7 @@
     "package": "./display/gui",
     "run": "^TestDialogEndReason$",
     "old": "\tcase errors.Is(cause, display.ErrReconnectCanceled):\n\t\tc.mark = formBorder",
-    "new": "\tcase false:\n\t\tc.mark = formBorder"
+    "new": "\tcase false && errors.Is(cause, display.ErrReconnectCanceled):\n\t\tc.mark = formBorder"
   },
   {
     "name": "Wrap the detail wider than the panel",

@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/protocol/nla"
 )
 
 // ErrDisconnectShortcut is the local disconnect cause when the desktop
@@ -39,6 +40,34 @@ func EndReason(cause error) string {
 		return "The remote computer ended the session."
 	default:
 		return "The connection to the remote computer ended."
+	}
+}
+
+// ConnectReason says in plain words why a connection could not be made.
+func ConnectReason(err error) string {
+	switch {
+	case errors.Is(err, ErrReconnectCanceled):
+		return "You stopped connecting to the remote computer."
+	case errors.Is(err, nla.ErrCredentialsFatal):
+		return "The remote computer refused the sign-in."
+	case errors.Is(err, rdp.ErrTLSFailed):
+		return "The secure connection to the remote computer failed."
+	default:
+		return "The session could not be opened."
+	}
+}
+
+// CanRetry reports whether connecting again can help after a session or
+// connection attempt ended with cause. The server's own decision to end
+// the session stands, and credentials it may have refused are not sent
+// again, since that can lock the account.
+func CanRetry(cause error) bool {
+	switch {
+	case cause == nil, errors.Is(cause, ErrDisconnectShortcut), errors.Is(cause, rdp.ErrServerRedirect),
+		errors.Is(cause, nla.ErrCredentialsFatal), errors.Is(cause, nla.ErrCredentialsSent):
+		return false
+	default:
+		return errors.Is(cause, rdp.ErrReconnectFailed) || !errors.Is(cause, rdp.ErrDisconnected)
 	}
 }
 

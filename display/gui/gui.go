@@ -16,11 +16,9 @@ import (
 	rdp "github.com/frostedpinecone/gopher-rdp"
 	"github.com/frostedpinecone/gopher-rdp/display"
 	"github.com/frostedpinecone/gopher-rdp/protocol/caps"
-	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
 	"github.com/frostedpinecone/gopher-rdp/util"
 
 	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/audio"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 	"github.com/hajimehoshi/ebiten/v2/vector"
 )
@@ -225,6 +223,11 @@ type game struct {
 	// client's receive goroutine.
 	cursorMu sync.Mutex
 
+	sound soundPlayer
+	// window is the viewer that shows this session, nil for a session
+	// that no other one can replace.
+	window *sessionWindow
+
 	// dialog says whether the window shows the session or a dialog
 	// about its connection, and view draws that dialog on the game loop.
 	dialog sessionDialog
@@ -238,9 +241,12 @@ type game struct {
 	interpolate bool // use bilinear interpolation instead of nearest-neighbor
 }
 
-// Run launches the graphical desktop viewer using Ebiten.
-func Run(client *rdp.Client, opts *rdp.Options, width, height int) error {
-	return runWindow(newGame(client, opts, width, height), width, height, opts.NoDPR, "gopher-rdp")
+// Run launches the graphical desktop viewer using Ebiten for a client that
+// connected with opts, and returns when its window closes.
+func Run(client *rdp.Client, opts *rdp.Options, width, height int, options ...Option) error {
+	w := newSessionWindow(newGame(client, opts, width, height), opts, newRetryOptions(options))
+	defer w.close()
+	return runWindow(w, width, height, opts.NoDPR, "gopher-rdp")
 }
 
 // windowClass names the viewer's windows in the X11 WM_CLASS property, so
@@ -285,6 +291,7 @@ func newGame(client *rdp.Client, opts *rdp.Options, width, height int) *game {
 		viewScale:    1,
 		noDPR:        opts.NoDPR,
 		interpolate:  opts.Interpolate,
+		sound:        soundPlayer{log: logger},
 	}
 	g.clip = newClipboardSync(logger, true, client.SetClipboardData, client.WaitClipboardAck)
 	g.registerPaint()
@@ -538,36 +545,10 @@ func (g *game) registerClipboard() {
 	})
 }
 
-// registerAudio plays the session's audio. The audio context is created
-// with the first sample, at the server's rate, so that nothing is
-// resampled.
+// registerAudio plays the session's audio.
 func (g *game) registerAudio() {
-	stream := newPCMStream()
-	var audioPlayer *audio.Player
-	var audioOnce sync.Once
-	g.client.OnAudioData(func(s *rdpsnd.AudioSample) {
-		audioOnce.Do(func() {
-			rate := int(s.Format.SamplesPerSec)
-			if rate <= 0 {
-				rate = 44100
-			}
-			g.log.LogAttrs(context.Background(), slog.LevelInfo, "audio: creating context", slog.Int("rate", rate))
-			p, err := audio.NewContext(rate).NewPlayer(stream)
-			if err != nil {
-				g.log.LogAttrs(context.Background(), slog.LevelError, "audio player init failed", slog.Any("error", err))
-				return
-			}
-			p.SetBufferSize(100 * time.Millisecond)
-			p.Play()
-			audioPlayer = p
-		})
-		stream.WriteRaw(s)
-	})
-	g.client.OnAudioClose(func() {
-		if audioPlayer != nil {
-			audioPlayer.Pause()
-		}
-	})
+	g.client.OnAudioData(g.sound.play)
+	g.client.OnAudioClose(g.sound.pause)
 }
 
 // logError logs err, if any, at error level.
@@ -631,7 +612,7 @@ func (g *game) Update() error {
 	g.grab.update(ebiten.IsFocused() && !inDialog)
 	if disconnectPressed() {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "hotkey: disconnect")
-		_ = g.client.CloseWithCause(display.ErrDisconnectShortcut)
+		g.disconnect()
 		return ebiten.Termination
 	}
 	if inDialog {
@@ -665,6 +646,14 @@ func (g *game) Update() error {
 	}
 	g.polled.poll(g.input, g.keyboardMode)
 	return nil
+}
+
+// disconnect ends the session, or the retry that is to replace it, for the
+// shortcut.
+func (g *game) disconnect() {
+	if g.window == nil || !g.window.cancel(display.ErrDisconnectShortcut) {
+		_ = g.client.CloseWithCause(display.ErrDisconnectShortcut)
+	}
 }
 
 // updateDialog applies this tick's keys and clicks to the dialog, once
@@ -708,18 +697,25 @@ func (g *game) updateDialog(now time.Time) error {
 }
 
 // apply carries out a dialog's action. Cancel stops the reconnect and
-// shows why the session ended: the cancel, or an end that came first.
-// Close ends the game loop.
+// shows why the session ended: the cancel, or an end that came first. It
+// stops Retry likewise. Close ends the game loop.
 func (g *game) apply(a dialogAction) error {
 	switch a {
 	case dialogActionCancel:
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "reconnect canceled")
+		if g.window != nil && g.window.cancel(display.ErrReconnectCanceled) {
+			g.window.retries.failed(display.ErrReconnectCanceled)
+			g.dialog.connectFailed(display.ErrReconnectCanceled, true, time.Now())
+			return nil
+		}
 		_ = g.client.CloseWithCause(display.ErrReconnectCanceled)
 		cause := g.client.DisconnectCause()
 		if cause == nil {
 			cause = display.ErrReconnectCanceled
 		}
 		g.dialog.ended(cause, time.Now())
+	case dialogActionRetry:
+		g.window.retry()
 	case dialogActionClose:
 		return ebiten.Termination
 	case dialogActionNone:

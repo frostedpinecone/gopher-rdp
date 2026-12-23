@@ -325,6 +325,15 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   its layout, and that Cancel stops the reconnect before it dials. The
   [window test](../display/gui/dialog_window_test.go) checks the dimmed
   last frame and each way of closing it. Run them like the window cases.
+- [GUI retry cases](../scripts/mutants/gui-retry-tests.json) check
+  [Retry](../display/gui/retry_test.go) in the single window: which ends
+  offer it, the default button, a failed and a canceled attempt, what the
+  new session takes over from the old one, the sound of several sessions
+  with one audio context, and the CLI's messages. Run the list with
+  `GOFLAGS=-tags=gui`. The
+  [window test](../display/gui/retry_window_test.go) retries in a real
+  window; it saves pictures when `GOPHER_RDP_SCREENSHOTS` names a
+  directory.
 - [GUI form cases](../scripts/mutants/gui-form-tests.json) check the
   connection form's editing and selection, click positions, focus order,
   address parsing, size limits, password masking, layout and messages.

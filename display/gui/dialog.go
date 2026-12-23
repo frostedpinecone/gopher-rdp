@@ -46,7 +46,10 @@ const (
 	dialogNone dialogKind = iota
 	// dialogReconnecting shows the progress of an automatic reconnect.
 	dialogReconnecting
-	// dialogEnded says why the session ended.
+	// dialogConnecting shows that Retry is connecting.
+	dialogConnecting
+	// dialogEnded says why the session ended, or that Retry could not
+	// connect.
 	dialogEnded
 )
 
@@ -57,8 +60,10 @@ type dialogAction int
 const (
 	// dialogActionNone needs no response.
 	dialogActionNone dialogAction = iota
-	// dialogActionCancel stops the automatic reconnect.
+	// dialogActionCancel stops the automatic reconnect or Retry.
 	dialogActionCancel
+	// dialogActionRetry connects again.
+	dialogActionRetry
 	// dialogActionClose closes the viewer.
 	dialogActionClose
 )
@@ -69,13 +74,15 @@ type dialogButton struct {
 	action dialogAction
 }
 
-// Buttons of each dialog in focus order.
+// Buttons of each dialog from left to right, which is their focus order.
 var (
-	// reconnectingButtons stop a reconnect.
-	reconnectingButtons = []dialogButton{{"Cancel", dialogActionCancel}}
-	// endedButtons close the viewer after the session ended. The first
-	// is the default button.
+	// connectingButtons stop a reconnect or Retry.
+	connectingButtons = []dialogButton{{"Cancel", dialogActionCancel}}
+	// endedButtons close the viewer after the session ended. The last
+	// one is the default button.
 	endedButtons = []dialogButton{{"OK", dialogActionClose}}
+	// retryButtons are endedButtons when connecting again can help.
+	retryButtons = []dialogButton{{"Retry", dialogActionRetry}, {"OK", dialogActionClose}}
 )
 
 // dialogKeys maps the keys the dialog handles. Space activates the
@@ -104,8 +111,14 @@ type sessionDialog struct {
 	attempt rdp.ReconnectAttempt
 	// dialAt is when that attempt dials.
 	dialAt time.Time
-	// cause is why the session ended.
-	cause error
+	// cause is why the session ended, or why Retry could not connect
+	// when failed is set.
+	cause  error
+	failed bool
+	// retries is whether the viewer can connect again, and final is set
+	// when Retry failed in a way that connecting again cannot help.
+	retries bool
+	final   bool
 	// keysAt is when the dialog starts to take keys.
 	keysAt time.Time
 	// focus is the index of the focused button, when focused is set.
@@ -137,7 +150,7 @@ func (d *sessionDialog) state() (dialogKind, error) {
 func (d *sessionDialog) reconnecting(now time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.kind == dialogEnded {
+	if d.over() {
 		return
 	}
 	d.kind, d.since = dialogReconnecting, now
@@ -151,7 +164,7 @@ func (d *sessionDialog) attempted(a rdp.ReconnectAttempt, now time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	switch d.kind {
-	case dialogEnded:
+	case dialogEnded, dialogConnecting:
 		return
 	case dialogNone:
 		d.kind, d.since = dialogReconnecting, now
@@ -167,11 +180,17 @@ func (d *sessionDialog) attempted(a rdp.ReconnectAttempt, now time.Time) {
 func (d *sessionDialog) reconnected() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.kind == dialogEnded {
+	if d.over() {
 		return false
 	}
 	d.kind = dialogNone
 	return true
+}
+
+// over reports whether the session ended, so that its client has nothing
+// more to say. mu is held.
+func (d *sessionDialog) over() bool {
+	return d.kind == dialogEnded || d.kind == dialogConnecting
 }
 
 // ended shows why the session ended, which the window learnt at now.
@@ -179,19 +198,57 @@ func (d *sessionDialog) reconnected() bool {
 func (d *sessionDialog) ended(cause error, now time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.kind == dialogEnded {
+	if d.over() {
 		return
 	}
+	d.show(cause, now)
+}
+
+// show shows the dialog about an ended session, with the default button
+// focused. mu is held.
+func (d *sessionDialog) show(cause error, now time.Time) {
 	d.kind, d.cause, d.keysAt = dialogEnded, cause, now.Add(dialogKeyGrace)
-	d.focus, d.focused, d.pressing = 0, true, false
+	d.focus, d.focused, d.pressing = len(d.buttons())-1, true, false
+}
+
+// allowRetry adds Retry to the dialog about an ended session when
+// connecting again can help.
+func (d *sessionDialog) allowRetry() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.retries = true
+	if d.kind == dialogEnded {
+		d.focus = len(d.buttons()) - 1
+	}
+}
+
+// connecting shows that Retry is connecting. No button has the focus, as
+// during a reconnect.
+func (d *sessionDialog) connecting() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.kind, d.focused, d.pressing = dialogConnecting, false, false
+	d.keysAt = time.Time{}
+}
+
+// connectFailed shows why Retry could not connect, and offers it again if
+// again is set and that can help.
+func (d *sessionDialog) connectFailed(err error, again bool, now time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.failed, d.final = true, !again
+	d.show(err, now)
 }
 
 // buttons returns the buttons of the current dialog. mu is held.
 func (d *sessionDialog) buttons() []dialogButton {
 	switch d.kind {
-	case dialogReconnecting:
-		return reconnectingButtons
+	case dialogReconnecting, dialogConnecting:
+		return connectingButtons
 	case dialogEnded:
+		if d.retries && !d.final && display.CanRetry(d.cause) {
+			return retryButtons
+		}
 		return endedButtons
 	case dialogNone:
 	}
@@ -200,9 +257,9 @@ func (d *sessionDialog) buttons() []dialogButton {
 
 // press applies a key at now: Tab and Shift+Tab move the focus between
 // the buttons, Enter activates the focused one, and Escape closes the
-// dialog about an ended session. The dialog of a reconnect starts with
-// no button focused, so that keys typed for the session cannot cancel
-// the reconnect.
+// dialog about an ended session. The dialog of a reconnect or Retry
+// starts with no button focused, so that keys typed for the session
+// cannot cancel it.
 func (d *sessionDialog) press(k formKey, now time.Time) dialogAction {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -266,7 +323,7 @@ func (d *sessionDialog) mouseUp(i int, ok bool) dialogAction {
 
 // dialogContent is what the dialog shows: a title, paragraphs, a muted
 // detail, the buttons, the focused and the pressed button (-1 for
-// none), whether the first button is the default one, and the colour of
+// none), whether the last button is the default one, and the colour of
 // the mark along the left edge.
 type dialogContent struct {
 	title      string
@@ -293,8 +350,10 @@ func (d *sessionDialog) content(now time.Time) (dialogContent, bool) {
 			return c, false
 		}
 		c = reconnectingContent(d.attempt, d.dialAt, now)
+	case dialogConnecting:
+		c = dialogContent{title: "Connecting", body: []string{"Connecting to the remote computer…"}, mark: formAccent}
 	case dialogEnded:
-		c = endedContent(d.cause)
+		c = endedContent(d.cause, d.failed)
 		c.hasDefault = true
 	}
 	for _, b := range d.buttons() {
@@ -342,15 +401,22 @@ func seconds(d time.Duration) string {
 	return strconv.Itoa(n) + " seconds"
 }
 
-// endedContent says why the session ended, adding the error as the
-// detail unless the user stopped the reconnect.
-func endedContent(cause error) dialogContent {
+// endedContent says why the session ended, or could not be opened if
+// failed is set, adding the error as the detail unless the user stopped
+// the client.
+func endedContent(cause error, failed bool) dialogContent {
 	c := dialogContent{title: "Disconnected", body: []string{display.EndReason(cause)}, mark: formError}
+	if failed {
+		c.body[0] = display.ConnectReason(cause)
+	}
 	switch {
 	case cause == nil:
 	case errors.Is(cause, display.ErrReconnectCanceled):
 		c.mark = formBorder
 	default:
+		if failed {
+			c.title = "Could not connect"
+		}
 		c.detail = display.Sentence(cause.Error())
 	}
 	return c
@@ -454,7 +520,7 @@ func renderDialog(dst *image.RGBA, c *dialogContent, l *dialogLayout, face font.
 	}
 	for i, r := range l.buttons {
 		look := buttonLook{bg: formPanel, edge: formBorder, width: 1, text: formText}
-		if i == 0 && c.hasDefault {
+		if i == len(l.buttons)-1 && c.hasDefault {
 			look.edge = formAccent
 		}
 		if i == c.focus {

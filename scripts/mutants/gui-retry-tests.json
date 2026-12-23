@@ -1,0 +1,218 @@
+[
+  {
+    "name": "Offer Retry after a logoff in the window",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogRetry$",
+    "old": "if d.retries && !d.final && display.CanRetry(d.cause) {",
+    "new": "if d.retries && !d.final {"
+  },
+  {
+    "name": "Offer Retry without AllowRetry",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogRetry$",
+    "old": "if d.retries && !d.final &&",
+    "new": "if !d.final &&"
+  },
+  {
+    "name": "Offer Retry with options that never connect",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogRetry$",
+    "old": "if d.retries && !d.final &&",
+    "new": "if d.retries &&"
+  },
+  {
+    "name": "Focus Retry first",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogRetry$",
+    "old": "d.focus, d.focused, d.pressing = len(d.buttons())-1, true, false",
+    "new": "d.focus, d.focused, d.pressing = 0, true, false"
+  },
+  {
+    "name": "Move the focus to a late Retry",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogRetry$",
+    "old": "\t\td.focus = len(d.buttons()) - 1\n",
+    "new": ""
+  },
+  {
+    "name": "Title a failed retry as a disconnect",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogRetry$",
+    "old": "\t\t\tc.title = \"Could not connect\"\n",
+    "new": ""
+  },
+  {
+    "name": "Outline Retry as the default button",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogRetryOutline$",
+    "old": "if i == len(l.buttons)-1 && c.hasDefault {",
+    "new": "if i == 0 && c.hasDefault {"
+  },
+  {
+    "name": "Let the old client end a retry",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogConnecting$",
+    "old": "return d.kind == dialogEnded || d.kind == dialogConnecting",
+    "new": "return d.kind == dialogEnded"
+  },
+  {
+    "name": "Focus Cancel while Retry connects",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogConnecting$",
+    "old": "d.kind, d.focused, d.pressing = dialogConnecting, false, false",
+    "new": "d.kind, d.focus, d.pressing = dialogConnecting, 0, false"
+  },
+  {
+    "name": "Retry at the first size",
+    "file": "display/gui/window.go",
+    "package": "./display/gui",
+    "run": "^TestSessionRetry$",
+    "old": "\topts.Width, opts.Height = clampSessionSize(size.X), clampSessionSize(size.Y)\n",
+    "new": ""
+  },
+  {
+    "name": "Miss a window resized while connecting",
+    "file": "display/gui/window.go",
+    "package": "./display/gui",
+    "run": "^TestSessionRetry$",
+    "old": "\t\t\tr.session.resizing.last = size\n",
+    "new": ""
+  },
+  {
+    "name": "Leave the keyboard grab with the old session",
+    "file": "display/gui/window.go",
+    "package": "./display/gui",
+    "run": "^TestSessionRetry$",
+    "old": "\tg.grab = old.grab\n",
+    "new": ""
+  },
+  {
+    "name": "Leave the dialog view with the old session",
+    "file": "display/gui/window.go",
+    "package": "./display/gui",
+    "run": "^TestSessionRetry$",
+    "old": "\tg.view = old.view\n",
+    "new": ""
+  },
+  {
+    "name": "Leave the old session's sound on",
+    "file": "display/gui/window.go",
+    "package": "./display/gui",
+    "run": "^TestSessionRetry$",
+    "old": "\told.sound.close()\n",
+    "new": ""
+  },
+  {
+    "name": "Hide the new client from the caller",
+    "file": "display/gui/window.go",
+    "package": "./display/gui",
+    "run": "^TestSessionRetry$",
+    "old": "\tw.retries.watch(client)\n",
+    "new": ""
+  },
+  {
+    "name": "Keep a failed retry from the caller",
+    "file": "display/gui/window.go",
+    "package": "./display/gui",
+    "run": "^TestSessionRetry$",
+    "old": "\t\tw.retries.failed(r.err)\n",
+    "new": ""
+  },
+  {
+    "name": "Leave the retried session open with the window",
+    "file": "display/gui/window.go",
+    "package": "./display/gui",
+    "run": "^TestSessionRetry$",
+    "old": "\t\tw.logError(\"RDP close failed\", client.Close())\n",
+    "new": ""
+  },
+  {
+    "name": "Take a canceled retry's result",
+    "file": "display/gui/window.go",
+    "package": "./display/gui",
+    "run": "^TestSessionRetryCancel$/^cancel$",
+    "old": "\tcurrent := r.client == w.connecting\n",
+    "new": "\tcurrent := true\n"
+  },
+  {
+    "name": "Leave a canceled retry connecting",
+    "file": "display/gui/window.go",
+    "package": "./display/gui",
+    "run": "^TestSessionRetryCancel$/^cancel$",
+    "old": "\t_ = client.CloseWithCause(cause)\n",
+    "new": "\t_ = cause\n"
+  },
+  {
+    "name": "Offer Retry again with options that never connect",
+    "file": "display/gui/window.go",
+    "package": "./display/gui",
+    "run": "^TestSessionRetryInvalid$",
+    "old": "w.dialog.connectFailed(err, false, time.Now())",
+    "new": "w.dialog.connectFailed(err, true, time.Now())"
+  },
+  {
+    "name": "Leave the retry connecting after the shortcut",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionRetryCancel$/^shortcut$",
+    "old": "if g.window == nil || !g.window.cancel(display.ErrDisconnectShortcut) {",
+    "new": "if true {"
+  },
+  {
+    "name": "Create a second audio context",
+    "file": "display/gui/sound.go",
+    "package": "./display/gui",
+    "run": "^TestSoundPlayer$",
+    "old": "\tif ctx == nil {\n",
+    "new": "\tif true {\n"
+  },
+  {
+    "name": "Play another rate at the wrong speed",
+    "file": "display/gui/sound.go",
+    "package": "./display/gui",
+    "run": "^TestResampled$",
+    "old": "return audio.ResampleReader(src, 0, from, to)",
+    "new": "return src"
+  },
+  {
+    "name": "Stay silent after the server closed the sound",
+    "file": "display/gui/sound.go",
+    "package": "./display/gui",
+    "run": "^TestSoundPlayer$",
+    "old": "\tp.stream, p.player = nil, nil\n",
+    "new": ""
+  },
+  {
+    "name": "Play after the session",
+    "file": "display/gui/sound.go",
+    "package": "./display/gui",
+    "run": "^TestSoundPlayer$",
+    "old": "if p.closed || p.player == nil &&",
+    "new": "if p.player == nil &&"
+  },
+  {
+    "name": "Lose a cancel that a retry follows",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestSessionLogRetry$",
+    "old": "\tif cause := s.cause(); cause != nil {\n",
+    "new": "\tif cause := s.cause(); false && cause != nil {\n"
+  },
+  {
+    "name": "Close only the first client",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestSessionLogRetry$",
+    "old": "\t\tclient = s.client.Load()\n",
+    "new": ""
+  }
+]

@@ -292,15 +292,15 @@ func TestPageCancelKeys(t *testing.T) {
 // session.
 func TestPageCancelSession(t *testing.T) {
 	srv := rdptest.Listen(t)
-	proxy := newProxy(t, srv)
-	handler, done := NewAutoWebHandler(proxy.options(srv), nil)
+	proxy := rdptest.NewProxy(t, srv)
+	handler, done := NewAutoWebHandler(proxyOptions(srv, proxy), nil)
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	page := openBrowser(t)
 	page.call("Page.navigate", map[string]any{"url": server.URL + "/?kb=scancode"})
 	first := srv.Next(t, 10*time.Second)
 	waitFor(t, page, "document.getElementById('overlay').classList.contains('hidden')")
-	proxy.mode.Store(proxyHold)
+	proxy.Set(rdptest.ProxyHold)
 	if err := first.Raw.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -373,8 +373,8 @@ func TestPageRetryKeys(t *testing.T) {
 // which draws on the same page.
 func TestPageRetrySession(t *testing.T) {
 	srv := rdptest.Listen(t)
-	proxy := newProxy(t, srv)
-	opts := proxy.options(srv)
+	proxy := rdptest.NewProxy(t, srv)
+	opts := proxyOptions(srv, proxy)
 	opts.MaxReconnectAttempts = 1
 	handler, done := NewAutoWebHandler(opts, nil, AllowRetry(nil))
 	server := httptest.NewServer(handler)
@@ -385,7 +385,7 @@ func TestPageRetrySession(t *testing.T) {
 	first := srv.Next(t, 10*time.Second)
 	waitFor(t, p.browserPage, "document.getElementById('overlay').classList.contains('hidden')")
 	p.eval("window.samePage = true", nil)
-	proxy.mode.Store(proxyRefuse)
+	proxy.Set(rdptest.ProxyRefuse)
 	if err := first.Raw.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +393,7 @@ func TestPageRetrySession(t *testing.T) {
 	const retry = "document.getElementById('overlay-retry').click()"
 	p.eval(retry, nil)
 	expectDialog(t, p.browserPage, "session-retry-failed", couldNotReach, noSession, edgeError)
-	proxy.mode.Store(proxyForward)
+	proxy.Set(rdptest.ProxyForward)
 	p.eval(retry, nil)
 	second := srv.Next(t, 10*time.Second)
 	waitFor(t, p.browserPage, "document.getElementById('overlay').classList.contains('hidden')")

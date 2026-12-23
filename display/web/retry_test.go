@@ -22,7 +22,7 @@ import (
 // The dialogs of a viewer that offers Retry.
 const (
 	lostForGood   = "The connection to the remote computer was lost and could not be restored."
-	noSession     = "This page could not open the session."
+	noSession     = "The session could not be opened."
 	stoppedDial   = "You stopped connecting to the remote computer."
 	stoppedRetry  = "You stopped reconnecting to the remote computer."
 	serverEnded   = "The remote computer ended the session."
@@ -93,8 +93,8 @@ func TestRetry(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			srv := rdptest.Listen(t)
-			proxy := newProxy(t, srv)
-			opts := proxy.options(srv)
+			proxy := rdptest.NewProxy(t, srv)
+			opts := proxyOptions(srv, proxy)
 			opts.MaxReconnectAttempts = 1
 			var log failureLog
 			url, done, client := serveViewer(t, opts, monitors, log.options()...)
@@ -110,7 +110,7 @@ func TestRetry(t *testing.T) {
 					waitConnected(t, tab)
 				}
 			}
-			proxy.mode.Store(proxyRefuse)
+			proxy.Set(rdptest.ProxyRefuse)
 			if err := session.Raw.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -132,7 +132,7 @@ func TestRetry(t *testing.T) {
 				asked.Wait()
 			}
 			// The connection stays open until every tab has asked.
-			proxy.mode.Store(proxyHold)
+			proxy.Set(rdptest.ProxyHold)
 			askTwice()
 			for _, tab := range tabs {
 				if got := nextStatus(t, tab); got != statusConnecting {
@@ -140,14 +140,14 @@ func TestRetry(t *testing.T) {
 				}
 			}
 			time.Sleep(200 * time.Millisecond)
-			proxy.hangUp()
+			proxy.HangUp()
 			for _, tab := range tabs {
 				expectOffer(t, tab, couldNotReach, noSession, "X.224", false)
 			}
 			time.Sleep(200 * time.Millisecond) // for a second dial
 			log.check(t, 2)
 
-			proxy.mode.Store(proxyForward)
+			proxy.Set(rdptest.ProxyForward)
 			askTwice()
 			session = srv.Next(t, 10*time.Second)
 			tabReady(t, session)
@@ -190,14 +190,14 @@ func TestRetryFirstConnection(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			srv := rdptest.Listen(t)
-			proxy := newProxy(t, srv)
-			proxy.mode.Store(proxyRefuse)
+			proxy := rdptest.NewProxy(t, srv)
+			proxy.Set(rdptest.ProxyRefuse)
 			var log failureLog
-			url, done, _ := serveViewer(t, proxy.options(srv), monitors, log.options()...)
+			url, done, _ := serveViewer(t, proxyOptions(srv, proxy), monitors, log.options()...)
 			tab := openMonitor(t, url, 0)
 			expectOffer(t, tab, couldNotReach, noSession, "X.224", false)
 			log.check(t, 1)
-			proxy.mode.Store(proxyForward)
+			proxy.Set(rdptest.ProxyForward)
 			pressRetry(t, tab)
 			session := srv.Next(t, 10*time.Second)
 			tabReady(t, session)
@@ -216,21 +216,21 @@ func TestRetryCancel(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			srv := rdptest.Listen(t)
-			proxy := newProxy(t, srv)
+			proxy := rdptest.NewProxy(t, srv)
 			var log failureLog
-			url, done, _ := serveViewer(t, proxy.options(srv), monitors, log.options()...)
+			url, done, _ := serveViewer(t, proxyOptions(srv, proxy), monitors, log.options()...)
 			tab := openMonitor(t, url, 0)
 			session := srv.Next(t, 10*time.Second)
 			tabReady(t, session)
-			proxy.mode.Store(proxyHold)
+			proxy.Set(rdptest.ProxyHold)
 			if err := session.Raw.Close(); err != nil {
 				t.Fatal(err)
 			}
-			<-proxy.lost
+			<-proxy.Lost
 			pressCancel(t, tab)
 			expectOffer(t, tab, "Disconnected", stoppedRetry, "", true)
 			pressRetry(t, tab)
-			<-proxy.lost
+			<-proxy.Lost
 			pressCancel(t, tab)
 			expectOffer(t, tab, "Disconnected", stoppedDial, "", true)
 			expectOpen(t, done, "after a cancel")
@@ -247,17 +247,17 @@ func TestRetryLeave(t *testing.T) {
 			t.Run(kind+"/"+during, func(t *testing.T) {
 				t.Parallel()
 				srv := rdptest.Listen(t)
-				proxy := newProxy(t, srv)
-				proxy.mode.Store(proxyRefuse)
+				proxy := rdptest.NewProxy(t, srv)
+				proxy.Set(rdptest.ProxyRefuse)
 				var log failureLog
-				url, done, client := serveViewer(t, proxy.options(srv), monitors, log.options()...)
+				url, done, client := serveViewer(t, proxyOptions(srv, proxy), monitors, log.options()...)
 				page := openMonitor(t, url, 0)
 				expectOffer(t, page, couldNotReach, noSession, "X.224", false)
 				if during == "retry" {
-					proxy.mode.Store(proxyHold)
-					<-proxy.lost // the refused one
+					proxy.Set(rdptest.ProxyHold)
+					<-proxy.Lost // the refused one
 					pressRetry(t, page)
-					<-proxy.lost
+					<-proxy.Lost
 				}
 				if monitors > 1 {
 					page = dialWebSocket(t, url, "/ws/control")
@@ -281,12 +281,12 @@ func TestRetryLeave(t *testing.T) {
 // offers Retry. That connects both.
 func TestRetryNewTab(t *testing.T) {
 	srv := rdptest.Listen(t)
-	proxy := newProxy(t, srv)
-	proxy.mode.Store(proxyRefuse)
-	url, _, _ := serveViewer(t, proxy.options(srv), 2, AllowRetry(nil))
+	proxy := rdptest.NewProxy(t, srv)
+	proxy.Set(rdptest.ProxyRefuse)
+	url, _, _ := serveViewer(t, proxyOptions(srv, proxy), 2, AllowRetry(nil))
 	first := openMonitor(t, url, 0)
 	expectOffer(t, first, couldNotReach, noSession, "X.224", false)
-	proxy.mode.Store(proxyForward)
+	proxy.Set(rdptest.ProxyForward)
 	second := openMonitor(t, url, 1)
 	session := srv.Next(t, 10*time.Second)
 	tabReady(t, session)

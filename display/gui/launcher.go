@@ -55,8 +55,8 @@ var formKeys = []struct {
 	{ebiten.KeyEscape, keyEscape, false},
 }
 
-// connectResult is the outcome of one connection attempt: the client
-// and its session viewer, or an error.
+// connectResult is the outcome of one connection attempt: the client,
+// and its session viewer or an error.
 type connectResult struct {
 	client  *rdp.Client
 	session *game
@@ -69,15 +69,18 @@ type launcher struct {
 	base    *rdp.Options
 	form    *connectForm
 	connect ConnectFunc
+	retries retryOptions
 	results chan connectResult
 	log     *slog.Logger
 
 	// client and pending are set once a connection succeeds; pending
 	// becomes session at showAt.
 	client  *rdp.Client
-	pending *game
+	pending *sessionWindow
 	showAt  time.Time
-	session *game
+	session *sessionWindow
+	// opts are those of the latest attempt.
+	opts *rdp.Options
 	// target names the computer of the latest attempt, for messages.
 	target string
 
@@ -100,11 +103,14 @@ type launcher struct {
 // the session viewer. width and height are the initial window size in
 // pixels, as for Run. RunForm returns when the window closes, with the
 // connected client, or nil if the user quit before connecting.
-func RunForm(opts *rdp.Options, width, height int, connect ConnectFunc) (*rdp.Client, error) {
+// The options are those of [Run]; the client that the form connected stays
+// the caller's to close.
+func RunForm(opts *rdp.Options, width, height int, connect ConnectFunc, options ...Option) (*rdp.Client, error) {
 	l := &launcher{
 		base:    opts,
 		form:    newConnectForm(opts),
 		connect: connect,
+		retries: newRetryOptions(options),
 		results: make(chan connectResult, 1),
 		log:     slog.New(slog.DiscardHandler),
 		dirty:   true,
@@ -113,6 +119,9 @@ func RunForm(opts *rdp.Options, width, height int, connect ConnectFunc) (*rdp.Cl
 		l.log = opts.Logger.With("component", "GUI")
 	}
 	err := runWindow(l, width, height, opts.NoDPR, formTitleBar)
+	if l.session != nil {
+		l.session.close()
+	}
 	return l.client, err
 }
 
@@ -164,7 +173,7 @@ func (l *launcher) receive() {
 	}
 	l.form.clearPassword()
 	l.client = r.client
-	l.pending = r.session
+	l.pending = newSessionWindow(r.session, l.opts, l.retries)
 	l.showAt = time.Now().Add(sessionDelay)
 	l.form.busy = true
 	l.form.connected = true
@@ -191,6 +200,7 @@ func (l *launcher) submit() {
 	l.form.err = ""
 	l.form.busy = true
 	l.target = formatComputer(opts.Host, opts.Port)
+	l.opts = opts
 	l.form.status = "Connecting to " + l.target + "…"
 	go func() {
 		var r connectResult

@@ -1,15 +1,15 @@
 [
   {
     "name": "Offer Retry after a refused password",
-    "file": "display/web/retry.go",
+    "file": "display/disconnect.go",
     "package": "./display/web",
     "run": "^TestMayRetry$",
-    "old": "errors.Is(cause, nla.ErrCredentialsFatal), ",
-    "new": ""
+    "old": "\t\terrors.Is(cause, nla.ErrCredentialsFatal), errors.Is(cause, nla.ErrCredentialsSent):\n",
+    "new": "\t\terrors.Is(cause, nla.ErrCredentialsSent):\n"
   },
   {
     "name": "Offer Retry after a logoff",
-    "file": "display/web/retry.go",
+    "file": "display/disconnect.go",
     "package": "./display/web",
     "run": "^TestMayRetry$",
     "old": "return errors.Is(cause, rdp.ErrReconnectFailed) || !errors.Is(cause, rdp.ErrDisconnected)",

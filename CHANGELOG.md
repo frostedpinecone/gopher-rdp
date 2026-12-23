@@ -826,6 +826,12 @@
   before. It exits with code 1 if its last session was lost or could not
   start. Go programs opt in with `web.AllowRetry`, and `web.OnConnectFailure`
   reports why a viewer could not connect.
+- The desktop viewer's dialog offers Retry too, when the connection is
+  lost for good and after Cancel. It connects again in the same window.
+  Go programs opt in with `gui.AllowRetry`. Multi-monitor windows do not
+  have it yet.
+- The desktop viewer plays sound again after the server closed it and
+  started another one, which stayed silent.
 - A single-display web viewer whose first connection fails no longer keeps
   running without a way to connect, and closing a tab no longer ends the
   session of a second tab that took it over.

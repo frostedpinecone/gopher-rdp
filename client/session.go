@@ -25,8 +25,12 @@ type sessionLog struct {
 }
 
 // watch keeps temporary connection loss separate from final shutdown. A
-// web viewer's Retry watches another client.
+// viewer's Retry watches another client, after reporting an end of the
+// last one that no callback did, such as a cancel.
 func (s *sessionLog) watch(client *rdp.Client) {
+	if cause := s.cause(); cause != nil {
+		s.end(cause, "")
+	}
 	s.mu.Lock()
 	s.client.Store(client)
 	s.reported, s.failure = false, nil
@@ -52,9 +56,12 @@ func attemptMessage(a rdp.ReconnectAttempt) string {
 }
 
 // finishGUI handles both the connection form and a preconnected viewer.
-// Closing the form before connecting is not a disconnect.
+// Closing the form before connecting is not a disconnect. The session it
+// reports is that of the client watched last, which Retry may have created.
 func (s *sessionLog) finishGUI(client *rdp.Client, viewerErr error) int {
 	if client != nil {
+		closeClient(client)
+		client = s.client.Load()
 		closeClient(client)
 	}
 	if viewerErr != nil {

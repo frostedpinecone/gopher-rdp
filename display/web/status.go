@@ -74,10 +74,10 @@ func ending(cause error) endStatus {
 func refusal(err error) endStatus {
 	switch {
 	case errors.Is(err, display.ErrReconnectCanceled):
-		return endStatus{Title: "Disconnected", Reason: "You stopped connecting to the remote computer.", ByUser: true}
+		return endStatus{Title: "Disconnected", Reason: display.ConnectReason(err), ByUser: true}
 	case errors.Is(err, net.ErrClosed):
 		return ending(nil)
 	}
-	return endStatus{Title: "Could not connect", Reason: "This page could not open the session.",
+	return endStatus{Title: "Could not connect", Reason: display.ConnectReason(err),
 		Detail: display.Sentence(err.Error())}
 }

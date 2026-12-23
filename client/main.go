@@ -1341,7 +1341,7 @@ func runSession(f *cliFlags, opts *rdp.Options, monitors []rdp.MonitorConfig, lo
 		client, err := runGUIForm(opts, int(opts.Width), int(opts.Height),
 			func(o *rdp.Options) (*rdp.Client, error) {
 				return connectClient(o, logger, false, session)
-			})
+			}, session)
 		return session.finishGUI(client, err)
 	}
 	client, err := connectClient(opts, logger, !f.gui.set, session)
@@ -1352,7 +1352,7 @@ func runSession(f *cliFlags, opts *rdp.Options, monitors []rdp.MonitorConfig, lo
 		if len(monitors) > 1 {
 			cliLogf("Multi-display GUI: %d monitors", len(monitors))
 		}
-		err := runGUI(client, opts, monitors, f.logOut, int(opts.Width), int(opts.Height))
+		err := runGUI(client, opts, monitors, f.logOut, int(opts.Width), int(opts.Height), session)
 		return session.finishGUI(client, err)
 	}
 	sigChan := make(chan os.Signal, 1)

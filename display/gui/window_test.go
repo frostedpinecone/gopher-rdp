@@ -77,6 +77,9 @@ func TestMain(m *testing.M) {
 	case "unicode":
 		os.Exit(runXrdpChild(rdp.KeyboardUnicode))
 	}
+	if port := os.Getenv(windowRetryEnv); port != "" {
+		os.Exit(runRetryChild(port))
+	}
 	switch os.Getenv(windowSessionEnv) {
 	case "1":
 		os.Exit(runSessionChild(false, rdp.KeyboardScancode))

@@ -67,7 +67,16 @@ why in plain words, with the error below, such as
 window stays open until you click **OK** or press Enter, Space or
 Escape. The dialog ignores keys for its first half second, so a key
 typed just as it appears does not close it unread. Closing the dialog
-closes the viewer. To connect again, start the viewer again.
+closes the viewer.
+
+Click **Retry** to connect again in the same window, after the
+connection was lost for good or you clicked Cancel. With the keyboard,
+press Tab, then Enter or Space. The new session takes the window's
+current size. **Cancel** stops the attempt. If it fails, the dialog is
+titled **Could not connect**, shows the error and offers Retry again.
+There is no Retry after a session that the server ended, such as by a
+sign-out, or after a refused password, since trying it again could lock
+the account.
 
 Multi-monitor windows do not have the dialog yet. They keep showing
 the desktop while the client reconnects, and they close when the
