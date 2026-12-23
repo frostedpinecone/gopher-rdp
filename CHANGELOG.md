@@ -810,6 +810,11 @@
 - The desktop viewers no longer lose a very quick key tap, of which only
   the release reached the session. The connection form also takes quick
   taps of Backspace, Tab, Enter, Escape and the other editing keys.
+- The web viewer's messages, display list and disconnect page look like
+  the desktop viewer's dialogs. While the client reconnects and after the
+  session ends, a tab keeps the last picture, dimmed, behind the message
+  instead of turning black, and the message says whether the session ended
+  or only that page lost it.
 
 ## Inherited upstream history
 

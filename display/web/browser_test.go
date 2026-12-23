@@ -193,7 +193,7 @@ func (p *browserPage) mouse(kind string, x, y float64, held bool) {
 
 // viewerSocket serves the viewer page and records what the page sends
 // over its WebSocket, without a session behind it. Messages on out go
-// to the page.
+// to the page; nil closes the connection.
 type viewerSocket struct {
 	url      string
 	messages chan []byte
@@ -220,6 +220,10 @@ func serveViewerPage(t *testing.T) *viewerSocket {
 			for {
 				select {
 				case msg := <-v.out:
+					if msg == nil {
+						conn.shutdown(slog.New(slog.DiscardHandler), false)
+						return
+					}
 					if writeWSFrame(conn, msg) != nil {
 						return
 					}
@@ -811,7 +815,7 @@ func TestPageResize(t *testing.T) {
 			// The same size again, as after a reconnect, keeps the frame.
 			p.confirm(480, 380)
 			p.socket.out <- []byte{0x0E, 1}
-			waitFor(t, p.browserPage, "document.getElementById('overlay-text').textContent === 'Reconnecting...'")
+			waitFor(t, p.browserPage, "document.getElementById('overlay-title').textContent === 'Reconnecting'")
 			p.socket.out <- []byte{0x0E, 0}
 			p.expectFrame(472, 372, green, 472, 372)
 
@@ -838,7 +842,7 @@ func TestPageResizeReconnecting(t *testing.T) {
 	p.call("Page.navigate", map[string]any{"url": p.socket.url + "/?w=320&h=240&kb=scancode"})
 	p.socket.next(t, 0x0D)
 	p.socket.out <- []byte{0x0E, 1}
-	waitFor(t, p.browserPage, "document.getElementById('overlay-text').textContent === 'Reconnecting...'")
+	waitFor(t, p.browserPage, "document.getElementById('overlay-title').textContent === 'Reconnecting'")
 	p.window(400, 300, 1)
 	p.quiet("while reconnecting")
 	p.window(360, 260, 1)

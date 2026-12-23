@@ -49,7 +49,7 @@ func TestViewerPageWriteErrors(t *testing.T) {
 		{"auto", auto, "/?kb=scancode", "<title>gopher-rdp</title>"},
 		{"monitor", multi, "/?monitor=1", "<title>gopher-rdp</title>"},
 		{"landing", multi, "/", "Display 1 &mdash; auto-detect"},
-		{"disconnect", multi, "/disconnect", "<body>Disconnected</body>"},
+		{"disconnect", multi, "/disconnect", "<h1>Disconnected</h1>"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

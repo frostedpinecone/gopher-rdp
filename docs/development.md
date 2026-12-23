@@ -455,6 +455,13 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   that it gives the pointer's hotspot in the image's own pixels. Run
   the list with `GOPHER_RDP_BROWSER` set to a Chromium binary; without
   it the tests skip.
+- [Browser dialog cases](../scripts/mutants/web-dialog-tests.json) check
+  the look, words and size of the browser's dialogs and display list, the
+  picture behind them, the token in the list's links and button, and that
+  their colours are the desktop viewer's. Run the list with
+  `GOPHER_RDP_BROWSER` and `GOFLAGS=-tags=gui` set. The
+  [tests](../display/web/browser_dialog_test.go) save a picture of each
+  dialog when `GOPHER_RDP_SCREENSHOTS` names a directory.
 - [xrdp cases](../scripts/mutants/xrdp-tests.json) plant faults in the
   client's drawing, key, Pause, lock key, wheel, back and forward button,
   clipboard text and image and pointer transparency code that

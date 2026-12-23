@@ -15,12 +15,18 @@ mouse and optional media input. There is no separate web build step.
 4. Sign out within the remote OS if you want to end the remote login.
    Use Ctrl+C to stop the local process.
 
-If the network drops the RDP connection, the open tabs stay open and
-show “Reconnecting...” while the client retries, as the
+If the network drops the RDP connection, the open tabs stay open. They
+keep the session's last picture, dimmed, and show a **Reconnecting**
+dialog over it while the client retries, as the
 [CLI's recovery settings](cli.md#session) allow. Keys and clicks in the
 meantime are discarded. Once the client is back, the tabs redraw the
 desktop. The terminal prints each attempt and the final reason. Closing
 a single display's tab ends the session, also during a retry.
+
+When the session ends, the dialog is titled **Disconnected**. The last
+picture stays visible behind it until you close the tab. The dialogs look
+like the [desktop viewer's](gui-viewer.md#lost-and-ended-connections), but
+have no buttons and do not show the attempt or the reason.
 
 ## Multiple displays
 
@@ -30,7 +36,7 @@ desired screens. They share one RDP session. Resize the windows to adjust
 the display layout.
 
 **Keep the landing page open.** Closing its control connection ends the
-shared session, also during a retry. Use its disconnect control when
+shared session, also during a retry. Click its **Disconnect** button when
 finished. A reconnect keeps the display layout the tabs set.
 
 Multi-display web sessions do not wire webcam capture (`-camera`) or forward

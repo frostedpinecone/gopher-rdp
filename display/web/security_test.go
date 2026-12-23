@@ -76,7 +76,7 @@ func TestViewerTokenRedirects(t *testing.T) {
 	w := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/?token=secret", nil)
 	WithSessionToken(multi, "secret").ServeHTTP(w, req)
-	for _, link := range []string{"/monitor/0?token=secret", "/disconnect?token=secret", "/ws/control?token="} {
+	for _, link := range []string{"/monitor/0?token=secret", `<form action="/disconnect"><input type="hidden" name="token" value="secret">`, "/ws/control?token="} {
 		if !strings.Contains(w.Body.String(), link) {
 			t.Fatalf("missing token in %s", link)
 		}

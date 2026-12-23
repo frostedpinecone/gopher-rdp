@@ -1,0 +1,106 @@
+[
+  {
+    "name": "Leave the shared style out of the viewer",
+    "file": "display/web/pages.go",
+    "package": "./display/web",
+    "run": "^TestPageDialogs$/^wide$",
+    "old": "[]byte(\"/* dialog.css */\"), dialogCSS",
+    "new": "[]byte(\"/* dialog.css */\"), nil"
+  },
+  {
+    "name": "Cover the last picture completely",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageDialogs$/^wide$",
+    "old": "background: rgb(0 0 0 / 63%);",
+    "new": "background: #000;"
+  },
+  {
+    "name": "Keep the opaque background after connecting",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageDialogs$/^wide$",
+    "old": "    overlay.classList.remove(\"starting\");\n",
+    "new": ""
+  },
+  {
+    "name": "Mark every dialog as ended",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageDialogs$/^wide$",
+    "old": "dialog.classList.toggle(\"ended\", ended);",
+    "new": "dialog.classList.add(\"ended\");"
+  },
+  {
+    "name": "Ignore the one-byte end message",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageDialogs$/^wide$",
+    "old": "if (buf[0] === 0x03) {\n      // The session ended",
+    "new": "if (false) {\n      // The session ended"
+  },
+  {
+    "name": "Forget the end message when the connection closes",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageDialogs$/^wide$",
+    "old": "      closeReason = \"The session ended.\";\n      showOverlay(\"Disconnected\", closeReason, true);",
+    "new": "      showOverlay(\"Disconnected\", \"The session ended.\", true);"
+  },
+  {
+    "name": "Tell a refused page that it lost its session",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageDialogConnecting$",
+    "old": "var closeReason = \"This page could not connect to the viewer.\";",
+    "new": "var closeReason = \"This page is no longer connected to the session.\";"
+  },
+  {
+    "name": "Let a dialog grow past a narrow window",
+    "file": "display/web/dialog.css",
+    "package": "./display/web",
+    "run": "^TestPageDialogs$/^narrow$",
+    "old": "width: 31.5rem; max-width: 100%;",
+    "new": "flex-shrink: 0; width: 31.5rem;"
+  },
+  {
+    "name": "Put the token in the button's form unescaped",
+    "file": "display/web/pages.go",
+    "package": "./display/web",
+    "run": "^TestPageDisplayList$",
+    "old": "html.EscapeString(token)",
+    "new": "html.UnescapeString(token)"
+  },
+  {
+    "name": "Put the token in the links unescaped",
+    "file": "display/web/pages.go",
+    "package": "./display/web",
+    "run": "^TestPageDisplayList$",
+    "old": "m.Index, url.QueryEscape(token), label",
+    "new": "m.Index, url.PathEscape(token), label"
+  },
+  {
+    "name": "Give the display list a status mark",
+    "file": "display/web/pages.go",
+    "package": "./display/web",
+    "run": "^TestPageDisplayList$",
+    "old": "\"plain\", body)",
+    "new": "\"\", body)"
+  },
+  {
+    "name": "Mark the user's own disconnect as an error",
+    "file": "display/web/pages.go",
+    "package": "./display/web",
+    "run": "^TestPageDisplayList$",
+    "old": "\"closed\", []byte(",
+    "new": "\"ended\", []byte("
+  },
+  {
+    "name": "Give the browser another accent colour",
+    "file": "display/web/dialog.css",
+    "package": "./display/gui",
+    "run": "^TestWebDialogColors$",
+    "old": "--accent: #3daee9;",
+    "new": "--accent: #cc7000;"
+  }
+]

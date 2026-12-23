@@ -1,7 +1,6 @@
 package web
 
 import (
-	_ "embed"
 	"encoding/binary"
 	"fmt"
 	"log/slog"
@@ -14,11 +13,6 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/protocol/egfx"
 	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
 )
-
-// indexHTML is the embedded viewer shared by all display modes.
-//
-//go:embed index.html
-var indexHTML []byte
 
 // Server→browser message type prefixes.
 const (
@@ -345,42 +339,6 @@ func cursorMessage(cm *rdp.PointerUpdate) []byte {
 	return nil
 }
 
-// writePage sends a complete HTML response and reports failed writes.
-func writePage(w http.ResponseWriter, log *slog.Logger, page string, data []byte) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if _, err := w.Write(data); err != nil {
-		log.Warn("page write failed", "page", page, "error", err)
-	}
-}
-
-// monitorPage lists the current monitor sizes, including unresolved ones.
-func monitorPage(monitors []MonitorRect, token string) []byte {
-	token = url.QueryEscape(token)
-	page := []byte(`<!DOCTYPE html><html><head><title>gopher-rdp (multi monitor)</title>
-<style>body{background:#1a1a2e;color:#cc7000;font:18px sans-serif;padding:40px;}
-a{color:#cc7000;}h1{margin-bottom:20px;}
-.disconnect{margin-top:20px;color:#cc4400;}</style></head><body>
-<h1>gopher-rdp</h1><ul>`)
-	for _, m := range monitors {
-		res := fmt.Sprintf("%dx%d", m.Width, m.Height)
-		if m.Width == 0 {
-			res = "auto-detect"
-		}
-		label := fmt.Sprintf("Display %d &mdash; %s", m.Index, res)
-		if m.Primary {
-			label += " (primary)"
-		}
-		page = fmt.Appendf(page, `<li><a href="/monitor/%d?token=%s" target="_blank">%s</a></li>`, m.Index, token, label)
-	}
-	return fmt.Appendf(page, `</ul>
-<p class="disconnect"><a href="/disconnect?token=%s">Disconnect</a></p>
-<script>
-var proto=location.protocol==="https:"?"wss:":"ws:";
-var ws=new WebSocket(proto+"//"+location.host+"/ws/control?token="+encodeURIComponent(new URLSearchParams(location.search).get("token")||""));
-ws.onclose=function(){window.close();};
-</script></body></html>`, token)
-}
-
 // NewMultiMonitorHandler returns an [http.Handler] for multiple monitors.
 // Each monitor is served at /monitor/{N} and connects via /ws?monitor=N.
 // The landing page at "/" lists all monitors with links.
@@ -406,9 +364,7 @@ func NewMultiMonitorHandler(d *Dispatcher) http.Handler {
 
 	mux.HandleFunc("/disconnect", func(w http.ResponseWriter, _ *http.Request) {
 		d.Close()
-		writePage(w, d.Log(), "disconnect", []byte(`<!DOCTYPE html><html><head><title>gopher-rdp</title>
-<style>body{background:#1a1a2e;color:#cc7000;font:48px sans-serif;display:flex;justify-content:center;align-items:center;height:100vh;}</style>
-</head><body>Disconnected</body></html>`))
+		writePage(w, d.Log(), "disconnect", disconnectPage())
 	})
 
 	mux.HandleFunc("/ws/control", func(w http.ResponseWriter, r *http.Request) {

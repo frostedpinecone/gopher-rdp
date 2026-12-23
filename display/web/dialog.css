@@ -1,0 +1,35 @@
+/* The look of the desktop viewer's dialogs, drawn by display/gui/dialog.go.
+   The colours are KDE's Breeze Dark, as in display/gui/formdraw.go. One rem
+   is the dialogs' 10-point text at the browser's default font size. */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+:root {
+  --background: #202326;
+  --panel: #292c30;
+  --field: #141618;
+  --border: #4d5156;
+  --text: #fcfcfc;
+  --muted: #a1a9b1;
+  --accent: #3daee9;
+  --error: #da4453;
+  --selection: #1d546e;
+  color-scheme: dark;
+  font: 83.333%/1.25 "Noto Sans", "Segoe UI", system-ui, sans-serif;
+}
+.backdrop { display: flex; padding: 0.6rem; overflow: auto; }
+.dialog { width: 31.5rem; max-width: 100%; margin: auto; padding: 1.5rem 1.5rem 1.5rem 1.2rem; overflow-wrap: anywhere;
+  background: var(--panel); color: var(--text); border: 1px solid var(--border); border-left: 0.3rem solid var(--accent); }
+.dialog.ended { border-left-color: var(--error); }
+.dialog.closed { border-left-color: var(--border); }
+.dialog.plain { padding-left: 1.5rem; border-left: 1px solid var(--border); }
+.dialog h1 { margin-bottom: 0.75rem; font-size: 1.3rem; font-weight: normal; }
+.dialog p + p { margin-top: 0.3rem; }
+.dialog .detail { margin-top: 0.6rem; color: var(--muted); }
+.dialog ul { margin-top: 0.9rem; list-style: none; background: var(--field); border: 1px solid var(--border); }
+.dialog li + li { border-top: 1px solid var(--border); }
+.dialog a { display: block; padding: 0.45rem 0.6rem; color: var(--accent); text-decoration: none; }
+.dialog a:hover { background: var(--selection); color: var(--text); }
+.dialog form { margin-top: 1.35rem; text-align: right; }
+.dialog button { min-width: 6.6rem; padding: 0.45rem 1.2rem; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--border); }
+.dialog button:hover { border-color: var(--accent); }
+.dialog button:active { background: var(--field); }
+.dialog :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
