@@ -203,11 +203,10 @@ GOPHER_RDP_DOCKER_BUILD="env DOCKER_BUILDKIT=0 docker build --memory 2g --memory
 ```
 
 The form smoke test runs the desktop client against FreeRDP's shadow
-server on 127.0.0.1. It checks that the form reports a refused connection
-and then turns into the session. It needs Xvfb, xdotool, ImageMagick and
-`freerdp-shadow-cli3`, and prints where it saved its screenshots; name a
-folder to keep them there. The shadow server sends gopher-rdp no frames,
-so this checks the handover, not the remote picture.
+server on 127.0.0.1. It checks that the form reports a refused connection,
+then turns into the session and shows the server's screen, a plain colour.
+It needs Xvfb, `xsetroot`, xdotool, ImageMagick and `freerdp-shadow-cli3`,
+and prints where it saved its screenshots; name a folder to keep them there.
 
 ```bash
 just smoke-form

@@ -5,16 +5,17 @@ Starts two private Xvfb displays. On the first, FreeRDP's shadow server listens 
 127.0.0.1 without sign-in (/sec:tls -auth). On the second, the GUI client starts with
 -gui and no host, so it shows the connection form. The script types a closed loopback
 port and checks that the form shows an error, then types the shadow server's port and
-checks that the client connects and the window turns from the form into the session.
+checks that the client connects, the window turns from the form into the session, and
+the session shows the server's screen, which has one colour.
 Screenshots of each step go to OUTDIR. Nothing connects beyond 127.0.0.1, and the
 client and server run in a temporary HOME. The client gets an empty profile so it
 ignores gopher-rdp.conf beside the executable and in the caller's directory.
 
-The shadow server does not send gopher-rdp any frames (a gap that predates the form),
-so the script does not check what the session draws.
+The server's display is 1280x1024 because FreeRDP 3.33.1's shadow server fails to
+capture some other sizes, such as 1280x800, and then sends no picture to any client.
 
-Requires: Xvfb, xdotool, ImageMagick (import, magick) and freerdp-shadow-cli3, plus a
-GUI build of the client:
+Requires: Xvfb, xsetroot, xdotool, ImageMagick (import, magick) and
+freerdp-shadow-cli3, plus a GUI build of the client:
 
   go build -tags gui -o bin/linux-amd64/gopher-rdp ./client
 
@@ -27,6 +28,7 @@ Exit status: 0 when every step passed, 1 when a step failed, 2 for invalid usage
 
 import argparse
 import os
+import re
 import shutil
 import signal
 import socket
@@ -38,10 +40,11 @@ from pathlib import Path
 
 ERROR_COLOUR = "#da4453"  # formError in display/gui/formdraw.go
 PANEL_COLOUR = "#292c30"  # formPanel in display/gui/formdraw.go
+SCREEN_COLOUR = (48, 96, 192)  # of the server's screen
 FORM_TITLE = "Connect - gopher-rdp"
 SESSION_TITLE = "gopher-rdp"
 HOLD = 0.05  # seconds a key or button stays down; the window polls at 60 Hz
-TOOLS = ["Xvfb", "xdotool", "import", "magick", "freerdp-shadow-cli3"]
+TOOLS = ["Xvfb", "xsetroot", "xdotool", "import", "magick", "freerdp-shadow-cli3"]
 
 
 class StepFailed(Exception):
@@ -86,11 +89,12 @@ class Session:
     def xvfb(self, name):
         # Let Xvfb choose the display (-displayfd): it skips any number whose
         # sockets it cannot all create, including the abstract socket every
-        # session shares, and writes the number once it listens.
+        # session shares, and writes the number once it listens. With -noreset
+        # it keeps the screen's colour after xsetroot has disconnected.
         read_fd, write_fd = os.pipe()
         proc = subprocess.Popen(
-            ["Xvfb", "-displayfd", str(write_fd), "-screen", "0", "1280x800x24",
-             "-nolisten", "tcp"],
+            ["Xvfb", "-displayfd", str(write_fd), "-screen", "0", "1280x1024x24",
+             "-nolisten", "tcp", "-noreset"],
             pass_fds=[write_fd], stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         os.close(write_fd)
@@ -161,6 +165,20 @@ def capture(env, window, path):
     return histogram.stdout.lower()
 
 
+def shows_screen(histogram):
+    """Report whether most pixels have the server's colour, or nearly so after decoding."""
+    near = total = 0
+    for line in histogram.splitlines():
+        # Such as "  576000: (48,96,192) #3060c0 srgb(48,96,192)"
+        match = re.match(r"\s*(\d+): \((\d+),(\d+),(\d+)", line)
+        if match:
+            count, *colour = map(int, match.groups())
+            total += count
+            if all(abs(a - b) <= 8 for a, b in zip(colour, SCREEN_COLOUR)):
+                near += count
+    return near > total / 2
+
+
 def tap_key(env, key):
     xdotool(env, "keydown", key)
     time.sleep(HOLD)
@@ -191,6 +209,8 @@ def run(args, session, home):
     server_display = session.xvfb("server-xvfb")
     client_display = session.xvfb("client-xvfb")
     server_env = environment(home, server_display)
+    subprocess.run(["xsetroot", "-solid", "#%02x%02x%02x" % SCREEN_COLOUR], env=server_env,
+                   check=True, timeout=10)
     client_env = environment(home, client_display)
 
     port = free_port()
@@ -229,6 +249,9 @@ def run(args, session, home):
                lambda: PANEL_COLOUR not in capture(client_env, window,
                                                    args.out / "3-session.png"))
     print("the window turned into the session")
+    wait_until("the server's screen in the session",
+               lambda: shows_screen(capture(client_env, window, args.out / "4-screen.png")))
+    print("the session shows the server's screen")
     if client.poll() is not None:
         raise StepFailed(f"the client exited with status {client.returncode}")
 
