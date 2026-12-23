@@ -839,6 +839,11 @@
 - A single-display web viewer whose first connection fails no longer keeps
   running without a way to connect, and closing a tab no longer ends the
   session of a second tab that took it over.
+- Added the library option `RequireTLS`, which refuses servers that offer
+  only the old security mode without TLS and keeps NLA optional. Setting
+  `VerifyPeerCertificate` now turns it on: such a server could skip the
+  certificate check and receive the password encrypted with its own key.
+  Applications with a verifier no longer connect to servers without TLS.
 
 ## Inherited upstream history
 

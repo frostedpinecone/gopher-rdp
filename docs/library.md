@@ -141,6 +141,7 @@ when the retry count is unlimited.
 | Event | What the caller receives |
 | --- | --- |
 | The certificate verifier rejects the peer, including on a later handshake | `ErrTLSFailed` and the verifier's original error |
+| The server avoids TLS although `RequireTLS` or a certificate verifier requires it | `ErrNegotiationFailed` |
 | The server rejects the credentials | `ErrAuthFailed` and the server's reason |
 | NLA fails after sending credentials with `SingleAuthAttempt` enabled | `ErrAuthFailed` with the underlying failure |
 | The replacement server lacks support for the saved [monitor layout](#monitor-layouts) | `ErrNotSupported` and `ErrMCSConnectFailed` |

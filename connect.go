@@ -193,10 +193,16 @@ func (c *Client) authenticateNLA(tlsErr error) error {
 	return c.fallbackToTLS(err)
 }
 
-// mayRetryAuth applies the same certificate and credential policy to
+// requiresTLS reports whether Standard RDP Security is refused. A
+// certificate verifier runs only in a TLS handshake.
+func (c *Client) requiresTLS() bool {
+	return c.opts.RequireTLS || c.opts.VerifyPeerCertificate != nil
+}
+
+// mayRetryAuth applies the same certificate, TLS and credential policy to
 // version probes, TLS fallback and subsequent automatic reconnects.
 func (c *Client) mayRetryAuth(err error) bool {
-	if errors.Is(err, errCertificateRejected) {
+	if errors.Is(err, errCertificateRejected) || errors.Is(err, errTLSRequired) {
 		return false
 	}
 	if errors.Is(err, nla.ErrCredentialsFatal) {
@@ -322,6 +328,7 @@ func (c *Client) startSession() error {
 // negotiateX224WithFallback tries progressively weaker security protocols:
 // TLS+NLA → TLS-only → legacy RDP Security. Each downgrade requires a fresh
 // TCP connection because the server closes the socket on negotiation failure.
+// [Options.RequireNLA] and a required TLS end the list sooner.
 func (c *Client) negotiateX224WithFallback() error {
 	// Protocol sets to try, in order of preference.
 	attempts := []struct {
@@ -332,12 +339,16 @@ func (c *Client) negotiateX224WithFallback() error {
 		{x224.ProtocolSSL, "TLS"},
 		{x224.ProtocolRDP, "RDP Security"},
 	}
+	var exhausted error // why the list ends before the last one
+	switch {
+	case c.opts.RequireNLA:
+		attempts = attempts[:1]
+	case c.requiresTLS():
+		attempts, exhausted = attempts[:2], errTLSRequired
+	}
 
 	var lastErr error
 	for i, a := range attempts {
-		if i > 0 && c.opts.RequireNLA {
-			return lastErr
-		}
 		if i > 0 {
 			// The server closed the previous connection; open a new one.
 			if err := c.redial(); err != nil {
@@ -351,18 +362,24 @@ func (c *Client) negotiateX224WithFallback() error {
 		}
 		lastErr = err
 
-		// Only retry on negotiation failure; other errors (I/O, parse) are fatal.
-		if !errors.Is(err, ErrNegotiationFailed) {
+		// Only retry on negotiation failure; other errors (I/O, parse) are
+		// fatal, and so is a server that selects the mode without TLS.
+		if !errors.Is(err, ErrNegotiationFailed) || errors.Is(err, errTLSRequired) {
 			return err
 		}
 		c.logX224.LogAttrs(context.Background(), slog.LevelInfo, "protocol rejected, trying fallback",
 			slog.String("tried", a.label), slog.Any("err", err))
 	}
+	if exhausted != nil {
+		return fmt.Errorf("%w: %w", lastErr, exhausted)
+	}
 	return lastErr
 }
 
 // negotiateX224 performs a single X.224 connection negotiation attempt with
-// the given requested protocols bitmask.
+// the given requested protocols bitmask. Every connection goes through it, so
+// it refuses a server that selects Standard RDP Security, by name or by
+// leaving out the negotiation record, where TLS is required.
 func (c *Client) negotiateX224(requestedProtos uint32) error {
 	c.logX224.LogAttrs(context.Background(), slog.LevelDebug, "sending X.224 connection request",
 		slog.String("protocols", x224.ProtocolName(requestedProtos)))
@@ -401,6 +418,9 @@ func (c *Client) negotiateX224(requestedProtos uint32) error {
 		return fmt.Errorf("%w: %s", ErrNegotiationFailed, x224.FailureReason(cc.FailureCode))
 	}
 
+	if cc.SelectedProto == x224.ProtocolRDP && c.requiresTLS() {
+		return fmt.Errorf("%w: the server selected Standard RDP Security: %w", ErrNegotiationFailed, errTLSRequired)
+	}
 	c.selectedProtocol = cc.SelectedProto
 	// Setup retries can redial without resetting the whole session.
 	// Only the current server's negotiation response grants support.

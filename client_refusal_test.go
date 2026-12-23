@@ -85,7 +85,9 @@ func TestReconnectRefusal(t *testing.T) {
 		tlsOnly    bool
 		rejectCert int
 		rejectAuth int
+		oldMode    bool // the server selects Standard RDP Security
 	}{
+		{name: "no TLS", oldMode: true},
 		{name: "TLS", tlsOnly: true, rejectCert: 1},
 		{name: "NLA", rejectCert: 1},
 		{name: "probe", rejectCert: 2},
@@ -99,6 +101,10 @@ func TestReconnectRefusal(t *testing.T) {
 					s.policy = func(uint32) (uint32, bool) { return x224.ProtocolSSL, true }
 				}
 				wantDials := tc.rejectAuth + tc.rejectCert
+				if tc.oldMode {
+					s.policy = func(uint32) (uint32, bool) { return x224.ProtocolRDP, true }
+					wantDials = 1
+				}
 				dials := 0
 				peers := make(chan net.Conn)
 				defer close(peers)
@@ -120,6 +126,10 @@ func TestReconnectRefusal(t *testing.T) {
 				c.opts.MaxReconnectAttempts = 2
 				want, phase := nla.ErrCredentialsFatal, ErrAuthFailed
 				checks := 0
+				if tc.oldMode {
+					want, phase = errTLSRequired, ErrNegotiationFailed
+					c.opts.RequireTLS = true
+				}
 				if tc.rejectCert > 0 {
 					want, phase = errors.New("verifier rejected server"), ErrTLSFailed
 					c.opts.VerifyPeerCertificate = func([][]byte) error {

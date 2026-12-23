@@ -12,8 +12,8 @@
     "file": "connect.go",
     "package": ".",
     "run": "^TestConnectRejectsCertificate$",
-    "old": "if errors.Is(err, errCertificateRejected) {",
-    "new": "if false && errors.Is(err, errCertificateRejected) {"
+    "old": "if errors.Is(err, errCertificateRejected) || errors.Is(err, errTLSRequired) {",
+    "new": "if errors.Is(err, errTLSRequired) {"
   },
   {
     "name": "Try another version after a verifier rejects a probe",
@@ -60,8 +60,8 @@
     "file": "connect.go",
     "package": ".",
     "run": "^TestReconnectAfterTLSLoss$",
-    "old": "if errors.Is(err, errCertificateRejected) {",
-    "new": "if errors.Is(err, ErrTLSFailed) {"
+    "old": "if errors.Is(err, errCertificateRejected) || errors.Is(err, errTLSRequired) {",
+    "new": "if errors.Is(err, ErrTLSFailed) || errors.Is(err, errTLSRequired) {"
   },
   {
     "name": "Redial after an explicit disconnect",

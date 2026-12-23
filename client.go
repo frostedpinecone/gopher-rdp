@@ -3,7 +3,8 @@
 // Start with [DefaultOptions], set [Options.Host] and choose a connection
 // policy. The default TLS configuration skips certificate verification.
 // Use [Options.RequireNLA] and [Options.VerifyPeerCertificate] together
-// when the application requires NLA and a verified server identity.
+// when the application requires NLA and a verified server identity. Where
+// NLA is optional, [Options.RequireTLS] still refuses the mode without TLS.
 //
 // [NewClient] validates the options without connecting. Register callbacks
 // such as [Client.OnBitmap] before calling [Client.Connect]. Handle input

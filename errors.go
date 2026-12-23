@@ -36,6 +36,10 @@ var (
 // an interrupted TLS handshake. The original verifier error is wrapped too.
 var errCertificateRejected = errors.New("server certificate rejected")
 
+// errTLSRequired marks a server that avoids TLS although
+// [Options.RequireTLS] or a certificate verifier requires it.
+var errTLSRequired = errors.New("TLS is required")
+
 // errBitmapFormat reports an uncompressed bitmap whose depth or length
 // does not describe complete rows.
 var errBitmapFormat = errors.New("unsupported bitmap layout")

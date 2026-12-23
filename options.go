@@ -43,9 +43,15 @@ type Options struct {
 	// The Client Info PDU that follows CredSSP then carries no password and
 	// does not request automatic logon.
 	RequireNLA bool
+	// RequireTLS refuses Standard RDP Security, the only mode without TLS, and
+	// leaves NLA optional. That mode never proves who the server is, so whoever
+	// answers can read the password. By itself RequireTLS accepts any
+	// certificate; VerifyPeerCertificate implies it.
+	RequireTLS bool
 	// VerifyPeerCertificate receives the server's raw certificate chain during
 	// the TLS handshake. Returning an error stops that handshake before
 	// credentials are sent and prevents further probes and automatic retries.
+	// Setting it requires TLS, so that no server can skip the check.
 	VerifyPeerCertificate func(rawCerts [][]byte) error
 	// SingleAuthAttempt stops version probes and automatic retries when
 	// NLA fails after credentials have reached the server. It still allows

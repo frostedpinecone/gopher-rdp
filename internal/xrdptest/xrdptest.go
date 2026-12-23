@@ -159,6 +159,14 @@ func (s *Server) Exec(script string) (string, error) {
 		". /tmp/session.env && export DISPLAY XAUTHORITY && "+script)
 }
 
+// Set changes a setting that occurs once in xrdp.ini, which xrdp reads for
+// each connection.
+func (s *Server) Set(name, value string) {
+	s.t.Helper()
+	line := shellQuote(name + "=" + value)
+	s.docker("exec", s.name, "sh", "-c", "sed -i s/^"+name+"=.*/"+line+"/ /etc/xrdp/xrdp.ini && test \"$(grep -cx "+line+" /etc/xrdp/xrdp.ini)\" = 1")
+}
+
 // MustExec runs Exec and fails the test if the script fails.
 func (s *Server) MustExec(script string) string {
 	s.t.Helper()

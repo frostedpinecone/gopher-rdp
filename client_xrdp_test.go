@@ -2,6 +2,7 @@ package rdp
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"image/color"
 	"image/png"
@@ -301,5 +302,40 @@ func TestXrdpPointerAlpha(t *testing.T) {
 		if got := [4]byte(u.Data[i : i+4]); got != p.want {
 			t.Errorf("pixel (%d, %d), %s, is %x, want %x", p.x, p.y, p.what, got, p.want)
 		}
+	}
+}
+
+// TestXrdpRequireTLS connects with RequireTLS and a verifier to xrdp, which
+// offers TLS without NLA. After xrdp is set to Standard RDP Security alone,
+// that client is refused, while one without either option still connects.
+func TestXrdpRequireTLS(t *testing.T) {
+	s := xrdptest.Start(t)
+	connect := func(secure bool) (verified int, err error) {
+		opts := DefaultOptions()
+		opts.Host, opts.Port = s.Host, s.Port
+		opts.Username, opts.Password = xrdptest.User, s.Password
+		if secure {
+			opts.RequireTLS = true
+			opts.VerifyPeerCertificate = func(certs [][]byte) error {
+				verified += len(certs)
+				return nil
+			}
+		}
+		c, err := NewClient(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		return verified, c.Connect()
+	}
+	if _, err := connect(true); err != nil {
+		t.Fatalf("with TLS: %v", err)
+	}
+	s.Set("security_layer", "rdp")
+	if verified, err := connect(true); !errors.Is(err, errTLSRequired) || verified != 0 {
+		t.Errorf("without TLS: %v after %d certificates, want a refusal", err, verified)
+	}
+	if _, err := connect(false); err != nil {
+		t.Errorf("control in the old mode: %v", err)
 	}
 }

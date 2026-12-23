@@ -97,7 +97,7 @@ and [Go examples](example_test.go) for the lifecycle and data ownership rules.
 
 This is a fork of [bouncyball-git/gopher-rdp](https://github.com/bouncyball-git/gopher-rdp).
 It has its own Go module path. Work here includes library security options
-(`RequireNLA`, `VerifyPeerCertificate`, `SingleAuthAttempt`), authenticated
+(`RequireNLA`, `RequireTLS`, `VerifyPeerCertificate`, `SingleAuthAttempt`), authenticated
 loopback access for the web viewer, drive root confinement, protocol bounds
 hardening, and fixes to browser shutdown, audio delivery, camera handling and
 configuration parsing. The [changelog](CHANGELOG.md) distinguishes fork

@@ -286,5 +286,69 @@
     "run": "^TestMonitorRedial$",
     "old": "c.extendedClientData = cc.Flags&x224.ExtendedClientDataSupported != 0",
     "new": "if cc.Type != 0 { c.extendedClientData = cc.Flags&x224.ExtendedClientDataSupported != 0 }"
+  },
+  {
+    "name": "Let a server skip the certificate verifier",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestRequireTLSRefusesOldMode$",
+    "old": "return c.opts.RequireTLS || c.opts.VerifyPeerCertificate != nil",
+    "new": "return c.opts.RequireTLS"
+  },
+  {
+    "name": "Ignore RequireTLS",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestRequireTLSRefusesOldMode$",
+    "old": "return c.opts.RequireTLS || c.opts.VerifyPeerCertificate != nil",
+    "new": "return c.opts.VerifyPeerCertificate != nil"
+  },
+  {
+    "name": "Require TLS of every server",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestRequireTLSRefusesOldMode$",
+    "old": "return c.opts.RequireTLS || c.opts.VerifyPeerCertificate != nil",
+    "new": "return true"
+  },
+  {
+    "name": "Ask for the old mode where TLS is required",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestRequireTLSRefusesOldMode$",
+    "old": "attempts, exhausted = attempts[:2], errTLSRequired",
+    "new": "attempts, exhausted = attempts[:3], errTLSRequired"
+  },
+  {
+    "name": "Accept a server that selects the old mode",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestRequireTLSRefusesOldMode$",
+    "old": "if cc.SelectedProto == x224.ProtocolRDP && c.requiresTLS() {",
+    "new": "if false {"
+  },
+  {
+    "name": "Ask a server without TLS again",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestRequireTLSRefusesOldMode$",
+    "old": "if !errors.Is(err, ErrNegotiationFailed) || errors.Is(err, errTLSRequired) {",
+    "new": "if !errors.Is(err, ErrNegotiationFailed) {"
+  },
+  {
+    "name": "Probe other versions of a server without TLS",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestRequireTLSStopsProbes$",
+    "old": "if errors.Is(err, errCertificateRejected) || errors.Is(err, errTLSRequired) {",
+    "new": "if errors.Is(err, errCertificateRejected) {"
+  },
+  {
+    "name": "Reconnect to a server without TLS",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestReconnectRefusal$/^no_TLS$",
+    "old": "if errors.Is(err, errCertificateRejected) || errors.Is(err, errTLSRequired) {",
+    "new": "if errors.Is(err, errCertificateRejected) {"
   }
 ]

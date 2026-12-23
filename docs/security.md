@@ -14,17 +14,24 @@ requiring NLA or verifying certificates.
 
 If your environment requires verified server identity, do not use the CLI
 for that session. Embedders should decide their policy before calling
-`Connect`. The [Go options](../options.go) include three independent controls.
+`Connect`. The [Go options](../options.go) include these controls.
 
 | Library setting | What it does |
 | --- | --- |
 | `RequireNLA` | Refuses connections that cannot negotiate NLA through CredSSP, and leaves the password and automatic logon out of the Client Info PDU that follows it |
-| `VerifyPeerCertificate` | Calls your verifier with the raw DER certificates on every TLS connection. Returning an error stops version probes, TLS fallback and automatic retries. The default is nil. |
+| `RequireTLS` | Refuses servers that offer only Standard RDP Security, the old mode without TLS, and leaves NLA optional. Nothing follows the connection request, and automatic retries stop. |
+| `VerifyPeerCertificate` | Calls your verifier with the raw DER certificates on every TLS connection. Returning an error stops version probes, TLS fallback and automatic retries. Setting it turns `RequireTLS` on, since the old mode has no certificate to check. The default is nil. |
 | `SingleAuthAttempt` | Stops retries if NLA fails after sending credentials. A network failure before sending them or a later drop of an established session can still trigger recovery. |
 
 An explicit credential rejection stops retries regardless of
 `SingleAuthAttempt`. See [when recovery stops](library.md#when-recovery-stops)
 for the errors delivered to the application.
+
+Standard RDP Security encrypts the password with a key that the server
+sends unverified, so whoever answers in the server's place can read it.
+Without `RequireTLS`, `RequireNLA` or a verifier, a server can choose that
+mode or refuse the others until the client asks for it. `RequireTLS` alone
+accepts any certificate.
 
 Requiring NLA alone does not validate the certificate. Applications that
 require both should require NLA and validate the certificate against their
