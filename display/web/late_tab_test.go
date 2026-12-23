@@ -61,6 +61,10 @@ func TestLateTab(t *testing.T) {
 		}
 		again := v.attach(t, 1, 400, 300)
 		checkFirstPicture(t, again, "reopened second tab", 400, 300, x)
+		if err := sendClientFrame(again, wsBinary, []byte{inputRedraw}); err != nil {
+			t.Fatal(err)
+		}
+		checkFirstPicture(t, again, "tab that lost its picture", 400, 300, x)
 	})
 }
 
@@ -285,7 +289,15 @@ func TestLateTabH264(t *testing.T) {
 	g.confirm()
 	g.draw(40, egfx.CodecUncompressed, 0)
 	skipTo(fourth, 40)
-	last := open("")
-	checkFirstPicture(t, last, "second tab without H.264", 320, 240, 40)
-	g.expect("second tab without H.264", "redraw")
+	last := open("&avc=1")
+	checkFirstPicture(t, last, "last tab", 320, 240, 40)
+	g.expect("last tab with H.264", "H.264", "redraw")
+	g.confirm()
+	expectVideo(last, 50)
+	// It loses its picture. The client's lacks the H.264 at column 50.
+	if err := sendClientFrame(last, wsBinary, []byte{inputRedraw}); err != nil {
+		t.Fatal(err)
+	}
+	checkFirstPicture(t, last, "tab that lost its picture", 320, 240, 40)
+	g.expect("tab that lost its picture", "no H.264", "redraw")
 }

@@ -181,8 +181,12 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
 
   // WebGL rendering — GPU texture + fullscreen quad for hardware-quality filtering.
   // Falls back to Canvas 2D if WebGL is unavailable.
+  // glVideo draws decoded pictures into glTex, the desktop's texture, and is
+  // false if the browser cannot. glScreen draws glTex on the canvas.
   var gl = null, glTex = null, ctx = null, glNeedsRedraw = false, glFilter = 0;
-  // Offscreen 2D canvas that holds the last H.264 picture
+  var glScreen = null, glVideo = null;
+  // Offscreen 2D canvas that holds the last H.264 picture, where WebGL does
+  // not take it
   var h264Canvas = null, h264Ctx = null;
 
   (function initRenderer() {
@@ -197,44 +201,124 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
       return;
     }
     console.log("canvas: using WebGL (" + gl.getParameter(gl.VERSION) + ")");
-    var vs = gl.createShader(gl.VERTEX_SHADER);
-    gl.shaderSource(vs,
+    glSetup();
+  })();
+
+  // glSetup makes the textures and programs, with a black desktop.
+  function glSetup() {
+    glScreen = glProgram(
       "attribute vec2 a_pos;" +
       "varying vec2 v_uv;" +
       "void main(){v_uv=a_pos*0.5+0.5;v_uv.y=1.0-v_uv.y;gl_Position=vec4(a_pos,0.0,1.0);}");
-    gl.compileShader(vs);
-    var fs = gl.createShader(gl.FRAGMENT_SHADER);
-    gl.shaderSource(fs,
-      "precision mediump float;" +
-      "varying vec2 v_uv;" +
-      "uniform sampler2D u_tex;" +
-      "void main(){gl_FragColor=texture2D(u_tex,v_uv);}");
-    gl.compileShader(fs);
-    var prog = gl.createProgram();
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    gl.useProgram(prog);
-    var buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    glUse(glScreen);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,1,1]), gl.STATIC_DRAW);
-    var aPos = gl.getAttribLocation(prog, "a_pos");
-    gl.enableVertexAttribArray(aPos);
-    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
     glFilter = params.get("interpolate") === "1" ? gl.LINEAR : gl.NEAREST;
-    glTex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, glTex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, glFilter);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, glFilter);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    glTex = glTexture(glFilter);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     gl.viewport(0, 0, W, H);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-  })();
+  }
 
+  // A crash or reset of the graphics driver takes everything WebGL has. Set
+  // it up again once the browser gives it back, and ask for the picture.
+  canvas.addEventListener("webglcontextlost", function(e) {
+    e.preventDefault(); // or it is not restored
+    console.log("canvas: WebGL context lost");
+  });
+  canvas.addEventListener("webglcontextrestored", function() {
+    if (glVideo) glVideo = null; // but false, if it takes no video frames
+    glSetup();
+    resetH264();
+    if (ws.readyState === WebSocket.OPEN) ws.send(new Uint8Array([0x12]));
+  });
+
+  // glProgram returns a program that draws the bound texture, with a buffer
+  // for its attribute a_pos.
+  function glProgram(vertexSource) {
+    var program = gl.createProgram();
+    [[gl.VERTEX_SHADER, vertexSource], [gl.FRAGMENT_SHADER,
+      "#ifdef GL_FRAGMENT_PRECISION_HIGH\n" +
+      "precision highp float;\n" +
+      "#else\n" +
+      "precision mediump float;\n" +
+      "#endif\n" +
+      "varying vec2 v_uv;" +
+      "uniform sampler2D u_tex;" +
+      "void main(){gl_FragColor=vec4(texture2D(u_tex,v_uv).rgb,1.0);}"
+    ]].forEach(function(part) {
+      var shader = gl.createShader(part[0]);
+      gl.shaderSource(shader, part[1]);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+    });
+    gl.bindAttribLocation(program, 0, "a_pos");
+    gl.linkProgram(program);
+    return {program: program, buffer: gl.createBuffer()};
+  }
+  function glUse(p) {
+    gl.useProgram(p.program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, p.buffer);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  }
+  // glTexture returns a new texture, which it binds.
+  function glTexture(filter) {
+    var texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return texture;
+  }
+
+  // glPutFrame copies rectangles, given by their edges, from a decoded
+  // picture to the same place in the desktop's texture. The pixels stay on
+  // the graphics card. It returns false in a browser whose WebGL takes no
+  // VideoFrame.
+  function glPutFrame(frame, rects) {
+    if (glVideo === false) return false;
+    if (gl.isContextLost()) return true; // the picture comes again later
+    if (!glVideo) {
+      glVideo = glProgram(
+        "attribute vec2 a_pos;" + // in pixels from the left upper corner
+        "uniform vec2 u_frame, u_desktop;" +
+        "varying vec2 v_uv;" +
+        "void main(){v_uv=a_pos/u_frame;gl_Position=vec4(a_pos/u_desktop*2.0-1.0,0.0,1.0);}");
+      glVideo.texture = glTexture(gl.NEAREST);
+      glVideo.framebuffer = gl.createFramebuffer();
+      glVideo.frame = gl.getUniformLocation(glVideo.program, "u_frame");
+      glVideo.desktop = gl.getUniformLocation(glVideo.program, "u_desktop");
+    }
+    gl.bindTexture(gl.TEXTURE_2D, glVideo.texture);
+    try {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
+    } catch (e) {
+      console.log("canvas: WebGL takes no video frames, copying them", e);
+      glVideo = false;
+      gl.bindTexture(gl.TEXTURE_2D, glTex);
+      return false;
+    }
+    var corners = [];
+    rects.forEach(function(r) {
+      corners.push(r.left, r.top, r.right, r.top, r.left, r.bottom,
+        r.left, r.bottom, r.right, r.top, r.right, r.bottom);
+    });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, glVideo.framebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, glTex, 0);
+    glUse(glVideo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(corners), gl.STREAM_DRAW);
+    gl.uniform2f(glVideo.frame, frame.displayWidth, frame.displayHeight);
+    gl.uniform2f(glVideo.desktop, W, H);
+    gl.drawArrays(gl.TRIANGLES, 0, corners.length / 2);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, glTex);
+    glUse(glScreen);
+    glNeedsRedraw = true;
+    return true;
+  }
   function glPutTile(x, y, w, h, rgba) {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
     glNeedsRedraw = true;
@@ -743,6 +827,13 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
   function paintH264(frame, regions) {
     var fw = frame.displayWidth;
     var fh = frame.displayHeight;
+    var rects = regions.map(function(r) {
+      return {left: r.left, top: r.top, right: Math.min(r.right, fw), bottom: Math.min(r.bottom, fh)};
+    }).filter(function(r) { return r.right > r.left && r.bottom > r.top; });
+    if (gl && glPutFrame(frame, rects)) {
+      glFlush();
+      return;
+    }
     if (!h264Canvas) {
       h264Canvas = document.createElement("canvas");
       h264Ctx = h264Canvas.getContext("2d");
@@ -753,18 +844,15 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
     }
     // Every drawImage of a frame converts all of it, so do that once.
     h264Ctx.drawImage(frame, 0, 0);
-    for (var i = 0; i < regions.length; i++) {
-      var r = regions[i];
-      var rw = Math.min(r.right, fw) - r.left;
-      var rh = Math.min(r.bottom, fh) - r.top;
-      if (rw <= 0 || rh <= 0) continue;
+    rects.forEach(function(r) {
+      var rw = r.right - r.left, rh = r.bottom - r.top;
       if (gl) {
         var px = h264Ctx.getImageData(r.left, r.top, rw, rh);
         glPutTile(r.left, r.top, rw, rh, new Uint8Array(px.data.buffer));
       } else {
         ctx.drawImage(h264Canvas, r.left, r.top, rw, rh, r.left, r.top, rw, rh);
       }
-    }
+    });
     glFlush();
   }
 

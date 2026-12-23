@@ -141,6 +141,9 @@ func (s *monitorSession) handleMessage(payload []byte) {
 	case payload[0] == inputH264:
 		s.host.takeH264(s)
 		return
+	case payload[0] == inputRedraw:
+		s.host.redraw(s)
+		return
 	case client == nil:
 		return
 	case payload[0] == inputCancel:

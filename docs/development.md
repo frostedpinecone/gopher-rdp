@@ -149,8 +149,8 @@ just test-browser
 
 The shadow test plays a moving pattern on a private Xvfb screen that
 FreeRDP's shadow server shares on 127.0.0.1, and opens the web viewer's page
-on it in headless Chromium: with AVC444 on WebGL and on Canvas 2D, and with
-AVC420. It then stops the pattern and compares the page with the screen
+on it in headless Chromium: with AVC444 on WebGL in software, on WebGL on the
+graphics card and on Canvas 2D, and with AVC420. It then stops the pattern and compares the page with the screen
 ([shadow_browser_test.go](../display/web/shadow_browser_test.go)). A second
 test opens pages late, on a still screen: two that decode H.264 and two that
 cannot. A [third one](../display/web/webkit_browser_test.go) plays the pattern

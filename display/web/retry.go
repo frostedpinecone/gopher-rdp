@@ -70,6 +70,8 @@ type sessionHost interface {
 	// takeH264 gives the tab H.264, which its page found to decode only
 	// after it connected.
 	takeH264(s *monitorSession)
+	// redraw sends the tab the whole picture again.
+	redraw(s *monitorSession)
 }
 
 // connectError returns why client failed to connect with err. An attempt

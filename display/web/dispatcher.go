@@ -395,6 +395,29 @@ func (d *Dispatcher) Attach(monitorIndex int, conn *wsConn, w, h int) error {
 	return nil
 }
 
+// sendPicture sends a tab the client's picture of its part of the desktop
+// and asks the server for a full redraw, which not every server heeds.
+func (d *Dispatcher) sendPicture(client *rdp.Client, s *monitorSession, part MonitorRect) {
+	if part.Width == 0 {
+		d.log.Warn("monitor lies outside the server's desktop", "monitor", s.index)
+		return
+	}
+	s.queueDesktop(client, part)
+	if err := client.RefreshRect(part.X, part.Y, part.Width, part.Height); err != nil {
+		d.log.Debug("RefreshRect failed", "monitor", s.index, "error", err)
+	}
+}
+
+// redraw sends a monitor's tab its picture again.
+func (d *Dispatcher) redraw(s *monitorSession) {
+	d.mu.Lock()
+	part, open := d.visible(s.index), d.sessions[s.index] == s
+	d.mu.Unlock()
+	if client := d.currentClient(); client != nil && open {
+		d.sendPicture(client, s, part)
+	}
+}
+
 // showMonitor gives a tab that joins a running session its size, the
 // client's picture of its part of the desktop, a full redraw if the server
 // heeds the request, and the microphone's format.
@@ -402,14 +425,7 @@ func (d *Dispatcher) showMonitor(client *rdp.Client, s *monitorSession, part Mon
 	// The tab's window can have another size than the monitor. Tell it
 	// before its first frame.
 	d.sendSizes()
-	if part.Width == 0 {
-		d.log.Warn("monitor lies outside the server's desktop", "monitor", s.index)
-	} else {
-		s.queueDesktop(client, part)
-		if err := client.RefreshRect(part.X, part.Y, part.Width, part.Height); err != nil {
-			d.log.Debug("RefreshRect failed", "monitor", s.index, "error", err)
-		}
-	}
+	d.sendPicture(client, s, part)
 
 	// If audio input is already recording, send format to this new session.
 	if f, ok := client.AudioInputFormat(); ok {

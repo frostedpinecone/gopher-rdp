@@ -3,6 +3,7 @@
 package web
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -47,7 +48,6 @@ func TestShadowPageVideo(t *testing.T) {
 	if server == "" {
 		t.Skipf("set %s to a freerdp-shadow-cli3 binary, as just test-shadow does", shadowEnv)
 	}
-	webGL := []string{"--use-angle=swiftshader", "--enable-unsafe-swiftshader"}
 	for _, tt := range []struct {
 		name    string
 		avc444  bool
@@ -56,6 +56,7 @@ func TestShadowPageVideo(t *testing.T) {
 		{"AVC444 WebGL", true, webGL},
 		{"AVC420 WebGL", false, webGL},
 		{"AVC444 2D", true, nil},
+		{"AVC444 graphics card", true, []string{"--enable-gpu", "--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			page := openBrowser(t, tt.browser...)
@@ -72,6 +73,17 @@ func TestShadowPageVideo(t *testing.T) {
 			x.start(server, args...)
 			waitListening(t, port)
 			updates, chroma := openShadowPage(t, page, port)
+			if tt.browser != nil {
+				var renderer string
+				page.eval(`(() => {
+					const gl = document.querySelector("canvas").getContext("webgl2");
+					return gl ? gl.getParameter(gl.getExtension("WEBGL_debug_renderer_info").UNMASKED_RENDERER_WEBGL) : "";
+				})()`, &renderer)
+				if renderer == "" {
+					t.Skip("Chromium has no WebGL here, so the page draws on a 2D canvas")
+				}
+				t.Log(renderer)
+			}
 
 			before, sent, second := browserTime(t), updates.n.Load(), chroma.n.Load()
 			time.Sleep(shadowPlay)
@@ -313,20 +325,23 @@ func startScreen(t *testing.T, width, height int) *screen {
 	if err := r.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	number := make([]byte, 16)
-	n, err := r.Read(number)
+	// Xvfb writes the line end by itself, and ends if the pipe is closed by
+	// then. Its programs then found no screen.
+	number, err := bufio.NewReader(r).ReadString('\n')
 	if err != nil {
 		t.Fatalf("Xvfb named no display: %v", err)
 	}
-	s.display = ":" + strings.TrimSpace(string(number[:n]))
+	s.display = ":" + strings.TrimSpace(number)
 	s.env = append(s.env, "DISPLAY="+s.display)
 	return s
 }
 
-// command prepares a program that ends with the test.
+// command prepares a program that ends with the test, also when the test is
+// killed or times out: a video that went on playing slowed later runs down.
 func (s *screen) command(name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(s.t.Context(), name, args...)
 	cmd.Env = s.env
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	cmd.WaitDelay = 5 * time.Second
 	return cmd
 }

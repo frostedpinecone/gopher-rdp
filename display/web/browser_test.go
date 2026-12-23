@@ -54,13 +54,17 @@ func openBrowser(t *testing.T, flags ...string) *browserPage {
 	// The tests load only their own page, so the sandbox, which needs user
 	// namespaces that a confined test shell may lack, is turned off. The
 	// test's context ends Chromium before the cleanup waits for it.
-	args := append([]string{"--headless", "--no-sandbox", "--disable-gpu",
+	if !slices.Contains(flags, "--enable-gpu") {
+		flags = append(flags, "--disable-gpu")
+	}
+	args := append([]string{"--headless", "--no-sandbox",
 		"--remote-debugging-port=0", "--user-data-dir=" + filepath.Join(dir, "profile"),
 		"--no-first-run", "--no-default-browser-check"}, flags...)
 	cmd := exec.CommandContext(t.Context(), binary, append(args, "about:blank")...)
 	cmd.Env = append(os.Environ(), "HOME="+dir, "XDG_CONFIG_HOME="+dir, "XDG_CACHE_HOME="+dir,
 		"XDG_RUNTIME_DIR="+runtimeDir, "DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Pdeathsig also ends it when the test is killed or times out.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
@@ -967,7 +971,9 @@ func waitFor(t *testing.T, page *browserPage, expression string) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var ok bool
-		page.eval(expression, &ok)
+		// Right after a navigation the page can lack the elements that the
+		// expression names.
+		page.eval("(() => { try { return "+expression+"; } catch { return false; } })()", &ok)
 		if ok {
 			return
 		}

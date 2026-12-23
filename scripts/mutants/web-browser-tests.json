@@ -560,22 +560,6 @@
     "new": "ctx.drawImage(frame, r.left"
   },
   {
-    "name": "Paint between the regions",
-    "file": "display/web/index.html",
-    "package": "./display/web",
-    "run": "^TestPageH264$/^2d$",
-    "old": "var rw = Math.min(r.right, fw) - r.left;",
-    "new": "var rw = fw - r.left;"
-  },
-  {
-    "name": "Read an empty region",
-    "file": "display/web/index.html",
-    "package": "./display/web",
-    "run": "^TestPageH264$/^webgl2$",
-    "old": "      if (rw <= 0 || rh <= 0) continue;\n",
-    "new": ""
-  },
-  {
     "name": "Leave the picture off the screen",
     "file": "display/web/index.html",
     "package": "./display/web",
@@ -718,5 +702,101 @@
     "run": "^TestPageH264$/^2d$",
     "old": "if (description !== h264.description) {",
     "new": "if (!h264.description) {"
+  },
+  {
+    "name": "Read every picture back",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^webgl2$",
+    "old": "    if (gl && glPutFrame(frame, rects)) {",
+    "new": "    if (false && glPutFrame(frame, rects)) {"
+  },
+  {
+    "name": "Upload pictures that WebGL refused",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^webgl2_without_frames$",
+    "old": "      glVideo = false;\n      gl.bindTexture(gl.TEXTURE_2D, glTex);\n",
+    "new": "      gl.bindTexture(gl.TEXTURE_2D, glTex);\n"
+  },
+  {
+    "name": "Leave the picture's texture bound",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^webgl2$",
+    "old": "    gl.bindFramebuffer(gl.FRAMEBUFFER, null);\n    gl.bindTexture(gl.TEXTURE_2D, glTex);\n",
+    "new": "    gl.bindFramebuffer(gl.FRAMEBUFFER, null);\n"
+  },
+  {
+    "name": "Leave the regions' program in use",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^webgl2$",
+    "old": "    gl.bindTexture(gl.TEXTURE_2D, glTex);\n    glUse(glScreen);\n",
+    "new": "    gl.bindTexture(gl.TEXTURE_2D, glTex);\n"
+  },
+  {
+    "name": "Turn the picture upside down",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^webgl2$",
+    "old": "gl_Position=vec4(a_pos/u_desktop*2.0-1.0,0.0,1.0)",
+    "new": "gl_Position=vec4((a_pos/u_desktop*2.0-1.0)*vec2(1.0,-1.0),0.0,1.0)"
+  },
+  {
+    "name": "Leave the canvas black after a lost context",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^webgl2$",
+    "old": "    e.preventDefault(); // or it is not restored\n",
+    "new": ""
+  },
+  {
+    "name": "Keep the lost program for pictures",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^webgl2$",
+    "old": "    if (glVideo) glVideo = null; // but false, if it takes no video frames\n",
+    "new": ""
+  },
+  {
+    "name": "Keep the lost textures",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^webgl2$",
+    "old": "takes no video frames\n    glSetup();\n",
+    "new": "takes no video frames\n"
+  },
+  {
+    "name": "Go on with the stream after a lost context",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^webgl2$",
+    "old": "    glSetup();\n    resetH264();\n",
+    "new": "    glSetup();\n"
+  },
+  {
+    "name": "Ask for no picture after a lost context",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^webgl2$",
+    "old": "    if (ws.readyState === WebSocket.OPEN) ws.send(new Uint8Array([0x12]));\n",
+    "new": ""
+  },
+  {
+    "name": "Paint between the regions",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^2d$",
+    "old": "right: Math.min(r.right, fw)",
+    "new": "right: fw"
+  },
+  {
+    "name": "Read an empty region",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^webgl2_without_frames$",
+    "old": ".filter(function(r) { return r.right > r.left && r.bottom > r.top; })",
+    "new": ""
   }
 ]

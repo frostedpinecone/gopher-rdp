@@ -24,26 +24,32 @@ const (
 	modeChroma = 2 // the one with its extra colour
 )
 
+// webGL makes headless Chromium draw WebGL without a graphics card.
+var webGL = []string{"--use-angle=swiftshader", "--enable-unsafe-swiftshader"}
+
 // TestPageH264 plays the two pictures of display/h264's test clip, the
-// second of which refers to the first, on a page that draws with a 2D
-// canvas and on one that draws with WebGL. All modes are one stream, so
-// the first picture can come in another mode than the second. A chroma
-// picture is not shown, and after a decoder error or the end of a stream
-// the page goes on with the next key picture.
+// second of which refers to the first, on pages that draw with a 2D canvas,
+// with WebGL, and with a WebGL that takes no decoded pictures. All modes are
+// one stream, so the first picture can come in another mode than the second.
+// A chroma picture is not shown, and after a decoder error or the end of a
+// stream the page goes on with the next key picture.
 func TestPageH264(t *testing.T) {
 	key, next := readClip(t, "key.h264"), readClip(t, "next.h264")
 	for _, tt := range []struct {
-		renderer string
-		flags    []string
+		name, renderer string
+		flags          []string
+		script         string
+		copies         bool // reads pixels back
 	}{
-		{"2d", nil},
-		{"webgl2", []string{"--use-angle=swiftshader", "--enable-unsafe-swiftshader"}},
+		{"2d", "2d", nil, "", false},
+		{"webgl2", "webgl2", webGL, "", false},
+		{"webgl2 without frames", "webgl2", webGL, "window.refuseFrames = true;", true},
 	} {
-		t.Run(tt.renderer, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			p := h264Page{resizePage{openBrowser(t, tt.flags...), serveViewerPage(t)}}
 			p.window(320, 240, 1)
 			p.call("Page.enable", nil)
-			p.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": countH264})
+			p.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": tt.script + countH264})
 			openViewer(t, p.browserPage, p.socket, "scancode")
 			waitFor(t, p.browserPage, "!!document.querySelector('canvas').getContext('"+tt.renderer+"') && window.supportsH264 !== undefined")
 			var decodes bool
@@ -76,17 +82,30 @@ func TestPageH264(t *testing.T) {
 			p.unused(modeAVC420, next, "red", "the end of the stream")
 			p.regions(key, next)
 			p.larger(key, readClip(t, "page.h264"))
+			var copies int
+			if p.eval("copies", &copies); (copies > 0) != tt.copies {
+				t.Errorf("the page read %d areas back, want any: %t", copies, tt.copies)
+			}
+			if tt.renderer == "webgl2" {
+				p.lostContext(key, next, tt.copies)
+			}
+			var refused int
+			if p.eval("refused", &refused); refused > 1 {
+				t.Errorf("the page uploaded %d pictures that WebGL does not take, want one attempt", refused)
+			}
 		})
 	}
 }
 
 // countH264 counts the decoders that the page starts, how often it
-// configures them, and the decoded pictures that it draws, each of which
-// converts the whole picture. It also asks whether the browser decodes the
-// clip's H.264 profile.
+// configures them, the decoded pictures that it draws or uploads, each of
+// which converts the whole picture, and the areas that it reads back. With
+// refuseFrames set, WebGL takes no decoded pictures, and the attempts are
+// counted. It also asks whether the browser decodes the clip's H.264
+// profile.
 const countH264 = `
 	VideoDecoder.isConfigSupported({codec: "avc1.42c00a"}).then(r => { window.supportsH264 = r.supported; });
-	window.decoders = window.configurations = window.conversions = 0;
+	window.decoders = window.configurations = window.conversions = window.copies = window.refused = 0;
 	window.VideoDecoder = class extends window.VideoDecoder {
 		constructor(init) { super(init); window.decoders++; window.lastDecoder = this; }
 		configure(config) { super.configure(config); window.configurations++; }
@@ -95,7 +114,25 @@ const countH264 = `
 	CanvasRenderingContext2D.prototype.drawImage = function(source, ...rest) {
 		if (source instanceof VideoFrame) window.conversions++;
 		return draw.call(this, source, ...rest);
-	};`
+	};
+	const read = CanvasRenderingContext2D.prototype.getImageData;
+	CanvasRenderingContext2D.prototype.getImageData = function(...area) {
+		window.copies++;
+		return read.apply(this, area);
+	};
+	for (const gl of [WebGLRenderingContext, WebGL2RenderingContext]) {
+		const upload = gl.prototype.texImage2D;
+		gl.prototype.texImage2D = function(...args) {
+			if (args[args.length - 1] instanceof VideoFrame) {
+				if (window.refuseFrames) {
+					window.refused++;
+					throw new TypeError("no video frames");
+				}
+				window.conversions++;
+			}
+			return upload.apply(this, args);
+		};
+	}`
 
 // inWorker returns a script that runs js at the start of the page's workers,
 // and counts them.
@@ -331,6 +368,39 @@ func (p h264Page) regions(key, next []byte) {
 	}
 	if p.eval("conversions", &now); now != before+1 {
 		p.t.Errorf("the page converted one picture %d times", now-before)
+	}
+}
+
+// lostContext takes the page's WebGL context away and gives it back, as a
+// crash of the graphics driver does. The page must ask for the picture and
+// draw it, reading pixels back only if it did before.
+func (p h264Page) lostContext(key, next []byte, copies bool) {
+	p.t.Helper()
+	p.confirm(320, 240)
+	for len(p.socket.messages) > 0 {
+		<-p.socket.messages
+	}
+	p.eval(`window.lose = document.querySelector("canvas").getContext("webgl2").getExtension("WEBGL_lose_context"); lose.loseContext()`, nil)
+	time.Sleep(100 * time.Millisecond)
+	p.picture(modeAVC420, key) // while there is nothing to draw on
+	time.Sleep(100 * time.Millisecond)
+	p.eval("lose.restoreContext()", nil)
+	if got := p.socket.next(p.t, inputRedraw); len(got) != 1 {
+		p.t.Errorf("the page asked for its picture with % x", got)
+	}
+	var before, now struct{ Uploads, Copies int }
+	const counts = "({uploads: conversions, copies})"
+	p.eval(counts, &before)
+	p.paint(100, 100, color.RGBA{R: 255, A: 255})
+	p.picture(modeAVC420, next)
+	p.picture(modeAVC420, key)
+	p.expect("red", "a restored context")
+	if got := colourName(p.shown(104, 104)); got != "red" {
+		p.t.Errorf("after a restored context a bitmap is %s, want red", got)
+	}
+	p.eval(counts, &now)
+	if now.Uploads != before.Uploads+1 || (now.Copies > before.Copies) != copies {
+		p.t.Errorf("after a restored context the page converted %d pictures and copied %d", now.Uploads-before.Uploads, now.Copies-before.Copies)
 	}
 }
 

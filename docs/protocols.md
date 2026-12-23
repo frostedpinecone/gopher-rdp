@@ -56,7 +56,8 @@ pass-through independently.
   form that WebKitGTK 2.54.5 decodes. It gives AVC420 pictures and both
   pictures of an AVC444 update to one decoder, since each can refer to any
   earlier one. It shows only the first of the two, which has half the
-  colour resolution.
+  colour resolution. WebGL copies the changed regions from the decoded picture
+  to the desktop's texture, so that no pixels leave the graphics card.
 - A new receiver of the picture, such as a second browser tab, cannot join
   H.264 halfway. The client then [repeats its offer](../protocol/egfx/restart.go):
   without H.264 until a frame has come, then with it. KRDP 6.8.4 starts over

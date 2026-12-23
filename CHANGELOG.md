@@ -868,6 +868,12 @@
   `NewWebHandler` could show a black or incomplete picture until something
   changed, and never got H.264. This also applies to a second tab and to
   the tabs of several monitors.
+- The web viewer draws H.264 with less processor time where the browser has
+  WebGL: decoded pictures go to the graphics card once and are no longer read
+  back. With a moving desktop of 1280×1024, WebKitGTK took 33% of a core in
+  place of 55%, and Chromium 34% in place of 48%.
+- The web viewer draws again when the browser restores WebGL after a crash or
+  reset of the graphics driver. The page stayed black.
 - The web viewer shows H.264 in WebKitGTK, which failed on every picture. The
   page now gives browsers the stream with a description and with lengths in
   place of start codes.

@@ -460,8 +460,8 @@
     "file": "display/web/dispatcher.go",
     "package": "./display/web",
     "run": "^TestMonitorsResize$",
-    "old": "\td.sendSizes()\n\tif part.Width == 0 {",
-    "new": "\tif part.Width == 0 {"
+    "old": "\td.sendSizes()\n\td.sendPicture(client, s, part)\n",
+    "new": "\td.sendPicture(client, s, part)\n"
   },
   {
     "name": "Keep the size a tab asked for",

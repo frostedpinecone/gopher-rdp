@@ -236,7 +236,7 @@
     "file": "display/web/dispatcher.go",
     "package": "./display/web",
     "run": "^TestLateTab$",
-    "old": "\t\ts.queueDesktop(client, part)\n",
+    "old": "\ts.queueDesktop(client, part)\n",
     "new": ""
   },
   {
@@ -270,5 +270,21 @@
     "run": "^TestLateTabH264$",
     "old": "\tif s.h264Ch != nil || v.tab.session.Load() != s {",
     "new": "\tif v.tab.session.Load() != s {"
+  },
+  {
+    "name": "Ignore a page that lost its picture",
+    "file": "display/web/session.go",
+    "package": "./display/web",
+    "run": "^TestLateTab",
+    "old": "\t\ts.host.redraw(s)\n",
+    "new": ""
+  },
+  {
+    "name": "Leave a monitor's tab black that lost its picture",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestLateTab$/^two_monitors$",
+    "old": "\tif client := d.currentClient(); client != nil && open {\n",
+    "new": "\tif client := d.currentClient(); false && client != nil && open {\n"
   }
 ]

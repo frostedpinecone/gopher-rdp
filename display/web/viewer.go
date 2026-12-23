@@ -185,9 +185,14 @@ func (v *autoViewer) show(client *rdp.Client, s *monitorSession) {
 			v.log.Debug("RefreshRect after resize failed", "error", err)
 		}
 	})
-	// The client's picture lacks the H.264 that an earlier tab was given. In
-	// that case, or if H.264 is new to the session, the server starts over.
-	// Not every server heeds the request for a redraw: KRDP 6.8.4 ignores it.
+	v.sendPicture(client, s, width, height)
+}
+
+// sendPicture sends the tab the whole width×height desktop. The client's
+// picture lacks the H.264 that a tab was given. In that case, or if H.264 is
+// new to the session, the server starts over. Not every server heeds the
+// request for a redraw: KRDP 6.8.4 ignores it.
+func (v *autoViewer) sendPicture(client *rdp.Client, s *monitorSession, width, height int) {
 	s.queueDesktop(client, MonitorRect{Width: width, Height: height})
 	if err := client.RestartGraphics(); err != nil {
 		v.log.Debug("graphics not restarted", "error", err)
@@ -281,6 +286,20 @@ func (v *autoViewer) takeH264(s *monitorSession) {
 	if err := client.RestartGraphics(); err != nil {
 		v.log.Debug("graphics not restarted", "error", err)
 	}
+}
+
+// redraw sends the open tab the whole picture again.
+func (v *autoViewer) redraw(s *monitorSession) {
+	v.tabMu.Lock()
+	defer v.tabMu.Unlock()
+	v.mu.Lock()
+	client, ready := v.client, v.ready
+	v.mu.Unlock()
+	if !ready || v.tab.session.Load() != s {
+		return
+	}
+	width, height := client.FramebufferDims()
+	v.sendPicture(client, s, width, height)
 }
 
 // retry connects again at the tab's size, if the viewer waits for that.

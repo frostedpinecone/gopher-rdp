@@ -151,7 +151,8 @@ func (p *webkitPage) call(method, path string, body, v any) {
 	if err != nil {
 		p.t.Fatal(err)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	client := http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Do(req)
 	if err != nil {
 		p.t.Fatal(err)
 	}
