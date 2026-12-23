@@ -11,10 +11,11 @@
 #   with a random password and a certificate that is made for the run. The system bus and all
 #   sound, camera and Bluetooth devices are turned off for the session, and the desktop's own
 #   KRDP server, if one runs, is left alone. The TestKRDPPage tests then open the web
-#   viewer's page in headless Chromium and compare it with KWin's screen. Logs stay in the
-#   folder it prints after a failure. Needs Go, krdpserver, kwin_wayland, pipewire,
+#   viewer's page in headless Chromium and in WebKitGTK's MiniBrowser on Xvfb, and compare
+#   it with KWin's screen. Logs stay in the folder it prints after a failure. Needs Go, krdpserver, kwin_wayland, pipewire,
 #   wireplumber, dbus-run-session, spectacle, ffplay, openssl, ss, Chromium and a GPU that
-#   KWin can render with. GOPHER_RDP_BROWSER can name the Chromium binary.
+#   KWin can render with. GOPHER_RDP_BROWSER can name the Chromium binary and
+#   GOPHER_RDP_WEBKIT the MiniBrowser. Without WebKitGTK that test is skipped.
 #
 # Usage:         scripts/krdp-test.sh [go test flags for a test binary, such as -test.v]
 
@@ -49,12 +50,14 @@ fi
 
 case ${1:-} in
 -h | --help)
-	sed -n 's/^# \{0,1\}//; 6,21p' "$0"
+	sed -n 's/^# \{0,1\}//; 6,20p' "$0"
 	exit 0
 	;;
 esac
 browser=${GOPHER_RDP_BROWSER:-$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)}
 [[ -n $browser ]] || { echo "krdp-test.sh: set GOPHER_RDP_BROWSER or put chromium on PATH" >&2; exit 1; }
+webkit=${GOPHER_RDP_WEBKIT:-/usr/lib/webkit2gtk-4.1/MiniBrowser}
+[[ -x $webkit ]] || webkit=
 for tool in go krdpserver kwin_wayland pipewire wireplumber dbus-run-session dbus-update-activation-environment \
 	spectacle ffplay openssl ss setsid; do
 	if ! command -v "$tool" >/dev/null; then
@@ -102,7 +105,7 @@ trap stop EXIT
 env -i PATH="$PATH" LANG=C.UTF-8 HOME="$work/home" XDG_CONFIG_HOME="$config" XDG_CACHE_HOME="$work/home/.cache" \
 	XDG_DATA_HOME="$work/home/.local/share" XDG_STATE_HOME="$work/home/.local/state" XDG_RUNTIME_DIR="$work/run" \
 	XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE DBUS_SYSTEM_BUS_ADDRESS=unix:path=/dev/null \
-	GOPHER_RDP_BROWSER="$browser" GOPHER_RDP_SHADOW_OUT="${GOPHER_RDP_SHADOW_OUT:-}" GOPHER_RDP_KRDP_DIR="$work" \
+	GOPHER_RDP_BROWSER="$browser" GOPHER_RDP_WEBKIT="$webkit" GOPHER_RDP_SHADOW_OUT="${GOPHER_RDP_SHADOW_OUT:-}" GOPHER_RDP_KRDP_DIR="$work" \
 	GOPHER_RDP_KRDP_PACKAGE="$package" GOPHER_RDP_KRDP_PORT="$port" GOPHER_RDP_KRDP_PASSWORD="$password" \
 	setsid dbus-run-session bash "$script" --session "$@" 2>session.log &
 session=$!

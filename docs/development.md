@@ -153,7 +153,9 @@ on it in headless Chromium: with AVC444 on WebGL and on Canvas 2D, and with
 AVC420. It then stops the pattern and compares the page with the screen
 ([shadow_browser_test.go](../display/web/shadow_browser_test.go)). A second
 test opens pages late, on a still screen: two that decode H.264 and two that
-cannot. It needs
+cannot. A [third one](../display/web/webkit_browser_test.go) plays the pattern
+in WebKitGTK's MiniBrowser, which `GOPHER_RDP_WEBKIT` can name, through
+WebKitWebDriver; it is skipped without them. The recipe needs
 Chromium, Xvfb, `ffplay`, ImageMagick and `freerdp-shadow-cli3`, which
 `GOPHER_RDP_SHADOW` can name. A plain `go test` skips it. With `-v` it also
 logs the processor time that Chromium used. Set `GOPHER_RDP_SHADOW_OUT` to a
@@ -163,8 +165,8 @@ folder to keep both pictures.
 just test-shadow
 ```
 
-The KRDP test opens the same late pages against KRDP, which ignores requests
-to redraw. The [script](../scripts/krdp-test.sh) starts krdpserver on
+The KRDP tests open the same late pages and WebKitGTK against KRDP, which
+ignores requests to redraw. The [script](../scripts/krdp-test.sh) starts krdpserver on
 127.0.0.1 in a KWin session of its own, without a screen, devices or the
 desktop's session bus, so a KRDP server that shares your desktop is left
 alone. It needs krdpserver, KWin, PipeWire, WirePlumber, Spectacle,

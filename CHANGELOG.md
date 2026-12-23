@@ -868,9 +868,12 @@
   `NewWebHandler` could show a black or incomplete picture until something
   changed, and never got H.264. This also applies to a second tab and to
   the tabs of several monitors.
-- The web viewer's page decodes a small picture before it asks for H.264.
-  Some browsers, such as WebKitGTK 2.54.5, say that they support it and then
-  fail on every picture. The page does this in the background and connects
+- The web viewer shows H.264 in WebKitGTK, which failed on every picture. The
+  page now gives browsers the stream with a description and with lengths in
+  place of start codes.
+- The web viewer's page decodes a small picture before it asks for H.264,
+  since a browser can say that it supports a stream and then fail on it. The
+  page does this in the background and connects
   without waiting for a slow answer: the first decoder can take many seconds.
   A session that starts without H.264 turns it on when the answer comes.
 - The connection form opens the session as soon as it is connected. It showed

@@ -161,12 +161,12 @@ test-window *flags:
 test-browser *flags:
     browser="${GOPHER_RDP_BROWSER:-$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)}"; [ -n "$browser" ] || { echo "test-browser: set GOPHER_RDP_BROWSER or put chromium on PATH" >&2; exit 1; }; GOPHER_RDP_BROWSER="$browser" go test -count=1 -run '^TestPage' "$@" ./display/web
 
-# Play a video through FreeRDP's shadow server (GOPHER_RDP_SHADOW or freerdp-shadow-cli3 from PATH) into the browser page and compare the picture with the server's screen; needs Chromium, Xvfb, ffplay and ImageMagick, and flags such as -v go to go test.
+# Play a video through FreeRDP's shadow server (GOPHER_RDP_SHADOW or freerdp-shadow-cli3 from PATH) into the browser page and compare the picture with the server's screen, also in WebKitGTK if its MiniBrowser is installed (GOPHER_RDP_WEBKIT); needs Chromium, Xvfb, ffplay and ImageMagick, and flags such as -v go to go test.
 [group('verification')]
 [linux]
 [positional-arguments]
 test-shadow *flags:
-    server="${GOPHER_RDP_SHADOW:-$(command -v freerdp-shadow-cli3 || true)}"; [ -n "$server" ] || { echo "test-shadow: set GOPHER_RDP_SHADOW or put freerdp-shadow-cli3 on PATH" >&2; exit 1; }; browser="${GOPHER_RDP_BROWSER:-$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)}"; [ -n "$browser" ] || { echo "test-shadow: set GOPHER_RDP_BROWSER or put chromium on PATH" >&2; exit 1; }; GOPHER_RDP_SHADOW="$server" GOPHER_RDP_BROWSER="$browser" go test -count=1 -run '^TestShadowPage' "$@" ./display/web
+    server="${GOPHER_RDP_SHADOW:-$(command -v freerdp-shadow-cli3 || true)}"; [ -n "$server" ] || { echo "test-shadow: set GOPHER_RDP_SHADOW or put freerdp-shadow-cli3 on PATH" >&2; exit 1; }; browser="${GOPHER_RDP_BROWSER:-$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)}"; [ -n "$browser" ] || { echo "test-shadow: set GOPHER_RDP_BROWSER or put chromium on PATH" >&2; exit 1; }; webkit="${GOPHER_RDP_WEBKIT:-/usr/lib/webkit2gtk-4.1/MiniBrowser}"; [ -x "$webkit" ] || webkit=; GOPHER_RDP_WEBKIT="$webkit" GOPHER_RDP_SHADOW="$server" GOPHER_RDP_BROWSER="$browser" go test -count=1 -run '^TestShadowPage' "$@" ./display/web
 
 # Open the browser page against KRDP in a private KWin session; needs krdpserver, kwin_wayland, pipewire, wireplumber, spectacle, ffplay and Chromium, and flags such as -test.v go to the test binary.
 [group('verification')]

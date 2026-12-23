@@ -516,8 +516,8 @@
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageH264$/^2d$",
-    "old": "      var isKey = isH264Keyframe(nalData);\n",
-    "new": "      var isKey = isH264Keyframe(nalData);\n      if (mode === 2) return;\n"
+    "old": "      var picture = avcPicture(nalData);\n",
+    "new": "      var picture = avcPicture(nalData);\n      if (mode === 2) return;\n"
   },
   {
     "name": "Show the second picture of an AVC444 update",
@@ -532,7 +532,7 @@
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageH264$/^2d$",
-    "old": "        if (!isKey) return; // it refers to pictures that no decoder has\n",
+    "old": "        if (!picture.config) return; // it refers to pictures that no decoder has\n",
     "new": ""
   },
   {
@@ -646,5 +646,77 @@
     "run": "^TestPageOffersH264$",
     "old": "typeof VideoDecoder === \"undefined\" || ",
     "new": ""
+  },
+  {
+    "name": "Keep the zeros after a NAL unit",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageAVCPicture$",
+    "old": "    while (end > start && data[end - 1] === 0) end--; // the next start code's, or padding\n",
+    "new": ""
+  },
+  {
+    "name": "Miss start codes while scanning quickly",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageAVCPicture$",
+    "old": "if (data[i + 2] > 1) {",
+    "new": "if (data[i + 2] > 0) {"
+  },
+  {
+    "name": "Describe a stream without its parameter sets",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageAVCPicture$",
+    "old": "if (!key || !sps.length || !pps.length) return",
+    "new": "if (!key) return"
+  },
+  {
+    "name": "Describe a stream without a key picture",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageAVCPicture$",
+    "old": "if (!key || !sps.length || !pps.length) return",
+    "new": "if (!sps.length || !pps.length) return"
+  },
+  {
+    "name": "Leave the colour format out of a High description",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageAVCPicture$",
+    "old": "  if ([100, 110, 122, 144].indexOf(profile[0]) >= 0) description.push(0xFD, 0xF8, 0xF8, 0);\n",
+    "new": ""
+  },
+  {
+    "name": "Pass the delimiter on",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageAVCPicture$",
+    "old": "    if (type === 9) return; // a delimiter\n",
+    "new": ""
+  },
+  {
+    "name": "Read a parameter set that is too short",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageAVCPicture$",
+    "old": "if (type === 7 && unit.length > 3) sps.push(unit);",
+    "new": "if (type === 7) sps.push(unit);"
+  },
+  {
+    "name": "Write only two bytes of a unit's length",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageAVCPicture$",
+    "old": "unit.length >>> 16 & 0xFF",
+    "new": "0"
+  },
+  {
+    "name": "Go on with the first description",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^2d$",
+    "old": "if (description !== h264.description) {",
+    "new": "if (!h264.description) {"
   }
 ]

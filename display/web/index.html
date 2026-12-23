@@ -24,26 +24,88 @@
 <div id="mic-indicator" role="img" aria-label="Microphone in use" title="Microphone in use"></div>
 <canvas id="screen"></canvas>
 <script>
+// avcPicture converts a picture from the form in which servers send it, with
+// a start code before each NAL unit, to the one with the unit's length there.
+// Browsers take both, but WebKitGTK 2.54.5 fails on every picture in the
+// first form. The second one needs a description of the stream: config is the
+// decoder configuration that a key picture's parameter sets make, or null.
+function avcPicture(data) {
+  var units = [], sps = [], pps = [], key = false, size = 0;
+  function add(start, end) {
+    while (end > start && data[end - 1] === 0) end--; // the next start code's, or padding
+    if (end === start) return;
+    var unit = data.subarray(start, end), type = unit[0] & 0x1F;
+    if (type === 7 && unit.length > 3) sps.push(unit);
+    if (type === 8) pps.push(unit);
+    if (type === 5) key = true;
+    if (type === 9) return; // a delimiter
+    units.push(unit);
+    size += 4 + unit.length;
+  }
+  var start = -1, i = 0;
+  while (i + 2 < data.length) {
+    if (data[i + 2] > 1) {
+      i += 3; // no start code begins at these three bytes
+    } else if (data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 1) {
+      if (start >= 0) add(start, i);
+      i += 3;
+      start = i;
+    } else {
+      i++;
+    }
+  }
+  if (start >= 0) add(start, data.length);
+
+  var out = new Uint8Array(size), at = 0;
+  units.forEach(function(unit) {
+    out.set([unit.length >>> 24, unit.length >>> 16 & 0xFF, unit.length >>> 8 & 0xFF, unit.length & 0xFF], at);
+    out.set(unit, at + 4);
+    at += 4 + unit.length;
+  });
+  if (!key || !sps.length || !pps.length) return {key: key, data: out, config: null};
+
+  // An AVCDecoderConfigurationRecord (ISO/IEC 14496-15) with 4-byte lengths.
+  var profile = Array.from(sps[0].subarray(1, 4));
+  var description = [1].concat(profile, 0xFF, 0xE0 | sps.length);
+  var list = function(unit) {
+    description.push(unit.length >>> 8, unit.length & 0xFF);
+    Array.prototype.push.apply(description, unit);
+  };
+  sps.forEach(list);
+  description.push(pps.length);
+  pps.forEach(list);
+  // High profiles also name the colour format: 4:2:0 with 8 bits here.
+  if ([100, 110, 122, 144].indexOf(profile[0]) >= 0) description.push(0xFD, 0xF8, 0xF8, 0);
+  var hex = profile.map(function(b) { return (b < 16 ? "0" : "") + b.toString(16); });
+  return {key: key, data: out, config: {
+    codec: "avc1." + hex.join(""), description: Uint8Array.from(description), optimizeForLatency: true
+  }};
+}
+
 // decodePicture runs in a worker and answers whether it could decode an
-// H.264 picture of 64×48 pixels.
+// H.264 picture. It has 320×240 pixels, since graphics cards refuse small
+// ones: display/h264/testclip/page.h264.
 function decodePicture() {
   var fail = function() { postMessage(false); };
-  var picture = atob(
-    "AAAAAQkQAAAAAWdCwArZBHoQAAADABAAAAMDwPEiZIAAAAABaMuASyyAAAABZYiEOhGKAAMG" +
-    "scAAR6Y4AAx0ScRQoAA5iRwABQ5jgAD4TJf/x/gkigACG/4gAAq0gACqohAABTOAAFLlNZsH" +
-    "AAEF8AAQQsCAAETwAARpgABIrAAEjMIAARGQABNLAAEqEABFrXXT14A=");
+  var encoded = atob(
+    "AAAAAQkQAAAAAWdCwA3ZAUH6EAAAAwAQAAADA8DxQqSAAAAAAWjLgEssgAAAAWWIhDoRigAD" +
+    "BrHAAEemOAAMdEnJycnJycnJycRQoAA5iRwABQ5jgAD4TJcnJycnJycnJ111111111109ddd" +
+    "ddddddddddddddddPXXXXXXXXXXXXXXXXXXXT111111111111111111109dddddddddddddd" +
+    "dddddPXXXXXXXXXXXXXXXXXXXT111111111//H+CSKAAIb/iAACrSAAKqiEAAFM4AAUuU1tb" +
+    "W1tbW1tbWbBwABBfAAEELAgABE8AAEaYAASKwABIzCAAERkAATSwABKhAARa2tra2tra2trX" +
+    "XXXXXXXXXT111111111111111111109dddddddddddddddddddPXXXXXXXXXXXXXXXXXXXT1" +
+    "11111111111111111109dddddddddddddddddddPXXXXXXXXXXXXXXXXXXXT1111111114A=");
   try {
+    var picture = avcPicture(Uint8Array.from(encoded, function(c) { return c.charCodeAt(0); }));
     var decoder = new VideoDecoder({
       output: function(frame) {
-        postMessage(frame.displayWidth === 64);
+        postMessage(frame.displayWidth === 320);
         frame.close();
       },
       error: fail
     });
-    decoder.configure({codec: "avc1.4d0028", optimizeForLatency: true});
-    decoder.decode(new EncodedVideoChunk({
-      type: "key", timestamp: 0, data: Uint8Array.from(picture, function(c) { return c.charCodeAt(0); })
-    }));
+    decoder.configure(picture.config);
+    decoder.decode(new EncodedVideoChunk({type: "key", timestamp: 0, data: picture.data}));
     decoder.flush().catch(fail);
   } catch (e) {
     fail();
@@ -51,9 +113,9 @@ function decodePicture() {
 }
 
 // testH264 tells whether the browser shows H.264 pictures, by decoding one.
-// Asking is not enough: WebKitGTK 2.54.5 says that it supports the stream
-// and then fails on every picture. Its first decoder can also block for
-// many seconds, while GStreamer lists its plugins, so a worker does this.
+// Asking is not enough: WebKitGTK 2.54.5 says yes to streams that it then
+// fails on. Its first decoder can also block for many seconds, while
+// GStreamer lists its plugins, so a worker does this.
 // ?noavc=1 says that the client takes no H.264. The tabs of several monitors
 // get none either.
 function testH264(params) {
@@ -63,7 +125,7 @@ function testH264(params) {
       return;
     }
     try {
-      var url = URL.createObjectURL(new Blob(["(" + decodePicture + ")()"], {type: "text/javascript"}));
+      var url = URL.createObjectURL(new Blob([avcPicture + "\n" + decodePicture + "\ndecodePicture();"], {type: "text/javascript"}));
       var worker = new Worker(url);
       var answer = function(ok) {
         resolve(ok);
@@ -671,7 +733,9 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
   // H.264 decoder state. AVC420 pictures and both pictures of AVC444 are one
   // stream for one decoder, since each can refer to any earlier picture
   // (MS-RDPEGFX 2.2.4.5).
-  var h264 = null; // {decoder, regions: the regions to paint by timestamp}
+  // {decoder, regions: the regions to paint by timestamp, description: the
+  // configured one as text}
+  var h264 = null;
   var h264Timestamp = 0;
 
   // paintH264 draws the regions of a decoded picture. A picture covers the
@@ -707,7 +771,7 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
   // startH264 returns a decoder for a new stream. After an error it is
   // closed, and the next key picture starts another one.
   function startH264() {
-    var stream = {decoder: null, regions: {}};
+    var stream = {decoder: null, regions: {}, description: ""};
     stream.decoder = new VideoDecoder({
       output: function(frame) {
         var regions = stream.regions[frame.timestamp];
@@ -717,44 +781,12 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
       },
       error: function(e) { console.error("H.264 decoder error:", e); }
     });
-    stream.decoder.configure({
-      codec: "avc1.4d0028",
-      optimizeForLatency: true
-    });
     return stream;
   }
 
   // resetH264 ends the stream. The next key picture starts another one.
   function resetH264() {
     if (h264 && h264.decoder.state !== "closed") h264.decoder.close();
-  }
-
-  // Scan H.264 NAL units for keyframe (IDR=5 or SPS=7)
-  function isH264Keyframe(nalData) {
-    var i = 0;
-    var len = nalData.length;
-    while (i < len - 3) {
-      // Look for start codes: 00 00 01 or 00 00 00 01
-      if (nalData[i] === 0 && nalData[i+1] === 0) {
-        var nalTypeOff;
-        if (nalData[i+2] === 1) {
-          nalTypeOff = i + 3;
-        } else if (nalData[i+2] === 0 && i + 3 < len && nalData[i+3] === 1) {
-          nalTypeOff = i + 4;
-        } else {
-          i++;
-          continue;
-        }
-        if (nalTypeOff < len) {
-          var nalType = nalData[nalTypeOff] & 0x1F;
-          if (nalType === 5 || nalType === 7) return true;
-        }
-        i = nalTypeOff;
-      } else {
-        i++;
-      }
-    }
-    return false;
   }
 
   var isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -1114,10 +1146,10 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
       var nalData = buf.subarray(nalOff);
       if (nalData.length === 0) return;
 
-      var isKey = isH264Keyframe(nalData);
-
+      var picture = avcPicture(nalData);
+      if (picture.data.length === 0) return;
       if (!h264 || h264.decoder.state === "closed") {
-        if (!isKey) return; // it refers to pictures that no decoder has
+        if (!picture.config) return; // it refers to pictures that no decoder has
         h264 = startH264();
       }
 
@@ -1145,12 +1177,16 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
       if (mode !== 2) h264.regions[ts] = regions;
 
       try {
-        var chunk = new EncodedVideoChunk({
-          type: isKey ? "key" : "delta",
+        var description = picture.config ? picture.config.description.join() : h264.description;
+        if (description !== h264.description) {
+          h264.decoder.configure(picture.config);
+          h264.description = description;
+        }
+        h264.decoder.decode(new EncodedVideoChunk({
+          type: picture.key ? "key" : "delta",
           timestamp: ts,
-          data: nalData
-        });
-        h264.decoder.decode(chunk);
+          data: picture.data
+        }));
       } catch (e) {
         console.error("H.264 decode error (mode=" + mode + "):", e);
         delete h264.regions[ts];

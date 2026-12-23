@@ -3,6 +3,7 @@
 package web
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -65,7 +66,7 @@ func TestPageH264(t *testing.T) {
 					p.picture(second, next)
 					p.expect("green", when)
 				}
-				p.picture(second, append([]byte{0, 0, 0, 1, 0x67}, make([]byte, 40)...)) // no valid stream
+				p.picture(second, broken(key))
 				waitFor(t, p.browserPage, "lastDecoder.state === 'closed'")
 				p.unused(second, next, "green", "a decoder error")
 				p.picture(second, key)
@@ -74,18 +75,21 @@ func TestPageH264(t *testing.T) {
 			p.confirm(320, 240)
 			p.unused(modeAVC420, next, "red", "the end of the stream")
 			p.regions(key, next)
+			p.larger(key, readClip(t, "page.h264"))
 		})
 	}
 }
 
-// countH264 counts the decoders that the page starts and the decoded
-// pictures that it draws, each of which converts the whole picture. It
-// also asks whether the browser decodes the page's H.264 profile.
+// countH264 counts the decoders that the page starts, how often it
+// configures them, and the decoded pictures that it draws, each of which
+// converts the whole picture. It also asks whether the browser decodes the
+// clip's H.264 profile.
 const countH264 = `
-	VideoDecoder.isConfigSupported({codec: "avc1.4d0028"}).then(r => { window.supportsH264 = r.supported; });
-	window.decoders = window.conversions = 0;
+	VideoDecoder.isConfigSupported({codec: "avc1.42c00a"}).then(r => { window.supportsH264 = r.supported; });
+	window.decoders = window.configurations = window.conversions = 0;
 	window.VideoDecoder = class extends window.VideoDecoder {
 		constructor(init) { super(init); window.decoders++; window.lastDecoder = this; }
+		configure(config) { super.configure(config); window.configurations++; }
 	};
 	const draw = CanvasRenderingContext2D.prototype.drawImage;
 	CanvasRenderingContext2D.prototype.drawImage = function(source, ...rest) {
@@ -193,13 +197,52 @@ func (v *viewerSocket) told(kind byte, within time.Duration) bool {
 	}
 }
 
-// TestPagePicture checks that the page tests decoders with the key picture
-// of the clip that display/h264 uses.
+// TestPageAVCPicture converts pictures with start codes of both lengths, a
+// delimiter, zeros after a unit and several parameter sets.
+func TestPageAVCPicture(t *testing.T) {
+	page, v := openBrowser(t), serveViewerPage(t)
+	openViewer(t, page, v, "scancode")
+	const sps, high, pps = "0x67, 0x42, 0xC0, 0x0A, 1", "0x67, 0x64, 0, 0x28, 2", "0x68, 3"
+	for _, tt := range []struct{ name, in, want string }{
+		{"key picture", "0, 0, 0, 1, 9, 0x10, 0, 0, 0, 1, " + sps + ", 0, 0, 1, " + pps + ", 0, 0, 0, 0, 1, 0x65, 0, 0, 3, 4",
+			`true 0 0 0 5 67 42 c0 a 1 0 0 0 2 68 3 0 0 0 5 65 0 0 3 4 avc1.42c00a 1 42 c0 a ff e1 0 5 67 42 c0 a 1 1 0 2 68 3`},
+		{"high profile, two sets", "0, 0, 1, " + high + ", 0, 0, 1, " + pps + ", 0, 0, 1, 0x68, 4, 0, 0, 1, 0x65, 5",
+			`true 0 0 0 5 67 64 0 28 2 0 0 0 2 68 3 0 0 0 2 68 4 0 0 0 2 65 5 avc1.640028 1 64 0 28 ff e1 0 5 67 64 0 28 2 2 0 2 68 3 0 2 68 4 fd f8 f8 0`},
+		{"key picture alone", "0, 0, 1, 0x65, 6", `true 0 0 0 2 65 6`},
+		{"parameter sets alone", "0, 0, 1, " + sps + ", 0, 0, 1, " + pps, `false 0 0 0 5 67 42 c0 a 1 0 0 0 2 68 3`},
+		{"other picture", "0, 0, 1, 0x61, 7, 0, 2, 0, 0", `false 0 0 0 4 61 7 0 2`},
+		{"no unit", "1, 2, 0, 0, 1", `false`},
+		{"short parameter set", "0, 0, 1, 0x67, 1, 0, 0, 1, 0x68, 1, 0, 0, 1, 0x65, 8", `true 0 0 0 2 67 1 0 0 0 2 68 1 0 0 0 2 65 8`},
+	} {
+		var got string
+		page.eval(`(p => { const hex = a => Array.from(a, b => b.toString(16));
+			return [p.key, ...hex(p.data)].concat(p.config ? [p.config.codec, ...hex(p.config.description)] : []).join(" ");
+		})(avcPicture(Uint8Array.of(`+tt.in+`)))`, &got)
+		if got != tt.want {
+			t.Errorf("%s:\n got %s\nwant %s", tt.name, got, tt.want)
+		}
+	}
+	// A length of more than one byte.
+	var length []int
+	page.eval(`(() => { const d = new Uint8Array(70004).fill(0xFF); d.set([0, 0, 1, 0x61]); return Array.from(avcPicture(d).data.subarray(0, 4)); })()`, &length)
+	if want := []int{0, 1, 0x11, 0x71}; !slices.Equal(length, want) {
+		t.Errorf("the length of 70001 bytes is written as %v, want %v", length, want)
+	}
+}
+
+// TestPagePicture checks that the page tests decoders with the picture that
+// scripts/h264-testclip.py makes for it.
 func TestPagePicture(t *testing.T) {
 	joined := strings.ReplaceAll(string(indexHTML), "\" +\n    \"", "")
-	if !strings.Contains(joined, `"`+base64.StdEncoding.EncodeToString(readClip(t, "key.h264"))+`"`) {
-		t.Error("the page's test picture is not testclip/key.h264")
+	if !strings.Contains(joined, `"`+base64.StdEncoding.EncodeToString(readClip(t, "page.h264"))+`"`) {
+		t.Error("the page's test picture is not testclip/page.h264")
 	}
+}
+
+// broken returns a key picture with its parameter sets but no valid slice.
+func broken(key []byte) []byte {
+	slice := bytes.Index(key, []byte{0, 0, 1, 0x65}) + 4
+	return append(bytes.Clone(key[:slice]), bytes.Repeat([]byte{0xFF}, 40)...)
 }
 
 // readClip returns a picture of the clip that display/h264 tests decoders
@@ -288,6 +331,31 @@ func (p h264Page) regions(key, next []byte) {
 	}
 	if p.eval("conversions", &now); now != before+1 {
 		p.t.Errorf("the page converted one picture %d times", now-before)
+	}
+}
+
+// larger sends a key picture again and then one of 320×240 pixels, whose
+// right upper quarter is green. The page must configure its decoder only for
+// the other parameter sets.
+func (p h264Page) larger(key, large []byte) {
+	p.t.Helper()
+	var before, now int
+	p.eval("configurations", &before)
+	p.picture(modeAVC420, key)
+	p.expect("red", "the same key picture")
+	if p.eval("configurations", &now); now != before {
+		p.t.Errorf("the page configured its decoder %d times for the same stream", now-before)
+	}
+	p.picture(modeAVC420, large, 0, 0, 320, 240)
+	deadline := time.Now().Add(3 * time.Second)
+	for got := p.shown(200, 12); colourName(got) != "green"; got = p.shown(200, 12) {
+		if time.Now().After(deadline) {
+			p.t.Fatalf("the larger picture shows %v at its right, want green", got)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if p.eval("configurations", &now); now != before+1 {
+		p.t.Errorf("the page configured its decoder %d times for a larger picture", now-before)
 	}
 }
 

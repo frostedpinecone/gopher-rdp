@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -58,7 +59,7 @@ func TestShadowPageVideo(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			page := openBrowser(t, tt.browser...)
-			x := startScreen(t)
+			x := startScreen(t, shadowWidth, shadowHeight)
 			pattern := x.start("ffplay", "-loglevel", "error", "-noborder", "-left", "0", "-top", "0",
 				"-f", "lavfi", "-i", fmt.Sprintf("testsrc2=size=%dx%d:rate=20", shadowWidth, shadowHeight))
 			port := freePort(t)
@@ -100,7 +101,7 @@ func TestShadowPageLate(t *testing.T) {
 	if server == "" {
 		t.Skipf("set %s to a freerdp-shadow-cli3 binary, as just test-shadow does", shadowEnv)
 	}
-	x := startScreen(t)
+	x := startScreen(t, shadowWidth, shadowHeight)
 	pattern := x.start("ffplay", "-loglevel", "error", "-noborder", "-left", "0", "-top", "0",
 		"-f", "lavfi", "-i", fmt.Sprintf("testsrc2=size=%dx%d:rate=20", shadowWidth, shadowHeight))
 	port := freePort(t)
@@ -117,6 +118,15 @@ func TestShadowPageLate(t *testing.T) {
 // private KWin session of scripts/krdp-test.sh. KRDP ignores requests to
 // redraw, and gives the second page a new H.264 stream.
 func TestKRDPPageLate(t *testing.T) {
+	server, pattern, screen := krdpServer(t)
+	checkLatePages(t, server, pattern, screen, true)
+}
+
+// krdpServer returns the sign-in for KRDP in the session of
+// scripts/krdp-test.sh, and functions that signal its moving picture and
+// return its screen. It skips the test without the script.
+func krdpServer(t *testing.T) (server *rdp.Options, pattern func(syscall.Signal), screen func() image.Image) {
+	t.Helper()
 	dir := os.Getenv("GOPHER_RDP_KRDP_DIR")
 	if dir == "" {
 		t.Skip("run scripts/krdp-test.sh to test against KRDP")
@@ -129,7 +139,12 @@ func TestKRDPPageLate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	screen := func() image.Image {
+	pattern = func(signal syscall.Signal) {
+		if err := syscall.Kill(pid, signal); err != nil {
+			t.Fatal(err)
+		}
+	}
+	screen = func() image.Image {
 		name := filepath.Join(dir, "screen.png")
 		cmd := exec.CommandContext(t.Context(), "spectacle", "--background", "--nonotify", "--fullscreen", "--output", name)
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -141,11 +156,7 @@ func TestKRDPPageLate(t *testing.T) {
 		}
 		return decodePicture(t, data)
 	}
-	checkLatePages(t, &rdp.Options{Host: "127.0.0.1", Port: port, Username: "test", Password: os.Getenv("GOPHER_RDP_KRDP_PASSWORD")}, func(signal syscall.Signal) {
-		if err := syscall.Kill(pid, signal); err != nil {
-			t.Fatal(err)
-		}
-	}, screen, true)
+	return &rdp.Options{Host: "127.0.0.1", Port: port, Username: "test", Password: os.Getenv("GOPHER_RDP_KRDP_PASSWORD")}, pattern, screen
 }
 
 // checkLatePages connects to a server whose screen is shadowWidth by
@@ -278,7 +289,7 @@ type screen struct {
 
 // startScreen starts Xvfb. Its programs get a home of their own and no
 // session bus.
-func startScreen(t *testing.T) *screen {
+func startScreen(t *testing.T, width, height int) *screen {
 	t.Helper()
 	dir := t.TempDir()
 	s := &screen{t: t}
@@ -287,7 +298,7 @@ func startScreen(t *testing.T) *screen {
 			s.env = append(s.env, v)
 		}
 	}
-	s.env = append(s.env, "HOME="+dir, "XDG_CONFIG_HOME="+dir, "XDG_RUNTIME_DIR="+dir,
+	s.env = append(s.env, "HOME="+dir, "XDG_CONFIG_HOME="+dir, "XDG_CACHE_HOME="+dir, "XDG_RUNTIME_DIR="+dir,
 		"DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null", "SDL_VIDEODRIVER=x11", "SDL_AUDIODRIVER=dummy")
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -295,7 +306,7 @@ func startScreen(t *testing.T) *screen {
 	}
 	defer r.Close()
 	cmd := s.command("Xvfb", "-displayfd", "3", "-screen", "0",
-		fmt.Sprintf("%dx%dx24", shadowWidth, shadowHeight), "-nolisten", "tcp", "-noreset")
+		fmt.Sprintf("%dx%dx24", width, height), "-nolisten", "tcp", "-noreset")
 	cmd.ExtraFiles = []*os.File{w}
 	s.run(cmd)
 	_ = w.Close()
@@ -450,8 +461,11 @@ func waitListening(t *testing.T, port int) {
 	}
 }
 
-// browserTime returns the processor time that the test's Chromium has
-// used, in all its processes that still run.
+// browserName matches the processes of Chromium and WebKitGTK.
+var browserName = regexp.MustCompile("chrom|WebKit|MiniBrowser")
+
+// browserTime returns the processor time that the test's browser has used,
+// in all its processes that still run.
 func browserTime(t *testing.T) time.Duration {
 	t.Helper()
 	stats, err := filepath.Glob("/proc/[0-9]*/stat")
@@ -466,7 +480,7 @@ func browserTime(t *testing.T) time.Duration {
 		}
 		open, end := bytes.IndexByte(data, '('), bytes.LastIndexByte(data, ')')
 		fields := strings.Fields(string(data[end+1:]))
-		if open < 0 || len(fields) < 13 || !bytes.Contains(data[open:end], []byte("chrom")) {
+		if open < 0 || len(fields) < 13 || !browserName.Match(data[open:end]) {
 			continue
 		}
 		pid, _ := strconv.Atoi(strings.TrimSpace(string(data[:open])))
