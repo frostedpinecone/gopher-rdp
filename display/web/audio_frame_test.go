@@ -27,6 +27,7 @@ func TestMonitorAudioFrame(t *testing.T) {
 		}
 		defer client.Close()
 		d := NewDispatcher(opts, make([]MonitorRect, 2), log, rdp.KeyboardScancode, nil)
+		d.client = client
 		var peers [2]net.Conn
 		for i := range peers {
 			server, peer := net.Pipe()
@@ -36,10 +37,11 @@ func TestMonitorAudioFrame(t *testing.T) {
 			conn := &wsConn{Conn: server, br: bufio.NewReader(server), done: make(chan struct{})}
 			s := &monitorSession{
 				browserControls: browserControls{conn: conn, log: log},
+				host:            d,
 				audioCh:         make(chan []byte, 1),
 			}
 			d.sessions[i] = s
-			go s.run(client)
+			go s.run()
 		}
 		synctest.Wait()
 

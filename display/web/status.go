@@ -14,6 +14,7 @@ const (
 	statusConnected    byte = 0 // the connection is back
 	statusReconnecting byte = 1 // the client is retrying a lost connection
 	statusAttempt      byte = 2 // the next attempt, an attemptStatus in JSON
+	statusConnecting   byte = 3 // a new client is connecting after Retry
 )
 
 // attemptStatus describes a reconnect attempt to the page.
@@ -30,6 +31,13 @@ type endStatus struct {
 	Reason string `json:"reason"`
 	Detail string `json:"detail,omitempty"`
 	ByUser bool   `json:"byUser,omitempty"` // the user ended it
+	Retry  bool   `json:"retry,omitempty"`  // the tab can connect again
+}
+
+// message encodes s. The page closes its connection after it, unless it
+// offers Retry.
+func (s endStatus) message() []byte {
+	return jsonMessage(s, wsMsgDisconnect)
 }
 
 // jsonMessage appends v to a message's leading bytes. The page takes a
@@ -51,22 +59,25 @@ func attemptMessage(a rdp.ReconnectAttempt) []byte {
 	return jsonMessage(s, wsMsgStatus, statusAttempt)
 }
 
-// endMessage encodes why a session ended. A nil cause is the user's own
+// ending describes why a session ended. A nil cause is the user's own
 // disconnect.
-func endMessage(cause error) []byte {
+func ending(cause error) endStatus {
 	s := endStatus{Title: "Disconnected", Reason: display.EndReason(cause)}
 	s.ByUser = cause == nil || errors.Is(cause, display.ErrReconnectCanceled)
 	if !s.ByUser {
 		s.Detail = display.Sentence(cause.Error())
 	}
-	return jsonMessage(s, wsMsgDisconnect)
+	return s
 }
 
-// refusalMessage encodes why a page got no session.
-func refusalMessage(err error) []byte {
-	if errors.Is(err, net.ErrClosed) {
-		return endMessage(nil)
+// refusal describes why a page got no session.
+func refusal(err error) endStatus {
+	switch {
+	case errors.Is(err, display.ErrReconnectCanceled):
+		return endStatus{Title: "Disconnected", Reason: "You stopped connecting to the remote computer.", ByUser: true}
+	case errors.Is(err, net.ErrClosed):
+		return ending(nil)
 	}
-	return jsonMessage(endStatus{Title: "Could not connect", Reason: "This page could not open the session.",
-		Detail: display.Sentence(err.Error())}, wsMsgDisconnect)
+	return endStatus{Title: "Could not connect", Reason: "This page could not open the session.",
+		Detail: display.Sentence(err.Error())}
 }

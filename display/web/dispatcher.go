@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"log/slog"
@@ -31,6 +32,7 @@ type MonitorRect struct {
 // auto-detect monitors trigger ResizeMulti to update the topology. The
 // tabs stay attached while the client recovers a lost connection.
 type Dispatcher struct {
+	failureHandling
 	// attachMu serializes attaching monitors, whose first one connects
 	// the client. The connection runs outside mu: the client's
 	// callbacks take mu, and some run before Connect returns.
@@ -51,6 +53,17 @@ type Dispatcher struct {
 	done   chan struct{}     // closed when RDP session ends
 	closed bool
 	once   sync.Once
+
+	waiting bool // for Retry, without a client
+	offered bool // the tabs show an offer to retry, or its connection
+}
+
+// errConnect marks a failed connection.
+var errConnect = errors.New("RDP connect")
+
+// noConnection reports whether err means that no client could connect.
+func noConnection(err error) bool {
+	return errors.Is(err, errConnect) || errors.Is(err, errCreateClient)
 }
 
 // audioInBufMs returns the requested microphone buffer duration.
@@ -65,17 +78,19 @@ func (d *Dispatcher) audioInBufMs() int {
 // Monitors with Width=0 are auto-detect — their resolution is filled in
 // when a browser tab connects. The RDP connection is deferred until the
 // first browser tab connects. watch, if not nil, sees the client before
-// it connects, for example to set its session callbacks.
+// it connects, for example to set its session callbacks. After a failed
+// connection the next tab to open connects again.
 func NewDispatcher(opts *rdp.Options, monitors []MonitorRect, log *slog.Logger, kbMode rdp.KeyboardMode,
-	watch func(*rdp.Client)) *Dispatcher {
+	watch func(*rdp.Client), options ...ViewerOption) *Dispatcher {
 	return &Dispatcher{
-		monitors: monitors,
-		sessions: make([]*monitorSession, len(monitors)),
-		opts:     opts,
-		log:      log,
-		kbMode:   kbMode,
-		watch:    watch,
-		done:     make(chan struct{}),
+		failureHandling: newFailureHandling(options),
+		monitors:        monitors,
+		sessions:        make([]*monitorSession, len(monitors)),
+		opts:            opts,
+		log:             log,
+		kbMode:          kbMode,
+		watch:           watch,
+		done:            make(chan struct{}),
 	}
 }
 
@@ -106,6 +121,16 @@ func (d *Dispatcher) Done() <-chan struct{} {
 // Close detaches the viewers under the lock, then closes their sockets
 // and the RDP client before signaling Done.
 func (d *Dispatcher) Close() {
+	// The cause is still nil when the user ends a running session.
+	var cause error
+	if client := d.currentClient(); client != nil {
+		cause = client.DisconnectCause()
+	}
+	d.finish(ending(cause))
+}
+
+// finish closes the dispatcher and tells the viewers why.
+func (d *Dispatcher) finish(status endStatus) {
 	d.once.Do(func() {
 		d.mu.Lock()
 		d.closed = true
@@ -114,14 +139,9 @@ func (d *Dispatcher) Close() {
 		clear(d.sessions)
 		d.mu.Unlock()
 
-		// The cause is still nil when the user ends a running session.
-		var cause error
-		if client != nil {
-			cause = client.DisconnectCause()
-		}
 		for _, s := range sessions {
 			if s != nil {
-				s.conn.shutdown(s.log, endMessage(cause))
+				s.conn.shutdown(s.log, status.message())
 			}
 		}
 		if client != nil {
@@ -131,6 +151,74 @@ func (d *Dispatcher) Close() {
 		}
 		close(d.done)
 	})
+}
+
+// currentClient returns the client that is connecting or in a session.
+func (d *Dispatcher) currentClient() *rdp.Client {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.client
+}
+
+// offerRetry drops the client and lets the tabs connect again, if that
+// can help after cause. It reports whether it does.
+func (d *Dispatcher) offerRetry(status endStatus, cause error) bool {
+	if !d.mayRetry(cause) {
+		return false
+	}
+	status.Retry = true
+	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		return false
+	}
+	d.client, d.waiting, d.offered = nil, true, true
+	d.mu.Unlock()
+	d.onWaiting()
+	d.notifyViewers(func(b browserControls) { b.send("retry offer", status.message()) })
+	return true
+}
+
+// retry connects again with the monitors' last sizes, if the dispatcher
+// waits for that. Several tabs can ask at once; the first one counts.
+func (d *Dispatcher) retry(s *monitorSession, width, height int) {
+	d.mu.Lock()
+	waiting := d.waiting
+	d.waiting = false
+	d.mu.Unlock()
+	if !waiting {
+		return
+	}
+	go func() {
+		d.attachMu.Lock()
+		defer d.attachMu.Unlock()
+		if _, err := d.prepareMonitor(s.index, width, height); err != nil {
+			d.connectFailed(err)
+		}
+	}()
+}
+
+// reportFailure reports a failed connection, unless it failed because the
+// dispatcher closed. It returns whether it did.
+func (d *Dispatcher) reportFailure(err error) bool {
+	d.mu.Lock()
+	closed := d.closed
+	d.mu.Unlock()
+	if !closed {
+		d.onFailure(err)
+	}
+	return !closed
+}
+
+// connectFailed offers the tabs another retry after a failed one, or ends
+// the session.
+func (d *Dispatcher) connectFailed(err error) {
+	if !d.reportFailure(err) {
+		return
+	}
+	if !d.offerRetry(refusal(err), err) {
+		d.finish(refusal(err))
+	}
 }
 
 // registerCallbacks routes client's events to the active monitor
@@ -264,12 +352,13 @@ func (d *Dispatcher) Attach(monitorIndex int, conn *wsConn, w, h int) error {
 
 	d.attachMu.Lock()
 	client, err := d.prepareMonitor(monitorIndex, w, h)
-	if err != nil {
+	retry := d.allowRetry && noConnection(err)
+	if err != nil && !retry {
 		d.attachMu.Unlock()
 		return err
 	}
 	s := newMonitorSession(conn, d.log.With("monitor", monitorIndex), d.audioInBufMs())
-	s.dispatcher, s.index = d, monitorIndex
+	s.host, s.dispatcher, s.index = d, d, monitorIndex
 	d.mu.Lock()
 	if d.closed {
 		d.mu.Unlock()
@@ -280,27 +369,19 @@ func (d *Dispatcher) Attach(monitorIndex int, conn *wsConn, w, h int) error {
 	old := d.sessions[monitorIndex]
 	d.sessions[monitorIndex] = s
 	d.mu.Unlock()
-	d.attachMu.Unlock()
 	if old != nil {
 		old.conn.shutdown(old.log, nil)
 	}
-
-	// The tab's window can have another size than the monitor. Tell it
-	// before its first frame, then request a full redraw of its area.
-	d.sendSizes()
-	if part.Width == 0 {
-		d.log.Warn("monitor lies outside the server's desktop", "monitor", monitorIndex)
-	} else if err := client.RefreshRect(part.X, part.Y, part.Width, part.Height); err != nil {
-		d.log.Debug("RefreshRect failed", "monitor", monitorIndex, "error", err)
+	if retry {
+		d.connectFailed(err)
 	}
-
-	// If audio input is already recording, send format to this new session.
-	if f, ok := client.AudioInputFormat(); ok {
-		s.startAudioInput(f)
+	d.attachMu.Unlock()
+	if !retry {
+		d.showMonitor(client, s, part)
 	}
 
 	// Run send/recv loops (blocks until done).
-	s.run(client)
+	s.run()
 
 	// Detach on return.
 	d.mu.Lock()
@@ -309,6 +390,25 @@ func (d *Dispatcher) Attach(monitorIndex int, conn *wsConn, w, h int) error {
 	}
 	d.mu.Unlock()
 	return nil
+}
+
+// showMonitor gives a tab that joins a running session its size, a full
+// redraw of its part of the desktop and the microphone's format.
+func (d *Dispatcher) showMonitor(client *rdp.Client, s *monitorSession, part MonitorRect) {
+
+	// The tab's window can have another size than the monitor. Tell it
+	// before its first frame, then request a full redraw of its area.
+	d.sendSizes()
+	if part.Width == 0 {
+		d.log.Warn("monitor lies outside the server's desktop", "monitor", s.index)
+	} else if err := client.RefreshRect(part.X, part.Y, part.Width, part.Height); err != nil {
+		d.log.Debug("RefreshRect failed", "monitor", s.index, "error", err)
+	}
+
+	// If audio input is already recording, send format to this new session.
+	if f, ok := client.AudioInputFormat(); ok {
+		s.startAudioInput(f)
+	}
 }
 
 // prepareMonitor resolves the monitor's size, changing the layout of a
@@ -349,7 +449,7 @@ func (d *Dispatcher) connect(layout desktopLayout) (*rdp.Client, error) {
 	cfg.Monitors = layout.configs()
 	client, err := rdp.NewClient(&cfg)
 	if err != nil {
-		return nil, fmt.Errorf("create RDP client: %w", err)
+		return nil, fmt.Errorf("%w: %w", errCreateClient, err)
 	}
 	if d.watch != nil {
 		d.watch(client)
@@ -357,28 +457,40 @@ func (d *Dispatcher) connect(layout desktopLayout) (*rdp.Client, error) {
 	d.registerCallbacks(client)
 	d.mu.Lock()
 	closed := d.closed
+	again := d.offered
 	if !closed {
-		d.client = client
+		d.client, d.waiting = client, false
 		d.pending = layout.placed()
 	}
 	d.mu.Unlock()
 	if closed {
 		return nil, net.ErrClosed
 	}
+	if again {
+		d.notifyViewers(func(b browserControls) { b.status(statusConnecting) })
+	}
 	if err := client.Connect(); err != nil {
 		d.mu.Lock()
 		d.client = nil
 		d.mu.Unlock()
-		return nil, fmt.Errorf("RDP connect: %w", err)
+		return nil, fmt.Errorf("%w: %w", errConnect, connectError(client, err))
 	}
 	d.mu.Lock()
 	copy(d.monitors, layout.rects)
+	d.offered = false
 	d.mu.Unlock()
 	d.log.Info("RDP connected", "width", cfg.Width, "height", cfg.Height)
 	d.confirmDesktop(client.FramebufferDims())
+	if again {
+		d.notifyViewers(func(b browserControls) { b.status(statusConnected) })
+		redrawDesktop(client, d.log)()
+	}
 	go func() {
 		<-client.SessionDone()
-		d.Close()
+		cause := client.DisconnectCause()
+		if !d.offerRetry(ending(cause), cause) {
+			d.Close()
+		}
 	}()
 	return client, nil
 }

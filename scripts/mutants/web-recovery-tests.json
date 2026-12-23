@@ -1,19 +1,11 @@
 [
   {
-    "name": "Close the tab when the connection drops",
-    "file": "display/web/web.go",
-    "package": "./display/web",
-    "run": "^(TestTabSurvivesRDPDrop|TestTabClosedDuringRecovery|TestTabLogoff)$",
-    "old": "\t\tcase <-client.SessionDone():\n\t\t\tconn.shutdown(log, endMessage(client.DisconnectCause()))",
-    "new": "\t\tcase <-client.Done():\n\t\t\tconn.shutdown(log, endMessage(client.DisconnectCause()))"
-  },
-  {
     "name": "End the session at the first drop",
-    "file": "display/web/web.go",
+    "file": "display/web/viewer.go",
     "package": "./display/web",
     "run": "^(TestTabSurvivesRDPDrop|TestTabClosedDuringRecovery|TestTabLogoff)$",
-    "old": "\t\t\t<-v.client.SessionDone()\n\t\t\tv.tab.end(",
-    "new": "\t\t\t<-v.client.Done()\n\t\t\tv.tab.end("
+    "old": "\t\t<-client.SessionDone()\n\t\tcause := client.DisconnectCause()\n\t\tv.end(",
+    "new": "\t\t<-client.Done()\n\t\tcause := client.DisconnectCause()\n\t\tv.end("
   },
   {
     "name": "Keep the loss from the tab",
@@ -49,11 +41,11 @@
   },
   {
     "name": "Leave the open tab unknown",
-    "file": "display/web/web.go",
+    "file": "display/web/viewer.go",
     "package": "./display/web",
     "run": "^(TestTabSurvivesRDPDrop|TestTabClosedDuringRecovery|TestTabLogoff)$",
-    "old": "\ttab.session.Store(s)\n",
-    "new": "\t_ = tab\n"
+    "old": "\told := v.tab.session.Swap(s)\n",
+    "new": "\told := v.tab.session.Load()\n"
   },
   {
     "name": "Connect without the viewer's setup",
@@ -76,8 +68,8 @@
     "file": "client/main.go",
     "package": "./client",
     "run": "^TestWebSessionLog$",
-    "old": "\t\treturn web.NewAutoWebHandler(opts, session.watch)",
-    "new": "\t\treturn web.NewAutoWebHandler(opts, nil)"
+    "old": "web.NewAutoWebHandler(opts, session.watch, options...)",
+    "new": "web.NewAutoWebHandler(opts, nil, options...)"
   },
   {
     "name": "Forget the client the CLI watches",
@@ -116,8 +108,8 @@
     "file": "display/web/dispatcher.go",
     "package": "./display/web",
     "run": "^(TestMonitorsSurviveRDPDrop|TestMonitorsEndDuringRetry)$",
-    "old": "\t\t<-client.SessionDone()\n\t\td.Close()",
-    "new": "\t\t<-client.Done()\n\t\td.Close()"
+    "old": "\t\t<-client.SessionDone()\n\t\tcause := ",
+    "new": "\t\t<-client.Done()\n\t\tcause := "
   },
   {
     "name": "Keep recovery from the monitor tabs",
@@ -153,7 +145,7 @@
   },
   {
     "name": "Let the single tab's watcher replace its recovery callbacks",
-    "file": "display/web/web.go",
+    "file": "display/web/viewer.go",
     "package": "./display/web",
     "run": "^(TestTabSurvivesRDPDrop|TestTabClosedDuringRecovery|TestTabLogoff)$",
     "old": "\tif v.watch != nil {\n\t\tv.watch(client)\n\t}\n\twatchRecovery(client, v.tab.tabs, v.tab.resize, redrawDesktop(client, v.log))\n",
@@ -164,8 +156,8 @@
     "file": "client/main.go",
     "package": "./client",
     "run": "^TestWebSessionLog$",
-    "old": "opts.KeyboardMode, session.watch)",
-    "new": "opts.KeyboardMode, nil)"
+    "old": "opts.KeyboardMode, session.watch, options...)",
+    "new": "opts.KeyboardMode, nil, options...)"
   },
   {
     "name": "Leave the control socket open after the session ends",
@@ -193,7 +185,7 @@
   },
   {
     "name": "Keep the tab's size when the server chose another",
-    "file": "display/web/web.go",
+    "file": "display/web/viewer.go",
     "package": "./display/web",
     "run": "^TestTabServerSize$",
     "old": "\tif fw, fh := client.FramebufferDims(); fw > 0 && fh > 0 && (fw != width || fh != height) {",
@@ -201,7 +193,7 @@
   },
   {
     "name": "Redraw only the size the tab asked for",
-    "file": "display/web/web.go",
+    "file": "display/web/viewer.go",
     "package": "./display/web",
     "run": "^TestTabServerSize$",
     "old": "\t\twidth, height = fw, fh\n\t\ts.resize(width, height)\n",
@@ -209,7 +201,7 @@
   },
   {
     "name": "Resize the tab even when the size matches",
-    "file": "display/web/web.go",
+    "file": "display/web/viewer.go",
     "package": "./display/web",
     "run": "^TestTabServerSize$",
     "old": "fw > 0 && fh > 0 && (fw != width || fh != height) {",

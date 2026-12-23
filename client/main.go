@@ -523,7 +523,7 @@ var isBoolStyleFlag = map[string]bool{
 // isBareBoolFlag lists the plain [flag.Bool] flags.
 var isBareBoolFlag = map[string]bool{
 	"no-clipboard": true, "admin": true,
-	"no-gfx": true, "no-avc": true, "camera": true,
+	"no-gfx": true, "no-avc": true, "camera": true, "exit-on-disconnect": true,
 }
 
 // configSource is the config file a run read: its path as given and
@@ -633,8 +633,8 @@ type cliFlags struct {
 	smartcard           optionalString
 	usb                 usbFlag
 
-	admin, autoReconnect         bool
-	heartbeat, reconnectAttempts int
+	admin, autoReconnect, exitOnDisconnect bool
+	heartbeat, reconnectAttempts           int
 
 	log, logFile                     optionalString
 	logLevel, cpuProfile, memProfile string
@@ -667,6 +667,7 @@ func (f *cliFlags) defineConnection(fs *flag.FlagSet) {
 	fs.IntVar(&f.heartbeat, "heartbeat", 10, "Heartbeat timeout in seconds, 0 to disable (default 10)")
 	fs.BoolVar(&f.autoReconnect, "auto-reconnect", true, "Enable automatic reconnection (default true)")
 	fs.IntVar(&f.reconnectAttempts, "reconnect-attempts", 10, "Reconnect attempts per lost connection (0 = unlimited)")
+	fs.BoolVar(&f.exitOnDisconnect, "exit-on-disconnect", false, "Stop the web viewer when its session is lost or cannot start, without offering Retry")
 }
 
 // defineDisplay registers the display, viewer and keyboard flags.
@@ -1042,7 +1043,7 @@ func runClient(f *cliFlags, logger *slog.Logger) int {
 		return 1
 	}
 	if webAddr != "" {
-		return serveWeb(webAddr, opts, monitors, logger)
+		return serveWeb(webAddr, opts, monitors, logger, f.exitOnDisconnect)
 	}
 	if f.gui.set {
 		if err := applyGUISize(f, opts, monitors); err != nil {
@@ -1192,6 +1193,8 @@ func checkModes(f *cliFlags, webAddr string) error {
 		return errors.New("-display requires -web or -gui mode")
 	case f.audioIn.set && f.gui.set:
 		return errors.New("-audio-in is not supported with -gui (use -web for microphone input)")
+	case f.exitOnDisconnect && f.gui.set && webAddr == "":
+		return errors.New("-exit-on-disconnect is not supported with -gui, whose window stays open to show the reason")
 	case f.gui.set && !guiAvailable:
 		return errors.New("-gui requires a build with GUI support (build with -tags gui)")
 	}
@@ -1200,12 +1203,13 @@ func checkModes(f *cliFlags, webAddr string) error {
 
 // serveWeb runs the web viewer on addr until its session ends. With
 // several monitors the dispatcher connects when the first browser tab
-// does; with one, the connection waits for the browser's resolution.
-func serveWeb(addr string, opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Logger) int {
+// does; with one, the connection waits for the browser's resolution. It
+// returns 1 if the last session could not start or was lost.
+func serveWeb(addr string, opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Logger, exitOnDisconnect bool) int {
 	addr = web.ListenAddr(addr)
 	token := rand.Text()
 	session := &sessionLog{done: make(chan struct{})}
-	handler, done := webViewer(opts, monitors, logger, session)
+	handler, done := webViewer(opts, monitors, logger, session, exitOnDisconnect)
 	if len(monitors) > 1 {
 		cliLogf("Web viewer at http://%s/?token=%s (%d displays)", addr, token, len(monitors))
 	} else {
@@ -1223,15 +1227,27 @@ func serveWeb(addr string, opts *rdp.Options, monitors []rdp.MonitorConfig, logg
 		return 1
 	}
 	session.end(session.cause(), "Disconnected (web viewer closed)")
-	return 0
+	return session.exitCode()
 }
 
 // webViewer returns the web viewer's handler and the channel that closes
-// when its session ends. session watches the client the viewer creates.
+// when it is to stop: at the end of the first session if exitOnDisconnect
+// is set, and otherwise once its page closes. session watches the clients
+// the viewer creates.
 func webViewer(opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Logger,
-	session *sessionLog) (http.Handler, <-chan struct{}) {
+	session *sessionLog, exitOnDisconnect bool) (http.Handler, <-chan struct{}) {
+	var d *web.Dispatcher
+	options := []web.ViewerOption{web.OnConnectFailure(func(err error) {
+		session.connectFailed(err)
+		if exitOnDisconnect && d != nil {
+			d.Close()
+		}
+	})}
+	if !exitOnDisconnect {
+		options = append(options, web.AllowRetry(session.waiting))
+	}
 	if len(monitors) <= 1 {
-		return web.NewAutoWebHandler(opts, session.watch)
+		return web.NewAutoWebHandler(opts, session.watch, options...)
 	}
 	monRects := make([]web.MonitorRect, len(monitors))
 	for i, m := range monitors {
@@ -1240,7 +1256,7 @@ func webViewer(opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Log
 			Width: m.Width, Height: m.Height, Primary: m.Primary,
 		}
 	}
-	d := web.NewDispatcher(opts, monRects, logger, opts.KeyboardMode, session.watch)
+	d = web.NewDispatcher(opts, monRects, logger, opts.KeyboardMode, session.watch, options...)
 	return web.NewMultiMonitorHandler(d), d.Done()
 }
 

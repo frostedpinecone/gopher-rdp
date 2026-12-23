@@ -64,13 +64,6 @@ func (t *currentTab) tabs(notify func(browserControls)) {
 	}
 }
 
-// end tells the open tab why the session ended and closes it.
-func (t *currentTab) end(cause error) {
-	if s := t.session.Load(); s != nil {
-		s.conn.shutdown(s.log, endMessage(cause))
-	}
-}
-
 // resize tells the open tab the desktop's size.
 func (t *currentTab) resize(width, height int) {
 	t.tabs(func(b browserControls) { b.resize(width, height) })

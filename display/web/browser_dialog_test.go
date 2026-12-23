@@ -292,15 +292,15 @@ func TestPageCancelKeys(t *testing.T) {
 // session.
 func TestPageCancelSession(t *testing.T) {
 	srv := rdptest.Listen(t)
-	opts := recoveryOptions(srv)
-	opts.Port, _ = firstOnly(t, srv, false)
-	handler, done := NewAutoWebHandler(opts, nil)
+	proxy := newProxy(t, srv)
+	handler, done := NewAutoWebHandler(proxy.options(srv), nil)
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	page := openBrowser(t)
 	page.call("Page.navigate", map[string]any{"url": server.URL + "/?kb=scancode"})
 	first := srv.Next(t, 10*time.Second)
 	waitFor(t, page, "document.getElementById('overlay').classList.contains('hidden')")
+	proxy.mode.Store(proxyHold)
 	if err := first.Raw.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -308,6 +308,106 @@ func TestPageCancelSession(t *testing.T) {
 	waitFor(t, page, "document.getElementById('overlay-progress').textContent === 'Connecting again (attempt 1 of 3)…'")
 	page.eval("document.getElementById('overlay-cancel').click()", nil)
 	expectDialog(t, page, "session-canceled", "Disconnected", "You stopped reconnecting to the remote computer.", edgePlain)
+	expectDone(t, done)
+}
+
+// TestPageRetryKeys shows the offer to retry in both keyboard modes. Keys
+// typed for the session do not press Retry, and F5 does not reload the
+// page, which would end the viewer. The microphone goes off. Retry then
+// goes out once, with the page's size, and gives way to Cancel until the
+// session is back.
+func TestPageRetryKeys(t *testing.T) {
+	for _, mode := range []string{"scancode", "unicode"} {
+		t.Run(mode, func(t *testing.T) {
+			page, socket := openBrowser(t), serveViewerPage(t)
+			page.call("Page.navigate", map[string]any{"url": socket.url + "/?w=640&h=400&kb=" + mode})
+			socket.next(t, 0x0D)
+			waitFor(t, page, "document.getElementById('overlay').classList.contains('hidden')")
+			page.eval("addEventListener('keydown', e => { window.prevented = e.defaultPrevented; }); 0", nil)
+			offer := endStatus{Title: "Disconnected", Reason: lostForGood, Detail: "EOF.", Retry: true}
+			for range 2 {
+				page.eval("document.getElementById('mic-indicator').style.display = 'block'", nil)
+				socket.out <- offer.message()
+				expectDialog(t, page, "retry-"+mode, "Disconnected", lostForGood, edgeError)
+				waitFor(t, page, "document.activeElement.id === 'dialog'")
+				waitFor(t, page, "document.getElementById('mic-indicator').style.display === 'none'")
+				for _, k := range []struct {
+					code, key string
+					vk        int
+				}{{"Enter", "Enter", 13}, {"Space", " ", 32}, {"KeyA", "a", 65}, {"F5", "F5", 116}} {
+					page.key("rawKeyDown", k.code, k.key, k.vk)
+					page.key("keyUp", k.code, k.key, k.vk)
+				}
+				var prevented bool
+				if page.eval("window.prevented", &prevented); !prevented {
+					t.Error("F5 reached the browser")
+				}
+				page.key("rawKeyDown", "Tab", "Tab", 9)
+				page.key("keyUp", "Tab", "Tab", 9)
+				waitFor(t, page, "document.activeElement.id === 'overlay-retry'")
+				page.eval("document.activeElement.click(); document.activeElement.click()", nil)
+				want := []byte{0x10, 0x80, 2, 0x90, 1}
+				if got := socket.next(t, 0x10, 0x01, 0x06, 0x0F); !slices.Equal(got, want) {
+					t.Errorf("the page sent % x, want % x", got, want)
+				}
+				socket.out <- []byte{0x0E, statusConnecting}
+				expectDialog(t, page, "retrying-"+mode, "Connecting", "Connecting to the remote computer…", edgeAccent)
+				expectText(page, "while connecting", "", "", true)
+				waitFor(t, page, "document.activeElement.id === 'dialog' && document.getElementById('overlay-retry').offsetWidth === 0")
+				select {
+				case msg := <-socket.messages:
+					t.Errorf("the page then sent % x", msg)
+				case <-time.After(200 * time.Millisecond):
+				}
+			}
+			socket.out <- []byte{0x0E, 0}
+			waitFor(t, page, "document.getElementById('overlay').classList.contains('hidden')")
+			page.key("rawKeyDown", "ArrowUp", "ArrowUp", 38)
+			socket.next(t, 0x01)
+		})
+	}
+}
+
+// TestPageRetrySession runs the page with a viewer and a server: the
+// session is lost for good, Retry fails once and then starts another,
+// which draws on the same page.
+func TestPageRetrySession(t *testing.T) {
+	srv := rdptest.Listen(t)
+	proxy := newProxy(t, srv)
+	opts := proxy.options(srv)
+	opts.MaxReconnectAttempts = 1
+	handler, done := NewAutoWebHandler(opts, nil, AllowRetry(nil))
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	p := resizePage{browserPage: openBrowser(t)}
+	p.window(800, 500, 1)
+	p.call("Page.navigate", map[string]any{"url": server.URL + "/?kb=scancode"})
+	first := srv.Next(t, 10*time.Second)
+	waitFor(t, p.browserPage, "document.getElementById('overlay').classList.contains('hidden')")
+	p.eval("window.samePage = true", nil)
+	proxy.mode.Store(proxyRefuse)
+	if err := first.Raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	expectDialog(t, p.browserPage, "session-lost-for-good", "Disconnected", lostForGood, edgeError)
+	const retry = "document.getElementById('overlay-retry').click()"
+	p.eval(retry, nil)
+	expectDialog(t, p.browserPage, "session-retry-failed", couldNotReach, noSession, edgeError)
+	proxy.mode.Store(proxyForward)
+	p.eval(retry, nil)
+	second := srv.Next(t, 10*time.Second)
+	waitFor(t, p.browserPage, "document.getElementById('overlay').classList.contains('hidden')")
+	writeServer(t, second.TLS, rdptest.Frame(2, 2, 0xff))
+	deadline := time.Now().Add(5 * time.Second)
+	for p.shown(2, 2) == (color.RGBA{A: 255}) {
+		if time.Now().After(deadline) {
+			t.Fatal("the new session drew nothing")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	waitFor(t, p.browserPage, "window.samePage === true")
+	logOff(t, second)
+	expectDialog(t, p.browserPage, "session-signed-out", "Disconnected", serverEnded, edgeError)
 	expectDone(t, done)
 }
 

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,25 +18,11 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 )
 
-// connectViewer makes the web viewer at base connect: with one monitor a
-// plain request to /ws does, with several a tab must attach over a
-// WebSocket, which is returned.
-func connectViewer(t *testing.T, base string, monitors int) net.Conn {
+// connectViewer makes the web viewer at base connect by opening the tab of
+// its first display. It returns the tab's WebSocket and what to read it
+// through.
+func connectViewer(t *testing.T, base string) (net.Conn, *bufio.Reader) {
 	t.Helper()
-	if monitors <= 1 {
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/ws?w=320&h=240", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := resp.Body.Close(); err != nil {
-			t.Fatal(err)
-		}
-		return nil
-	}
 	addr := strings.TrimPrefix(base, "http://")
 	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", addr)
 	if err != nil {
@@ -47,14 +34,15 @@ func connectViewer(t *testing.T, base string, monitors int) net.Conn {
 	if _, err := conn.Write([]byte(req)); err != nil {
 		t.Fatal(err)
 	}
-	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	r := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(r, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		t.Fatalf("upgrade answered %d", resp.StatusCode)
 	}
-	return conn
+	return conn, r
 }
 
 // TestWebSessionLog runs the web viewer with one and with two monitors
@@ -90,10 +78,10 @@ func webSessionLines(t *testing.T, monitors []rdp.MonitorConfig) []string {
 	opts.HeartbeatTimeout = 0
 	session := &sessionLog{done: make(chan struct{})}
 	return sessionMessages(t, func() {
-		handler, done := webViewer(opts, monitors, slog.New(slog.DiscardHandler), session)
+		handler, done := webViewer(opts, monitors, slog.New(slog.DiscardHandler), session, false)
 		viewer := httptest.NewServer(handler)
 		defer viewer.Close()
-		connectViewer(t, viewer.URL, len(monitors))
+		connectViewer(t, viewer.URL)
 		first := srv.Next(t, 10*time.Second)
 		client := session.client.Load()
 		if client == nil {
@@ -131,4 +119,132 @@ func webSessionLines(t *testing.T, monitors []rdp.MonitorConfig) []string {
 		}
 		session.end(session.cause(), "Disconnected (web viewer closed)")
 	})
+}
+
+// webMonitors are the monitor layouts the web viewer is tested with.
+var webMonitors = map[string][]rdp.MonitorConfig{
+	"one monitor":  nil,
+	"two monitors": {{Width: 320, Height: 240, Primary: true}, {X: 320, Width: 320, Height: 240}},
+}
+
+// waitDone waits until a web viewer stops.
+func waitDone(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the web viewer goes on")
+	}
+}
+
+// expectLines checks the CLI's lines by their beginnings.
+func expectLines(t *testing.T, got []string, want ...string) {
+	t.Helper()
+	if !slices.EqualFunc(got, want, strings.HasPrefix) {
+		t.Errorf("CLI lines %q, want lines that begin with %q", got, want)
+	}
+}
+
+// TestWebRetry loses a session that does not reconnect. The CLI says how
+// to go on, a Retry from the tab starts another session, whose end the CLI
+// reports too, and the exit code is that of the last session.
+func TestWebRetry(t *testing.T) {
+	for name, monitors := range webMonitors {
+		t.Run(name, func(t *testing.T) {
+			srv := rdptest.Listen(t)
+			opts := rdp.DefaultOptions()
+			opts.Host, opts.Port, opts.HeartbeatTimeout = "127.0.0.1", srv.Port(), 0
+			session := &sessionLog{done: make(chan struct{})}
+			got := sessionMessages(t, func() {
+				handler, done := webViewer(opts, monitors, slog.New(slog.DiscardHandler), session, false)
+				viewer := httptest.NewServer(handler)
+				defer viewer.Close()
+				tab, messages := connectViewer(t, viewer.URL)
+				if err := srv.Next(t, 10*time.Second).Raw.Close(); err != nil {
+					t.Fatal(err)
+				}
+				<-session.client.Load().SessionDone()
+				if code := session.exitCode(); code != 1 {
+					t.Errorf("exit code %d after a lost session, want 1", code)
+				}
+				if err := tab.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+					t.Fatal(err)
+				}
+				for offer := ""; !strings.HasSuffix(offer, `"retry":true}`); {
+					part, err := messages.ReadString('}')
+					if err != nil {
+						t.Fatalf("waiting for the offer to retry: %v", err)
+					}
+					offer = part
+				}
+				// Masked with zeros: Retry at 320x240.
+				if _, err := tab.Write([]byte{0x82, 0x85, 0, 0, 0, 0, 0x10, 0x40, 1, 0xF0, 0}); err != nil {
+					t.Fatal(err)
+				}
+				next := srv.Next(t, 10*time.Second)
+				logoff := rdptest.ShareData(pdu.PDUType2SetErrorInfo, 0, binary.LittleEndian.AppendUint32(nil, 0x0C))
+				if _, err := next.TLS.Write(logoff); err != nil {
+					t.Fatal(err)
+				}
+				if err := next.Raw.Close(); err != nil {
+					t.Fatal(err)
+				}
+				waitDone(t, done)
+				session.end(session.cause(), "Disconnected (web viewer closed)")
+			})
+			expectLines(t, got, "Disconnected: ", "Press Retry in the browser", "Disconnected by server: ")
+			if code := session.exitCode(); code != 0 {
+				t.Errorf("exit code %d after a logoff, want 0", code)
+			}
+		})
+	}
+}
+
+// TestWebExitOnDisconnect loses a session, and fails to start one, with
+// -exit-on-disconnect. The web viewer stops by itself with exit code 1.
+func TestWebExitOnDisconnect(t *testing.T) {
+	for name, monitors := range webMonitors {
+		for _, how := range []string{"lost", "not started"} {
+			t.Run(name+"/"+how, func(t *testing.T) {
+				srv := rdptest.Listen(t)
+				opts := rdp.DefaultOptions()
+				opts.Host, opts.Port, opts.HeartbeatTimeout = "127.0.0.1", srv.Port(), 0
+				want := "Disconnected: "
+				if how == "not started" {
+					ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if addr, ok := ln.Addr().(*net.TCPAddr); ok {
+						opts.Port = addr.Port
+					}
+					if err := ln.Close(); err != nil {
+						t.Fatal(err)
+					}
+					want = "Connection failed: dial tcp "
+					if len(monitors) > 1 {
+						want = "Connection failed: RDP connect: "
+					}
+				}
+				session := &sessionLog{done: make(chan struct{})}
+				got := sessionMessages(t, func() {
+					handler, done := webViewer(opts, monitors, slog.New(slog.DiscardHandler), session, true)
+					viewer := httptest.NewServer(handler)
+					defer viewer.Close()
+					connectViewer(t, viewer.URL)
+					if how == "lost" {
+						if err := srv.Next(t, 10*time.Second).Raw.Close(); err != nil {
+							t.Fatal(err)
+						}
+					}
+					waitDone(t, done)
+					session.end(session.cause(), "Disconnected (web viewer closed)")
+				})
+				expectLines(t, got, want)
+				if code := session.exitCode(); code != 1 {
+					t.Errorf("exit code %d, want 1", code)
+				}
+			})
+		}
+	}
 }

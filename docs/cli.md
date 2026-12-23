@@ -53,6 +53,7 @@ layout, retry with `-display 1`.
 | `-heartbeat` | 10 | Heartbeat timeout in seconds (0 = disable); a negative count, or one too large for a duration, is refused |
 | `-auto-reconnect` | on | Toggle automatic reconnection |
 | `-reconnect-attempts` | 10 | Attempts per lost connection (0 = unlimited) |
+| `-exit-on-disconnect` | false | With `-web`, stop when the session is lost or cannot start, instead of offering [Retry](web-viewer.md#lost-and-ended-connections); refused with `-gui` |
 
 The retry limit applies to unexpected connection loss. The first
 attempt waits up to a second and each later one up to twice as long, at
@@ -118,6 +119,12 @@ each attempt. Watch for `Reconnected` or the final reason. When the
 attempts run out, the final reason names their number and the last
 attempt's error.
 Closing a disconnected viewer leaves that final message intact.
+
+`Press Retry in the browser` means that the web viewer is still running:
+its page can connect again, and closing the page stops it. A script that
+should not wait for that can use `-exit-on-disconnect`. The web viewer
+exits with code 1 if its last session was lost or could not start, and
+with 0 if you or the server ended it.
 
 | Flag | Default | Description |
 |------|---------|-------------|

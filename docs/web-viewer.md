@@ -16,7 +16,8 @@ mouse and optional media input. There is no separate web build step.
    Use Ctrl+C to stop the local process.
 
 Closing a single display's tab ends the session, also while the client
-reconnects.
+reconnects. If you open the address in a second tab, that one takes the
+session over.
 
 ## Lost and ended connections
 
@@ -38,10 +39,18 @@ reloads the page.
 When the session ends, the dialog is titled **Disconnected** and says
 why, with the error below, such as `ERRINFO_LOGOFF_BY_USER` after a
 sign-out in the remote session. The last picture stays visible behind it
-until you close the tab. If the first connection fails, the dialog is
+until you close the tab. If a connection cannot be made, the dialog is
 titled **Could not connect** and shows the error. The terminal prints
-each attempt and the final reason too. To connect again, start the
-viewer again.
+each attempt and the final reason too.
+
+Click **Retry** to connect again on the same page, after the last
+attempt failed, the connection could not be made or you clicked Cancel.
+The viewer keeps running until then, with your password in memory. Close
+the page to stop it; with several displays, close the landing page.
+`-exit-on-disconnect` makes it stop by itself, for use in a script. A
+session that the server ended, such as by a sign-out, offers no Retry and
+stops the viewer. So does a refused password, since trying it again could
+lock the account.
 
 ## Multiple displays
 

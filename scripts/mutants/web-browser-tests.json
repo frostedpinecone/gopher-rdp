@@ -492,8 +492,8 @@
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageResizeReconnecting$",
-    "old": "    if (reconnecting) {\n      resizeTimer",
-    "new": "    if (false && reconnecting) {\n      resizeTimer"
+    "old": "    if (away) {\n      resizeTimer",
+    "new": "    if (false && away) {\n      resizeTimer"
   },
   {
     "name": "Drop a resize made during a reconnect",

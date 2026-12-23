@@ -820,6 +820,15 @@
   session. It says why a session ended or why the first connection
   failed, which only the terminal did. A quick reconnect, as for a resize
   on some servers, no longer flashes a message.
+- The web viewer offers Retry when it cannot connect, when the last
+  reconnect attempt fails and after Cancel. It therefore keeps running
+  until you close its page; `-exit-on-disconnect` stops it at once, as
+  before. It exits with code 1 if its last session was lost or could not
+  start. Go programs opt in with `web.AllowRetry`, and `web.OnConnectFailure`
+  reports why a viewer could not connect.
+- A single-display web viewer whose first connection fails no longer keeps
+  running without a way to connect, and closing a tab no longer ends the
+  session of a second tab that took it over.
 
 ## Inherited upstream history
 

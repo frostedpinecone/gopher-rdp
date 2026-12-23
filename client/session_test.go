@@ -145,3 +145,40 @@ func TestSessionRecovery(t *testing.T) {
 		t.Errorf("CLI messages = %q, want %q", got, want)
 	}
 }
+
+// TestSessionExitCode checks which ends of a web viewer's last session
+// count as failures.
+func TestSessionExitCode(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		cause   error // of the session
+		failure error // of the connection
+		want    int
+	}{
+		{"page closed", nil, nil, 0},
+		{"canceled", display.ErrReconnectCanceled, nil, 0},
+		{"logoff", fmt.Errorf("%w: logoff", rdp.ErrDisconnected), nil, 0},
+		{"lost", io.ErrUnexpectedEOF, nil, 1},
+		{"attempts used up", fmt.Errorf("%w after 3 attempts: %w", rdp.ErrReconnectFailed, rdp.ErrDisconnected), nil, 1},
+		{"not connected", nil, io.EOF, 1},
+		{"connecting canceled", nil, display.ErrReconnectCanceled, 0},
+	} {
+		c, err := rdp.NewClient(&rdp.Options{Host: "session.test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := &sessionLog{done: make(chan struct{})}
+		s.watch(c)
+		sessionMessages(t, func() {
+			if err := c.CloseWithCause(tt.cause); err != nil {
+				t.Fatal(err)
+			}
+			if tt.failure != nil {
+				s.connectFailed(tt.failure)
+			}
+		})
+		if got := s.exitCode(); got != tt.want {
+			t.Errorf("%s: exit code %d, want %d", tt.name, got, tt.want)
+		}
+	}
+}

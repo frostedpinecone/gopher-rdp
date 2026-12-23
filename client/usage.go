@@ -43,6 +43,7 @@ Session:
   -heartbeat int           Heartbeat timeout in seconds, 0 to disable (default 10)
   -auto-reconnect          Enable automatic reconnection (default true)
   -reconnect-attempts int  Attempts per lost connection, 0 = unlimited (default 10)
+  -exit-on-disconnect      Stop the web viewer when its session is lost, without Retry
 
 Visuals (all enabled by default; use -flag=false to disable):
   -wallpaper               Desktop wallpaper

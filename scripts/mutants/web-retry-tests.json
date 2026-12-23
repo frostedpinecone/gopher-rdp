@@ -1,0 +1,194 @@
+[
+  {
+    "name": "Offer Retry after a refused password",
+    "file": "display/web/retry.go",
+    "package": "./display/web",
+    "run": "^TestMayRetry$",
+    "old": "errors.Is(cause, nla.ErrCredentialsFatal), ",
+    "new": ""
+  },
+  {
+    "name": "Offer Retry after a logoff",
+    "file": "display/web/retry.go",
+    "package": "./display/web",
+    "run": "^TestMayRetry$",
+    "old": "return errors.Is(cause, rdp.ErrReconnectFailed) || !errors.Is(cause, rdp.ErrDisconnected)",
+    "new": "return true"
+  },
+  {
+    "name": "Report what a canceled connection was doing",
+    "file": "display/web/retry.go",
+    "package": "./display/web",
+    "run": "^TestRetryCancel$/^one_monitor$",
+    "old": "cause != nil {\n\t\treturn cause",
+    "new": "cause != nil && false {\n\t\treturn cause"
+  },
+  {
+    "name": "Connect for each click",
+    "file": "display/web/viewer.go",
+    "package": "./display/web",
+    "run": "^TestRetry$/^one_monitor$",
+    "old": "\tif !waiting {\n",
+    "new": "\tif false && !waiting {\n"
+  },
+  {
+    "name": "Keep the page's decoders after a retry",
+    "file": "display/web/viewer.go",
+    "package": "./display/web",
+    "run": "^TestRetry$/^one_monitor$",
+    "old": "\t\ts.resize(client.FramebufferDims())\n",
+    "new": ""
+  },
+  {
+    "name": "Leave the tab covered after a retry",
+    "file": "display/web/viewer.go",
+    "package": "./display/web",
+    "run": "^TestRetry$/^one_monitor$",
+    "old": "\t\ts.status(statusConnected)\n",
+    "new": ""
+  },
+  {
+    "name": "Let a replaced tab end the session",
+    "file": "display/web/viewer.go",
+    "package": "./display/web",
+    "run": "^TestTabReplaced$",
+    "old": "if !v.tab.session.CompareAndSwap(s, nil) {",
+    "new": "if !v.tab.session.CompareAndSwap(s, nil) && false {"
+  },
+  {
+    "name": "Keep the replaced tab open",
+    "file": "display/web/viewer.go",
+    "package": "./display/web",
+    "run": "^TestTabReplaced$",
+    "old": "\tif old != nil {\n",
+    "new": "\tif false && old != nil {\n"
+  },
+  {
+    "name": "Wait for Retry after the page left",
+    "file": "display/web/viewer.go",
+    "package": "./display/web",
+    "run": "^TestRetryLeave$/^one_monitor$/^retry$",
+    "old": "v.mayRetry(cause) && !left",
+    "new": "v.mayRetry(cause)"
+  },
+  {
+    "name": "Report a failure after the page left",
+    "file": "display/web/viewer.go",
+    "package": "./display/web",
+    "run": "^TestRetryLeave$/^one_monitor$/^retry$",
+    "old": "if failed && !left {",
+    "new": "if failed {"
+  },
+  {
+    "name": "Connect for a page that left",
+    "file": "display/web/viewer.go",
+    "package": "./display/web",
+    "run": "^TestRetrySetupAfterLeave$",
+    "old": "\tif left {\n",
+    "new": "\tif false && left {\n"
+  },
+  {
+    "name": "Go on after the page left",
+    "file": "display/web/viewer.go",
+    "package": "./display/web",
+    "run": "^TestRetryLeave$/^one_monitor$/^wait$",
+    "old": "\t} else if waiting {\n",
+    "new": "\t} else if false && waiting {\n"
+  },
+  {
+    "name": "Go on after a failed first connection",
+    "file": "display/web/viewer.go",
+    "package": "./display/web",
+    "run": "^TestTabEndReason$/^one_monitor$/^no_connection$",
+    "old": "\t\ts.conn.shutdown(s.log, last)\n\t\tv.finish.Do(func() { close(v.done) })\n\tdefault:",
+    "new": "\t\ts.conn.shutdown(s.log, last)\n\tdefault:"
+  },
+  {
+    "name": "Connect for each monitor's click",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestRetry$/^two_monitors$",
+    "old": "\tif !waiting {\n",
+    "new": "\tif false && !waiting {\n"
+  },
+  {
+    "name": "Keep the offer from the monitors' tabs",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestRetry$/^two_monitors$",
+    "old": "\td.notifyViewers(func(b browserControls) { b.send(\"retry offer\", status.message()) })\n",
+    "new": ""
+  },
+  {
+    "name": "Leave the monitors' tabs covered after a retry",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestRetry$/^two_monitors$",
+    "old": "\t\td.notifyViewers(func(b browserControls) { b.status(statusConnected) })\n",
+    "new": ""
+  },
+  {
+    "name": "Report a failure after the monitors closed",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestRetryLeave$/^two_monitors$/^retry$",
+    "old": "\tif !closed {\n\t\td.onFailure(err)",
+    "new": "\tif true {\n\t\td.onFailure(err)"
+  },
+  {
+    "name": "Let Retry be pressed twice",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageRetryKeys$/^scancode$",
+    "old": "    retryButton.disabled = true;\n",
+    "new": ""
+  },
+  {
+    "name": "Let F5 end a viewer that waits for Retry",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageRetryKeys$/^scancode$",
+    "old": "        away = true;\n        retryButton",
+    "new": "        retryButton"
+  },
+  {
+    "name": "Keep the microphone on without a session",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageRetryKeys$/^scancode$",
+    "old": "        stopMic();\n        stopCamera();",
+    "new": "        stopCamera();"
+  },
+  {
+    "name": "Keep running with -exit-on-disconnect",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestWebExitOnDisconnect$/^one_monitor$",
+    "old": "\tif !exitOnDisconnect {\n",
+    "new": "\tif true {\n"
+  },
+  {
+    "name": "Keep the monitors' viewer after a failed connection",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestWebExitOnDisconnect$/^two_monitors$/^not_started$",
+    "old": "if exitOnDisconnect && d != nil {",
+    "new": "if false && d != nil {"
+  },
+  {
+    "name": "Report only the first session",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestWebRetry$/^one_monitor$",
+    "old": "\ts.reported, s.failure = false, nil\n",
+    "new": ""
+  },
+  {
+    "name": "Take used up attempts for the server's end",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestSessionExitCode$",
+    "old": " && !errors.Is(cause, rdp.ErrReconnectFailed) {",
+    "new": " {"
+  }
+]

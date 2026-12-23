@@ -65,8 +65,8 @@ and `usb` entries accumulate. Review the entire file before sharing devices.
   expanded. Use absolute paths for devices and directories.
 - For visual settings, `auto-reconnect` and `grab-keyboard`, write `true`
   or `false`.
-  A bare switch enables it. For `camera`, `admin`, `no-clipboard`, `no-gfx`
-  and `no-avc`, `false` omits that occurrence. Removing an earlier entry
+  A bare switch enables it. For `camera`, `admin`, `no-clipboard`, `no-gfx`,
+  `no-avc` and `exit-on-disconnect`, `false` omits that occurrence. Removing an earlier entry
   is the clearest way to turn it off.
 - For optional arguments such as `web`, `gui` and `audio-out`, omit the
   entire line to disable them. Use `-no-dpr` and `-interpolate` on the CLI.

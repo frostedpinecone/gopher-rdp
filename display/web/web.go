@@ -3,11 +3,11 @@ package web
 import (
 	"encoding/binary"
 	"fmt"
+	"image"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
-	"sync"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
 	"github.com/frostedpinecone/gopher-rdp/protocol/egfx"
@@ -26,7 +26,7 @@ const (
 	wsMsgH264       byte = 0x0A // H.264 frame: [0x0A][surfId:u16][mode:u8][destRect:8][regions...][nalData...]
 	wsMsgCameraCtrl byte = 0x0B // server→browser: camera control [0x0B][subtype][params...]
 	wsMsgCameraData byte = 0x0C // browser→server: camera H.264 [0x0C][nalData...]
-	wsMsgStatus     byte = 0x0E // session status: [0x0E][statusConnected, statusReconnecting or statusAttempt][attemptStatus as JSON]
+	wsMsgStatus     byte = 0x0E // session status: [0x0E][statusConnected, statusReconnecting, statusAttempt with attemptStatus as JSON or statusConnecting]
 )
 
 // Cursor subtypes (second byte after wsMsgCursor).
@@ -48,9 +48,11 @@ func NewWebHandler(client *rdp.Client, logger *slog.Logger, width, height int, k
 	}
 	log := logger.With("component", "WEB")
 	mux := http.NewServeMux()
-	var tab currentTab
+	v := &autoViewer{failureHandling: newFailureHandling(nil), log: log, done: make(chan struct{}), size: image.Pt(width, height)}
+	v.connect.Do(func() {}) // the client is connected
 	if client != nil {
-		watchRecovery(client, tab.tabs, tab.resize, redrawDesktop(client, log))
+		v.setup(client)
+		v.begin(client)
 	}
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -71,9 +73,7 @@ func NewWebHandler(client *rdp.Client, logger *slog.Logger, width, height int, k
 		writePage(w, log, "viewer", indexHTML)
 	})
 
-	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
-		handleWS(w, r, client, log, &tab, width, height, 0)
-	})
+	mux.HandleFunc("/ws", v.serveWS)
 
 	return mux
 }
@@ -85,89 +85,24 @@ func NewWebHandler(client *rdp.Client, logger *slog.Logger, width, height int, k
 // triggers the RDP connection at those dimensions. watch, if not nil,
 // sees the client before it connects, for example to set its session
 // callbacks. The tab stays open while the client recovers a lost
-// connection, and the returned channel closes when the session ends.
+// connection, and the returned channel closes when the session ends or
+// the first connection failed, after the tab was told why. With
+// [AllowRetry] it stays open while a tab can connect again.
 // Wrap the returned handler with WithSessionToken before serving it.
-func NewAutoWebHandler(opts *rdp.Options, watch func(*rdp.Client)) (http.Handler, <-chan struct{}) {
+func NewAutoWebHandler(opts *rdp.Options, watch func(*rdp.Client), options ...ViewerOption) (http.Handler, <-chan struct{}) {
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	v := &autoViewer{opts: opts, log: logger.With("component", "WEB"), watch: watch, done: make(chan struct{})}
+	v := &autoViewer{failureHandling: newFailureHandling(options), opts: opts, log: logger.With("component", "WEB"),
+		watch: watch, done: make(chan struct{})}
+	if opts.AudioIn != nil {
+		v.bufMs = opts.AudioIn.BufMs
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", v.servePage)
 	mux.HandleFunc("/ws", v.serveWS)
 	return mux, v.done
-}
-
-// autoViewer is a single-display viewer that connects when its first
-// tab does.
-type autoViewer struct {
-	opts  *rdp.Options
-	log   *slog.Logger
-	watch func(*rdp.Client)
-	tab   currentTab
-	done  chan struct{} // closed when the session ends
-
-	connect       sync.Once
-	client        *rdp.Client
-	width, height int
-	failure       error // why the connection failed
-}
-
-// servePage serves the viewer, first redirecting to include the keyboard
-// mode and media settings.
-func (v *autoViewer) servePage(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" {
-		http.NotFound(w, r)
-		return
-	}
-	if r.URL.Query().Get("kb") == "" {
-		http.Redirect(w, r, viewerRedirect(v.opts, r.URL.Query().Get("token")), http.StatusFound)
-		return
-	}
-	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-	writePage(w, v.log, "viewer", indexHTML)
-}
-
-// serveWS connects at the first tab's size and runs the tab.
-func (v *autoViewer) serveWS(w http.ResponseWriter, r *http.Request) {
-	v.connect.Do(func() { v.connectAt(r.URL.Query()) })
-	if v.failure != nil {
-		if conn, err := upgradeWebSocket(w, r); err == nil {
-			conn.shutdown(v.log, refusalMessage(v.failure))
-		}
-		return
-	}
-	aiBuf := 0
-	if v.opts.AudioIn != nil {
-		aiBuf = v.opts.AudioIn.BufMs
-	}
-	handleWS(w, r, v.client, v.log, &v.tab, v.width, v.height, aiBuf)
-}
-
-// connectAt connects with the size and scale the tab's request reports,
-// and closes done when the session ends and its tab knows why.
-func (v *autoViewer) connectAt(query url.Values) {
-	cfg := *v.opts
-	applyViewerOptions(&cfg, query)
-	v.width, v.height = int(cfg.Width), int(cfg.Height)
-	v.client, v.failure = connectViewer(&cfg, v.log, query.Get("avc") == "1", v.setup)
-	if v.client != nil {
-		go func() {
-			<-v.client.SessionDone()
-			v.tab.end(v.client.DisconnectCause())
-			close(v.done)
-		}()
-	}
-}
-
-// setup lets the caller watch the client and keeps the tab informed of
-// recovery.
-func (v *autoViewer) setup(client *rdp.Client) {
-	if v.watch != nil {
-		v.watch(client)
-	}
-	watchRecovery(client, v.tab.tabs, v.tab.resize, redrawDesktop(client, v.log))
 }
 
 // viewerRedirect includes input, audio and scaling preferences on first load.
@@ -221,76 +156,19 @@ func connectViewer(opts *rdp.Options, log *slog.Logger, avc bool, setup func(*rd
 	client, err := rdp.NewClient(opts)
 	if err != nil {
 		log.Error("failed to create RDP client", "error", err)
-		return nil, fmt.Errorf("create RDP client: %w", err)
+		return nil, fmt.Errorf("%w: %w", errCreateClient, err)
 	}
 	if avc && !opts.NoAVC {
 		client.OnH264Frame(func(*egfx.H264Frame) {})
 	}
 	setup(client)
 	if err := client.Connect(); err != nil {
+		err = connectError(client, err)
 		log.Error("RDP connection failed", "error", err)
 		return nil, err
 	}
 	log.Info("RDP connected", "width", opts.Width, "height", opts.Height)
 	return client, nil
-}
-
-// handleWS runs a single viewer session over an upgraded connection and
-// makes it the open tab. The tab stays open while the client recovers a
-// lost connection; leaving it closes the client.
-func handleWS(w http.ResponseWriter, r *http.Request, client *rdp.Client, log *slog.Logger, tab *currentTab,
-	width, height, bufMs int) {
-	conn, err := upgradeWebSocket(w, r)
-	if err != nil {
-		log.Error("WebSocket upgrade failed", "error", err)
-		return
-	}
-	defer conn.shutdown(log, nil)
-	log.Info("WebSocket connected", "remote", r.RemoteAddr)
-
-	s := newMonitorSession(conn, log, bufMs)
-	if r.URL.Query().Get("avc") == "1" {
-		s.h264Ch = make(chan []byte, 64)
-	}
-	tab.session.Store(s)
-	// The server can choose another desktop size than the tab asked for:
-	// the tab takes it before the first frame.
-	if fw, fh := client.FramebufferDims(); fw > 0 && fh > 0 && (fw != width || fh != height) {
-		width, height = fw, fh
-		s.resize(width, height)
-	}
-	registerPaint(client, s.queueBitmaps, s.h264Ch, log)
-	registerMedia(client, log, func(send func(*monitorSession)) { send(s) })
-	client.OnAudioInputOpen(s.startAudioInput)
-	client.OnAudioInputClose(s.stopAudioInput)
-	if f, ok := client.AudioInputFormat(); ok {
-		s.startAudioInput(f)
-	}
-	if cam := client.CameraHandler(); cam != nil {
-		cam.OnStartCapture(s.startCamera)
-		cam.OnStopCapture(s.stopCamera)
-	}
-	client.OnResize(func(newW, newH int) {
-		s.resize(newW, newH)
-		if err := client.RefreshRect(0, 0, newW, newH); err != nil {
-			log.Debug("RefreshRect after resize failed", "error", err)
-		}
-	})
-	if err := client.RefreshRect(0, 0, width, height); err != nil {
-		log.Debug("RefreshRect failed", "error", err)
-	}
-
-	go func() {
-		select {
-		case <-client.SessionDone():
-			conn.shutdown(log, endMessage(client.DisconnectCause()))
-		case <-conn.done:
-		}
-	}()
-	s.run(client)
-	if err := client.Close(); err != nil {
-		log.Warn("RDP close failed", "error", err)
-	}
 }
 
 // audioFrame encodes a PCM block once for all viewers, including the
@@ -443,7 +321,10 @@ func (d *Dispatcher) attachMonitor(w http.ResponseWriter, r *http.Request) {
 	defer conn.shutdown(d.Log(), nil)
 	if err := d.Attach(idx, conn, int(bw), int(bh)); err != nil {
 		d.log.Warn("monitor attach failed", "monitor", idx, "error", err)
-		conn.shutdown(d.Log(), refusalMessage(err))
+		conn.shutdown(d.Log(), refusal(err).message())
+		if noConnection(err) {
+			d.reportFailure(err)
+		}
 	}
 }
 

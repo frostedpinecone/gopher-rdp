@@ -36,8 +36,8 @@
     "file": "client/session.go",
     "package": "./client",
     "run": "^TestSessionLog$/^transport$",
-    "old": "s.once.Do(func() {\n\t\tcliLogf(\"%s\", endMessage(cause, fallback))",
-    "new": "cliLogf(\"%s\", endMessage(cause, fallback))\n\ts.once.Do(func() {"
+    "old": "\tif s.reported {\n",
+    "new": "\tif false {\n"
   },
   {
     "name": "Report a retry as a final disconnect",

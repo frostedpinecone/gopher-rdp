@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/binary"
 	"log/slog"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
@@ -12,6 +13,7 @@ import (
 // viewer uses the whole desktop and has no dispatcher.
 type monitorSession struct {
 	browserControls
+	host       sessionHost
 	dispatcher *Dispatcher
 	index      int
 	bitmapCh   chan []bitmapMsg
@@ -95,7 +97,7 @@ func (s *monitorSession) queueCursor(u rdp.PointerUpdate) {
 
 // run reads input while dedicated senders keep audio and H.264 frames
 // independent of bitmap and clipboard processing.
-func (s *monitorSession) run(client *rdp.Client) {
+func (s *monitorSession) run() {
 	defer s.conn.shutdown(s.log, nil)
 	go s.sendFrames(s.audioCh, "audio")
 	if s.h264Ch != nil {
@@ -110,23 +112,38 @@ func (s *monitorSession) run(client *rdp.Client) {
 			s.log.Info("WebSocket disconnected", "error", err)
 			return
 		}
-		if len(payload) > 0 && payload[0] == inputCancel {
-			s.cancelReconnect(client)
-			continue
-		}
-		select {
-		case <-client.Done():
-			continue
-		default:
-		}
-		if err := s.handleInput(client, payload); err != nil {
-			s.log.Warn("browser input failed", "type", payload[0], "error", err)
+		if len(payload) > 0 {
+			s.handleMessage(payload)
 		}
 	}
 }
 
-// cancelReconnect ends the session of a client that is reconnecting. A
-// click that arrives once the connection is back changes nothing.
+// handleMessage carries out the dialog's requests and forwards input to
+// a client that can take it.
+func (s *monitorSession) handleMessage(payload []byte) {
+	client := s.host.currentClient()
+	switch {
+	case payload[0] == inputRetry && len(payload) == 5:
+		s.host.retry(s, int(binary.LittleEndian.Uint16(payload[1:3])), int(binary.LittleEndian.Uint16(payload[3:5])))
+		return
+	case client == nil:
+		return
+	case payload[0] == inputCancel:
+		s.cancelReconnect(client)
+		return
+	}
+	select {
+	case <-client.Done():
+		return
+	default:
+	}
+	if err := s.handleInput(client, payload); err != nil {
+		s.log.Warn("browser input failed", "type", payload[0], "error", err)
+	}
+}
+
+// cancelReconnect ends the session of a client that is connecting or
+// reconnecting. A click that arrives once it is connected changes nothing.
 func (s *monitorSession) cancelReconnect(client *rdp.Client) {
 	if client.State() == rdp.StateConnected {
 		s.log.Info("ignored a cancel that came after the reconnect")

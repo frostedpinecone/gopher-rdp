@@ -145,34 +145,34 @@
   },
   {
     "name": "Announce the end before the tab knows it",
-    "file": "display/web/web.go",
+    "file": "display/web/viewer.go",
     "package": "./display/web",
     "run": "^TestTabToldBeforeDone$",
-    "old": "\t\t\tv.tab.end(v.client.DisconnectCause())\n",
-    "new": ""
+    "old": "\tcase opened || !failed:\n\t\tif s != nil {\n\t\t\ts.conn.shutdown(",
+    "new": "\tcase opened || !failed:\n\t\tif s != nil {\n\t\t\tgo s.conn.shutdown("
   },
   {
     "name": "Keep the cause from the monitors' tabs",
     "file": "display/web/dispatcher.go",
     "package": "./display/web",
     "run": "^TestTabEndReason$/^two_monitors$/^logoff$",
-    "old": "\t\t\tcause = client.DisconnectCause()\n",
-    "new": ""
+    "old": "\t\tcause = client.DisconnectCause()\n\t}\n",
+    "new": "\t}\n"
   },
   {
     "name": "Keep a failed connection from the tab",
-    "file": "display/web/web.go",
+    "file": "display/web/viewer.go",
     "package": "./display/web",
     "run": "^TestTabEndReason$/^one_monitor$/^no_connection$",
-    "old": "conn.shutdown(v.log, refusalMessage(v.failure))",
-    "new": "conn.shutdown(v.log, nil)"
+    "old": "\tcase over:\n\t\ts.conn.shutdown(s.log, last)",
+    "new": "\tcase over:\n\t\ts.conn.shutdown(s.log, nil)"
   },
   {
     "name": "Keep a failed connection from the monitor's tab",
     "file": "display/web/web.go",
     "package": "./display/web",
     "run": "^TestTabEndReason$/^two_monitors$/^no_connection$",
-    "old": "\t\tconn.shutdown(d.Log(), refusalMessage(err))\n",
+    "old": "\t\tconn.shutdown(d.Log(), refusal(err).message())\n",
     "new": ""
   },
   {
@@ -228,16 +228,16 @@
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageCancelKeys$/^scancode$",
-    "old": "if (!keepFocus) dialog.focus(",
-    "new": "if (!keepFocus) (d.canCancel ? cancelButton : dialog).focus("
+    "old": "    dialog.focus({preventScroll: true});\n  }",
+    "new": "    (d.canCancel ? cancelButton : dialog).focus({preventScroll: true});\n  }"
   },
   {
     "name": "Take the focus back on each attempt",
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageCancelKeys$/^scancode$",
-    "old": "var keepFocus = dialogShown() && d.canCancel;",
-    "new": "var keepFocus = false;"
+    "old": "    if (stays) return;\n",
+    "new": ""
   },
   {
     "name": "Let the browser reload during a reconnect",

@@ -17,9 +17,11 @@ import (
 // event (such as Ctrl+V).
 const clipboardAckTimeout = 250 * time.Millisecond
 
-// inputCancel is the type of the browser message that stops an automatic
-// reconnect. It has no more bytes.
-const inputCancel byte = 0x0F
+// Types of the browser messages that the dialog over the session sends.
+const (
+	inputCancel byte = 0x0F // stops connecting: [0x0F]
+	inputRetry  byte = 0x10 // connects again: [0x10][width:u16 LE][height:u16 LE]
+)
 
 // inputClient receives decoded browser input for the RDP session.
 type inputClient interface {

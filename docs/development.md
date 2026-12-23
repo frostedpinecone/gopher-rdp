@@ -462,8 +462,13 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   the keys at the dialog and Cancel, and in the
   [status tests](../display/web/status_test.go) which attempts and reasons
   reach the tabs, that a late cancel changes nothing and that the session's
-  end waits for the tab's last message. Run the list with
-  `GOPHER_RDP_BROWSER` and `GOFLAGS=-tags=gui` set. The
+  end waits for the tab's last message.
+- [Web retry cases](../scripts/mutants/web-retry-tests.json) check Retry
+  in the [viewers](../display/web/retry_test.go), on the page and in the
+  [CLI](../client/web_test.go): which ends offer it, that several clicks
+  connect once, a cancel, a page that leaves meanwhile, a second tab that
+  takes over, `-exit-on-disconnect` and the exit code. Run this list and
+  the previous one with `GOPHER_RDP_BROWSER` and `GOFLAGS=-tags=gui` set. The
   [tests](../display/web/browser_dialog_test.go) save a picture of each
   dialog when `GOPHER_RDP_SCREENSHOTS` names a directory.
 - [xrdp cases](../scripts/mutants/xrdp-tests.json) plant faults in the

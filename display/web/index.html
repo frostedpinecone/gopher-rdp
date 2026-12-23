@@ -19,7 +19,7 @@
 <div role="status"><h1 id="overlay-title">Connecting</h1><p id="overlay-text">Connecting to the remote computer…</p></div>
 <p id="overlay-progress"></p>
 <p id="overlay-detail" class="detail"></p>
-<div id="overlay-buttons" class="buttons" hidden><button id="overlay-cancel" type="button">Cancel</button></div>
+<div id="overlay-buttons" class="buttons" hidden><button id="overlay-cancel" type="button" hidden>Cancel</button><button id="overlay-retry" type="button" hidden>Retry</button></div>
 </div></div>
 <div id="mic-indicator" role="img" aria-label="Microphone in use" title="Microphone in use"></div>
 <canvas id="screen"></canvas>
@@ -49,6 +49,7 @@
   var overlayDetail = document.getElementById("overlay-detail");
   var overlayButtons = document.getElementById("overlay-buttons");
   var cancelButton = document.getElementById("overlay-cancel");
+  var retryButton = document.getElementById("overlay-retry");
   canvas.width = W;
   canvas.height = H;
 
@@ -603,7 +604,7 @@
   var proto = location.protocol === "https:" ? "wss:" : "ws:";
   var ws = new WebSocket(proto + "//" + location.host + "/ws?w=" + W + "&h=" + H + "&monitor=" + (monIdx || "0") + avcParam + scaleParam + "&token=" + encodeURIComponent(params.get("token") || ""));
   ws.binaryType = "arraybuffer";
-  var reconnecting = false; // the session is recovering a lost connection
+  var away = false; // the session is recovering, or waits for Retry
 
   // H.264 decoder state
   // AVC420 (mode=0) and AVC444-luma (mode=1) use separate decoders
@@ -742,8 +743,9 @@
 
   // showDialog covers the session with a dialog that has a title, text,
   // progress, a muted detail, a mark such as "ended" from dialog.css, and
-  // Cancel if canCancel is set. The dialog takes the focus and Cancel does
-  // not, so that keys typed for the session cannot press it.
+  // Cancel or Retry if canCancel or canRetry is set. The dialog takes the
+  // focus and its button does not, so that keys typed for the session
+  // cannot press it. A button that has the focus and stays keeps it.
   function showDialog(d) {
     clearTimeout(dialogTimer);
     overlayTitle.textContent = d.title;
@@ -751,17 +753,20 @@
     overlayProgress.textContent = d.progress || "";
     overlayDetail.textContent = d.detail || "";
     dialog.className = "dialog " + (d.mark || "");
-    var keepFocus = dialogShown() && d.canCancel;
-    overlayButtons.hidden = !d.canCancel;
+    var stays = dialogShown() && (d.canCancel ? !cancelButton.hidden : d.canRetry && !retryButton.hidden);
+    cancelButton.hidden = !d.canCancel;
+    retryButton.hidden = !d.canRetry;
+    overlayButtons.hidden = !d.canCancel && !d.canRetry;
     overlay.classList.remove("hidden");
-    if (!keepFocus) dialog.focus({preventScroll: true});
+    if (stays) return;
+    cancelButton.disabled = retryButton.disabled = false;
+    dialog.focus({preventScroll: true});
   }
 
   // hideDialog shows the session again and gives it the keyboard.
   function hideDialog() {
     clearTimeout(dialogTimer);
     overlay.classList.add("hidden");
-    cancelButton.disabled = false;
     if (textField) textField.focus({preventScroll: true});
     else if (dialog.contains(document.activeElement)) document.activeElement.blur();
   }
@@ -797,6 +802,14 @@
     ws.send(new Uint8Array([0x0F]));
   });
 
+  // Retry starts a session of the size that the page has, as a reconnect
+  // does. A window that changed meanwhile then asks for its own.
+  retryButton.addEventListener("click", function() {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    retryButton.disabled = true;
+    ws.send(new Uint8Array([0x10, W & 0xFF, W >> 8, H & 0xFF, H >> 8]));
+  });
+
   // closeReason is what the page can tell about a connection that closes
   // without a message. ended is set once a message gave the reason, or the
   // connection closed.
@@ -827,11 +840,19 @@
   ws.onmessage = function(ev) {
     var buf = new Uint8Array(ev.data);
     if (buf[0] === 0x03) {
-      // The session ended, or the viewer could not start one: [0x03][JSON]
+      // The session ended, or the viewer could not start one: [0x03][JSON].
+      // The connection stays open while the viewer waits for Retry.
       var end = buf.length > 1 ? JSON.parse(new TextDecoder().decode(buf.subarray(1))) : {};
-      ended = true;
       showDialog({title: end.title || "Disconnected", text: end.reason || "The session ended.", detail: end.detail,
-        mark: end.byUser ? "closed" : "ended"});
+        mark: end.byUser ? "closed" : "ended", canRetry: end.retry});
+      if (end.retry) {
+        away = true;
+        retryButton.disabled = false; // also when a retry failed at once
+        stopMic();
+        stopCamera();
+        return;
+      }
+      ended = true;
       ws.close();
       return;
     }
@@ -861,12 +882,15 @@
       if (gl) glFlush();
     } else if (msgType === 0x0E) {
       // Session status: [0x0E][1] when a reconnect starts, [0x0E][2][JSON]
-      // before each attempt and [0x0E][0] once the client is back
-      reconnecting = buf[1] !== 0;
+      // before each attempt, [0x0E][3] when Retry starts a new client and
+      // [0x0E][0] once the client is connected
+      away = buf[1] !== 0;
       if (buf[1] === 1) {
         reconnectStarted();
       } else if (buf[1] === 2) {
         reconnectAttempt(JSON.parse(new TextDecoder().decode(buf.subarray(2))));
+      } else if (buf[1] === 3) {
+        showDialog({title: "Connecting", text: "Connecting to the remote computer…", canCancel: true});
       } else {
         hideDialog();
         // The new connection's lock keys start off.
@@ -1308,13 +1332,14 @@
 
   // dialogKey reports whether the dialog takes a key instead of the
   // session. Tab, Enter and Space work its button, and text can be copied
-  // from it. While the client reconnects the browser gets no other key:
-  // F5 would end the session. Once the session ended it gets them all.
+  // from it. While the client reconnects or waits for Retry the browser
+  // gets no other key: F5 would end the viewer. Once it ended the browser
+  // gets them all.
   function dialogKey(e) {
     if (!dialogShown()) return false;
     var forDialog = e.code === "Tab" || e.code === "Enter" || e.code === "NumpadEnter" || e.code === "Space" ||
       e.code === "F11" || (e.code === "KeyC" && (e.ctrlKey || e.metaKey));
-    if (e.type === "keydown" && reconnecting && !ended && !forDialog) e.preventDefault();
+    if (e.type === "keydown" && away && !ended && !forDialog) e.preventDefault();
     return true;
   }
 
@@ -1549,7 +1574,7 @@
 
   function requestSize() {
     // The session takes no input until it is back.
-    if (reconnecting) {
+    if (away) {
       resizeTimer = setTimeout(requestSize, 200);
       return;
     }

@@ -12,18 +12,30 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/display"
 )
 
-// sessionLog reports the first shutdown once, even if the viewer exits
-// while the terminal disconnect callback is still pending.
+// sessionLog reports each session's shutdown once, even if the viewer
+// exits while the terminal disconnect callback is still pending.
 type sessionLog struct {
-	once   sync.Once
-	done   chan struct{}
+	once   sync.Once                  // closes done
+	done   chan struct{}              // closed at the first shutdown
 	client atomic.Pointer[rdp.Client] // the client watched last
+
+	mu       sync.Mutex
+	reported bool  // the end of the last client's session is
+	failure  error // why the last client could not connect
 }
 
-// watch keeps temporary connection loss separate from final shutdown.
+// watch keeps temporary connection loss separate from final shutdown. A
+// web viewer's Retry watches another client.
 func (s *sessionLog) watch(client *rdp.Client) {
+	s.mu.Lock()
 	s.client.Store(client)
-	client.OnDisconnect(func(err error) { s.end(err, "Disconnected") })
+	s.reported, s.failure = false, nil
+	s.mu.Unlock()
+	client.OnDisconnect(func(err error) {
+		if s.client.Load() == client {
+			s.end(err, "Disconnected")
+		}
+	})
 	client.OnReconnecting(func() { cliLogf("Connection lost, reconnecting...") })
 	client.OnReconnectAttempt(func(a rdp.ReconnectAttempt) { cliLogf("%s", attemptMessage(a)) })
 	client.OnReconnected(func() { cliLogf("Reconnected") })
@@ -63,12 +75,53 @@ func (s *sessionLog) cause() error {
 	return nil
 }
 
-// end writes the final message before waking the terminal session.
+// end writes the session's final message before waking the terminal
+// session.
 func (s *sessionLog) end(cause error, fallback string) {
-	s.once.Do(func() {
-		cliLogf("%s", endMessage(cause, fallback))
-		close(s.done)
-	})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.reported {
+		return
+	}
+	s.reported = true
+	cliLogf("%s", endMessage(cause, fallback))
+	s.once.Do(func() { close(s.done) })
+}
+
+// connectFailed reports why a web viewer could not connect.
+func (s *sessionLog) connectFailed(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reported, s.failure = true, err
+	if errors.Is(err, display.ErrReconnectCanceled) {
+		cliLogf("Connecting canceled by user")
+		return
+	}
+	cliLogf("Connection failed: %s", strings.TrimPrefix(err.Error(), "connection failed: "))
+}
+
+// waiting says how to go on once a web viewer offers Retry.
+func (s *sessionLog) waiting() {
+	s.end(s.cause(), "Disconnected")
+	cliLogf("Press Retry in the browser to connect again, or close the page to stop")
+}
+
+// exitCode returns 1 if the last session could not start or was lost,
+// and 0 if the user or the server ended it.
+func (s *sessionLog) exitCode() int {
+	s.mu.Lock()
+	cause := s.failure
+	s.mu.Unlock()
+	if cause == nil {
+		cause = s.cause()
+		if errors.Is(cause, rdp.ErrDisconnected) && !errors.Is(cause, rdp.ErrReconnectFailed) {
+			return 0
+		}
+	}
+	if cause == nil || errors.Is(cause, display.ErrReconnectCanceled) {
+		return 0
+	}
+	return 1
 }
 
 // endMessage keeps the server's numeric reason and any unrecognized
