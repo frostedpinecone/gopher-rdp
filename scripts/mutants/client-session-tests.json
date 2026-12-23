@@ -206,5 +206,29 @@
     "run": "^TestCloseCallbacksUseClient$",
     "old": "\t\t\treturn nil\n\t\t}\n\t}\n\tc.closeHandlers()\n\treturn nil\n}",
     "new": "\t\t\treturn nil\n\t\t}\n\t}\n\tc.closeMu.Lock()\n\tc.closeHandlers()\n\tc.closeMu.Unlock()\n\treturn nil\n}"
+  },
+  {
+    "name": "Take a quiet server for a lost one",
+    "file": "receive.go",
+    "package": ".",
+    "run": "^TestHeartbeatQuietServer$",
+    "old": "ok && ago < c.opts.HeartbeatTimeout {",
+    "new": "false && ok && ago < c.opts.HeartbeatTimeout {"
+  },
+  {
+    "name": "Keep a connection that nobody acknowledges",
+    "file": "receive.go",
+    "package": ".",
+    "run": "^TestHeartbeatQuietServer$",
+    "old": "ok && ago < c.opts.HeartbeatTimeout {",
+    "new": "ok && ago >= 0 {"
+  },
+  {
+    "name": "Ask only a bare TCP connection for its acknowledgements",
+    "file": "acknowledged_linux.go",
+    "package": ".",
+    "run": "^TestHeartbeatQuietServer$/^wrapped_TCP$",
+    "old": "\t\tconn = wrapped.NetConn()\n",
+    "new": "\t\tconn = wrapped.NetConn()\n\t\treturn 0, false\n"
   }
 ]

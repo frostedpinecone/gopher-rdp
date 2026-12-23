@@ -101,9 +101,10 @@ type Options struct {
 	ConsoleSession bool // Connect to the console (admin) session
 
 	// Heartbeat — detects silent connection loss. Sends keepalive at half
-	// the timeout to provoke server responses. 0 = disabled; a negative
-	// timeout, or one shorter than two nanoseconds, fails Validate.
-	HeartbeatTimeout time.Duration // Max time without server data before disconnect (default: 10s)
+	// the timeout. On Linux a quiet server is not taken for a lost one while
+	// its computer acknowledges that at the TCP level. 0 = disabled; a
+	// negative timeout, or one shorter than two nanoseconds, fails Validate.
+	HeartbeatTimeout time.Duration // Max time without a sign of life before disconnect (default: 10s)
 
 	// Auto-reconnect
 	AutoReconnect        bool // Retry unexpected connection loss. See [Client.OnDisconnect].

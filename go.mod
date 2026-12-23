@@ -6,6 +6,7 @@ require (
 	github.com/ebitengine/purego v0.11.3
 	github.com/hajimehoshi/ebiten/v2 v2.10.7
 	golang.org/x/image v0.45.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
@@ -14,6 +15,5 @@ require (
 	github.com/ebitengine/oto/v3 v3.5.1 // indirect
 	github.com/jfreymuth/pulse v0.1.3 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.41.0 // indirect
 )

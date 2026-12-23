@@ -43,7 +43,15 @@ supplied options. Finish configuring them before use.
 | Desktop viewer keyboard grab (`GrabKeyboard`, Linux) | Off | On |
 
 See [Options and validation](../options.go) for all settings, including
-monitor topology, logging, scaling and device descriptors. A
+monitor topology, logging, scaling and device descriptors.
+
+The heartbeat ends a connection that has been silent for the timeout. On
+Linux it first asks TCP whether the server's computer still acknowledges
+the client's data, and then keeps the connection, since some servers send
+nothing while the screen stands still. So it does not notice a server that
+hangs on a running computer. Nor does it notice a loss behind a tunnel or
+proxy, such as an SSH port forward, which acknowledges the data itself. On
+other systems silence alone ends the connection. A
 `HeartbeatTimeout` of 0 turns the heartbeat off. `NewClient` refuses
 a negative one and one under two nanoseconds, whose half, the
 keep-alive interval, would be zero.

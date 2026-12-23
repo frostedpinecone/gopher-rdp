@@ -871,6 +871,10 @@
 - The web viewer's page decodes a small picture before it asks for H.264.
   Some browsers, such as WebKitGTK 2.54.5, say that they support it and then
   fail on every picture.
+- On Linux, a session no longer ends with a heartbeat timeout only because
+  the server has nothing to send, such as FreeRDP's shadow server while its
+  screen stands still. The client reconnected every 15 seconds. It now also
+  checks whether the server's computer still acknowledges its data.
 - Added the library methods `RestartGraphics`, for a new receiver of the
   picture in a running session, and `ReadFramebuffer`, which reads the
   screen between two updates.

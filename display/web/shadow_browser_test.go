@@ -159,7 +159,7 @@ func checkLatePages(t *testing.T, server *rdp.Options, pattern func(syscall.Sign
 	opts.Host, opts.Port, opts.Username, opts.Password = server.Host, server.Port, server.Username, server.Password
 	opts.Width, opts.Height, opts.GFX = shadowWidth, shadowHeight, true
 	opts.AutoReconnect = false
-	opts.HeartbeatTimeout = 0 // a still screen can send nothing for long
+	opts.HeartbeatTimeout = time.Second // which a still screen must outlast
 	client, err := rdp.NewClient(opts)
 	if err != nil {
 		t.Fatal(err)

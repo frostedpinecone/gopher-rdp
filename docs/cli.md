@@ -50,7 +50,7 @@ layout, retry with `-display 1`.
 | Flag | Default | Description |
 |------|---------|-------------|
 | `-admin` | false | Connect to console (admin) session |
-| `-heartbeat` | 10 | Heartbeat timeout in seconds (0 = disable); a negative count, or one too large for a duration, is refused |
+| `-heartbeat` | 10 | Seconds without a sign of life before the connection [counts as lost](library.md#defaults) (0 = disable); a negative count, or one too large for a duration, is refused |
 | `-auto-reconnect` | on | Toggle automatic reconnection |
 | `-reconnect-attempts` | 10 | Attempts per lost connection (0 = unlimited) |
 | `-exit-on-disconnect` | false | With `-web`, stop when the session is lost or cannot start, instead of offering [Retry](web-viewer.md#lost-and-ended-connections); refused with `-gui` |

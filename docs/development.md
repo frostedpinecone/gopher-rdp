@@ -544,7 +544,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   the two completion channels, callback order and cleanup after failed
   attempts. The [local peer](../client_session_test.go) sends a distinct
   pixel after each of two recoveries. Other tests hold a bitmap callback
-  or a heartbeat timeout open across the next retry.
+  or a heartbeat timeout open across the next retry. On Linux the
+  [quiet server](../heartbeat_linux_test.go) says nothing and then drops
+  what the client sends.
 - [Refusal cases](../scripts/mutants/client-refusal-tests.json) check
   that certificate and credential refusals, unsupported monitor layouts,
   server disconnects and redirects stop retries.

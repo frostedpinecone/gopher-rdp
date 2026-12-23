@@ -84,10 +84,10 @@ func (c *Client) handleSlowPathPacket(data []byte) error {
 	return nil
 }
 
-// keepAliveLoop periodically sends a RefreshRect PDU to provoke server
-// responses for heartbeat detection. Runs at HeartbeatTimeout/2.
-// Uses a 0×0 refresh request — a pure protocol-level keepalive that
-// does not inject any input events (avoids triggering Sticky Keys, etc.).
+// keepAliveLoop sends a RefreshRect PDU at half the HeartbeatTimeout for
+// heartbeatLoop: some servers answer it, and every server's computer
+// acknowledges it at the TCP level. The request covers one pixel and
+// injects no input, which could for example trigger Sticky Keys.
 func (c *Client) keepAliveLoop() {
 	c.closeMu.Lock()
 	done := c.done
@@ -107,11 +107,14 @@ func (c *Client) keepAliveLoop() {
 	}
 }
 
-// heartbeatLoop monitors lastReceived and triggers disconnect if the server
-// goes silent for longer than HeartbeatTimeout.
+// heartbeatLoop ends the connection when nothing has come from the server
+// for longer than HeartbeatTimeout. A server can have nothing to say, as
+// FreeRDP 3.33.1's shadow server while its screen stands still, so the
+// connection stays while the other computer acknowledges what the client
+// sends. Where the system does not tell, silence alone counts.
 func (c *Client) heartbeatLoop() {
 	c.closeMu.Lock()
-	done := c.done
+	done, conn := c.done, c.conn
 	c.closeMu.Unlock()
 	ticker := time.NewTicker(c.opts.HeartbeatTimeout / 2)
 	defer ticker.Stop()
@@ -122,6 +125,9 @@ func (c *Client) heartbeatLoop() {
 		case <-ticker.C:
 			last := time.Unix(0, c.lastReceived.Load())
 			if time.Since(last) > c.opts.HeartbeatTimeout {
+				if ago, ok := sinceAcknowledged(conn); ok && ago < c.opts.HeartbeatTimeout {
+					continue
+				}
 				c.log.LogAttrs(context.Background(), slog.LevelWarn, "heartbeat timeout", slog.Duration("silence", time.Since(last)))
 				c.handleDisconnect(ErrHeartbeatTimeout)
 				return
