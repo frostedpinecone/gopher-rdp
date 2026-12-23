@@ -137,13 +137,28 @@ over its DevTools protocol by [browser_test.go](../display/web/browser_test.go),
 with a test server that records what the page sends over its WebSocket.
 They check the keys and mouse buttons the page releases, the pointer
 messages of a drag, and that the back and forward buttons reach the
-session without taking the browser back. The recipe takes Chromium from `GOPHER_RDP_BROWSER`
+session without taking the browser back, and what the page draws from
+H.264 pictures. The recipe takes Chromium from `GOPHER_RDP_BROWSER`
 or `PATH`, and each run gets a private profile and home; a plain
 `go test` skips these tests. Extra arguments such as `-v` go to
 `go test`.
 
 ```bash
 just test-browser
+```
+
+The shadow test plays a moving pattern on a private Xvfb screen that
+FreeRDP's shadow server shares on 127.0.0.1, and opens the web viewer's page
+on it in headless Chromium: with AVC444 on WebGL and on Canvas 2D, and with
+AVC420. It then stops the pattern and compares the page with the screen
+([shadow_browser_test.go](../display/web/shadow_browser_test.go)). It needs
+Chromium, Xvfb, `ffplay`, ImageMagick and `freerdp-shadow-cli3`, which
+`GOPHER_RDP_SHADOW` can name. A plain `go test` skips it. With `-v` it also
+logs the processor time that Chromium used. Set `GOPHER_RDP_SHADOW_OUT` to a
+folder to keep both pictures.
+
+```bash
+just test-shadow
 ```
 
 The xrdp tests sign the library's client in to a real RDP server: xrdp
@@ -476,7 +491,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   buttons without the browser going back, emoji and composed text in
   Unicode mode, pasted text only when it changed, and sends the lock keys
   when it should, pressing held keys and buttons again after them; and
-  that it gives the pointer's hotspot in the image's own pixels. Run
+  that it gives the pointer's hotspot in the image's own pixels. They
+  also check that one decoder reads every H.264 picture, which of them the
+  page shows, and where. Run
   the list with `GOPHER_RDP_BROWSER` set to a Chromium binary; without
   it the tests skip.
 - [Browser dialog cases](../scripts/mutants/web-dialog-tests.json) check

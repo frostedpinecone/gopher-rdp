@@ -51,6 +51,10 @@ pass-through independently.
   [H.264 updates](../protocol/egfx/avc.go) for the browser carry their own
   copy of the encoded data so the handler can reuse the receive buffer
   before EndFrame.
+  The [page](../display/web/index.html) gives AVC420 pictures and both
+  pictures of an AVC444 update to one decoder, since each can refer to any
+  earlier one. It shows only the first of the two, which has half the
+  colour resolution.
 - With a [decoder](../protocol/egfx/h264.go), H.264 is drawn onto the surface
   like the other codecs. [display/h264](../display/h264/h264.go) finds one for
   the desktop viewer.

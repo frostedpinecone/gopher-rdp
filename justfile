@@ -161,6 +161,13 @@ test-window *flags:
 test-browser *flags:
     browser="${GOPHER_RDP_BROWSER:-$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)}"; [ -n "$browser" ] || { echo "test-browser: set GOPHER_RDP_BROWSER or put chromium on PATH" >&2; exit 1; }; GOPHER_RDP_BROWSER="$browser" go test -count=1 -run '^TestPage' "$@" ./display/web
 
+# Play a video through FreeRDP's shadow server (GOPHER_RDP_SHADOW or freerdp-shadow-cli3 from PATH) into the browser page and compare the picture with the server's screen; needs Chromium, Xvfb, ffplay and ImageMagick, and flags such as -v go to go test.
+[group('verification')]
+[linux]
+[positional-arguments]
+test-shadow *flags:
+    server="${GOPHER_RDP_SHADOW:-$(command -v freerdp-shadow-cli3 || true)}"; [ -n "$server" ] || { echo "test-shadow: set GOPHER_RDP_SHADOW or put freerdp-shadow-cli3 on PATH" >&2; exit 1; }; browser="${GOPHER_RDP_BROWSER:-$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)}"; [ -n "$browser" ] || { echo "test-shadow: set GOPHER_RDP_BROWSER or put chromium on PATH" >&2; exit 1; }; GOPHER_RDP_SHADOW="$server" GOPHER_RDP_BROWSER="$browser" go test -count=1 -run '^TestShadowPage' "$@" ./display/web
+
 # Build the xrdp test server's image and run the client, the browser page (Chromium from GOPHER_RDP_BROWSER or PATH) and the desktop viewer (on Xvfb, with xclip) against it in Docker; GOPHER_RDP_DOCKER_BUILD replaces the build command, and flags such as -v go to go test.
 [group('verification')]
 [linux]

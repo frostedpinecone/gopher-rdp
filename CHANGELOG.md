@@ -857,6 +857,11 @@
   codec, which it does not. A FreeRDP shadow server then used it when
   H.264 was off and the desktop size differed from its screen, and the
   picture stayed black. RemoteFX Progressive is not affected.
+- The single-display web viewer shows AVC444 video correctly. It skipped
+  the second picture of each update, which later ones refer to, so blocks
+  and colours were wrong and most pictures were lost. Without WebGL it
+  also converted a whole picture again for every changed area and fell
+  behind.
 
 ## Inherited upstream history
 

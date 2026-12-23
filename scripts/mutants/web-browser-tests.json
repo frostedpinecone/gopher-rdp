@@ -510,5 +510,77 @@
     "run": "^TestPageResize$",
     "old": "if (newW === W && newH === H) return;",
     "new": "if (false && newW === W && newH === H) return;"
+  },
+  {
+    "name": "Skip the second picture of an AVC444 update",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^2d$",
+    "old": "      var isKey = isH264Keyframe(nalData);\n",
+    "new": "      var isKey = isH264Keyframe(nalData);\n      if (mode === 2) return;\n"
+  },
+  {
+    "name": "Show the second picture of an AVC444 update",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^2d$",
+    "old": "if (mode !== 2) h264.regions[ts] = regions;",
+    "new": "h264.regions[ts] = regions;"
+  },
+  {
+    "name": "Start a decoder without a key picture",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^2d$",
+    "old": "        if (!isKey) return; // it refers to pictures that no decoder has\n",
+    "new": ""
+  },
+  {
+    "name": "Go on with a decoder that failed",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^2d$",
+    "old": "if (!h264 || h264.decoder.state === \"closed\") {",
+    "new": "if (!h264) {"
+  },
+  {
+    "name": "Go on with the last stream at a new size",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^2d$",
+    "old": "    if (h264 && h264.decoder.state !== \"closed\") h264.decoder.close();\n",
+    "new": ""
+  },
+  {
+    "name": "Convert the picture again for each region",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^2d$",
+    "old": "ctx.drawImage(h264Canvas, r.left",
+    "new": "ctx.drawImage(frame, r.left"
+  },
+  {
+    "name": "Paint between the regions",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^2d$",
+    "old": "var rw = Math.min(r.right, fw) - r.left;",
+    "new": "var rw = fw - r.left;"
+  },
+  {
+    "name": "Read an empty region",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^webgl2$",
+    "old": "      if (rw <= 0 || rh <= 0) continue;\n",
+    "new": ""
+  },
+  {
+    "name": "Leave the picture off the screen",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^webgl2$",
+    "old": "    glFlush();\n  }\n\n  // startH264",
+    "new": "  }\n\n  // startH264"
   }
 ]
