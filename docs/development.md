@@ -649,6 +649,7 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   limits, rename collisions, [open files across renames](../protocol/rdpdr/drive_identity_test.go),
   [sharing modes](../protocol/rdpdr/drive_share_test.go),
   [file locks](../protocol/rdpdr/drive_lock_test.go),
+  [incomplete requests](../protocol/rdpdr/drive_lengths_test.go),
   search patterns and FILETIME conversion, and
   [the RDPDR handler](../protocol/rdpdr/rdpdr_core_test.go)'s device
   order, printer ports, printer cache lengths and capability response.

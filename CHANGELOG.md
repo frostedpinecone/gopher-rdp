@@ -844,6 +844,10 @@
   `VerifyPeerCertificate` now turns it on: such a server could skip the
   certificate check and receive the password encrypted with its own key.
   Applications with a verifier no longer connect to servers without TLS.
+- Shared folders refuse a request that arrives with part of its data
+  missing, and leave the file alone. A write saved what had arrived and
+  reported success, and a request to cancel a deletion could delete the
+  file instead.
 
 ## Inherited upstream history
 

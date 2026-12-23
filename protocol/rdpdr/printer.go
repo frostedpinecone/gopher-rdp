@@ -192,7 +192,7 @@ func (p *PrinterDevice) handleCreate(h *Handler, req *IORequest) {
 // past maxBuffered with STATUS_DISK_FULL. Either leaves a gap in the
 // document, so the job is dropped.
 func (p *PrinterDevice) handleWrite(h *Handler, req *IORequest) {
-	data, ok := printData(req.Payload)
+	data, ok := requestData(req.Payload, 0)
 	var status uint32
 	if ok {
 		status = p.addData(req.FileID, data)
@@ -205,20 +205,6 @@ func (p *PrinterDevice) handleWrite(h *Handler, req *IORequest) {
 	}
 	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess,
 		append(binary.LittleEndian.AppendUint32(nil, length32(data)), 0))
-}
-
-// printData returns the data of a DR_WRITE_REQ: Length, Offset, which a
-// printer ignores, 20 bytes of padding and the data. It returns false when
-// less than Length arrived.
-func printData(payload []byte) ([]byte, bool) {
-	if len(payload) < 32 {
-		return nil, false
-	}
-	length, data := binary.LittleEndian.Uint32(payload[0:4]), payload[32:]
-	if int64(length) > int64(len(data)) {
-		return nil, false
-	}
-	return data[:length], true
 }
 
 // addData appends data to an open job unless that takes the data of all

@@ -218,6 +218,22 @@ func (d *DiskDevice) moveOpenFiles(oldPath, newPath string) {
 	}
 }
 
+// requestData returns the data that follows the 32 bytes of fixed fields
+// and padding of a write or set information request (MS-RDPEFS 2.2.1.4.4
+// and 2.2.3.3.9). The 32-bit field at offset at declares its size: data
+// past that is left out, and requestData returns false when some of it, or
+// of the fixed fields, is missing.
+func requestData(payload []byte, at int) ([]byte, bool) {
+	if len(payload) < 32 {
+		return nil, false
+	}
+	length, data := binary.LittleEndian.Uint32(payload[at:at+4]), payload[32:]
+	if int64(length) > int64(len(data)) {
+		return nil, false
+	}
+	return data[:length], true
+}
+
 // replyZeroed answers req with status and size zero bytes: the fixed
 // fields of its response, which a failed request still carries.
 func replyZeroed(h *Handler, req *IORequest, status uint32, size int) {

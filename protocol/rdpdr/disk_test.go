@@ -189,7 +189,7 @@ func TestDriveReadSizeLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.files[1] = &openFile{f: f, path: "file"}
-	p := make([]byte, 20)
+	p := make([]byte, 32)
 	for _, length := range []uint32{0xffffffff, 16*1024*1024 + 1} {
 		binary.LittleEndian.PutUint32(p, length)
 		d.HandleIRP(h, &IORequest{DeviceID: 1, FileID: 1, MajorFn: IrpRead, Payload: p})

@@ -57,11 +57,11 @@
   },
   {
     "name": "Write all the data, whatever its Length",
-    "file": "protocol/rdpdr/disk_io.go",
+    "file": "protocol/rdpdr/disk.go",
     "package": "./protocol/rdpdr",
     "run": "^TestDriveReadWrite$",
-    "old": "if int64(length) < int64(len(data)) {",
-    "new": "if false && int64(length) < int64(len(data)) {"
+    "old": "\treturn data[:length], true",
+    "new": "\treturn data, true"
   },
   {
     "name": "Create a file that FILE_OVERWRITE does not find",
@@ -838,5 +838,93 @@
     "run": "^TestDriveLockLimits$",
     "old": "case len(d.lockWaits) >= maxLockWaits:",
     "new": "case false:"
+  },
+  {
+    "name": "Accept a read without its padding",
+    "file": "protocol/rdpdr/disk_io.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveIncompleteRequests$",
+    "old": "if len(req.Payload) < 32 {",
+    "new": "if len(req.Payload) < 20 {"
+  },
+  {
+    "name": "Refuse a read of zero bytes",
+    "file": "protocol/rdpdr/disk_io.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveReadWrite$",
+    "old": "if length > maxReadSize || offset",
+    "new": "if length == 0 || length > maxReadSize || offset"
+  },
+  {
+    "name": "Write the data that arrived of a short write",
+    "file": "protocol/rdpdr/disk.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveIncompleteRequests$",
+    "old": "\tif int64(length) > int64(len(data)) {\n\t\treturn nil, false\n\t}",
+    "new": "\tif int64(length) > int64(len(data)) {\n\t\treturn data, true\n\t}"
+  },
+  {
+    "name": "Read the data of a request without its fixed fields",
+    "file": "protocol/rdpdr/disk.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveIncompleteRequests$",
+    "old": "\tif len(payload) < 32 {\n\t\treturn nil, false",
+    "new": "\tif len(payload) < 8 {\n\t\treturn nil, false"
+  },
+  {
+    "name": "Take a data length past 2^31 as negative",
+    "file": "protocol/rdpdr/disk.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSetDeclaredLength$",
+    "old": "if int64(length) > int64(len(data)) {",
+    "new": "if int64(int32(length)) > int64(len(data)) {"
+  },
+  {
+    "name": "Apply set information with missing data",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveIncompleteRequests$",
+    "old": "requestData(req.Payload, 4); ok {",
+    "new": "requestData(req.Payload, 4); ok || true {"
+  },
+  {
+    "name": "Take all the data of set information",
+    "file": "protocol/rdpdr/disk.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSetDeclaredLength$",
+    "old": "\treturn data[:length], true",
+    "new": "\treturn data, true"
+  },
+  {
+    "name": "Take the information class for the buffer's length",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSetDeclaredLength$",
+    "old": "requestData(req.Payload, 4)",
+    "new": "requestData(req.Payload, 0)"
+  },
+  {
+    "name": "Accept basic information without its attributes",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveSetDeclaredLength$",
+    "old": "if len(data) < 36 {",
+    "new": "if len(data) < 32 {"
+  },
+  {
+    "name": "Answer a volume query without its padding",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveIncompleteRequests$",
+    "old": "func (d *DiskDevice) handleQueryVolumeInfo(h *Handler, req *IORequest) {\n\tif len(req.Payload) < 32 {",
+    "new": "func (d *DiskDevice) handleQueryVolumeInfo(h *Handler, req *IORequest) {\n\tif len(req.Payload) < 8 {"
+  },
+  {
+    "name": "Answer a file query without its padding",
+    "file": "protocol/rdpdr/disk_info.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveIncompleteRequests$",
+    "old": "func (d *DiskDevice) handleQueryInfo(h *Handler, req *IORequest) {\n\tif len(req.Payload) < 32 {",
+    "new": "func (d *DiskDevice) handleQueryInfo(h *Handler, req *IORequest) {\n\tif len(req.Payload) < 8 {"
   }
 ]

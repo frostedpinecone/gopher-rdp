@@ -65,7 +65,7 @@
   },
   {
     "name": "Take all of a printer write's data",
-    "file": "protocol/rdpdr/printer.go",
+    "file": "protocol/rdpdr/disk.go",
     "package": "./protocol/rdpdr",
     "run": "^TestPrinterRequests$",
     "old": "\treturn data[:length], true",
@@ -313,7 +313,7 @@
   },
   {
     "name": "Take the data that arrived of a short printer write",
-    "file": "protocol/rdpdr/printer.go",
+    "file": "protocol/rdpdr/disk.go",
     "package": "./protocol/rdpdr",
     "run": "^TestPrinterIncompleteWrite$",
     "old": "\tif int64(length) > int64(len(data)) {\n\t\treturn nil, false\n\t}",

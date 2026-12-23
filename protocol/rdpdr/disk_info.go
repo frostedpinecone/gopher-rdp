@@ -28,7 +28,7 @@ func withLength(buf []byte) []byte {
 
 // handleQueryVolumeInfo processes IRP_MJ_QUERY_VOLUME_INFORMATION.
 func (d *DiskDevice) handleQueryVolumeInfo(h *Handler, req *IORequest) {
-	if len(req.Payload) < 4 {
+	if len(req.Payload) < 32 {
 		replyZeroed(h, req, StatusInvalidParameter, lengthField)
 		return
 	}
@@ -83,7 +83,7 @@ func (d *DiskDevice) volumeInformation(class uint32) ([]byte, bool) {
 
 // handleQueryInfo processes IRP_MJ_QUERY_INFORMATION.
 func (d *DiskDevice) handleQueryInfo(h *Handler, req *IORequest) {
-	if len(req.Payload) < 4 {
+	if len(req.Payload) < 32 {
 		replyZeroed(h, req, StatusInvalidParameter, lengthField)
 		return
 	}
@@ -160,8 +160,9 @@ func boolByte(b bool) byte {
 
 // handleSetInfo processes IRP_MJ_SET_INFORMATION:
 // DR_DRIVE_SET_INFORMATION_REQ's FsInformationClass, Length, 24 bytes of
-// padding and SetBuffer (MS-RDPEFS 2.2.3.3.9). The reply's Length equals
-// the request's, as MS-RDPEFS 2.2.3.4.9 requires, whatever the status.
+// padding and SetBuffer (MS-RDPEFS 2.2.3.3.9). A request with part of
+// SetBuffer missing changes nothing. The reply's Length equals the
+// request's, as MS-RDPEFS 2.2.3.4.9 requires, whatever the status.
 func (d *DiskDevice) handleSetInfo(h *Handler, req *IORequest) {
 	if len(req.Payload) < 8 {
 		replyZeroed(h, req, StatusInvalidParameter, lengthField)
@@ -169,16 +170,15 @@ func (d *DiskDevice) handleSetInfo(h *Handler, req *IORequest) {
 	}
 	infoClass := binary.LittleEndian.Uint32(req.Payload[0:4])
 	setLen := binary.LittleEndian.Uint32(req.Payload[4:8])
-	var setData []byte
-	if len(req.Payload) > 32 {
-		setData = req.Payload[32:]
-	}
 	d.log.LogAttrs(context.Background(), slog.LevelDebug, "SetInfo",
 		slog.String("infoClass", fmt.Sprintf("0x%X", infoClass)),
 		slog.Int("setLen", int(setLen)),
-		slog.Int("setDataLen", len(setData)),
+		slog.Int("setDataLen", max(len(req.Payload)-32, 0)),
 		slog.Int("fileID", int(req.FileID)))
-	status := d.setInformation(req.FileID, infoClass, setData)
+	status := StatusInvalidParameter
+	if setData, ok := requestData(req.Payload, 4); ok {
+		status = d.setInformation(req.FileID, infoClass, setData)
+	}
 	h.sendIOCompletion(req.DeviceID, req.CompletionID, status, binary.LittleEndian.AppendUint32(nil, setLen))
 }
 
@@ -199,6 +199,9 @@ func (d *DiskDevice) setInformation(fileID, class uint32, data []byte) uint32 {
 	case FileRenameInformation:
 		return d.rename(of, data)
 	case FileBasicInformation:
+		if len(data) < 36 { // four timestamps and FileAttributes
+			return StatusInvalidParameter
+		}
 		return StatusSuccess
 	default:
 		return StatusNotSupported
