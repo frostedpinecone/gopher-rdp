@@ -853,6 +853,10 @@
   file instead.
 - Serial and parallel ports refuse a write that arrives with part of its
   data missing. They sent the device what had arrived.
+- The client no longer tells servers that it decodes the original RemoteFX
+  codec, which it does not. A FreeRDP shadow server then used it when
+  H.264 was off and the desktop size differed from its screen, and the
+  picture stayed black. RemoteFX Progressive is not affected.
 
 ## Inherited upstream history
 

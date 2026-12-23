@@ -12,6 +12,7 @@ import (
 	"testing"
 	"unicode/utf16"
 
+	"github.com/frostedpinecone/gopher-rdp/protocol/caps"
 	"github.com/frostedpinecone/gopher-rdp/protocol/mcs"
 	"github.com/frostedpinecone/gopher-rdp/protocol/sec"
 	"github.com/frostedpinecone/gopher-rdp/protocol/tpkt"
@@ -90,6 +91,78 @@ func TestCapabilitiesExchange(t *testing.T) {
 	if !errors.Is(err, ErrCapabilitiesFailed) || len(conn.packets) != 1 || c.shareID.Load() != 0x04030201 {
 		t.Errorf("invalid offer: %v, %d writes, share %#x", err, len(conn.packets), c.shareID.Load())
 	}
+}
+
+// TestAnnouncedSurfaceCodecs sends a pixel in each codec that Confirm
+// Active lists, as a surface command, and expects it on the screen. The
+// client lists none with the graphics pipeline turned off.
+func TestAnnouncedSurfaceCodecs(t *testing.T) {
+	samples := map[byte][]byte{
+		// Planes of one byte each for Y, Co and Cg, none for alpha, then
+		// color loss level 1 and no subsampling.
+		1: {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 100, 10, 5},
+	}
+	ignored := []byte{0xA6, 0x51, 0x43, 0x9C, 0x35, 0x35, 0xAE, 0x42, 0x91, 0x0C, 0xCD, 0xFC, 0xE5, 0x76, 0x0B, 0x58}
+	c, conn := connectedClient(t)
+	c.logFp = discardLogger
+	c.serverCaps = 1<<caps.TypeSurfaceCommands | 1<<caps.TypeBitmapCodecs
+	c.opts.GFX = false
+	if list := announcedCodecs(t, c, conn); list != nil {
+		t.Errorf("without the graphics pipeline: codec list %x", list)
+	}
+	c.opts.GFX = true
+	list := announcedCodecs(t, c, conn)
+	if len(list) == 0 || list[0] == 0 {
+		t.Fatalf("codec list %x", list)
+	}
+	count, list := list[0], list[1:]
+	drawn := 0
+	for range count {
+		if len(list) < 19 || len(list) < 19+int(list[17]) {
+			t.Fatalf("incomplete codec entry %x", list)
+		}
+		guid, id := list[:16], list[16]
+		list = list[19+int(list[17]):]
+		if bytes.Equal(guid, ignored) {
+			continue
+		}
+		sample, ok := samples[id]
+		if !ok {
+			t.Errorf("the client lists codec %d (%x), which has no sample here", id, guid)
+			continue
+		}
+		c.framebuf = NewFramebuffer(1, 1)
+		header := []byte{1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 0, 0, id, 1, 0, 1, 0, byte(len(sample)), 0, 0, 0}
+		c.handleSurfaceCommands(slices.Concat(header, sample))
+		if pix, _, _ := c.FramebufferTopDown(); !bytes.Equal(pix, []byte{105, 105, 85, 255}) {
+			t.Errorf("codec %d drew %v", id, pix)
+		}
+		drawn++
+	}
+	if len(list) != 0 || drawn == 0 {
+		t.Errorf("%d codecs drawn, %d bytes after the last entry", drawn, len(list))
+	}
+}
+
+// announcedCodecs returns the payload of the Bitmap Codecs set in a new
+// Confirm Active, or nil without that set.
+func announcedCodecs(t *testing.T, c *Client, conn *packetCapture) []byte {
+	t.Helper()
+	if err := c.sendConfirmActive(); err != nil {
+		t.Fatal(err)
+	}
+	reply := conn.packets[len(conn.packets)-1][15:] // skip the TPKT, X.224 and MCS headers
+	count := binary.LittleEndian.Uint16(reply[22:])
+	sets, err := caps.DecodeCapabilitySets(discardLogger, reply[26:], count)
+	if err != nil || len(sets) != int(count) {
+		t.Fatalf("%d of %d sets, %v", len(sets), count, err)
+	}
+	for _, set := range sets {
+		if set.Type == caps.TypeBitmapCodecs {
+			return set.Payload
+		}
+	}
+	return nil
 }
 
 // TestSharePacket checks framing, buffer reuse and failed sends.

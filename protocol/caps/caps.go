@@ -38,28 +38,28 @@ const (
 
 // Capability set sizes (header + payload).
 const (
-	generalSize              = 24  // 4 + 20
-	bitmapSize               = 28  // 4 + 24
-	orderSize                = 88  // 4 + 84
-	bitmapCacheV2Size        = 40  // 4 + 36
-	pointerSize              = 10  // 4 + 6
-	inputSize                = 88  // 4 + 84
-	brushSize                = 8   // 4 + 4
-	glyphCacheSize           = 52  // 4 + 48
-	offscreenBitmapCacheSize = 12  // 4 + 8
-	virtualChannelSize       = 8   // 4 + 4
-	soundSize                = 8   // 4 + 4
-	controlSize              = 12  // 4 + 8
-	activationSize           = 12  // 4 + 8
-	shareSize                = 8   // 4 + 4
-	colorCacheSize           = 8   // 4 + 4
-	fontSize                 = 8   // 4 + 4
-	multifragUpdateSize      = 8   // 4 + 4
-	largePointerSize         = 6   // 4 + 2
-	compDeskSize             = 6   // 4 + 2 CompDeskSupportLevel
-	surfaceCommandsSize      = 12  // 4 + 4 cmdFlags + 4 reserved
-	bitmapCodecsSize         = 118 // 4 hdr + 1 count + NSCodec(22) + RemoteFX(68) + RemoteFX Image(23)
-	frameAcknowledgeSize     = 8   // 4 + 4 maxUnacknowledgedFrameCount
+	generalSize              = 24 // 4 + 20
+	bitmapSize               = 28 // 4 + 24
+	orderSize                = 88 // 4 + 84
+	bitmapCacheV2Size        = 40 // 4 + 36
+	pointerSize              = 10 // 4 + 6
+	inputSize                = 88 // 4 + 84
+	brushSize                = 8  // 4 + 4
+	glyphCacheSize           = 52 // 4 + 48
+	offscreenBitmapCacheSize = 12 // 4 + 8
+	virtualChannelSize       = 8  // 4 + 4
+	soundSize                = 8  // 4 + 4
+	controlSize              = 12 // 4 + 8
+	activationSize           = 12 // 4 + 8
+	shareSize                = 8  // 4 + 4
+	colorCacheSize           = 8  // 4 + 4
+	fontSize                 = 8  // 4 + 4
+	multifragUpdateSize      = 8  // 4 + 4
+	largePointerSize         = 6  // 4 + 2
+	compDeskSize             = 6  // 4 + 2 CompDeskSupportLevel
+	surfaceCommandsSize      = 12 // 4 + 4 cmdFlags + 4 reserved
+	bitmapCodecsSize         = 50 // 4 hdr + 1 count + NSCodec(22) + ignored entry(23)
+	frameAcknowledgeSize     = 8  // 4 + 4 maxUnacknowledgedFrameCount
 
 	// capsCountBase includes every unconditional set, including sound.
 	capsCountBase = 15
@@ -308,11 +308,13 @@ func putSurfaceCommands(buf []byte, off int) {
 	// reserved(4) = 0 (already zero)
 }
 
-// putBitmapCodecs writes the NSCodec and RemoteFX descriptors.
+// putBitmapCodecs lists the codecs that the client decodes in surface
+// commands. RemoteFX is not among them: with it listed, a server may send
+// it there or in the graphics pipeline, and the picture stays black.
 func putBitmapCodecs(buf []byte, off int) {
 	putCapHeader(buf, off, TypeBitmapCodecs, bitmapCodecsSize)
 	p := off + 4
-	buf[p] = 3 // bitmapCodecCount
+	buf[p] = 2 // bitmapCodecCount
 	p++
 
 	// Codec 1: NSCodec (codecID=0x01)
@@ -327,46 +329,10 @@ func putBitmapCodecs(buf []byte, off int) {
 	buf[p+2] = 3 // colorLossLevel
 	p += 3
 
-	// Codec 2: RemoteFX (codecID=0x03) — TS_RFX_CLNT_CAPS_CONTAINER (49 bytes)
-	copy(buf[p:], []byte{0x12, 0x2F, 0x77, 0x76, 0x72, 0xBD, 0x63, 0x44, 0xAF, 0xB3, 0xB7, 0x3C, 0x9C, 0x6F, 0x78, 0x86})
-	p += 16
-	buf[p] = 0x03 // codecID = RDP_CODEC_ID_REMOTEFX
-	p++
-	binary.LittleEndian.PutUint16(buf[p:], 49) // codecPropertiesLength
-	p += 2
-	// TS_RFX_CLNT_CAPS_CONTAINER
-	binary.LittleEndian.PutUint32(buf[p:], 49)        // length
-	binary.LittleEndian.PutUint32(buf[p+4:], 1)       // captureFlags = CARDP_CAPS_CAPTURE_NON_CAC
-	binary.LittleEndian.PutUint32(buf[p+8:], 37)      // capsLength
-	binary.LittleEndian.PutUint16(buf[p+12:], 0xCBC0) // TS_RFX_CAPS blockType = CBY_CAPS
-	binary.LittleEndian.PutUint32(buf[p+14:], 8)      // TS_RFX_CAPS blockLen
-	binary.LittleEndian.PutUint16(buf[p+18:], 1)      // numCapsets
-	binary.LittleEndian.PutUint16(buf[p+20:], 0xCBC1) // TS_RFX_CAPSET blockType = CBY_CAPSET
-	binary.LittleEndian.PutUint32(buf[p+22:], 29)     // TS_RFX_CAPSET blockLen
-	buf[p+26] = 0x01                                  // codecId = 0x01
-	binary.LittleEndian.PutUint16(buf[p+27:], 0xCFC0) // capsetType = CLY_CAPSET
-	binary.LittleEndian.PutUint16(buf[p+29:], 2)      // numIcaps
-	binary.LittleEndian.PutUint16(buf[p+31:], 8)      // icapLen
-	// ICAP 1: RLGR1
-	binary.LittleEndian.PutUint16(buf[p+33:], 0x0100) // version = CLW_VERSION_1_0
-	binary.LittleEndian.PutUint16(buf[p+35:], 0x0040) // tileSize = CT_TILE_64x64
-	buf[p+37] = 0x00                                  // flags (video mode)
-	buf[p+38] = 0x01                                  // colConvBits = CLW_COL_CONV_ICT
-	buf[p+39] = 0x01                                  // transformBits = CLW_XFORM_DWT_53_A
-	buf[p+40] = 0x01                                  // entropyBits = CLW_ENTROPY_RLGR1
-	// ICAP 2: RLGR3
-	binary.LittleEndian.PutUint16(buf[p+41:], 0x0100) // version
-	binary.LittleEndian.PutUint16(buf[p+43:], 0x0040) // tileSize
-	buf[p+45] = 0x00                                  // flags
-	buf[p+46] = 0x01                                  // colConvBits
-	buf[p+47] = 0x01                                  // transformBits
-	buf[p+48] = 0x04                                  // entropyBits = CLW_ENTROPY_RLGR3
-	p += 49
-
-	// Codec 3: RemoteFX Image (codecID=0x00)
+	// CODEC_GUID_IGNORE: an entry that servers must ignore (MS-RDPBCGR 2.2.7.2.10.1.1)
 	copy(buf[p:], []byte{0xA6, 0x51, 0x43, 0x9C, 0x35, 0x35, 0xAE, 0x42, 0x91, 0x0C, 0xCD, 0xFC, 0xE5, 0x76, 0x0B, 0x58})
 	p += 16
-	buf[p] = 0x00 // codecID (image codec)
+	buf[p] = 0x00 // codecID
 	p++
 	binary.LittleEndian.PutUint16(buf[p:], 4) // codecPropertiesLength
 	// 4 bytes of zero properties (already zeroed)

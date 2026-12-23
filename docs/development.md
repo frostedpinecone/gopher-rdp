@@ -286,8 +286,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
 ```
 
 - [Activation cases](../scripts/mutants/activation-tests.json) check the
-  negotiated capabilities, packet lengths and redirection fields. An
-  in-memory connection captures the client's Confirm Active response.
+  negotiated capabilities, packet lengths and redirection fields, and that
+  the client decodes each surface codec it lists. An in-memory connection
+  captures the client's Confirm Active response.
 - [Audio cases](../scripts/mutants/audio-tests.json) check ADPCM block sizes,
   split microphone samples, format changes during sends and stereo playback.
 - [Bitmap cases](../scripts/mutants/bitmap-tests.json) check surface limits,

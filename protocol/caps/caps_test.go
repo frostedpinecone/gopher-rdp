@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"encoding/binary"
 	"log/slog"
+	"slices"
 	"testing"
+
+	"github.com/frostedpinecone/gopher-rdp/protocol/nscodec"
 )
 
 // TestEncodeCapSetHeader checks each standalone set type and size.
@@ -316,7 +319,7 @@ func TestSingleCapability(t *testing.T) {
 		size int
 	}{
 		{0x1a, 8}, {0x1b, 6}, {0x19, 6}, {0x12, 12},
-		{0x1c, 12}, {0x1d, 118}, {0x1e, 8},
+		{0x1c, 12}, {0x1d, 50}, {0x1e, 8},
 	} {
 		data, n := BuildConfirmCapabilities(800, 600, 16, true, 1<<tc.typ, false)
 		if n != 16 || len(data) != len(base)+tc.size || !bytes.HasPrefix(data, base) {
@@ -358,109 +361,18 @@ func TestDecodeCapabilitySetsRoundTrip(t *testing.T) {
 	}
 }
 
-// TestEncodeBitmapCodecsFields checks codec IDs and properties.
-func TestEncodeBitmapCodecsFields(t *testing.T) {
-	data := EncodeBitmapCodecs()
-	if len(data) != 118 {
-		t.Fatalf("length = %d, want 118", len(data))
-	}
-	// Header
-	capType := binary.LittleEndian.Uint16(data[0:2])
-	if capType != TypeBitmapCodecs {
-		t.Errorf("type = 0x%04X, want 0x%04X", capType, TypeBitmapCodecs)
-	}
-	capLen := binary.LittleEndian.Uint16(data[2:4])
-	if capLen != 118 {
-		t.Errorf("encoded length = %d, want 118", capLen)
-	}
-	// Codec count
-	if data[4] != 3 {
-		t.Errorf("bitmapCodecCount = %d, want 3", data[4])
-	}
-
-	// Codec 1: NSCodec at offset 5
-	nsGUID := []byte{0xB9, 0x1B, 0x8D, 0xCA, 0x0F, 0x00, 0x4F, 0x15, 0x58, 0x9F, 0xAE, 0x2D, 0x1A, 0x87, 0xE2, 0xD6}
-	for i, b := range nsGUID {
-		if data[5+i] != b {
-			t.Errorf("NSCodec GUID[%d] = 0x%02X, want 0x%02X", i, data[5+i], b)
-		}
-	}
-	if data[21] != 0x01 {
-		t.Errorf("NSCodec codecID = 0x%02X, want 0x01", data[21])
-	}
-	nsPropLen := binary.LittleEndian.Uint16(data[22:24])
-	if nsPropLen != 3 {
-		t.Errorf("NSCodec propLen = %d, want 3", nsPropLen)
-	}
-	if data[24] != 1 {
-		t.Errorf("fAllowDynamicFidelity = %d, want 1", data[24])
-	}
-	if data[25] != 1 {
-		t.Errorf("fAllowSubsampling = %d, want 1", data[25])
-	}
-	if data[26] != 3 {
-		t.Errorf("colorLossLevel = %d, want 3", data[26])
-	}
-
-	// Codec 2: RemoteFX at offset 27
-	rfxGUID := []byte{0x12, 0x2F, 0x77, 0x76, 0x72, 0xBD, 0x63, 0x44, 0xAF, 0xB3, 0xB7, 0x3C, 0x9C, 0x6F, 0x78, 0x86}
-	for i, b := range rfxGUID {
-		if data[27+i] != b {
-			t.Errorf("RFX GUID[%d] = 0x%02X, want 0x%02X", i, data[27+i], b)
-		}
-	}
-	if data[43] != 0x03 {
-		t.Errorf("RFX codecID = 0x%02X, want 0x03", data[43])
-	}
-	rfxPropLen := binary.LittleEndian.Uint16(data[44:46])
-	if rfxPropLen != 49 {
-		t.Errorf("RFX propLen = %d, want 49", rfxPropLen)
-	}
-	// Verify TS_RFX_CLNT_CAPS_CONTAINER fields
-	rfxBase := 46 // start of container
-	rfxContLen := binary.LittleEndian.Uint32(data[rfxBase : rfxBase+4])
-	if rfxContLen != 49 {
-		t.Errorf("RFX container length = %d, want 49", rfxContLen)
-	}
-	rfxCaptureFlags := binary.LittleEndian.Uint32(data[rfxBase+4 : rfxBase+8])
-	if rfxCaptureFlags != 1 {
-		t.Errorf("RFX captureFlags = %d, want 1", rfxCaptureFlags)
-	}
-	rfxCapsLen := binary.LittleEndian.Uint32(data[rfxBase+8 : rfxBase+12])
-	if rfxCapsLen != 37 {
-		t.Errorf("RFX capsLength = %d, want 37", rfxCapsLen)
-	}
-	rfxCapsType := binary.LittleEndian.Uint16(data[rfxBase+12 : rfxBase+14])
-	if rfxCapsType != 0xCBC0 {
-		t.Errorf("RFX CBY_CAPS = 0x%04X, want 0xCBC0", rfxCapsType)
-	}
-	rfxNumIcaps := binary.LittleEndian.Uint16(data[rfxBase+29 : rfxBase+31])
-	if rfxNumIcaps != 2 {
-		t.Errorf("RFX numIcaps = %d, want 2", rfxNumIcaps)
-	}
-	// ICAP 1 entropy = RLGR1
-	if data[rfxBase+40] != 0x01 {
-		t.Errorf("RFX ICAP1 entropyBits = 0x%02X, want 0x01", data[rfxBase+40])
-	}
-	// ICAP 2 entropy = RLGR3
-	if data[rfxBase+48] != 0x04 {
-		t.Errorf("RFX ICAP2 entropyBits = 0x%02X, want 0x04", data[rfxBase+48])
-	}
-
-	// Codec 3: RemoteFX Image at offset 95 (27 + 68)
-	rfxImgBase := 95
-	rfxImgGUID := []byte{0xA6, 0x51, 0x43, 0x9C, 0x35, 0x35, 0xAE, 0x42, 0x91, 0x0C, 0xCD, 0xFC, 0xE5, 0x76, 0x0B, 0x58}
-	for i, b := range rfxImgGUID {
-		if data[rfxImgBase+i] != b {
-			t.Errorf("RFX Image GUID[%d] = 0x%02X, want 0x%02X", i, data[rfxImgBase+i], b)
-		}
-	}
-	if data[rfxImgBase+16] != 0x00 {
-		t.Errorf("RFX Image codecID = 0x%02X, want 0x00", data[rfxImgBase+16])
-	}
-	rfxImgPropLen := binary.LittleEndian.Uint16(data[rfxImgBase+17 : rfxImgBase+19])
-	if rfxImgPropLen != 4 {
-		t.Errorf("RFX Image propLen = %d, want 4", rfxImgPropLen)
+// TestEncodeBitmapCodecs checks the whole list: NSCodec and the entry
+// that servers must ignore.
+func TestEncodeBitmapCodecs(t *testing.T) {
+	want := slices.Concat(
+		[]byte{0x1D, 0, 50, 0, 2}, // type, length, count
+		nscodec.CodecGUID[:],
+		[]byte{1, 3, 0, 1, 1, 3}, // ID, length, dynamic fidelity, subsampling, color loss level
+		[]byte{0xA6, 0x51, 0x43, 0x9C, 0x35, 0x35, 0xAE, 0x42, 0x91, 0x0C, 0xCD, 0xFC, 0xE5, 0x76, 0x0B, 0x58},
+		[]byte{0, 4, 0, 0, 0, 0, 0}, // ID, length, properties
+	)
+	if got := EncodeBitmapCodecs(); !bytes.Equal(got, want) {
+		t.Errorf("codec list %x, want %x", got, want)
 	}
 }
 
