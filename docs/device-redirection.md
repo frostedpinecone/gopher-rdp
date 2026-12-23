@@ -31,9 +31,11 @@ or delete it through that open file. The check and the operation are
 separate steps, so avoid changing the same files on both sides at once.
 
 Programs on the remote computer can open a file for themselves alone, or
-only let others read it, and the client refuses opens that conflict. This
-covers one session and one `drive` entry: programs on your computer and
-other sessions can still open the file.
+only let others read it, and the client refuses opens that conflict. It
+also refuses conflicting locks on parts of a file. It does not check reads
+and writes against those locks, so they protect only programs that use
+them. Both cover one session and one `drive` entry: programs on your
+computer and other sessions can still open and change the file.
 
 ## Browser media
 

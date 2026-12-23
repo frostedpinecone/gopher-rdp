@@ -130,6 +130,9 @@ const (
 	StatusObjectNameCollision  uint32 = 0xC0000035
 	StatusNoSuchFile           uint32 = 0xC000000F
 	StatusSharingViolation     uint32 = 0xC0000043
+	StatusLockNotGranted       uint32 = 0xC0000055
+	StatusRangeNotLocked       uint32 = 0xC000007E
+	StatusInvalidLockRange     uint32 = 0xC00001A1
 	StatusNotADirectory        uint32 = 0xC0000103
 	StatusFileIsADirectory     uint32 = 0xC00000BA
 	StatusNotSupported         uint32 = 0xC00000BB
@@ -144,13 +147,14 @@ const (
 	StatusTooManyOpenedFiles   uint32 = 0xC000011F
 )
 
-// NTSTATUS codes for port writes that never reach the port.
+// NTSTATUS codes for requests that wait in the client.
 const (
 	// StatusCancelled answers a port's reads and writes that an abort
-	// ended, and a write queued before its port closed.
+	// ended, a write queued before its port closed, and a lock request
+	// whose file closed while it waited.
 	StatusCancelled uint32 = 0xC0000120
 	// StatusInsufficientResources answers a write its port's queue has
-	// no room for.
+	// no room for, and a lock request past a drive's limits.
 	StatusInsufficientResources uint32 = 0xC000009A
 )
 

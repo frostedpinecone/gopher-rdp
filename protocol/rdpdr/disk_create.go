@@ -238,8 +238,8 @@ func (d *DiskDevice) openWritable(path string, flags int, info uint8) (*os.File,
 }
 
 // handleClose processes IRP_MJ_CLOSE, deleting a file marked for
-// deletion if it is still at its path. DR_CLOSE_RSP carries 5 bytes of
-// padding.
+// deletion if it is still at its path, and releasing its locks.
+// DR_CLOSE_RSP carries 5 bytes of padding.
 func (d *DiskDevice) handleClose(h *Handler, req *IORequest) {
 	d.mu.Lock()
 	of, ok := d.files[req.FileID]
@@ -256,6 +256,7 @@ func (d *DiskDevice) handleClose(h *Handler, req *IORequest) {
 			slog.String("path", of.path),
 			slog.Bool("deleteOnClose", of.deleteOnClose),
 			slog.Int("fileID", int(req.FileID)))
+		d.releaseLocks(of)
 	}
 	replyZeroed(h, req, StatusSuccess, lengthAndPadding)
 }

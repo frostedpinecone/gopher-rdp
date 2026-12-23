@@ -123,7 +123,7 @@ func TestDriveErrorReplyFields(t *testing.T) {
 		{"unknown set class", false, IrpSetInfo, 0, 1, infoReq(99, []byte{1, 2, 3}), StatusNotSupported, le32(3)},
 		{"directory of an unknown file", false, IrpDirControl, IrpMnQueryDir, 99, dirReq(FileNamesInformation, true, `\*`), StatusNoSuchFile, make([]byte, 5)},
 		{"short directory query", false, IrpDirControl, IrpMnQueryDir, 1, make([]byte, 8), StatusInvalidParameter, make([]byte, 5)},
-		{"lock", false, IrpLockControl, 0, 1, make([]byte, 32), StatusSuccess, make([]byte, 5)},
+		{"lock operation zero", false, IrpLockControl, 0, 1, make([]byte, 32), StatusInvalidParameter, make([]byte, 5)},
 		{"short create", false, IrpCreate, 0, 0, make([]byte, 8), StatusInvalidParameter, make([]byte, 5)},
 	}
 	for _, tt := range tests {

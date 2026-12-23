@@ -50,6 +50,9 @@ type DiskDevice struct {
 	files   map[uint32]*openFile
 	nextID  uint32
 	readBuf []byte // reusable read buffer (avoids per-read allocation)
+
+	locks     []byteLock    // the locked ranges of every open file
+	lockWaits []lockRequest // lock requests waiting for a range, oldest first
 }
 
 // openFile tracks an open file handle.
@@ -103,8 +106,7 @@ func (d *DiskDevice) HandleIRP(h *Handler, req *IORequest) {
 			h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusNotSupported, nil)
 		}
 	case IrpLockControl:
-		// DR_DRIVE_LOCK_RSP: 5 bytes of padding (MS-RDPEFS 2.2.3.4.12).
-		replyZeroed(h, req, StatusSuccess, lengthAndPadding)
+		d.handleLock(h, req)
 	case IrpDeviceControl:
 		d.handleDeviceControl(h, req)
 	default:
@@ -147,11 +149,13 @@ func NewDiskDevice(id uint32, name, localPath string, readOnly bool, log *slog.L
 	}
 }
 
-// Close releases the root and any outstanding file handles, logging the
-// handles that fail to close.
+// Close releases the root and any outstanding file handles with their
+// locks, logging the handles that fail to close. The session is over, so
+// lock requests still waiting get no answer.
 func (d *DiskDevice) Close() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.locks, d.lockWaits = nil, nil
 	for id, of := range d.files {
 		d.closeFile(of)
 		delete(d.files, id)

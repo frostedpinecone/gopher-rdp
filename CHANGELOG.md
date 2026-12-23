@@ -795,6 +795,9 @@
 - Shared folders honor exclusive opens. A program on the remote computer
   that opens a file for itself, or only lets others read it, no longer has
   another one writing to it.
+- Shared folders keep track of file locks and refuse conflicting ones.
+  Every lock used to succeed, so two programs on the remote computer could
+  both hold the same part of a file. A program can also wait for a lock.
 - Creating a file from Windows Explorer's New menu in a shared folder no
   longer reports error 0x80070032 ("The request is not supported").
 - Canceling a serial port read or write on Linux no longer discards

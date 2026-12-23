@@ -17,11 +17,11 @@
   },
   {
     "name": "Send the lock reply without padding",
-    "file": "protocol/rdpdr/disk.go",
+    "file": "protocol/rdpdr/disk_lock.go",
     "package": "./protocol/rdpdr",
     "run": "^TestDriveErrorReplyFields$",
-    "old": "\tcase IrpLockControl:\n\t\t// DR_DRIVE_LOCK_RSP: 5 bytes of padding (MS-RDPEFS 2.2.3.4.12).\n\t\treplyZeroed(h, req, StatusSuccess, lengthAndPadding)",
-    "new": "\tcase IrpLockControl:\n\t\t// DR_DRIVE_LOCK_RSP: 5 bytes of padding (MS-RDPEFS 2.2.3.4.12).\n\t\treplyZeroed(h, req, StatusSuccess, 0)"
+    "old": "replyZeroed(h, req, status, lengthAndPadding)\n\t\treturn\n\t}\n\tof, ok :=",
+    "new": "replyZeroed(h, req, status, 0)\n\t\treturn\n\t}\n\tof, ok :="
   },
   {
     "name": "Report every read error as end of file",
@@ -574,5 +574,269 @@
     "run": "^TestDriveSetAllocation$",
     "old": "size > math.MaxInt64 || clusters > math.MaxInt64 {",
     "new": "size > math.MaxInt64 {"
+  },
+  {
+    "name": "Grant every lock",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockConflicts$",
+    "old": "if slices.ContainsFunc(d.locks, l.conflicts) {",
+    "new": "if false && slices.ContainsFunc(d.locks, l.conflicts) {"
+  },
+  {
+    "name": "Let an empty range at offset 0 conflict",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockConflicts$",
+    "old": "if r == (byteRange{}) || other == (byteRange{}) {",
+    "new": "if false {"
+  },
+  {
+    "name": "Miss a lock that meets the held one's last byte",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockConflicts$",
+    "old": "r.offset <= other.offset+other.length-1 &&",
+    "new": "r.offset < other.offset+other.length-1 &&"
+  },
+  {
+    "name": "Miss a lock that meets the held one's first byte",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockConflicts$",
+    "old": "r.offset+r.length-1 >= other.offset",
+    "new": "r.offset+r.length-1 > other.offset"
+  },
+  {
+    "name": "Count the byte after a lock as locked",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockConflicts$",
+    "old": "r.offset <= other.offset+other.length-1 &&",
+    "new": "r.offset <= other.offset+other.length &&"
+  },
+  {
+    "name": "Count the byte before a lock as locked",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockConflicts$",
+    "old": "r.offset+r.length-1 >= other.offset",
+    "new": "r.offset+r.length >= other.offset"
+  },
+  {
+    "name": "Let shared locks exclude each other",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockConflicts$",
+    "old": "!l.exclusive && (!held.exclusive || l.owner == held.owner)",
+    "new": "!l.exclusive && held.exclusive && l.owner == held.owner"
+  },
+  {
+    "name": "Refuse a handle's shared lock over its exclusive one",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockConflicts$",
+    "old": "(!held.exclusive || l.owner == held.owner)",
+    "new": "!held.exclusive"
+  },
+  {
+    "name": "Grant a shared lock over another handle's exclusive one",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockConflicts$",
+    "old": "!l.exclusive && (!held.exclusive || l.owner == held.owner)",
+    "new": "!l.exclusive"
+  },
+  {
+    "name": "Lock every file at once",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockConflicts$",
+    "old": "return l.owner == held.owner || os.SameFile(l.owner.id, held.owner.id)",
+    "new": "return true || os.SameFile(l.owner.id, held.owner.id)"
+  },
+  {
+    "name": "Compare locks only within a handle",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockConflicts$",
+    "old": "return l.owner == held.owner || os.SameFile(l.owner.id, held.owner.id)",
+    "new": "return l.owner == held.owner || false && os.SameFile(l.owner.id, held.owner.id)"
+  },
+  {
+    "name": "Accept lock operation 1",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockRequests$",
+    "old": "lr.operation < lockShared ||",
+    "new": "lr.operation < 1 ||"
+  },
+  {
+    "name": "Accept lock operation 6",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockRequests$",
+    "old": "lr.operation > unlockMultiple ||",
+    "new": "lr.operation > 6 ||"
+  },
+  {
+    "name": "Accept a lock request without ranges",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockRequests$",
+    "old": "count == 0 ||",
+    "new": "false ||"
+  },
+  {
+    "name": "Accept a range past the last offset",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockRequests$",
+    "old": "if r.length != 0 && r.offset+r.length-1 < r.offset {",
+    "new": "if false {"
+  },
+  {
+    "name": "Lock a directory",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockRequests$",
+    "old": "if of.id.IsDir() {",
+    "new": "if false && of.id.IsDir() {"
+  },
+  {
+    "name": "Accept any number of ranges",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockRequests$",
+    "old": "\tif count > maxLocks {",
+    "new": "\tif false && count > maxLocks {"
+  },
+  {
+    "name": "Report an unlock of a free range as success",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveUnlock$",
+    "old": "\t\t\tstatus = StatusRangeNotLocked\n",
+    "new": ""
+  },
+  {
+    "name": "Stop an unlock at the first free range",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveUnlock$",
+    "old": "\t\t\tstatus = StatusRangeNotLocked\n\t\t\tcontinue\n",
+    "new": "\t\t\tstatus = StatusRangeNotLocked\n\t\t\tbreak\n"
+  },
+  {
+    "name": "Keep part of a refused request",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveUnlock$",
+    "old": "\t\t\tclear(d.locks[before:])\n\t\t\td.locks = d.locks[:before]\n",
+    "new": "\t\t\t_ = before\n"
+  },
+  {
+    "name": "Release the shared lock first",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveUnlock$",
+    "old": "slices.Index(d.locks, byteLock{byteRange: r, owner: lr.owner, exclusive: true})",
+    "new": "slices.Index(d.locks, byteLock{byteRange: r, owner: lr.owner})"
+  },
+  {
+    "name": "Keep the locks of a closed file",
+    "file": "protocol/rdpdr/disk_create.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockIdentity$",
+    "old": "\t\td.releaseLocks(of)\n",
+    "new": ""
+  },
+  {
+    "name": "Refuse instead of waiting",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockWaits$",
+    "old": "failNow: le.Uint32(p[4:8])&1 != 0}",
+    "new": "failNow: true}"
+  },
+  {
+    "name": "Read the F bit as MS-RDPEFS describes it",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveUnlock$",
+    "old": "failNow: le.Uint32(p[4:8])&1 != 0}",
+    "new": "failNow: le.Uint32(p[4:8])&1 == 0}"
+  },
+  {
+    "name": "Wait without being asked",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveUnlock$",
+    "old": "case lr.failNow || lr.conflictsWithItself():",
+    "new": "case lr.conflictsWithItself():"
+  },
+  {
+    "name": "Wait for a request's own ranges",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockWaits$",
+    "old": "case lr.failNow || lr.conflictsWithItself():",
+    "new": "case lr.failNow:"
+  },
+  {
+    "name": "Grant nothing after an unlock",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockWaits$",
+    "old": "lengthAndPadding)\n\t\td.grantWaiting()\n",
+    "new": "lengthAndPadding)\n"
+  },
+  {
+    "name": "Grant nothing after a close",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockWaits$",
+    "old": "\td.answerLocks(cancelled, StatusCancelled)\n\td.grantWaiting()\n",
+    "new": "\td.answerLocks(cancelled, StatusCancelled)\n"
+  },
+  {
+    "name": "Leave the waits of a closed file unanswered",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockWaits$",
+    "old": "\td.answerLocks(cancelled, StatusCancelled)\n",
+    "new": ""
+  },
+  {
+    "name": "Keep locks past the session",
+    "file": "protocol/rdpdr/disk.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockWaits$",
+    "old": "\td.locks, d.lockWaits = nil, nil\n",
+    "new": ""
+  },
+  {
+    "name": "Lock past the limit",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockLimits$",
+    "old": "case held+len(lr.ranges) > maxLocks:",
+    "new": "case false:"
+  },
+  {
+    "name": "Leave the waiting ranges out of the limit",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockLimits$",
+    "old": "\t\theld += len(d.lockWaits[i].ranges)\n",
+    "new": "\t\theld += 0 * len(d.lockWaits[i].ranges)\n"
+  },
+  {
+    "name": "Wait past the limit",
+    "file": "protocol/rdpdr/disk_lock.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveLockLimits$",
+    "old": "case len(d.lockWaits) >= maxLockWaits:",
+    "new": "case false:"
   }
 ]
