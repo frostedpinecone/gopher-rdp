@@ -848,6 +848,8 @@
   missing, and leave the file alone. A write saved what had arrived and
   reported success, and a request to cancel a deletion could delete the
   file instead.
+- Serial and parallel ports refuse a write that arrives with part of its
+  data missing. They sent the device what had arrived.
 
 ## Inherited upstream history
 

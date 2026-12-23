@@ -201,20 +201,17 @@ func (p *port) read(h *Handler, req *IORequest, readFn func(ph portHandle, buf [
 }
 
 // write answers IRP_MJ_WRITE: DR_WRITE_REQ's Length, Offset, 20 bytes of
-// padding and the data (MS-RDPEFS 2.2.1.4.4). It queues a copy of at
-// most Length bytes of the data that arrived, which writeFn writes after
-// the writes queued before it, and answers with the number writeFn
-// returns as written. A port can take indefinitely to accept data, and
-// the session's reader must not wait for it.
+// padding and the data (MS-RDPEFS 2.2.1.4.4). It queues a copy of the
+// Length bytes, which writeFn writes after the writes queued before it,
+// and answers with the number writeFn returns as written. When fewer
+// arrived it queues none: a device must not get part of a command. A port
+// can take indefinitely to accept data, and the session's reader must not
+// wait for it.
 func (p *port) write(h *Handler, req *IORequest, writeFn func(ph portHandle, data []byte) (int, uint32)) {
-	if len(req.Payload) < 32 {
+	data, ok := requestData(req.Payload, 0)
+	if !ok {
 		replyZeroed(h, req, StatusInvalidParameter, lengthAndPadding)
 		return
-	}
-	length := binary.LittleEndian.Uint32(req.Payload[0:4])
-	data := req.Payload[32:]
-	if int64(length) < int64(len(data)) {
-		data = data[:length]
 	}
 	w := queuedWrite{h: h, deviceID: req.DeviceID, completion: req.CompletionID, data: slices.Clone(data), write: writeFn}
 	if status := p.queueWrite(w, false); status != StatusSuccess {

@@ -90,6 +90,36 @@ func TestPortErrorReplies(t *testing.T) {
 	}
 }
 
+// TestPortIncompleteWrites cuts a write short at every length, and declares
+// more data than any message holds. Each must fail with nothing written, so
+// that the far end first gets the complete writes that follow, without the
+// surplus of the second.
+func TestPortIncompleteWrites(t *testing.T) {
+	for _, serial := range []bool{true, false} {
+		ph := newPortHarness(t, serial)
+		ph.open()
+		whole := writeReq(0, []byte("abc"))
+		incomplete := make([][]byte, 0, 1+len(whole))
+		for n := range whole {
+			incomplete = append(incomplete, whole[:n])
+		}
+		incomplete = append(incomplete, slices.Concat(le32(1<<32-1), whole[4:]))
+		for _, req := range incomplete {
+			if status, out := ph.request(IrpWrite, req); status != StatusInvalidParameter || !bytes.Equal(out, make([]byte, 5)) {
+				t.Errorf("serial %v, request %x: status %#x, output %x", serial, req, status, out)
+			}
+		}
+		for _, req := range [][]byte{writeReq(0, []byte("1")), slices.Concat(le32(1), make([]byte, 28), []byte("2xy"))} {
+			if status, out := ph.request(IrpWrite, req); status != StatusSuccess || !bytes.Equal(out, append(le32(1), 0)) {
+				t.Errorf("serial %v, complete write: status %#x, output %x", serial, status, out)
+			}
+		}
+		if got := ph.drain(); string(got) != "12" {
+			t.Errorf("serial %v: the far end got %q, want 12", serial, got)
+		}
+	}
+}
+
 // TestSerialModemLineErrors checks that setting a modem line the port
 // does not have fails instead of reporting success: a pseudo-terminal
 // has no DTR or RTS.

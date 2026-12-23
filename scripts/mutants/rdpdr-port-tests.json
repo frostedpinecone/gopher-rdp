@@ -25,11 +25,11 @@
   },
   {
     "name": "Write all of a port write's data",
-    "file": "protocol/rdpdr/port.go",
+    "file": "protocol/rdpdr/disk.go",
     "package": "./protocol/rdpdr",
-    "run": "^TestPortIO$",
-    "old": "if int64(length) < int64(len(data)) {",
-    "new": "if false && int64(length) < int64(len(data)) {"
+    "run": "^(TestPortIO|TestPortIncompleteWrites)$",
+    "old": "\treturn data[:length], true",
+    "new": "\treturn data, true"
   },
   {
     "name": "Open a port again while it is open",
@@ -638,5 +638,21 @@
     "run": "^TestSerialAbortBeforeStart$",
     "old": "\tif ph.writeCancels != s.writeCancels {\n\t\treturn StatusCancelled",
     "new": "\tif false && ph.writeCancels != s.writeCancels {\n\t\treturn StatusCancelled"
+  },
+  {
+    "name": "Queue a port write with missing data",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortIncompleteWrites$",
+    "old": "\tdata, ok := requestData(req.Payload, 0)\n\tif !ok {",
+    "new": "\tdata, ok := requestData(req.Payload, 0)\n\tif false && !ok {"
+  },
+  {
+    "name": "Write the data that arrived of a short port write",
+    "file": "protocol/rdpdr/disk.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortIncompleteWrites$",
+    "old": "\tif int64(length) > int64(len(data)) {\n\t\treturn nil, false\n\t}",
+    "new": "\tif int64(length) > int64(len(data)) {\n\t\treturn data, true\n\t}"
   }
 ]
