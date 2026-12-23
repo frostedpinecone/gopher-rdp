@@ -177,7 +177,10 @@ func TestBrokerRetry(t *testing.T) {
 	}
 	proxy.Set(rdptest.ProxyRefuse)
 	retry()
-	if e := expectDialogs(t, s, dialogEnded, reasonNoSession, true).Ending; e.Title != "Could not connect" || !strings.Contains(e.Detail, "EOF") {
+	// The proxy closes the connection, which the client sees as its end or,
+	// if it was still sending, as a reset.
+	if e := expectDialogs(t, s, dialogEnded, reasonNoSession, true).Ending; e.Title != "Could not connect" ||
+		!strings.Contains(e.Detail, "EOF") && !strings.Contains(e.Detail, "connection reset") {
 		t.Errorf("ending %+v", e)
 	}
 	proxy.Set(rdptest.ProxyForward)
