@@ -399,6 +399,7 @@ func (c *Client) negotiateX224(requestedProtos uint32) error {
 		RequestedProtos: requestedProtos,
 	}
 
+	c.requestedProtocols = requestedProtos
 	crBytes := cr.Encode()
 	if err := c.tpktConn.Write(crBytes); err != nil {
 		return fmt.Errorf("failed to send X.224 CR: %w", err)

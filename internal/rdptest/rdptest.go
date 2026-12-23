@@ -127,14 +127,29 @@ func perLength(n int) []byte {
 	return binary.BigEndian.AppendUint16(nil, 0x8000|u16(n))
 }
 
+// ServerCore builds the Server Core Data block (MS-RDPBCGR 2.2.1.4.2)
+// with the given optional fields: clientRequestedProtocols, then
+// earlyCapabilityFlags.
+func ServerCore(optional ...uint32) []byte {
+	core := binary.LittleEndian.AppendUint16(nil, mcs.ServerCoreDataType)
+	core = binary.LittleEndian.AppendUint16(core, u16(8+4*len(optional)))
+	core = binary.LittleEndian.AppendUint32(core, mcs.VersionRDP5)
+	for _, field := range optional {
+		core = binary.LittleEndian.AppendUint32(core, field)
+	}
+	return core
+}
+
 // ConnectResponse builds an MCS Connect Response with the given result
 // whose server network data assigns IDs from [FirstChannel] to n static
-// channels.
+// channels. It reports no requested security protocols.
 func ConnectResponse(result, n int) []byte {
-	core := binary.LittleEndian.AppendUint16(nil, mcs.ServerCoreDataType)
-	core = binary.LittleEndian.AppendUint16(core, 16)
-	core = binary.LittleEndian.AppendUint32(core, mcs.VersionRDP5)
-	core = append(core, make([]byte, 8)...)
+	return ConnectResponseCore(ServerCore(0, 0), result, n)
+}
+
+// ConnectResponseCore is [ConnectResponse] with core as its first block,
+// from [ServerCore] or nil to leave it out.
+func ConnectResponseCore(core []byte, result, n int) []byte {
 	security := binary.LittleEndian.AppendUint16(nil, mcs.ServerSecurityDataType)
 	security = binary.LittleEndian.AppendUint16(security, 12)
 	security = append(security, make([]byte, 8)...)
@@ -361,14 +376,18 @@ func handshake(conn net.Conn, cert tls.Certificate, demand []byte) (*tls.Conn, [
 	if err := conn.SetDeadline(time.Now().Add(handshakeTime)); err != nil {
 		return nil, nil, err
 	}
-	if _, err := ReadTPKT(conn); err != nil {
+	request, err := ReadTPKT(conn)
+	if err != nil {
 		return nil, nil, fmt.Errorf("rdptest: X.224 request: %w", err)
+	}
+	if len(request) < 4 {
+		return nil, nil, fmt.Errorf("rdptest: X.224 request of %d bytes", len(request))
 	}
 	if _, err := conn.Write(ConfirmTLS()); err != nil {
 		return nil, nil, err
 	}
 	server := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
-	connectInitial, err := connectMCS(server)
+	connectInitial, err := connectMCS(server, binary.LittleEndian.Uint32(request[len(request)-4:]))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -390,8 +409,9 @@ func handshake(conn net.Conn, cert tls.Certificate, demand []byte) (*tls.Conn, [
 
 // connectMCS answers the Connect Initial, Erect Domain, Attach User and
 // every Channel Join Request, and returns the Connect Initial. The user
-// channel follows the static ones.
-func connectMCS(server *tls.Conn) ([]byte, error) {
+// channel follows the static ones. The response repeats requested, the
+// protocols of the X.224 request.
+func connectMCS(server *tls.Conn, requested uint32) ([]byte, error) {
 	connectInitial, err := ReadTPKT(server)
 	if err != nil {
 		return nil, fmt.Errorf("rdptest: Connect Initial: %w", err)
@@ -401,7 +421,7 @@ func connectMCS(server *tls.Conn) ([]byte, error) {
 		return nil, err
 	}
 	user := binary.BigEndian.AppendUint16([]byte{0x2e, 0}, u16(3+n)) // user ID 1004+n, as an offset from 1001
-	if err := exchange(server, 0, ConnectResponse(0, n)); err != nil {
+	if err := exchange(server, 0, ConnectResponseCore(ServerCore(requested, 0), 0, n)); err != nil {
 		return nil, err
 	}
 	if err := exchange(server, 2, DataTPDU(user)); err != nil { // after Erect Domain and Attach User

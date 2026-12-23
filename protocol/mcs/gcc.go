@@ -405,7 +405,8 @@ func DecodeServerData(log *slog.Logger, data []byte) (*ServerCoreData, *ServerSe
 	}
 
 	if core != nil {
-		log.LogAttrs(context.Background(), slog.LevelDebug, "GCC server core", util.Hex8("version", core.Version), util.Hex8("earlyCapFlags", core.EarlyCapabilityFlags))
+		log.LogAttrs(context.Background(), slog.LevelDebug, "GCC server core", util.Hex8("version", core.Version),
+			util.Hex8("clientRequestedProtocols", core.ClientRequestedProto), util.Hex8("earlyCapFlags", core.EarlyCapabilityFlags))
 	}
 	if sec != nil {
 		log.LogAttrs(context.Background(), slog.LevelDebug, "GCC server security", util.Hex8("encMethod", sec.EncryptionMethod), util.Hex8("encLevel", sec.EncryptionLevel))

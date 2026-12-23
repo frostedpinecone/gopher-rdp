@@ -33,6 +33,14 @@ Without `RequireTLS`, `RequireNLA` or a verifier, a server can choose that
 mode or refuse the others until the client asks for it. `RequireTLS` alone
 accepts any certificate.
 
+Someone on the way can also remove NLA from the client's first request,
+which nothing protects. The server repeats the request it received once TLS
+is on, and the client logs a warning when that differs:
+`the server received another security request than the client sent`. It
+still connects. Take the warning as a hint, not as protection: refusing the
+first request, or answering in the server's place, raises none. `RequireNLA`
+refuses a connection without NLA in either case.
+
 Requiring NLA alone does not validate the certificate. Applications that
 require both should require NLA and validate the certificate against their
 trusted roots and intended hostname. See the [TLS connection code](../connect.go)

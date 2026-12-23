@@ -113,6 +113,7 @@ type Client struct {
 	writeMu     sync.Mutex // serializes all outgoing writes
 
 	// Negotiated parameters
+	requestedProtocols uint32 // in the last Connection Request
 	selectedProtocol   uint32
 	extendedClientData bool
 	tlsMinVersion      uint16        // override for TLS version probing; 0 = default

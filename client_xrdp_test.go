@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"image/color"
 	"image/png"
+	"net"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -338,4 +340,11 @@ func TestXrdpRequireTLS(t *testing.T) {
 	if _, err := connect(false); err != nil {
 		t.Errorf("control in the old mode: %v", err)
 	}
+}
+
+// TestXrdpRequestedProtocols checks that xrdp repeats the client's security
+// request, and that the client warns when it was changed on the way to it.
+func TestXrdpRequestedProtocols(t *testing.T) {
+	s := xrdptest.Start(t)
+	checkRequestWarnings(t, net.JoinHostPort(s.Host, strconv.Itoa(s.Port)), xrdptest.User, s.Password)
 }

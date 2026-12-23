@@ -89,6 +89,7 @@ func newLiveSession(t *testing.T) *liveSession {
 	c.conn, c.tpktConn = clientSide, tpkt.NewConn(clientSide, discardLogger)
 	c.tlsConn = tls.Client(clientSide, &tls.Config{ServerName: "example.invalid", MinVersion: tls.VersionTLS12})
 	c.crypto = &sec.RDPCrypto{}
+	c.requestedProtocols = 3
 	c.selectedProtocol, c.tlsMinVersion, c.tlsMaxVersion, c.credsspVersion = 2, tls.VersionTLS12, tls.VersionTLS13, 6
 	c.extendedClientData = true
 	c.userChannelID, c.ioChannelID = 1007, 1003
@@ -198,6 +199,7 @@ func TestResetForReconnect(t *testing.T) {
 		for name, cleared := range map[string]bool{
 			"transport":            c.conn == nil && c.tlsConn == nil && c.tpktConn == nil && c.crypto == nil,
 			"protocol":             c.selectedProtocol == 0 && c.tlsMinVersion == 0 && c.tlsMaxVersion == 0 && c.credsspVersion == 0,
+			"requested protocols":  c.requestedProtocols == 0,
 			"extended client data": !c.extendedClientData,
 			"user channel":         c.userChannelID == 0, "I/O channel": c.ioChannelID == 0,
 			"channel IDs": c.channelIDs == nil, "channel names": c.channelNames == nil,

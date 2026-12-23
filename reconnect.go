@@ -79,6 +79,7 @@ func (c *Client) clearConnection() {
 	c.channelOpts = nil
 	c.writeMu.Unlock()
 
+	c.requestedProtocols = 0
 	c.selectedProtocol = 0
 	c.extendedClientData = false
 	c.tlsMinVersion = 0

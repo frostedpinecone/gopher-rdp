@@ -350,5 +350,69 @@
     "run": "^TestReconnectRefusal$/^no_TLS$",
     "old": "if errors.Is(err, errCertificateRejected) || errors.Is(err, errTLSRequired) {",
     "new": "if errors.Is(err, errCertificateRejected) {"
+  },
+  {
+    "name": "Never compare the security request that the server repeats",
+    "file": "mcs.go",
+    "package": ".",
+    "run": "^(TestRequestedProtocols|TestChangedSecurityRequest)$",
+    "old": "\tc.checkRequestedProtocols(core)\n",
+    "new": ""
+  },
+  {
+    "name": "Warn about the security request in the old mode",
+    "file": "mcs.go",
+    "package": ".",
+    "run": "^TestRequestedProtocols$",
+    "old": "if c.selectedProtocol == x224.ProtocolRDP || received ==",
+    "new": "if false && c.selectedProtocol == x224.ProtocolRDP || received =="
+  },
+  {
+    "name": "Accept added protocols in the repeated security request",
+    "file": "mcs.go",
+    "package": ".",
+    "run": "^TestRequestedProtocols$",
+    "old": "received == c.requestedProtocols {",
+    "new": "received&c.requestedProtocols == c.requestedProtocols {"
+  },
+  {
+    "name": "Accept a server that repeats no security request",
+    "file": "mcs.go",
+    "package": ".",
+    "run": "^TestRequestedProtocols$",
+    "old": "received == c.requestedProtocols {",
+    "new": "received == 0 || received == c.requestedProtocols {"
+  },
+  {
+    "name": "Accept a server without core data",
+    "file": "mcs.go",
+    "package": ".",
+    "run": "^TestRequestedProtocols$",
+    "old": "\tif core != nil {\n\t\treceived = core.ClientRequestedProto\n\t}",
+    "new": "\tif core == nil {\n\t\treturn\n\t}\n\treceived = core.ClientRequestedProto"
+  },
+  {
+    "name": "Compare the repeated request with the first attempt",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestChangedSecurityRequest$",
+    "old": "\tc.requestedProtocols = requestedProtos\n",
+    "new": "\tif c.requestedProtocols == 0 {\n\t\tc.requestedProtocols = requestedProtos\n\t}\n"
+  },
+  {
+    "name": "Compare the repeated request with the selected protocol",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestChangedSecurityRequest$",
+    "old": "\tc.selectedProtocol = cc.SelectedProto\n",
+    "new": "\tc.selectedProtocol = cc.SelectedProto\n\tc.requestedProtocols = cc.SelectedProto\n"
+  },
+  {
+    "name": "Keep the requested protocols for the next session",
+    "file": "reconnect.go",
+    "package": ".",
+    "run": "^TestResetForReconnect$",
+    "old": "\tc.requestedProtocols = 0\n",
+    "new": ""
   }
 ]

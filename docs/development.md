@@ -155,8 +155,9 @@ and run `xclip`, `xset` and `xsetroot` in the session through
 check drawing, key symbols with the US and Slovenian layouts, Pause,
 the lock keys, the clipboard's text both ways, an image copied in the
 session, the wheel's directions, the back and forward buttons and the
-transparency of a cursor with alpha, and that `RequireTLS` accepts xrdp
-with TLS and refuses it without.
+transparency of a cursor with alpha, that `RequireTLS` accepts xrdp
+with TLS and refuses it without, and that xrdp repeats the client's
+security request.
 The recipe then runs the web viewer's page in headless Chromium and the
 desktop viewer on Xvfb against containers of their own, through the
 page and window tests' launchers
@@ -440,6 +441,8 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   every failed attempt closes its connection. The
   [tests of required TLS](../client_require_tls_test.go) check that
   nothing follows the request to a server that avoids TLS. The
+  [tests of changed requests](../client_requested_protocols_test.go)
+  remove NLA on the way to the server and expect a warning. The
   [monitor tests](../client_layout_test.go) redial without a session
   reset and check which peers receive a layout. The
   [fake server](../client_connect_test.go) runs on a loopback port. The
