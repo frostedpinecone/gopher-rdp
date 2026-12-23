@@ -20,7 +20,6 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
-	"github.com/hajimehoshi/ebiten/v2/vector"
 )
 
 // keyEntry is the scancode a viewer key sends and whether it is an
@@ -617,7 +616,11 @@ func (g *game) Update() error {
 	}
 	if inDialog {
 		g.clip.focusChanged(false)
-		return g.updateDialog(time.Now())
+		action, err := g.view.update(&g.dialog, time.Now())
+		if err != nil {
+			return err
+		}
+		return g.apply(action)
 	}
 	g.view.setCursor(ebiten.CursorShapeDefault)
 	focused := ebiten.IsFocused()
@@ -651,49 +654,9 @@ func (g *game) Update() error {
 // disconnect ends the session, or the retry that is to replace it, for the
 // shortcut.
 func (g *game) disconnect() {
-	if g.window == nil || !g.window.cancel(display.ErrDisconnectShortcut) {
+	if g.window == nil || !g.window.retries.cancel(display.ErrDisconnectShortcut) {
 		_ = g.client.CloseWithCause(display.ErrDisconnectShortcut)
 	}
-}
-
-// updateDialog applies this tick's keys and clicks to the dialog, once
-// the window shows it, and carries out what the dialog asks for.
-func (g *game) updateDialog(now time.Time) error {
-	if g.view.err != nil {
-		return g.view.err
-	}
-	if _, shown := g.dialog.content(now); !shown {
-		return nil
-	}
-	action := dialogActionNone
-	note := func(a dialogAction) {
-		if action == dialogActionNone {
-			action = a
-		}
-	}
-	for _, k := range dialogKeys {
-		if !inpututil.IsKeyJustPressed(k.key) {
-			continue
-		}
-		key := k.action
-		if shiftPressed() {
-			key = shifted(key)
-		}
-		note(g.dialog.press(key, now))
-	}
-	i, onButton := g.view.layout.hit(image.Pt(ebiten.CursorPosition()))
-	if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) {
-		g.dialog.mouseDown(i, onButton)
-	}
-	if inpututil.IsMouseButtonJustReleased(ebiten.MouseButtonLeft) {
-		note(g.dialog.mouseUp(i, onButton))
-	}
-	shape := ebiten.CursorShapeDefault
-	if onButton {
-		shape = ebiten.CursorShapePointer
-	}
-	g.view.setCursor(shape)
-	return g.apply(action)
 }
 
 // apply carries out a dialog's action. Cancel stops the reconnect and
@@ -703,7 +666,7 @@ func (g *game) apply(a dialogAction) error {
 	switch a {
 	case dialogActionCancel:
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "reconnect canceled")
-		if g.window != nil && g.window.cancel(display.ErrReconnectCanceled) {
+		if g.window != nil && g.window.retries.cancel(display.ErrReconnectCanceled) {
 			g.window.retries.failed(display.ErrReconnectCanceled)
 			g.dialog.connectFailed(display.ErrReconnectCanceled, true, time.Now())
 			return nil
@@ -750,25 +713,13 @@ func (g *game) Draw(screen *ebiten.Image) {
 	defer g.mu.Unlock()
 	screen.DrawImage(g.screen, nil)
 	if g.dialog.active() {
-		// The session's pointer may have hidden the system one.
-		ebiten.SetCursorMode(ebiten.CursorModeVisible)
-		g.drawDialog(screen, time.Now())
+		g.view.cover(screen, &g.dialog, g.viewScale, true, time.Now())
 		return
 	}
 	g.cursorMu.Lock()
 	current := g.cursor
 	g.cursorMu.Unlock()
 	current.draw(screen)
-}
-
-// drawDialog dims the session's last frame and draws the dialog over
-// it, once the window shows the dialog.
-func (g *game) drawDialog(screen *ebiten.Image, now time.Time) {
-	b := screen.Bounds()
-	vector.FillRect(screen, 0, 0, float32(b.Dx()), float32(b.Dy()), dialogDim, false)
-	if c, shown := g.dialog.content(now); shown {
-		g.view.draw(screen, &c, g.viewScale)
-	}
 }
 
 // DrawFinalScreen scales the offscreen buffer to the physical screen:

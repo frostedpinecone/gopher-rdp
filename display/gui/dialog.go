@@ -3,7 +3,6 @@
 package gui
 
 import (
-	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -16,6 +15,8 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/display"
 
 	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/inpututil"
+	"github.com/hajimehoshi/ebiten/v2/vector"
 	"golang.org/x/image/font"
 )
 
@@ -111,14 +112,12 @@ type sessionDialog struct {
 	attempt rdp.ReconnectAttempt
 	// dialAt is when that attempt dials.
 	dialAt time.Time
-	// cause is why the session ended, or why Retry could not connect
-	// when failed is set.
+	// cause is why the session ended or Retry could not connect, and
+	// ending says it. A window that only hears of the end has no cause.
 	cause  error
-	failed bool
-	// retries is whether the viewer can connect again, and final is set
-	// when Retry failed in a way that connecting again cannot help.
+	ending display.Ending
+	// retries is whether the viewer can connect again.
 	retries bool
-	final   bool
 	// keysAt is when the dialog starts to take keys.
 	keysAt time.Time
 	// focus is the index of the focused button, when focused is set.
@@ -153,6 +152,11 @@ func (d *sessionDialog) reconnecting(now time.Time) {
 	if d.over() {
 		return
 	}
+	d.start(now)
+}
+
+// start shows the dialog of a reconnect that began at now. mu is held.
+func (d *sessionDialog) start(now time.Time) {
 	d.kind, d.since = dialogReconnecting, now
 	d.attempt, d.dialAt = rdp.ReconnectAttempt{}, time.Time{}
 	d.focused, d.pressing = false, false
@@ -201,13 +205,14 @@ func (d *sessionDialog) ended(cause error, now time.Time) {
 	if d.over() {
 		return
 	}
-	d.show(cause, now)
+	d.cause = cause
+	d.show(display.SessionEnding(cause), now)
 }
 
 // show shows the dialog about an ended session, with the default button
 // focused. mu is held.
-func (d *sessionDialog) show(cause error, now time.Time) {
-	d.kind, d.cause, d.keysAt = dialogEnded, cause, now.Add(dialogKeyGrace)
+func (d *sessionDialog) show(e display.Ending, now time.Time) {
+	d.kind, d.ending, d.keysAt = dialogEnded, e, now.Add(dialogKeyGrace)
 	d.focus, d.focused, d.pressing = len(d.buttons())-1, true, false
 }
 
@@ -227,6 +232,11 @@ func (d *sessionDialog) allowRetry() {
 func (d *sessionDialog) connecting() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.connect()
+}
+
+// connect shows that Retry is connecting. mu is held.
+func (d *sessionDialog) connect() {
 	d.kind, d.focused, d.pressing = dialogConnecting, false, false
 	d.keysAt = time.Time{}
 }
@@ -236,8 +246,10 @@ func (d *sessionDialog) connecting() {
 func (d *sessionDialog) connectFailed(err error, again bool, now time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.failed, d.final = true, !again
-	d.show(err, now)
+	e := display.ConnectEnding(err)
+	e.Retry = e.Retry && again
+	d.cause = err
+	d.show(e, now)
 }
 
 // buttons returns the buttons of the current dialog. mu is held.
@@ -246,7 +258,7 @@ func (d *sessionDialog) buttons() []dialogButton {
 	case dialogReconnecting, dialogConnecting:
 		return connectingButtons
 	case dialogEnded:
-		if d.retries && !d.final && display.CanRetry(d.cause) {
+		if d.retries && d.ending.Retry {
 			return retryButtons
 		}
 		return endedButtons
@@ -353,7 +365,7 @@ func (d *sessionDialog) content(now time.Time) (dialogContent, bool) {
 	case dialogConnecting:
 		c = dialogContent{title: "Connecting", body: []string{"Connecting to the remote computer…"}, mark: formAccent}
 	case dialogEnded:
-		c = endedContent(d.cause, d.failed)
+		c = endedContent(d.ending)
 		c.hasDefault = true
 	}
 	for _, b := range d.buttons() {
@@ -401,23 +413,12 @@ func seconds(d time.Duration) string {
 	return strconv.Itoa(n) + " seconds"
 }
 
-// endedContent says why the session ended, or could not be opened if
-// failed is set, adding the error as the detail unless the user stopped
-// the client.
-func endedContent(cause error, failed bool) dialogContent {
-	c := dialogContent{title: "Disconnected", body: []string{display.EndReason(cause)}, mark: formError}
-	if failed {
-		c.body[0] = display.ConnectReason(cause)
-	}
-	switch {
-	case cause == nil:
-	case errors.Is(cause, display.ErrReconnectCanceled):
+// endedContent says why the session ended or could not be opened, marked as
+// an error unless the user ended it.
+func endedContent(e display.Ending) dialogContent {
+	c := dialogContent{title: e.Title, body: []string{e.Reason}, detail: e.Detail, mark: formError}
+	if e.ByUser {
 		c.mark = formBorder
-	default:
-		if failed {
-			c.title = "Could not connect"
-		}
-		c.detail = display.Sentence(cause.Error())
 	}
 	return c
 }
@@ -544,6 +545,58 @@ type dialogView struct {
 	layout dialogLayout
 	cursor ebiten.CursorShapeType
 	err    error
+}
+
+// update applies this tick's keys and clicks to the dialog d, once the
+// window shows it, and returns what it asks for.
+func (v *dialogView) update(d *sessionDialog, now time.Time) (dialogAction, error) {
+	if v.err != nil {
+		return dialogActionNone, v.err
+	}
+	if _, shown := d.content(now); !shown {
+		return dialogActionNone, nil
+	}
+	action := dialogActionNone
+	note := func(a dialogAction) {
+		if action == dialogActionNone {
+			action = a
+		}
+	}
+	for _, k := range dialogKeys {
+		if !inpututil.IsKeyJustPressed(k.key) {
+			continue
+		}
+		key := k.action
+		if shiftPressed() {
+			key = shifted(key)
+		}
+		note(d.press(key, now))
+	}
+	i, onButton := v.layout.hit(image.Pt(ebiten.CursorPosition()))
+	if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) {
+		d.mouseDown(i, onButton)
+	}
+	if inpututil.IsMouseButtonJustReleased(ebiten.MouseButtonLeft) {
+		note(d.mouseUp(i, onButton))
+	}
+	shape := ebiten.CursorShapeDefault
+	if onButton {
+		shape = ebiten.CursorShapePointer
+	}
+	v.setCursor(shape)
+	return action, nil
+}
+
+// cover dims the session's last frame on screen. If here is set it draws
+// the dialog d over it at the given scale, once the window shows it.
+func (v *dialogView) cover(screen *ebiten.Image, d *sessionDialog, scale float64, here bool, now time.Time) {
+	// The session's pointer may have hidden the system one.
+	ebiten.SetCursorMode(ebiten.CursorModeVisible)
+	b := screen.Bounds()
+	vector.FillRect(screen, 0, 0, float32(b.Dx()), float32(b.Dy()), dialogDim, false)
+	if c, shown := d.content(now); shown && here {
+		v.draw(screen, &c, scale)
+	}
 }
 
 // draw draws c over screen at the given scale and keeps its layout for

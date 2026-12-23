@@ -129,11 +129,11 @@
   },
   {
     "name": "Mark a cancel as an error",
-    "file": "display/web/status.go",
+    "file": "display/disconnect.go",
     "package": "./display/web",
     "run": "^TestTabCancelReconnect$/^one_monitor$/^wait$",
-    "old": "cause == nil || errors.Is(cause, display.ErrReconnectCanceled)",
-    "new": "cause == nil"
+    "old": "e.ByUser = cause == nil || errors.Is(cause, ErrReconnectCanceled)",
+    "new": "e.ByUser = cause == nil"
   },
   {
     "name": "Keep the attempts from the tabs",
@@ -177,10 +177,10 @@
   },
   {
     "name": "Leave the error out of the end",
-    "file": "display/web/status.go",
+    "file": "display/disconnect.go",
     "package": "./display/web",
     "run": "^TestTabEndReason$/^one_monitor$/^logoff$",
-    "old": "\t\ts.Detail = display.Sentence(cause.Error())\n",
+    "old": "\t\te.Detail = Sentence(cause.Error())\n",
     "new": ""
   },
   {

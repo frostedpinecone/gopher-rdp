@@ -31,11 +31,9 @@ func TestBrokerResizeDuringDisconnect(t *testing.T) {
 	}
 	defer c.Close()
 	var log bytes.Buffer
-	s := brokerState{
-		client: c, opts: opts, log: slog.New(slog.NewTextHandler(&log, nil)),
-		monitors: []MonitorInfo{{Width: 320, Height: 480, Primary: true}, {X: 320, Width: 320, Height: 480}},
-		children: []*childProc{{writeCh: make(chan []byte, 2)}, {}},
-	}
+	s := newBroker(c, opts, []MonitorInfo{{Width: 320, Height: 480, Primary: true}, {X: 320, Width: 320, Height: 480}},
+		slog.New(slog.NewTextHandler(&log, nil)), newRetryOptions(nil))
+	s.children = []*childProc{{writeCh: make(chan []byte, 2)}, {}}
 	s.resizeMonitor(0, 400, 480)
 	if !bytes.Contains(log.Bytes(), []byte("waits for the connection")) {
 		t.Fatalf("expected a deferred layout, got %q", log.String())
@@ -52,22 +50,34 @@ func TestBrokerResizeDuringDisconnect(t *testing.T) {
 // children only queue what the broker sends them.
 func loopbackBroker(t *testing.T, srv *rdptest.Server) *brokerState {
 	t.Helper()
-	opts := &rdp.Options{Host: "127.0.0.1", Port: srv.Port(), Username: "test", Width: 640, Height: 240,
-		Monitors: []rdp.MonitorConfig{{Width: 320, Height: 240, Primary: true}, {X: 320, Width: 320, Height: 240}}}
+	return portBroker(t, srv.Port(), 0, newRetryOptions(nil))
+}
+
+// portBroker is loopbackBroker for a server on a port of 127.0.0.1, with a
+// number of reconnect attempts and the options for Retry.
+func portBroker(t *testing.T, port, attempts int, options retryOptions) *brokerState {
+	t.Helper()
+	opts := &rdp.Options{Host: "127.0.0.1", Port: port, AutoReconnect: attempts > 0, MaxReconnectAttempts: attempts, Username: "test",
+		Width: 640, Height: 240, Monitors: []rdp.MonitorConfig{{Width: 320, Height: 240, Primary: true}, {X: 320, Width: 320, Height: 240}}}
 	c, err := rdp.NewClient(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Close() })
-	s := &brokerState{client: c, opts: opts, log: slog.New(slog.DiscardHandler)}
-	for _, m := range opts.Monitors {
-		s.monitors = append(s.monitors, MonitorInfo(m))
-		s.children = append(s.children, &childProc{writeCh: make(chan []byte, 512)})
+	monitors := make([]MonitorInfo, len(opts.Monitors))
+	for i, m := range opts.Monitors {
+		monitors[i] = MonitorInfo(m)
 	}
-	s.registerBrokerCallbacks()
+	s := newBroker(c, opts, monitors, slog.New(slog.DiscardHandler), options)
+	for i := range s.children {
+		s.children[i] = &childProc{writeCh: make(chan []byte, 512), dialog: dialogMail{wake: make(chan struct{}, 1)}}
+	}
+	s.registerBrokerCallbacks(c)
 	if err := c.Connect(); err != nil {
 		t.Fatal(err)
 	}
+	go s.watchEnd(c)
+	t.Cleanup(s.shutdown)
 	return s
 }
 
@@ -249,9 +259,9 @@ func TestBrokerDesktopSize(t *testing.T) {
 		width   int
 		pending bool
 	}{
-		{"applied", func(s *brokerState) { s.resized(680, 240) }, 360, false},
-		{"not applied", func(s *brokerState) { s.resized(640, 240) }, 320, true},
-		{"another size", func(s *brokerState) { s.resized(1024, 768) }, 360, false},
+		{"applied", func(s *brokerState) { s.resized(c, 680, 240) }, 360, false},
+		{"not applied", func(s *brokerState) { s.resized(c, 640, 240) }, 320, true},
+		{"another size", func(s *brokerState) { s.resized(c, 1024, 768) }, 360, false},
 		{"not sent", func(s *brokerState) { s.resizeFailed(rdp.ErrNotSupported) }, 320, false},
 	} {
 		s := &brokerState{client: c, log: slog.New(slog.DiscardHandler),
@@ -294,10 +304,8 @@ func TestBrokerDisconnect(t *testing.T) {
 	defer out.Close()
 	other := &childProc{stdin: out, done: make(chan struct{}), writeCh: make(chan []byte, 1)}
 	defer close(other.done)
-	s := brokerState{
-		client: c, log: slog.New(slog.DiscardHandler),
-		monitors: []MonitorInfo{{Primary: true}, {}}, children: []*childProc{child, other},
-	}
+	s := newBroker(c, &rdp.Options{}, []MonitorInfo{{Primary: true}, {}}, slog.New(slog.DiscardHandler), newRetryOptions(nil))
+	s.children = []*childProc{child, other}
 	s.runInputReader(0)
 	if err := in.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
 		t.Fatal(err)
@@ -506,9 +514,9 @@ func TestBrokerResendsLocks(t *testing.T) {
 	earlier := 0
 	c.OnReconnected(func() { earlier++ })
 	children := []*childProc{{writeCh: make(chan []byte, 1)}, {writeCh: make(chan []byte, 1)}}
-	s := brokerState{client: c, log: slog.New(slog.DiscardHandler),
-		monitors: []MonitorInfo{{Primary: true}, {}}, children: children}
-	s.registerBrokerCallbacks()
+	s := newBroker(c, &rdp.Options{}, []MonitorInfo{{Primary: true}, {}}, slog.New(slog.DiscardHandler), newRetryOptions(nil))
+	s.children = children
+	s.registerBrokerCallbacks(c)
 	c.GetOnReconnected()()
 	if earlier != 1 {
 		t.Errorf("the earlier callback ran %d times, want once", earlier)

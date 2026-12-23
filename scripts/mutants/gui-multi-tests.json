@@ -1,0 +1,218 @@
+[
+  {
+    "name": "Keep a reconnect from the windows",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerReconnectDialog$",
+    "old": "\t\ts.attemptDialog(client, a)\n",
+    "new": ""
+  },
+  {
+    "name": "Leave the windows covered after a reconnect",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerReconnectDialog$",
+    "old": "\t\ts.connectionDialog(client, dialogState{})\n",
+    "new": ""
+  },
+  {
+    "name": "Keep the attempt's error from the windows",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerReconnectDialog$",
+    "old": "\t\tstate.Error = a.Err.Error()\n",
+    "new": ""
+  },
+  {
+    "name": "Let a late cancel end the session",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerReconnectDialog$",
+    "old": "client := s.current(); client.State() != rdp.StateConnected {",
+    "new": "client := s.current(); true {"
+  },
+  {
+    "name": "Offer Retry in several windows without AllowRetry",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerReconnectDialog$",
+    "old": "\te.Retry = e.Retry && s.retries.allowed\n",
+    "new": ""
+  },
+  {
+    "name": "Leave the windows open after OK",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerReconnectDialog$",
+    "old": "\tcase dialogActionClose:\n\t\ts.shutdown()\n",
+    "new": "\tcase dialogActionClose:\n"
+  },
+  {
+    "name": "Start a session for each window that asks",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerRetry$",
+    "old": "\tif s.dialog.Kind != dialogEnded || !s.dialog.Ending.Retry {\n",
+    "new": "\tif false {\n"
+  },
+  {
+    "name": "Retry with the layout that was lost",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerRetry$",
+    "old": "\ts.pending = s.latestLayout()\n",
+    "new": "\ts.pending = s.monitors\n"
+  },
+  {
+    "name": "Keep the new session's frames from the windows",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerRetry$",
+    "old": "\ts.registerBrokerCallbacks(client)\n",
+    "new": ""
+  },
+  {
+    "name": "Send the input of the new session to the old one",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerRetry$",
+    "old": "\ts.setCurrent(client)\n",
+    "new": ""
+  },
+  {
+    "name": "Leave the windows covered after Retry",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerRetry$",
+    "old": "\ts.sessions++\n\ts.setDialog(dialogState{})\n",
+    "new": "\ts.sessions++\n"
+  },
+  {
+    "name": "Keep the count of sessions from the windows",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerRetry$",
+    "old": "\ts.sessions++\n",
+    "new": ""
+  },
+  {
+    "name": "Take the old session's clipboard text for the new one's",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerRetry$",
+    "old": "\ts.hasClipText, s.lastClipText = false, \"\"\n",
+    "new": ""
+  },
+  {
+    "name": "Leave the lock keys of the new session off",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerRetry$",
+    "old": "\ts.sendToAllChildren(MsgResendLocks, nil)\n",
+    "new": ""
+  },
+  {
+    "name": "Ignore a loss after Retry",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerRetry$",
+    "old": "\ts.over = false\n",
+    "new": ""
+  },
+  {
+    "name": "Show a canceled retry's failure",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerRetryCancel$/^cancel$",
+    "old": "\tif !s.retries.finish(client) {\n",
+    "new": "\tif !s.retries.finish(client) && false {\n"
+  },
+  {
+    "name": "Leave the retry connecting after a window shortcut",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerRetryCancel$/^shortcut$",
+    "old": "if !s.retries.cancel(display.ErrDisconnectShortcut) {",
+    "new": "if true {"
+  },
+  {
+    "name": "Report a retry that the closing windows stopped",
+    "file": "display/gui/window.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerRetryCancel$/^close$",
+    "old": "\tclient := r.created\n\tr.connecting = nil\n",
+    "new": "\tclient := r.created\n"
+  },
+  {
+    "name": "Offer Retry in several windows with options that never connect",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerRetryInvalid$",
+    "old": "\t\te.Retry = false\n",
+    "new": ""
+  },
+  {
+    "name": "Show the dialog in the first window",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerDialogMoves$",
+    "old": "(s.dialogOn < 0 || s.monitors[i].Primary)",
+    "new": "s.dialogOn < 0"
+  },
+  {
+    "name": "Show the dialog in a closed window",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerDialogMoves$",
+    "old": "if !child.exited && (",
+    "new": "if child != nil && ("
+  },
+  {
+    "name": "Show a dialog while the windows close",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerDialogMoves$",
+    "old": " && s.dialogOn == idx && !s.closing() {",
+    "new": " && s.dialogOn == idx {"
+  },
+  {
+    "name": "Show a dialog when the program closes the session",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerCloseWithoutCause$",
+    "old": "\tcase cause == nil:\n\t\ts.shutdown()\n",
+    "new": "\tcase false:\n\t\ts.shutdown()\n"
+  },
+  {
+    "name": "Restart the dialog on each attempt",
+    "file": "display/gui/brokerdialog.go",
+    "package": "./display/gui",
+    "run": "^TestDialogApply$",
+    "old": "\t\tif d.kind != dialogReconnecting {\n",
+    "new": "\t\tif true {\n"
+  },
+  {
+    "name": "Show the dialog in every window",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildDialog$",
+    "old": "\tg.here.Store(state.Here)\n",
+    "new": ""
+  },
+  {
+    "name": "Keep the old session's sound and clipboard in a window",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildDialog$",
+    "old": "\tif state.Session != g.session {\n",
+    "new": "\tif false {\n"
+  },
+  {
+    "name": "Leave a window without a broker uncovered",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildDialog$",
+    "old": "\t\t\tg.dialog.apply(dialogState{Kind: dialogEnded, Ending: brokerGone}, time.Now())\n",
+    "new": ""
+  }
+]

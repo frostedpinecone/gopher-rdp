@@ -51,7 +51,7 @@ func TestSessionDialogWindow(t *testing.T) {
 				{5, 5, dimmedWhite},
 				{l.panel.Min.X + l.panel.Dx()/2, l.panel.Min.Y + 2, color.NRGBA(formPanel)},
 				{l.panel.Min.X + 1, l.panel.Min.Y + l.panel.Dy()/2, color.NRGBA(formError)},
-			}, 2)
+			})
 			time.Sleep(dialogKeyGrace)
 			c.drain()
 			c.tapKey("a")
@@ -81,16 +81,16 @@ func testDialogLayout(t *testing.T) dialogLayout {
 }
 
 // waitNearPixels captures the window until it has the given size and
-// each wanted colour, give or take tolerance in each channel, and fails
-// the test if that does not happen in time.
-func (c *windowChild) waitNearPixels(size image.Point, wants []pixelWant, tolerance int) {
+// each wanted colour, give or take 2 in each channel, and fails the test
+// if that does not happen in time.
+func (c *windowChild) waitNearPixels(size image.Point, wants []pixelWant) {
 	c.t.Helper()
 	deadline := time.Now().Add(msgTimeout)
 	for {
 		img := c.capture()
 		bad := []string{fmt.Sprintf("window is %v, want %v", img.Bounds().Size(), size)}
 		if img.Bounds().Size() == size {
-			bad = nearMismatches(img, wants, tolerance)
+			bad = nearMismatches(img, wants)
 		}
 		if len(bad) == 0 {
 			return
@@ -103,12 +103,12 @@ func (c *windowChild) waitNearPixels(size image.Point, wants []pixelWant, tolera
 }
 
 // nearMismatches describes the wanted pixels whose colour differs by
-// more than tolerance in a channel.
-func nearMismatches(img image.Image, wants []pixelWant, tolerance int) []string {
+// more than 2 in a channel.
+func nearMismatches(img image.Image, wants []pixelWant) []string {
 	var bad []string
 	for _, w := range wants {
 		got, ok := color.NRGBAModel.Convert(img.At(w.x, w.y)).(color.NRGBA)
-		far := func(a, b uint8) bool { return max(int(a)-int(b), int(b)-int(a)) > tolerance }
+		far := func(a, b uint8) bool { return max(int(a)-int(b), int(b)-int(a)) > 2 }
 		if !ok || far(got.R, w.c.R) || far(got.G, w.c.G) || far(got.B, w.c.B) || got.A != w.c.A {
 			bad = append(bad, fmt.Sprintf("(%d,%d) is %v, want %v", w.x, w.y, got, w.c))
 		}

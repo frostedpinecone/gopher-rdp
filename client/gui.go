@@ -50,8 +50,9 @@ func runGUIChild() {
 
 // runGUI runs the desktop viewer for a connected client: one window,
 // or one window per monitor, whose processes log to logOut when set.
-// session watches the clients that Retry in the one window creates.
+// session watches the clients that Retry creates.
 func runGUI(client *rdp.Client, opts *rdp.Options, monitors []rdp.MonitorConfig, logOut *os.File, w, h int, session *sessionLog) error {
+	options := []gui.Option{gui.AllowRetry(session.watch), gui.OnConnectFailure(session.connectFailed)}
 	if len(monitors) > 1 {
 		monInfos := make([]gui.MonitorInfo, len(monitors))
 		for i, m := range monitors {
@@ -61,9 +62,9 @@ func runGUI(client *rdp.Client, opts *rdp.Options, monitors []rdp.MonitorConfig,
 				Primary: m.Primary,
 			}
 		}
-		return gui.RunMulti(client, opts, monInfos, logOut)
+		return gui.RunMulti(client, opts, monInfos, logOut, options...)
 	}
-	return gui.Run(client, opts, w, h, gui.AllowRetry(session.watch), gui.OnConnectFailure(session.connectFailed))
+	return gui.Run(client, opts, w, h, options...)
 }
 
 // runGUIForm shows the connection form in a viewer window and connects

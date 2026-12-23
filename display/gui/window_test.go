@@ -58,7 +58,7 @@ var (
 // TestMain runs the package tests, or a child viewer when the window
 // test starts this binary as one.
 func TestMain(m *testing.M) {
-	if os.Getenv(windowChildEnv) == "1" {
+	if os.Getenv(windowChildEnv) == "1" || os.Getenv("GOPHER_RDP_CHILD") == "1" {
 		if err := RunChild(); err != nil {
 			fmt.Fprintln(os.Stderr, "child viewer:", err)
 			os.Exit(1)
@@ -76,6 +76,9 @@ func TestMain(m *testing.M) {
 		os.Exit(runXrdpChild(rdp.KeyboardScancode))
 	case "unicode":
 		os.Exit(runXrdpChild(rdp.KeyboardUnicode))
+	}
+	if port := os.Getenv(windowMultiEnv); port != "" {
+		os.Exit(runMultiChild(port))
 	}
 	if port := os.Getenv(windowRetryEnv); port != "" {
 		os.Exit(runRetryChild(port))
@@ -878,7 +881,13 @@ func (c *windowChild) run(args ...string) string {
 // The window must also have the X11 class and instance gopher-rdp.
 func (c *windowChild) findWindow(title string) string {
 	c.t.Helper()
-	pid := strconv.Itoa(c.cmd.Process.Pid)
+	return c.findWindowOf(c.cmd.Process.Pid, title)
+}
+
+// findWindowOf is findWindow for the process pid, which the child started.
+func (c *windowChild) findWindowOf(process int, title string) string {
+	c.t.Helper()
+	pid := strconv.Itoa(process)
 	deadline := time.Now().Add(msgTimeout)
 	for {
 		// xdotool search fails while no window matches.

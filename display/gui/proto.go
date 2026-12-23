@@ -24,6 +24,9 @@ const (
 	// MsgResendLocks tells a child the session reconnected, which turned
 	// its toggle keys off: the focused child sends its lock keys again.
 	MsgResendLocks byte = 0x09 // (empty)
+	// MsgDialog says which dialog about the connection covers the
+	// session, or that none does.
+	MsgDialog byte = 0x0A // [dialogState as JSON]
 )
 
 // Child → Broker message types. Positions are relative to the child's
@@ -38,6 +41,7 @@ const (
 	MsgChildDisconnect byte = 0x07 // (empty) — child requests session disconnect
 	MsgLockKeys        byte = 0x08 // [toggle flags:u8], as a Synchronize event has them
 	MsgMouseX          byte = 0x09 // [x:i16][y:i16][flags:u16]: back or forward button
+	MsgChildDialog     byte = 0x0A // [dialogAction:u8]: a button of the dialog
 )
 
 // Cursor subtypes within MsgCursor.

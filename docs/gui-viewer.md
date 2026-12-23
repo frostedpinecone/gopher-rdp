@@ -48,10 +48,12 @@ flags or in the profile as before.
 
 ## Lost and ended connections
 
-When the connection drops or the session ends, a single viewer window
-keeps the session's last picture, dimmed, and shows a dialog over it.
-Keys and clicks go to the dialog, not to the remote desktop, and the
-keyboard grab is released.
+When the connection drops or the session ends, the viewer keeps the
+session's last picture, dimmed, and shows a dialog over it. Keys and
+clicks go to the dialog, not to the remote desktop, and the keyboard
+grab is released. With several monitors the primary window has the
+dialog, or another one if you closed it, and the others only dim. Click
+that window before you use the keyboard.
 
 While the client reconnects, the dialog shows the attempt, the attempt
 limit, a countdown to the next attempt and the error that led to it.
@@ -67,20 +69,16 @@ why in plain words, with the error below, such as
 window stays open until you click **OK** or press Enter, Space or
 Escape. The dialog ignores keys for its first half second, so a key
 typed just as it appears does not close it unread. Closing the dialog
-closes the viewer.
+closes the viewer with all its windows.
 
-Click **Retry** to connect again in the same window, after the
+Click **Retry** to connect again in the same windows, after the
 connection was lost for good or you clicked Cancel. With the keyboard,
-press Tab, then Enter or Space. The new session takes the window's
-current size. **Cancel** stops the attempt. If it fails, the dialog is
+press Tab, then Enter or Space. The new session takes the windows'
+current sizes. **Cancel** stops the attempt. If it fails, the dialog is
 titled **Could not connect**, shows the error and offers Retry again.
 There is no Retry after a session that the server ended, such as by a
 sign-out, or after a refused password, since trying it again could lock
 the account.
-
-Multi-monitor windows do not have the dialog yet. They keep showing
-the desktop while the client reconnects, and they close when the
-session ends. The terminal shows the reason.
 
 ## Size and scaling
 

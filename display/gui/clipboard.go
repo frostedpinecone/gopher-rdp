@@ -106,6 +106,13 @@ func (s *clipboardSync) focusChanged(focused bool) {
 	s.focused = focused
 }
 
+// forget drops the shared snapshot, which a new session does not have.
+func (s *clipboardSync) forget() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastText, s.lastImage, s.hasSnap = "", nil, false
+}
+
 // beforePaste announces any local clipboard changes and waits for any
 // pending CB_FORMAT_LIST_RESPONSE before the paste keystroke goes out.
 func (s *clipboardSync) beforePaste() {

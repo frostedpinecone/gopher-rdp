@@ -334,6 +334,14 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   [window test](../display/gui/retry_window_test.go) retries in a real
   window; it saves pictures when `GOPHER_RDP_SCREENSHOTS` names a
   directory.
+- [Multi-monitor dialog cases](../scripts/mutants/gui-multi-tests.json)
+  check the same for [several windows](../display/gui/brokerdialog_test.go):
+  what each window hears, which one has the dialog, that both windows
+  asking for Retry start one session, its layout, a cancel and what the
+  windows drop of the old session. Run the list with
+  `GOFLAGS=-tags=gui`. The
+  [window tests](../display/gui/multi_window_test.go) retry in two real
+  windows and close the primary one.
 - [GUI form cases](../scripts/mutants/gui-form-tests.json) check the
   connection form's editing and selection, click positions, focus order,
   address parsing, size limits, password masking, layout and messages.

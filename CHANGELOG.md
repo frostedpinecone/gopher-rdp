@@ -828,8 +828,12 @@
   reports why a viewer could not connect.
 - The desktop viewer's dialog offers Retry too, when the connection is
   lost for good and after Cancel. It connects again in the same window.
-  Go programs opt in with `gui.AllowRetry`. Multi-monitor windows do not
-  have it yet.
+  Go programs opt in with `gui.AllowRetry`.
+- Multi-monitor windows show the same dialog as a single window, with the
+  progress of a reconnect, Cancel, the reason a session ended and Retry.
+  The primary window has it and the others dim. They used to show nothing
+  during a reconnect and to close when the session ended; now they stay
+  open until you close the dialog.
 - The desktop viewer plays sound again after the server closed it and
   started another one, which stayed silent.
 - A single-display web viewer whose first connection fails no longer keeps

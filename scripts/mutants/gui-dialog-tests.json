@@ -28,8 +28,8 @@
     "file": "display/gui/dialog.go",
     "package": "./display/gui",
     "run": "^TestDialogStateOrder$",
-    "old": "\tif d.over() {\n\t\treturn\n\t}\n\td.show(cause, now)",
-    "new": "\td.show(cause, now)"
+    "old": "\tif d.over() {\n\t\treturn\n\t}\n\td.cause = cause",
+    "new": "\td.cause = cause"
   },
   {
     "name": "Show the session after a reconnect that follows the end",
@@ -81,11 +81,11 @@
   },
   {
     "name": "Show the cancel's error as its detail",
-    "file": "display/gui/dialog.go",
+    "file": "display/disconnect.go",
     "package": "./display/gui",
     "run": "^TestDialogEndReason$",
-    "old": "\tcase errors.Is(cause, display.ErrReconnectCanceled):\n\t\tc.mark = formBorder",
-    "new": "\tcase false && errors.Is(cause, display.ErrReconnectCanceled):\n\t\tc.mark = formBorder"
+    "old": "\tif !e.ByUser {\n\t\te.Detail = ",
+    "new": "\tif cause != nil {\n\t\te.Detail = "
   },
   {
     "name": "Wrap the detail wider than the panel",
@@ -161,7 +161,7 @@
   },
   {
     "name": "Leave the last frame undimmed",
-    "file": "display/gui/gui.go",
+    "file": "display/gui/dialog.go",
     "package": "./display/gui",
     "run": "^TestSessionDialogWindow$/^Enter$",
     "old": "vector.FillRect(screen, 0, 0, float32(b.Dx()), float32(b.Dy()), dialogDim, false)",
@@ -169,27 +169,27 @@
   },
   {
     "name": "Clear the last frame behind the dialog",
-    "file": "display/gui/gui.go",
+    "file": "display/gui/dialog.go",
     "package": "./display/gui",
     "run": "^TestSessionDialogWindow$/^Enter$",
-    "old": "\tif g.dialog.active() {\n\t\t// The session's pointer",
-    "new": "\tif g.dialog.active() {\n\t\tscreen.Clear()\n\t\t// The session's pointer"
+    "old": "\t// The session's pointer may have hidden the system one.\n\tebiten.SetCursorMode(ebiten.CursorModeVisible)\n",
+    "new": "\t// The session's pointer may have hidden the system one.\n\tebiten.SetCursorMode(ebiten.CursorModeVisible)\n\tscreen.Clear()\n"
   },
   {
     "name": "Ignore clicks on the dialog's buttons",
-    "file": "display/gui/gui.go",
+    "file": "display/gui/dialog.go",
     "package": "./display/gui",
     "run": "^TestSessionDialogWindow$/^click_OK$",
-    "old": "\t\tnote(g.dialog.mouseUp(i, onButton))",
-    "new": "\t\tg.dialog.mouseUp(i, onButton)"
+    "old": "\t\tnote(d.mouseUp(i, onButton))",
+    "new": "\t\td.mouseUp(i, onButton)"
   },
   {
     "name": "Send the dialog's input to the session too",
     "file": "display/gui/gui.go",
     "package": "./display/gui",
     "run": "^TestSessionDialogWindow$/^Enter$",
-    "old": "\t\treturn g.updateDialog(time.Now())\n",
-    "new": "\t\t_ = g.updateDialog(time.Now())\n"
+    "old": "\t\treturn g.apply(action)\n",
+    "new": "\t\t_ = g.apply(action)\n"
   },
   {
     "name": "Ignore Space on the dialog",

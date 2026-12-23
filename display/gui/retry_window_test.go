@@ -82,7 +82,7 @@ func TestRetryWindow(t *testing.T) {
 	if err := first.Raw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	c.waitNearPixels(size, []pixelWant{{5, 0, dimmedWhite}}, 2)
+	c.waitNearPixels(size, []pixelWant{{5, 0, dimmedWhite}})
 	c.saveScreenshot("retry-lost")
 	time.Sleep(2 * dialogKeyGrace)
 	c.tapKey("Tab")
@@ -111,7 +111,7 @@ func TestRetryWindow(t *testing.T) {
 	if err := second.Raw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	c.waitNearPixels(size, []pixelWant{{5, 0, color.NRGBA{0, 95, 0, 0xFF}}}, 2)
+	c.waitNearPixels(size, []pixelWant{{5, 0, color.NRGBA{0, 95, 0, 0xFF}}})
 	c.saveScreenshot("retry-signed-out")
 	time.Sleep(2 * dialogKeyGrace)
 	c.tapKey("Tab") // has nowhere to go

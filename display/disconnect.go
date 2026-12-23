@@ -71,6 +71,38 @@ func CanRetry(cause error) bool {
 	}
 }
 
+// Ending describes the end of a session, or a connection that could not be
+// made, for a viewer's dialog. As JSON it goes to a viewer's pages and
+// windows.
+type Ending struct {
+	Title  string `json:"title"`
+	Reason string `json:"reason"`           // in plain words
+	Detail string `json:"detail,omitempty"` // the error
+	ByUser bool   `json:"byUser,omitempty"` // the user ended it
+	Retry  bool   `json:"retry,omitempty"`  // connecting again can help
+}
+
+// SessionEnding describes why a session ended. A nil cause is the user's
+// own disconnect.
+func SessionEnding(cause error) Ending {
+	e := Ending{Title: "Disconnected", Reason: EndReason(cause), Retry: CanRetry(cause)}
+	e.ByUser = cause == nil || errors.Is(cause, ErrReconnectCanceled)
+	if !e.ByUser {
+		e.Detail = Sentence(cause.Error())
+	}
+	return e
+}
+
+// ConnectEnding describes why a connection could not be made.
+func ConnectEnding(err error) Ending {
+	e := SessionEnding(err)
+	e.Reason = ConnectReason(err)
+	if !e.ByUser {
+		e.Title = "Could not connect"
+	}
+	return e
+}
+
 // Sentence turns an error or message into a sentence for a dialog,
 // starting with a capital letter and ending with a full stop.
 func Sentence(s string) string {

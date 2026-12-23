@@ -20,8 +20,8 @@
     "file": "display/gui/broker.go",
     "package": "./display/gui",
     "run": "^TestBrokerDisconnect$",
-    "old": "s.client.CloseWithCause(display.ErrDisconnectShortcut)",
-    "new": "s.client.Close()"
+    "old": "s.current().CloseWithCause(display.ErrDisconnectShortcut)",
+    "new": "s.current().Close()"
   },
   {
     "name": "Place bitmaps one column to the right",
@@ -108,8 +108,8 @@
     "file": "display/gui/child.go",
     "package": "./display/gui",
     "run": "^TestChildWindow$",
-    "old": "\t\t\tg.disconnected.Store(true)\n\t\t\tg.terminated.Store(true)",
-    "new": "\t\t\tg.disconnected.Store(true)"
+    "old": "\t\t\tg.terminated.Store(true)\n",
+    "new": ""
   },
   {
     "name": "Read the pending size when the resize timer fires",
@@ -649,19 +649,19 @@
   },
   {
     "name": "Keep the single window's system pointer hidden while disconnected",
-    "file": "display/gui/gui.go",
+    "file": "display/gui/dialog.go",
     "package": "./display/gui",
     "run": "^TestSessionPointerWindow$",
-    "old": "\t\t// The session's pointer may have hidden the system one.\n\t\tebiten.SetCursorMode(ebiten.CursorModeVisible)\n",
-    "new": "\t\t// The session's pointer may have hidden the system one.\n"
+    "old": "\t// The session's pointer may have hidden the system one.\n\tebiten.SetCursorMode(ebiten.CursorModeVisible)\n",
+    "new": ""
   },
   {
     "name": "Keep a child window's system pointer hidden while disconnected",
-    "file": "display/gui/child.go",
+    "file": "display/gui/dialog.go",
     "package": "./display/gui",
     "run": "^TestChildPointerWindow$",
-    "old": "\t\t// The session's pointer may have hidden the system one.\n\t\tebiten.SetCursorMode(ebiten.CursorModeVisible)\n",
-    "new": "\t\t// The session's pointer may have hidden the system one.\n"
+    "old": "\t// The session's pointer may have hidden the system one.\n\tebiten.SetCursorMode(ebiten.CursorModeVisible)\n",
+    "new": ""
   },
   {
     "name": "Write the single window's pointer pixels unconverted",

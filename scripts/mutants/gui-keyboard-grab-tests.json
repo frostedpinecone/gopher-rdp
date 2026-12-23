@@ -252,24 +252,24 @@
     "file": "display/gui/child.go",
     "package": "./display/gui",
     "run": "^TestChildKeyboardGrabWindow$",
-    "old": "g.grab.update(ebiten.IsFocused() && !g.disconnected.Load())",
-    "new": "g.grab.update(false)"
+    "old": "g.grab.update(ebiten.IsFocused() && !inDialog)\n\tif disconnectPressed() {\n\t\tif !g.orphaned",
+    "new": "g.grab.update(false)\n\tif disconnectPressed() {\n\t\tif !g.orphaned"
   },
   {
     "name": "Grab a child window without focus",
     "file": "display/gui/child.go",
     "package": "./display/gui",
     "run": "^TestChildKeyboardGrabWindow$",
-    "old": "g.grab.update(ebiten.IsFocused() && !g.disconnected.Load())",
-    "new": "g.grab.update(true && !g.disconnected.Load())"
+    "old": "g.grab.update(ebiten.IsFocused() && !inDialog)\n\tif disconnectPressed() {\n\t\tif !g.orphaned",
+    "new": "g.grab.update(!inDialog)\n\tif disconnectPressed() {\n\t\tif !g.orphaned"
   },
   {
     "name": "Keep a child window's grab after the pipe closes",
     "file": "display/gui/child.go",
     "package": "./display/gui",
     "run": "^TestChildKeyboardGrabWindow$",
-    "old": "g.grab.update(ebiten.IsFocused() && !g.disconnected.Load())",
-    "new": "g.grab.update(ebiten.IsFocused())"
+    "old": "g.grab.update(ebiten.IsFocused() && !inDialog)\n\tif disconnectPressed() {\n\t\tif !g.orphaned",
+    "new": "g.grab.update(ebiten.IsFocused())\n\tif disconnectPressed() {\n\t\tif !g.orphaned"
   },
   {
     "name": "Ignore the option in the session viewer",

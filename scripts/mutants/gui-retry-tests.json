@@ -4,24 +4,24 @@
     "file": "display/gui/dialog.go",
     "package": "./display/gui",
     "run": "^TestDialogRetry$",
-    "old": "if d.retries && !d.final && display.CanRetry(d.cause) {",
-    "new": "if d.retries && !d.final {"
+    "old": "if d.retries && d.ending.Retry {",
+    "new": "if d.retries {"
   },
   {
     "name": "Offer Retry without AllowRetry",
     "file": "display/gui/dialog.go",
     "package": "./display/gui",
     "run": "^TestDialogRetry$",
-    "old": "if d.retries && !d.final &&",
-    "new": "if !d.final &&"
+    "old": "if d.retries && d.ending.Retry {",
+    "new": "if d.ending.Retry {"
   },
   {
     "name": "Offer Retry with options that never connect",
     "file": "display/gui/dialog.go",
     "package": "./display/gui",
     "run": "^TestDialogRetry$",
-    "old": "if d.retries && !d.final &&",
-    "new": "if d.retries &&"
+    "old": "\te.Retry = e.Retry && again\n",
+    "new": ""
   },
   {
     "name": "Focus Retry first",
@@ -41,10 +41,10 @@
   },
   {
     "name": "Title a failed retry as a disconnect",
-    "file": "display/gui/dialog.go",
+    "file": "display/disconnect.go",
     "package": "./display/gui",
     "run": "^TestDialogRetry$",
-    "old": "\t\t\tc.title = \"Could not connect\"\n",
+    "old": "\t\te.Title = \"Could not connect\"\n",
     "new": ""
   },
   {
@@ -116,7 +116,7 @@
     "file": "display/gui/window.go",
     "package": "./display/gui",
     "run": "^TestSessionRetry$",
-    "old": "\tw.retries.watch(client)\n",
+    "old": "\tr.watch(client)\n",
     "new": ""
   },
   {
@@ -132,16 +132,16 @@
     "file": "display/gui/window.go",
     "package": "./display/gui",
     "run": "^TestSessionRetry$",
-    "old": "\t\tw.logError(\"RDP close failed\", client.Close())\n",
-    "new": ""
+    "old": "\treturn client.Close()\n}\n\n// sessionWindow is",
+    "new": "\treturn nil\n}\n\n// sessionWindow is"
   },
   {
     "name": "Take a canceled retry's result",
     "file": "display/gui/window.go",
     "package": "./display/gui",
     "run": "^TestSessionRetryCancel$/^cancel$",
-    "old": "\tcurrent := r.client == w.connecting\n",
-    "new": "\tcurrent := true\n"
+    "old": "\tif client != r.connecting {\n",
+    "new": "\tif false {\n"
   },
   {
     "name": "Leave a canceled retry connecting",
@@ -164,7 +164,7 @@
     "file": "display/gui/gui.go",
     "package": "./display/gui",
     "run": "^TestSessionRetryCancel$/^shortcut$",
-    "old": "if g.window == nil || !g.window.cancel(display.ErrDisconnectShortcut) {",
+    "old": "if g.window == nil || !g.window.retries.cancel(display.ErrDisconnectShortcut) {",
     "new": "if true {"
   },
   {

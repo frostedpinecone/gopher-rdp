@@ -34,7 +34,9 @@ type childProc struct {
 	stdin   io.WriteCloser
 	stdout  io.ReadCloser
 	writeCh chan []byte // buffered channel for async writes
+	dialog  dialogMail
 	done    chan struct{}
+	exited  bool // guarded by the broker's mu
 }
 
 // brokerState holds shared mutable state for the broker.
@@ -44,34 +46,74 @@ type brokerState struct {
 	pending  []MonitorInfo // accepted by the client, not confirmed yet
 	deferred []MonitorInfo // requested while the session was down
 	children []*childProc
-	client   *rdp.Client
-	opts     *rdp.Options
+	opts     rdp.Options // of the first client
 	log      *slog.Logger
+	retries  *retrier
+
+	// dialog is what covers the session, sent at dialogAt and shown by
+	// window dialogOn. over is set once the session ended, until Retry
+	// starts the next one of sessions.
+	dialog   dialogState
+	dialogAt time.Time
+	dialogOn int
+	over     bool
+	sessions int
+
+	quit     chan struct{} // closed when every window is to close
+	quitOnce sync.Once
+
+	clientMu sync.Mutex // taken after mu
+	client   *rdp.Client
 
 	clipMu       sync.Mutex
 	lastClipText string
 	hasClipText  bool
 }
 
+// newBroker returns the broker of a client that connected with opts.
+func newBroker(client *rdp.Client, opts *rdp.Options, monitors []MonitorInfo, log *slog.Logger, options retryOptions) *brokerState {
+	return &brokerState{
+		monitors: monitors,
+		children: make([]*childProc, len(monitors)),
+		opts:     *opts,
+		log:      log,
+		retries:  &retrier{retryOptions: options},
+		dialogOn: -1,
+		quit:     make(chan struct{}),
+		client:   client,
+	}
+}
+
+// current returns the client of the session, or of the retry that is to
+// start the next one.
+func (s *brokerState) current() *rdp.Client {
+	s.clientMu.Lock()
+	defer s.clientMu.Unlock()
+	return s.client
+}
+
+// setCurrent replaces the client.
+func (s *brokerState) setCurrent(client *rdp.Client) {
+	s.clientMu.Lock()
+	defer s.clientMu.Unlock()
+	s.client = client
+}
+
 // RunMulti launches one Ebiten child process per monitor and routes RDP
 // callbacks between the client and child processes. The children log to
-// childLog, the CLI's log file, or without one to stderr.
-func RunMulti(client *rdp.Client, opts *rdp.Options, monitors []MonitorInfo, childLog *os.File) error {
+// childLog, the CLI's log file, or without one to stderr. It returns when
+// the windows are closed, which after the end of the session waits for the
+// user to dismiss the dialog about it. The options are those of [Run].
+func RunMulti(client *rdp.Client, opts *rdp.Options, monitors []MonitorInfo, childLog *os.File, options ...Option) error {
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	logger = logger.With("component", "GUI")
 
-	state := &brokerState{
-		monitors: monitors,
-		children: make([]*childProc, len(monitors)),
-		client:   client,
-		opts:     opts,
-		log:      logger,
-	}
+	state := newBroker(client, opts, monitors, logger, newRetryOptions(options))
 	for i, mon := range monitors {
-		child, err := spawnChild(i, mon, state.opts, childLog, logger)
+		child, err := spawnChild(i, mon, opts, childLog, logger)
 		if err != nil {
 			for _, started := range state.children[:i] {
 				state.stopChild(started)
@@ -83,7 +125,9 @@ func RunMulti(client *rdp.Client, opts *rdp.Options, monitors []MonitorInfo, chi
 	for i := range state.children {
 		go state.runChildWriter(i)
 	}
-	state.registerBrokerCallbacks()
+	state.registerBrokerCallbacks(client)
+	state.catchUp(client)
+	go state.watchEnd(client)
 
 	var wg sync.WaitGroup
 	for i := range state.children {
@@ -91,6 +135,8 @@ func RunMulti(client *rdp.Client, opts *rdp.Options, monitors []MonitorInfo, chi
 	}
 	wg.Wait()
 	logger.Info("all child windows closed, shutting down")
+	state.shutdown()
+	state.logError("RDP close failed", state.retries.close())
 	if err := client.Close(); err != nil {
 		logger.Debug("client close failed", "error", err)
 	}
@@ -154,6 +200,7 @@ func spawnChild(idx int, mon MonitorInfo, opts *rdp.Options, childLog *os.File, 
 	child := &childProc{
 		cmd:     cmd,
 		writeCh: make(chan []byte, 512),
+		dialog:  dialogMail{wake: make(chan struct{}, 1)},
 		done:    make(chan struct{}),
 	}
 	if child.stdin, err = cmd.StdinPipe(); err != nil {
@@ -178,29 +225,29 @@ func spawnChild(idx int, mon MonitorInfo, opts *rdp.Options, childLog *os.File, 
 	return child, nil
 }
 
-// runChildWriter drains the write channel and writes to the child's stdin pipe.
+// runChildWriter drains the write channel and the dialog's mail and writes
+// to the child's stdin pipe.
 func (s *brokerState) runChildWriter(idx int) {
 	child := s.children[idx]
-	ended := s.client.SessionDone()
 	for {
+		var data []byte
 		select {
-		case <-ended:
-			// A bare EOF leaves the disconnected screen open. Write
+		case <-s.quit:
+			// A bare EOF leaves the window open with a dialog. Write
 			// the exit request here, in order with any pending write,
 			// instead of queuing it and closing the pipe underneath it.
 			if err := WriteMsg(child.stdin, MsgDisconnect, nil); err != nil {
 				s.log.Debug("child disconnect failed", "monitor", idx, "error", err)
 			}
 			return
-		case data, ok := <-child.writeCh:
-			if !ok {
-				return
-			}
-			if _, err := child.stdin.Write(data); err != nil {
-				s.log.Debug("child write error", "monitor", idx, "error", err)
-				return
-			}
+		case data = <-child.writeCh:
+		case <-child.dialog.wake:
+			data = child.dialog.take()
 		case <-child.done:
+			return
+		}
+		if _, err := child.stdin.Write(data); err != nil {
+			s.log.Debug("child write error", "monitor", idx, "error", err)
 			return
 		}
 	}
@@ -263,6 +310,7 @@ func (s *brokerState) reapChild(idx int, child *childProc) {
 		s.log.Debug("child exit", "monitor", idx, "error", err)
 	}
 	s.log.Info("child exited", "monitor", idx)
+	s.childLeft(idx)
 }
 
 // handleChildMessage acts on one message from child idx and reports
@@ -271,7 +319,7 @@ func (s *brokerState) handleChildMessage(idx int, msgType byte, payload []byte) 
 	s.mu.Lock()
 	monX, monY := s.monitors[idx].X, s.monitors[idx].Y
 	s.mu.Unlock()
-	if forwardInput(clientSink{s.client, s.log}, msgType, payload, monX, monY) {
+	if forwardInput(clientSink{s.current(), s.log}, msgType, payload, monX, monY) {
 		return true
 	}
 	switch msgType {
@@ -282,9 +330,16 @@ func (s *brokerState) handleChildMessage(idx int, msgType byte, payload []byte) 
 		}
 	case MsgChildClipboard:
 		s.forwardChildClipboard(string(payload))
+	case MsgChildDialog:
+		if len(payload) == 1 {
+			s.dialogRequest(dialogAction(payload[0]))
+		}
 	case MsgChildDisconnect:
 		s.log.Info("child requested disconnect", "monitor", idx)
-		_ = s.client.CloseWithCause(display.ErrDisconnectShortcut)
+		s.shutdown() // first, so that no window shows a dialog about it
+		if !s.retries.cancel(display.ErrDisconnectShortcut) {
+			_ = s.current().CloseWithCause(display.ErrDisconnectShortcut)
+		}
 		return false
 	}
 	return true
@@ -306,7 +361,8 @@ func (s *brokerState) remoteClipboardText(text string) {
 // and waits for CB_FORMAT_LIST_RESPONSE before the next pipe message
 // (such as Ctrl+V) is forwarded.
 func (s *brokerState) forwardChildClipboard(text string) {
-	s.forwardClipboardText(text, s.client.SetClipboard, s.client.WaitClipboardAck)
+	client := s.current()
+	s.forwardClipboardText(text, client.SetClipboard, client.WaitClipboardAck)
 }
 
 // forwardClipboardText deduplicates local text against the last shared
@@ -387,13 +443,7 @@ func forwardInput(sink inputSink, msgType byte, payload []byte, monX, monY int) 
 func (s *brokerState) resizeMonitor(childIdx, newW, newH int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	latest := s.monitors
-	if s.pending != nil {
-		latest = s.pending
-	}
-	if s.deferred != nil {
-		latest = s.deferred
-	}
+	latest := s.latestLayout()
 	w, h := disp.MonitorSize(int64(newW), int64(newH))
 	monitors := slices.Clone(latest)
 	monitors[childIdx].Width = int(w)
@@ -404,6 +454,19 @@ func (s *brokerState) resizeMonitor(childIdx, newW, newH int) {
 	}
 	s.log.Info("requesting monitor size", "monitor", childIdx, "width", w, "height", h)
 	s.requestLayout(monitors)
+}
+
+// latestLayout returns the layout that the windows asked for last. s.mu is
+// held.
+func (s *brokerState) latestLayout() []MonitorInfo {
+	switch {
+	case s.deferred != nil:
+		return s.deferred
+	case s.pending != nil:
+		return s.pending
+	default:
+		return s.monitors
+	}
 }
 
 // requestLayout asks the server for a layout. While the session is down,
@@ -422,7 +485,7 @@ func (s *brokerState) requestLayout(monitors []MonitorInfo) {
 			layouts[i].Flags = disp.MonitorLayoutPrimary
 		}
 	}
-	err := s.client.ResizeMulti(layouts)
+	err := s.current().ResizeMulti(layouts)
 	switch {
 	case err == nil:
 		s.pending, s.deferred = monitors, nil
@@ -472,11 +535,11 @@ func (s *brokerState) reconnected() {
 	}
 }
 
-// resized handles the server's new desktop of size w×h, on the client's
+// resized handles the server's new desktop of size w×h, on client's
 // receive goroutine or before it starts. A desktop that kept the current
 // layout's size, and not the pending one's, means that the server has
 // not applied the pending layout, so that one goes on waiting.
-func (s *brokerState) resized(w, h int) {
+func (s *brokerState) resized(client *rdp.Client, w, h int) {
 	s.log.Info("server confirmed resize", "width", w, "height", h)
 	desktop := image.Pt(w, h)
 	s.mu.Lock()
@@ -488,11 +551,11 @@ func (s *brokerState) resized(w, h int) {
 	if adopt {
 		// The server can draw the new desktop before this callback, and
 		// those bitmaps went out in the old layout.
-		if pix, w, h := s.client.FramebufferTopDown(); pix != nil {
+		if pix, w, h := client.FramebufferTopDown(); pix != nil {
 			s.routeBitmaps([]bitmapRect{{Width: w, Height: h, Data: pix}})
 		}
 	}
-	if err := s.client.RefreshRect(0, 0, w, h); err != nil {
+	if err := client.RefreshRect(0, 0, w, h); err != nil {
 		s.log.Debug("RefreshRect after resize failed", "error", err)
 	}
 }
@@ -534,9 +597,9 @@ func primaryOriginOffset(monitors []MonitorInfo) (int, int) {
 
 // registerBrokerCallbacks registers the client callbacks that route the
 // session's updates to the children.
-func (s *brokerState) registerBrokerCallbacks() {
-	s.registerBitmaps()
-	s.client.OnPointer(func(u *rdp.PointerUpdate) {
+func (s *brokerState) registerBrokerCallbacks(client *rdp.Client) {
+	s.registerBitmaps(client)
+	client.OnPointer(func(u *rdp.PointerUpdate) {
 		var payload []byte
 		switch u.Type {
 		case rdp.PointerNull:
@@ -552,34 +615,43 @@ func (s *brokerState) registerBrokerCallbacks() {
 	})
 	// The windows share text only; one of them writes the local clipboard.
 	display.CheckClipboard(s.log)
-	s.client.OnClipboardText(s.remoteClipboardText)
+	client.OnClipboardText(s.remoteClipboardText)
 	// A copy the session reported before this runs comes at once.
-	s.client.OnClipboardUpdate(func(hasText, hasImage bool) {
-		s.logError("clipboard request failed", display.FetchRemoteClipboard(s.client, hasText, hasImage, false))
+	client.OnClipboardUpdate(func(hasText, hasImage bool) {
+		s.logError("clipboard request failed", display.FetchRemoteClipboard(client, hasText, hasImage, false))
 	})
 	// Audio goes to the primary monitor's child only, to play once.
-	s.client.OnAudioData(func(sample *rdpsnd.AudioSample) {
+	client.OnAudioData(func(sample *rdpsnd.AudioSample) {
 		s.sendToPrimary(MsgAudio, EncodeAudio(sample.Format.Channels, sample.Format.SamplesPerSec,
 			sample.Format.BitsPerSample, sample.Data))
 	})
-	s.client.OnResizeError(s.resizeFailed)
-	s.client.OnResize(s.resized)
-	prevReconnecting := s.client.GetOnReconnecting()
-	s.client.OnReconnecting(func() {
+	client.OnResizeError(s.resizeFailed)
+	client.OnResize(func(w, h int) { s.resized(client, w, h) })
+	prevReconnecting := client.GetOnReconnecting()
+	client.OnReconnecting(func() {
 		s.reconnecting()
+		s.connectionDialog(client, dialogState{Kind: dialogReconnecting})
 		if prevReconnecting != nil {
 			prevReconnecting()
 		}
 	})
-	prevDisconnect := s.client.GetOnDisconnect()
-	s.client.OnDisconnect(func(err error) {
+	prevAttempt := client.GetOnReconnectAttempt()
+	client.OnReconnectAttempt(func(a rdp.ReconnectAttempt) {
+		s.attemptDialog(client, a)
+		if prevAttempt != nil {
+			prevAttempt(a)
+		}
+	})
+	prevDisconnect := client.GetOnDisconnect()
+	client.OnDisconnect(func(err error) {
 		s.log.Info("RDP disconnected", "error", err)
 		if prevDisconnect != nil {
 			prevDisconnect(err)
 		}
 	})
-	prevReconnected := s.client.GetOnReconnected()
-	s.client.OnReconnected(func() {
+	prevReconnected := client.GetOnReconnected()
+	client.OnReconnected(func() {
+		s.connectionDialog(client, dialogState{})
 		s.sendToAllChildren(MsgResendLocks, nil)
 		s.reconnected()
 		if prevReconnected != nil {
@@ -588,10 +660,22 @@ func (s *brokerState) registerBrokerCallbacks() {
 	})
 }
 
-// registerBitmaps routes the session's bitmaps to the children,
+// catchUp shows the dialog of a reconnect that began before the callbacks
+// above replaced the earlier ones, which got the news instead.
+func (s *brokerState) catchUp(client *rdp.Client) {
+	select {
+	case <-client.Done():
+		if client.State() != rdp.StateConnected {
+			s.connectionDialog(client, dialogState{Kind: dialogReconnecting})
+		}
+	default:
+	}
+}
+
+// registerBitmaps routes client's bitmaps to the children,
 // gathering those of an EGFX frame until it ends. The client's receive
 // goroutine runs every drawing callback, so the batch needs no lock.
-func (s *brokerState) registerBitmaps() {
+func (s *brokerState) registerBitmaps(client *rdp.Client) {
 	var (
 		inPaint    bool
 		frameBatch []bitmapRect
@@ -603,7 +687,7 @@ func (s *brokerState) registerBitmaps() {
 		}
 		s.routeBitmaps([]bitmapRect{rect})
 	}
-	s.client.OnPaint(func() {
+	client.OnPaint(func() {
 		inPaint = true
 		frameBatch = frameBatch[:0]
 	}, func() {
@@ -612,7 +696,7 @@ func (s *brokerState) registerBitmaps() {
 			s.routeBitmaps(frameBatch)
 		}
 	})
-	s.client.OnStridedBitmap(func(x, y, w, h int, data []byte, stride int) {
+	client.OnStridedBitmap(func(x, y, w, h int, data []byte, stride int) {
 		dstStride := w * 4
 		dataCopy := make([]byte, dstStride*h)
 		for row := range h {
@@ -620,7 +704,7 @@ func (s *brokerState) registerBitmaps() {
 		}
 		route(bitmapRect{X: x, Y: y, Width: w, Height: h, Data: dataCopy})
 	})
-	s.client.OnBitmap(func(u *rdp.BitmapUpdate) {
+	client.OnBitmap(func(u *rdp.BitmapUpdate) {
 		if u.Width <= 0 || u.Height <= 0 || u.Width > 32768 || u.Height > 32768 {
 			return
 		}

@@ -26,13 +26,7 @@ type attemptStatus struct {
 }
 
 // endStatus tells the page why its session ended.
-type endStatus struct {
-	Title  string `json:"title"`
-	Reason string `json:"reason"`
-	Detail string `json:"detail,omitempty"`
-	ByUser bool   `json:"byUser,omitempty"` // the user ended it
-	Retry  bool   `json:"retry,omitempty"`  // the tab can connect again
-}
+type endStatus display.Ending
 
 // message encodes s. The page closes its connection after it, unless it
 // offers Retry.
@@ -60,24 +54,20 @@ func attemptMessage(a rdp.ReconnectAttempt) []byte {
 }
 
 // ending describes why a session ended. A nil cause is the user's own
-// disconnect.
+// disconnect. The viewer decides whether to offer Retry.
 func ending(cause error) endStatus {
-	s := endStatus{Title: "Disconnected", Reason: display.EndReason(cause)}
-	s.ByUser = cause == nil || errors.Is(cause, display.ErrReconnectCanceled)
-	if !s.ByUser {
-		s.Detail = display.Sentence(cause.Error())
-	}
+	s := endStatus(display.SessionEnding(cause))
+	s.Retry = false
 	return s
 }
 
-// refusal describes why a page got no session.
+// refusal describes why a page got no session. The viewer decides whether
+// to offer Retry.
 func refusal(err error) endStatus {
-	switch {
-	case errors.Is(err, display.ErrReconnectCanceled):
-		return endStatus{Title: "Disconnected", Reason: display.ConnectReason(err), ByUser: true}
-	case errors.Is(err, net.ErrClosed):
+	if errors.Is(err, net.ErrClosed) && !errors.Is(err, display.ErrReconnectCanceled) {
 		return ending(nil)
 	}
-	return endStatus{Title: "Could not connect", Reason: display.ConnectReason(err),
-		Detail: display.Sentence(err.Error())}
+	s := endStatus(display.ConnectEnding(err))
+	s.Retry = false
+	return s
 }

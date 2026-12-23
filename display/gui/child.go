@@ -5,6 +5,7 @@ package gui
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -17,12 +18,12 @@ import (
 	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/display"
 	"github.com/frostedpinecone/gopher-rdp/protocol/caps"
 	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
 
 	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/audio"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 )
 
@@ -43,25 +44,24 @@ type childGame struct {
 	cursor      cursor
 	cursorCache [caps.PointerCacheSize]*cursor // by cache index
 	resizing    resizeWatch
-	audio       childAudio
+	sound       soundPlayer
 	clip        *clipboardSync
+
+	// dialog covers the session as the broker says, and view draws it if
+	// it is here, in this window. session is the broker's count of
+	// sessions, which only the receive loop uses.
+	dialog    sessionDialog
+	view      dialogView
+	viewScale float64 // session pixels to a logical window pixel
+	here      atomic.Bool
+	session   int
 
 	// Pipe output
 	outMu  sync.Mutex
 	stdout io.Writer
 
-	// Disconnect detection
-	disconnected atomic.Bool
-	terminated   atomic.Bool
-}
-
-// childAudio plays the broker's audio samples, set up with the first.
-type childAudio struct {
-	once   sync.Once
-	stream *pcmStream
-	// player must stay referenced: Ebitengine closes a player once it is
-	// unreachable (audio.go of ebiten v2.10.7, runtime.AddCleanup).
-	player *audio.Player
+	orphaned   atomic.Bool // the broker is gone
+	terminated atomic.Bool // the broker closes the window
 }
 
 // childLogLevels maps GOPHER_RDP_LOG_LEVEL to slog levels; trace is
@@ -113,7 +113,10 @@ func RunChild() error {
 		height:       height,
 		rgbaBuf:      make([]byte, width*height*4),
 		stdout:       os.Stdout,
+		viewScale:    1,
+		sound:        soundPlayer{log: logger},
 	}
+	g.dialog.allowRetry() // the broker says when
 	g.clip = newClipboardSync(logger, false, func(text string, _ []byte) error {
 		g.sendMsg(MsgChildClipboard, []byte(text))
 		return nil
@@ -151,7 +154,9 @@ func (g *childGame) recvLoop(r io.Reader) {
 		msgType, payload, err := ReadMsg(r, buf)
 		if err != nil {
 			g.log.Info("pipe closed", "error", err)
-			g.disconnected.Store(true)
+			g.orphaned.Store(true)
+			g.here.Store(true)
+			g.dialog.apply(dialogState{Kind: dialogEnded, Ending: brokerGone}, time.Now())
 			return
 		}
 		switch msgType {
@@ -161,12 +166,11 @@ func (g *childGame) recvLoop(r io.Reader) {
 			g.handleCursor(payload)
 		case MsgDisconnect:
 			g.log.Info("disconnect received")
-			if g.audio.player != nil {
-				g.audio.player.Pause()
-			}
-			g.disconnected.Store(true)
+			g.sound.close()
 			g.terminated.Store(true)
 			return
+		case MsgDialog:
+			g.handleDialog(payload)
 		case MsgResize:
 			g.handleResize(payload)
 		case MsgClipboard:
@@ -177,6 +181,28 @@ func (g *childGame) recvLoop(r io.Reader) {
 			g.input.locksSent.Store(false)
 		}
 	}
+}
+
+// brokerGone is what a window shows when the broker stopped without closing
+// it.
+var brokerGone = display.Ending{Title: "Disconnected", Reason: "The viewer's main program stopped."}
+
+// handleDialog shows the dialog of a MsgDialog. With a new session it drops
+// what it kept of the old one: the sound, and the clipboard text that the
+// session has.
+func (g *childGame) handleDialog(payload []byte) {
+	var state dialogState
+	if err := json.Unmarshal(payload, &state); err != nil {
+		g.log.Error("unreadable dialog", "error", err)
+		return
+	}
+	if state.Session != g.session {
+		g.session = state.Session
+		g.sound.pause()
+		g.clip.forget()
+	}
+	g.here.Store(state.Here)
+	g.dialog.apply(state, time.Now())
 }
 
 // handleBitmap draws a MsgBitmap's rectangle, clipped to the screen.
@@ -276,8 +302,7 @@ func (g *childGame) handleClipboard(text string) {
 	g.clip.writeRemoteText(text)
 }
 
-// handleAudio plays a MsgAudio's samples. The audio context takes the
-// first sample's rate, as Ebitengine allows only one context.
+// handleAudio plays a MsgAudio's samples.
 func (g *childGame) handleAudio(payload []byte) {
 	if len(payload) < 8 {
 		return
@@ -286,27 +311,7 @@ func (g *childGame) handleAudio(payload []byte) {
 	if len(pcm) == 0 {
 		return
 	}
-	a := &g.audio
-	a.once.Do(func() {
-		r := int(rate)
-		if r <= 0 {
-			r = 44100
-		}
-		g.log.Info("audio: creating context", "rate", r)
-		stream := newPCMStream()
-		p, err := audio.NewContext(r).NewPlayer(stream)
-		if err != nil {
-			g.log.Error("audio player init failed", "error", err)
-			return
-		}
-		p.SetBufferSize(100 * time.Millisecond)
-		p.Play()
-		a.stream, a.player = stream, p
-	})
-	if a.stream == nil {
-		return
-	}
-	a.stream.WriteRaw(&rdpsnd.AudioSample{
+	g.sound.play(&rdpsnd.AudioSample{
 		Format: rdpsnd.AudioFormat{Channels: channels, SamplesPerSec: rate, BitsPerSample: bps},
 		Data:   pcm,
 	})
@@ -375,18 +380,20 @@ func (g *childGame) Update() error {
 	if g.terminated.Load() {
 		return ebiten.Termination
 	}
-	g.grab.update(ebiten.IsFocused() && !g.disconnected.Load())
+	inDialog := g.dialog.active()
+	g.grab.update(ebiten.IsFocused() && !inDialog)
 	if disconnectPressed() {
-		if !g.disconnected.Load() {
+		if !g.orphaned.Load() {
 			g.log.Info("hotkey: disconnect")
 			g.sendMsg(MsgChildDisconnect, nil)
 		}
 		return ebiten.Termination
 	}
-	if g.disconnected.Load() {
+	if inDialog {
 		g.clip.focusChanged(false)
-		return nil
+		return g.updateDialog(time.Now())
 	}
+	g.view.setCursor(ebiten.CursorShapeDefault)
 	g.clip.focusChanged(ebiten.IsFocused())
 	sink := brokerSink{g}
 	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
@@ -400,18 +407,35 @@ func (g *childGame) Update() error {
 	return nil
 }
 
-// Draw shows the session's screen and the remote pointer, or the
-// disconnected notice.
+// updateDialog sends the broker what the user chooses in the dialog, if it
+// is in this window. Without a broker its button closes the window.
+func (g *childGame) updateDialog(now time.Time) error {
+	if !g.here.Load() {
+		return nil
+	}
+	action, err := g.view.update(&g.dialog, now)
+	switch {
+	case err != nil:
+		return err
+	case action == dialogActionNone:
+	case g.orphaned.Load():
+		return ebiten.Termination
+	default:
+		g.sendMsg(MsgChildDialog, []byte{clampU8(int(action))})
+	}
+	return nil
+}
+
+// Draw shows the session's screen and the remote pointer, or its last
+// frame dimmed, under the dialog if that is in this window.
 func (g *childGame) Draw(screen *ebiten.Image) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.disconnected.Load() {
-		// The session's pointer may have hidden the system one.
-		ebiten.SetCursorMode(ebiten.CursorModeVisible)
-		drawDigitalOverlay(screen, "Disconnected")
+	screen.DrawImage(g.screen, nil)
+	if g.dialog.active() {
+		g.view.cover(screen, &g.dialog, g.viewScale, g.here.Load(), time.Now())
 		return
 	}
-	screen.DrawImage(g.screen, nil)
 	g.cursor.draw(screen)
 }
 
@@ -435,5 +459,8 @@ func (g *childGame) LayoutF(outsideWidth, outsideHeight float64) (float64, float
 	curW, curH := g.width, g.height
 	g.mu.Unlock()
 	g.resizing.layout(outsideWidth, outsideHeight, ebiten.Monitor().DeviceScaleFactor(), curW, curH, brokerSink{g})
+	if outsideWidth > 0 && outsideHeight > 0 {
+		g.viewScale = fitScale(curW, curH, outsideWidth, outsideHeight)
+	}
 	return float64(curW), float64(curH)
 }

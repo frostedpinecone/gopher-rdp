@@ -53,25 +53,84 @@ func OnConnectFailure(fn func(error)) Option {
 	return func(o *retryOptions) { o.failed = fn }
 }
 
+// retrier creates the clients of a viewer's Retry, one at a time.
+type retrier struct {
+	retryOptions
+
+	mu         sync.Mutex
+	connecting *rdp.Client // the client that is connecting
+	created    *rdp.Client // the last client
+}
+
+// start returns a new client for the caller to connect, which the viewer's
+// caller has seen.
+func (r *retrier) start(opts *rdp.Options) (*rdp.Client, error) {
+	client, err := rdp.NewClient(opts)
+	if err != nil {
+		return nil, err
+	}
+	r.watch(client)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.connecting, r.created = client, client
+	return client, nil
+}
+
+// finish ends the attempt of a client whose Connect returned, and reports
+// whether it still counts: not after a cancel.
+func (r *retrier) finish(client *rdp.Client) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if client != r.connecting {
+		return false
+	}
+	r.connecting = nil
+	return true
+}
+
+// cancel closes the client that is connecting with cause, and reports
+// whether there was one.
+func (r *retrier) cancel(cause error) bool {
+	r.mu.Lock()
+	client := r.connecting
+	r.connecting = nil
+	r.mu.Unlock()
+	if client == nil {
+		return false
+	}
+	_ = client.CloseWithCause(cause)
+	return true
+}
+
+// close closes the last client. The viewer's first one belongs to its
+// caller.
+func (r *retrier) close() error {
+	r.mu.Lock()
+	client := r.created
+	r.connecting = nil
+	r.mu.Unlock()
+	if client == nil {
+		return nil
+	}
+	return client.Close()
+}
+
 // sessionWindow is the game of a single-window viewer: the current
 // session's, which Retry replaces.
 type sessionWindow struct {
 	*game
 	opts    rdp.Options
-	retries retryOptions
+	retries *retrier
 	size    image.Point        // the window's size in session pixels
 	results chan connectResult // of the clients that retry connected
 	closed  chan struct{}      // closed with the window
-
-	clientMu   sync.Mutex
-	connecting *rdp.Client // the client that retry is connecting
-	created    *rdp.Client // the last client that retry created
 }
 
 // newSessionWindow returns the window's game for the session g, whose
 // client connected with opts.
-func newSessionWindow(g *game, opts *rdp.Options, retries retryOptions) *sessionWindow {
-	w := &sessionWindow{game: g, opts: *opts, retries: retries, results: make(chan connectResult, 1), closed: make(chan struct{})}
+func newSessionWindow(g *game, opts *rdp.Options, options retryOptions) *sessionWindow {
+	w := &sessionWindow{game: g, opts: *opts, retries: &retrier{retryOptions: options},
+		results: make(chan connectResult, 1), closed: make(chan struct{})}
 	w.adopt(g)
 	return w
 }
@@ -109,16 +168,12 @@ func (w *sessionWindow) retry() {
 	opts := w.opts
 	size := w.size
 	opts.Width, opts.Height = clampSessionSize(size.X), clampSessionSize(size.Y)
-	client, err := rdp.NewClient(&opts)
+	client, err := w.retries.start(&opts)
 	if err != nil {
 		w.retries.failed(err)
 		w.dialog.connectFailed(err, false, time.Now())
 		return
 	}
-	w.retries.watch(client)
-	w.clientMu.Lock()
-	w.connecting, w.created = client, client
-	w.clientMu.Unlock()
 	w.dialog.connecting()
 	w.log.LogAttrs(context.Background(), slog.LevelInfo, "connecting again",
 		slog.Int("width", int(opts.Width)), slog.Int("height", int(opts.Height)))
@@ -141,14 +196,8 @@ func (w *sessionWindow) retry() {
 // receive shows the session of a retry that connected, or why it did not.
 // The result of a canceled one, which already showed that, is dropped.
 func (w *sessionWindow) receive(r connectResult) {
-	w.clientMu.Lock()
-	current := r.client == w.connecting
-	if current {
-		w.connecting = nil
-	}
-	w.clientMu.Unlock()
 	switch {
-	case !current:
+	case !w.retries.finish(r.client):
 		if r.session != nil {
 			r.session.sound.close()
 		}
@@ -161,30 +210,10 @@ func (w *sessionWindow) receive(r connectResult) {
 	}
 }
 
-// cancel stops a retry with cause and reports whether one was connecting.
-// receive drops its result.
-func (w *sessionWindow) cancel(cause error) bool {
-	w.clientMu.Lock()
-	client := w.connecting
-	w.connecting = nil
-	w.clientMu.Unlock()
-	if client == nil {
-		return false
-	}
-	_ = client.CloseWithCause(cause)
-	return true
-}
-
-// close closes the last client that retry created. The first one belongs
-// to the caller of [Run].
+// close closes the last client that retry created.
 func (w *sessionWindow) close() {
 	close(w.closed)
-	w.clientMu.Lock()
-	client := w.created
-	w.clientMu.Unlock()
-	if client != nil {
-		w.logError("RDP close failed", client.Close())
-	}
+	w.logError("RDP close failed", w.retries.close())
 }
 
 // takeOver moves what belongs to the window from the session old to g,
