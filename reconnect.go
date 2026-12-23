@@ -161,7 +161,7 @@ func (c *Client) clearDrawing() {
 // mayReconnect keeps explicit refusals and redirects out of the retry
 // loop, whether they arrived on the old connection or during setup.
 func (c *Client) mayReconnect(err error) bool {
-	if errors.Is(err, errMonitorUnsupported) {
+	if errors.Is(err, errMonitorUnsupported) || errors.Is(err, ErrSecurityRequestChanged) {
 		return false
 	}
 	return !errors.Is(err, ErrDisconnected) && !errors.Is(err, ErrServerRedirect) && c.mayRetryAuth(err)

@@ -10,7 +10,6 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/protocol/ber"
 	"github.com/frostedpinecone/gopher-rdp/protocol/mcs"
 	"github.com/frostedpinecone/gopher-rdp/protocol/x224"
-	"github.com/frostedpinecone/gopher-rdp/util"
 )
 
 // monitorDimensions checks the layout at the widths sent on the wire.
@@ -87,7 +86,9 @@ func (c *Client) mcsConnect() error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrMCSConnectFailed, err)
 	}
-	c.checkRequestedProtocols(core)
+	if err := c.checkRequestedProtocols(core); err != nil {
+		return fmt.Errorf("%w: %w", ErrMCSConnectFailed, err)
+	}
 	c.mapChannels(core, sec, network, channels)
 	c.setupChannels()
 	c.logMcs.LogAttrs(context.Background(), slog.LevelInfo, "MCS Connect Response", slog.Int("ioChannel", int(c.ioChannelID)), slog.Int("virtualChannels", len(c.channelIDs)))
@@ -97,20 +98,18 @@ func (c *Client) mcsConnect() error {
 // checkRequestedProtocols compares the security protocols that the server
 // says it was asked for with those of the Connection Request, which nothing
 // protected. TLS protects the answer, so a difference means that something
-// on the way changed the request (MS-RDPBCGR 3.2.5.3.4), or that the server
-// fills the field wrongly. That is not known of the servers in use, so the
-// client warns and goes on. A server without the field reports none.
+// on the way changed the request, and the client must not go on to send the
+// password (MS-RDPBCGR 3.2.5.3.4). A server without the field reports none.
 // Standard RDP Security protects neither and is left out.
-func (c *Client) checkRequestedProtocols(core *mcs.ServerCoreData) {
+func (c *Client) checkRequestedProtocols(core *mcs.ServerCoreData) error {
 	var received uint32
 	if core != nil {
 		received = core.ClientRequestedProto
 	}
 	if c.selectedProtocol == x224.ProtocolRDP || received == c.requestedProtocols {
-		return
+		return nil
 	}
-	c.logMcs.LogAttrs(context.Background(), slog.LevelWarn, "the server received another security request than the client sent",
-		util.Hex8("sent", c.requestedProtocols), util.Hex8("received", received))
+	return fmt.Errorf("%w (sent 0x%08X, received 0x%08X)", ErrSecurityRequestChanged, c.requestedProtocols, received)
 }
 
 // connectInitial encodes the MCS Connect Initial with the client's core,

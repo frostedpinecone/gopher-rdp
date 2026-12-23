@@ -343,8 +343,8 @@ func TestXrdpRequireTLS(t *testing.T) {
 }
 
 // TestXrdpRequestedProtocols checks that xrdp repeats the client's security
-// request, and that the client warns when it was changed on the way to it.
+// request, and that the client refuses it when it was changed on the way.
 func TestXrdpRequestedProtocols(t *testing.T) {
 	s := xrdptest.Start(t)
-	checkRequestWarnings(t, net.JoinHostPort(s.Host, strconv.Itoa(s.Port)), xrdptest.User, s.Password)
+	checkChangedRequests(t, net.JoinHostPort(s.Host, strconv.Itoa(s.Port)), xrdptest.User, s.Password)
 }

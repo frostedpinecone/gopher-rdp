@@ -356,11 +356,19 @@
     "file": "mcs.go",
     "package": ".",
     "run": "^(TestRequestedProtocols|TestChangedSecurityRequest)$",
-    "old": "\tc.checkRequestedProtocols(core)\n",
-    "new": ""
+    "old": "\tif err := c.checkRequestedProtocols(core); err != nil {\n",
+    "new": "\tif err := c.checkRequestedProtocols(core); false && err != nil {\n"
   },
   {
-    "name": "Warn about the security request in the old mode",
+    "name": "Reconnect after the security request was changed",
+    "file": "reconnect.go",
+    "package": ".",
+    "run": "^TestChangedSecurityRequestOnReconnect$",
+    "old": " || errors.Is(err, ErrSecurityRequestChanged) {",
+    "new": " {"
+  },
+  {
+    "name": "Compare the security request in the old mode",
     "file": "mcs.go",
     "package": ".",
     "run": "^TestRequestedProtocols$",
@@ -389,7 +397,7 @@
     "package": ".",
     "run": "^TestRequestedProtocols$",
     "old": "\tif core != nil {\n\t\treceived = core.ClientRequestedProto\n\t}",
-    "new": "\tif core == nil {\n\t\treturn\n\t}\n\treceived = core.ClientRequestedProto"
+    "new": "\tif core == nil {\n\t\treturn nil\n\t}\n\treceived = core.ClientRequestedProto"
   },
   {
     "name": "Compare the repeated request with the first attempt",

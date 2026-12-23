@@ -228,7 +228,7 @@
     "file": "reconnect.go",
     "package": ".",
     "run": "^TestReconnectMonitorRefusal$",
-    "old": "if errors.Is(err, errMonitorUnsupported) {",
-    "new": "if false && errors.Is(err, errMonitorUnsupported) {"
+    "old": "errors.Is(err, errMonitorUnsupported) || ",
+    "new": ""
   }
 ]

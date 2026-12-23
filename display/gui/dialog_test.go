@@ -89,6 +89,8 @@ func TestDialogEndReason(t *testing.T) {
 		{refused, "The remote computer refused the sign-in."},
 		{fmt.Errorf("%w: server certificate rejected", rdp.ErrTLSFailed),
 			"The secure connection to the remote computer failed."},
+		{fmt.Errorf("%w: %w", rdp.ErrMCSConnectFailed, rdp.ErrSecurityRequestChanged),
+			"The security settings were changed on the way to the remote computer."},
 		{rdp.ErrHeartbeatTimeout, "The remote computer stopped responding."},
 		{fmt.Errorf("%w: other.example", rdp.ErrServerRedirect),
 			"The remote computer redirected the session to another server."},

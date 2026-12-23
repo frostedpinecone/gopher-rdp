@@ -474,7 +474,7 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   [tests of required TLS](../client_require_tls_test.go) check that
   nothing follows the request to a server that avoids TLS. The
   [tests of changed requests](../client_requested_protocols_test.go)
-  remove NLA on the way to the server and expect a warning. The
+  remove NLA on the way to the server and expect a refusal. The
   [monitor tests](../client_layout_test.go) redial without a session
   reset and check which peers receive a layout. The
   [fake server](../client_connect_test.go) runs on a loopback port. The

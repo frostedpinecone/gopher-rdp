@@ -22,6 +22,7 @@ are separate steps.
 | Browser shows `forbidden` | Use the complete URL printed by the current process on the same computer. A bookmark from a previous launch is stale. |
 | Browser opens but never shows a desktop | Check the terminal for a connection failure. The first browser connection starts RDP. After correcting the profile, restart the client. |
 | `connection failed` | Confirm the configured host and RDP port with the server administrator. The local browser port is separate. |
+| `the server received another security request than the client sent` | Something between the computers, such as a proxy or an attacker, changed the connection request, or the server repeats it wrongly. Connect without the proxy. If a server does this by itself, report it with its name and version. |
 | `authentication failed` | Check account, domain, server sign-in policy and the private profile before retrying. Repeated failures can lock an account. |
 | `ntlm seal: MAC verification failed` | The server's reply to the sign-in did not verify. Older builds reported this for servers built on FreeRDP's server library, such as KDE's KRDP: update the client (see [server compatibility](compatibility.md#servers)). Otherwise, record the server software and version for a report. |
 | The Windows key or another shortcut also acts on the local desktop | On Linux, give the viewer window the focus and check that `grab-keyboard` is not turned off. With the grab off, KDE Plasma's [window rule](gui-viewer.md#input-and-audio) leaves its global shortcuts to the viewer. |

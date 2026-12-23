@@ -18,6 +18,9 @@ var ErrDisconnectShortcut = errors.New("disconnect shortcut pressed")
 // an automatic reconnect in a viewer's dialog.
 var ErrReconnectCanceled = errors.New("reconnect canceled by user")
 
+// requestChanged is what a user reads about [rdp.ErrSecurityRequestChanged].
+const requestChanged = "The security settings were changed on the way to the remote computer."
+
 // EndReason says in plain words why a session ended. A failed reconnect
 // wraps the error of its last attempt, so it comes first.
 func EndReason(cause error) string {
@@ -32,6 +35,8 @@ func EndReason(cause error) string {
 		return "The remote computer refused the sign-in."
 	case errors.Is(cause, rdp.ErrTLSFailed):
 		return "The secure connection to the remote computer failed."
+	case errors.Is(cause, rdp.ErrSecurityRequestChanged):
+		return requestChanged
 	case errors.Is(cause, rdp.ErrHeartbeatTimeout):
 		return "The remote computer stopped responding."
 	case errors.Is(cause, rdp.ErrServerRedirect):
@@ -52,6 +57,8 @@ func ConnectReason(err error) string {
 		return "The remote computer refused the sign-in."
 	case errors.Is(err, rdp.ErrTLSFailed):
 		return "The secure connection to the remote computer failed."
+	case errors.Is(err, rdp.ErrSecurityRequestChanged):
+		return requestChanged
 	default:
 		return "The session could not be opened."
 	}

@@ -30,6 +30,9 @@ var (
 	ErrMonitorPrimaryPosition = disp.ErrPrimaryPosition
 	ErrDriveNameRequired      = errors.New("drive name is required")
 	ErrServerRedirect         = errors.New("server redirection")
+	// ErrSecurityRequestChanged reports that the server received another
+	// security request than the client sent, such as one without NLA.
+	ErrSecurityRequestChanged = errors.New("the server received another security request than the client sent")
 )
 
 // errCertificateRejected distinguishes the application's verdict from
