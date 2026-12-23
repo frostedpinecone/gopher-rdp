@@ -873,6 +873,8 @@
   fail on every picture. The page does this in the background and connects
   without waiting for a slow answer: the first decoder can take many seconds.
   A session that starts without H.264 turns it on when the answer comes.
+- The connection form opens the session as soon as it is connected. It showed
+  "Connected" for two seconds first.
 - On Linux, a session no longer ends with a heartbeat timeout only because
   the server has nothing to send, such as FreeRDP's shadow server while its
   screen stands still. The client reconnected every 15 seconds. It now also

@@ -408,14 +408,6 @@
     "new": "double := id == c.id"
   },
   {
-    "name": "Mark a success like a status",
-    "file": "display/gui/formdraw.go",
-    "package": "./display/gui",
-    "run": "^TestRenderFormMessage$",
-    "old": "\t\tcase f.connected:\n\t\t\tmark = formSuccess",
-    "new": "\t\tcase f.connected:\n\t\t\tmark = formAccent"
-  },
-  {
     "name": "Let a message grow the panel",
     "file": "display/gui/formdraw.go",
     "package": "./display/gui",

@@ -130,9 +130,9 @@ func TestConnectFormWindow(t *testing.T) {
 }
 
 // TestConnectFormSuccessWindow submits the connection form to a stand-in
-// that succeeds. It checks that the form shows the connection for the
-// session delay before the session replaces it, then uses Right Ctrl+F4.
-// It runs only through scripts/gui-window-test.sh.
+// that succeeds at once. The session must then replace the form without a
+// pause. The test ends it with Right Ctrl+F4. It runs only through
+// scripts/gui-window-test.sh.
 func TestConnectFormSuccessWindow(t *testing.T) {
 	requireWindowTest(t)
 	c := startTestProcess(t, windowFormEnv+"=succeed")
@@ -145,32 +145,14 @@ func TestConnectFormSuccessWindow(t *testing.T) {
 
 	c.focus()
 	c.typeText("pw")
-	// The window submits on the key press, so the delay starts after this.
 	pressed := time.Now()
 	c.tapKey("Return")
 	c.expectSubmission("server.example 3389 alice  pw 1024x640")
-
-	f.busy = true
-	f.connected = true
-	f.status = "Connected to server.example."
-	l = layoutForm(f, testFaces(t), size, 1)
-	c.waitPixels(size, []pixelWant{
-		{l.msgBox.Min.X + 1, l.msgBox.Min.Y + 1, color.NRGBA(formSuccess)},
-	})
-	if got := c.run("getwindowname", c.window); got != formTitleBar {
-		c.t.Fatalf("window title %q while the success notice shows, want %q", got, formTitleBar)
-	}
-
-	deadline := pressed.Add(sessionDelay + msgTimeout)
 	for c.run("getwindowname", c.window) != "gopher-rdp" {
-		if time.Now().After(deadline) {
-			c.t.Fatal("the session did not replace the form")
+		if time.Since(pressed) > 1500*time.Millisecond {
+			c.t.Fatal("the session did not replace the form soon")
 		}
 		time.Sleep(20 * time.Millisecond)
-	}
-	if elapsed := time.Since(pressed); elapsed < sessionDelay {
-		c.t.Fatalf("the session replaced the form %v after Enter, before the %v delay",
-			elapsed, sessionDelay)
 	}
 	mid := center(l.panel)
 	c.waitPixels(size, []pixelWant{{mid.X, mid.Y, black}})

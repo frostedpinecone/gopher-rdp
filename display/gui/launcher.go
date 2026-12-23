@@ -6,7 +6,6 @@ import (
 	"image"
 	"log/slog"
 	"math"
-	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
 	"github.com/frostedpinecone/gopher-rdp/display"
@@ -17,12 +16,6 @@ import (
 
 // formTitleBar is the window title while the form is shown.
 const formTitleBar = "Connect - gopher-rdp"
-
-// sessionDelay is how long the form shows a successful connection before
-// the session takes over the window. The session receives updates in the
-// meantime. It is measured with the clock, so that it lasts as long even
-// when the game loop's actual tick rate differs from 60.
-const sessionDelay = 2 * time.Second
 
 // Key repeat for held editing keys, in ticks at 60 per second.
 const (
@@ -73,11 +66,8 @@ type launcher struct {
 	results chan connectResult
 	log     *slog.Logger
 
-	// client and pending are set once a connection succeeds; pending
-	// becomes session at showAt.
+	// client and session are set once a connection succeeds.
 	client  *rdp.Client
-	pending *sessionWindow
-	showAt  time.Time
 	session *sessionWindow
 	// opts are those of the latest attempt.
 	opts *rdp.Options
@@ -134,14 +124,8 @@ func (l *launcher) Update() error {
 	if l.err != nil {
 		return l.err
 	}
-	if l.pending != nil {
-		if !time.Now().Before(l.showAt) {
-			l.showSession()
-		}
-		return nil
-	}
 	l.receive()
-	if l.pending != nil || l.form.busy {
+	if l.session != nil || l.form.busy {
 		return nil
 	}
 	switch l.input() {
@@ -156,7 +140,7 @@ func (l *launcher) Update() error {
 }
 
 // receive applies the result of a finished connection attempt, if any. A
-// success is shown in the form until the session takes over.
+// success turns the window from the form into the session.
 func (l *launcher) receive() {
 	var r connectResult
 	select {
@@ -173,17 +157,7 @@ func (l *launcher) receive() {
 	}
 	l.form.clearPassword()
 	l.client = r.client
-	l.pending = newSessionWindow(r.session, l.opts, l.retries)
-	l.showAt = time.Now().Add(sessionDelay)
-	l.form.busy = true
-	l.form.connected = true
-	l.form.status = "Connected to " + l.target + "."
-}
-
-// showSession turns the window from the form into the session.
-func (l *launcher) showSession() {
-	l.session = l.pending
-	l.pending = nil
+	l.session = newSessionWindow(r.session, l.opts, l.retries)
 	ebiten.SetWindowTitle("gopher-rdp")
 	ebiten.SetCursorShape(ebiten.CursorShapeDefault)
 }

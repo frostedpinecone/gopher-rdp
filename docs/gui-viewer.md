@@ -22,9 +22,8 @@ and the window opens with a connection form instead. Flags and the
 `-config` profile fill in what they provide, and the form waits for you.
 Type the computer as a name or address, adding `:port` for a port other
 than 3389. Press Enter or click **Connect**. An error appears under the
-form, so you can correct it and try again. Once connected, the form
-says so for two seconds, and then the session fills the same window at
-the window's current size.
+form, so you can correct it and try again. Once connected, the session
+fills the same window at the window's current size.
 
 Tab and Shift+Tab move between controls and select the text in each
 field they reach. Click to place the cursor. Ctrl+A or a double click

@@ -398,7 +398,7 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   changes and reconnects with held keys and buttons pressed again, resize
   requests and disconnects in a child viewer window, and typing over
   selections, clicks and double clicks, Ctrl+A, Shift+Tab, retries, the
-  success notice and Escape in the connection form. They also check extended
+  session taking over and Escape in the connection form. They also check extended
   keys, F12 forwarding, the pointer, the debounced resize requests, the
   system pointer shown while disconnected, the pixels drawn for a
   pointer with clear pixels, cached pointers' images and the bound of a

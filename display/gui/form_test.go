@@ -688,13 +688,6 @@ func TestRenderFormMessage(t *testing.T) {
 		t.Errorf("status marker = %v in box %v, want %v", got, l.msgBox, formAccent)
 	}
 
-	f.status = "Connected to h."
-	f.connected = true
-	img, l = renderTestForm(t, f)
-	if got := img.RGBAAt(l.msgBox.Min.X+1, l.msgBox.Min.Y+1); got != formSuccess {
-		t.Errorf("success marker = %v, want %v", got, formSuccess)
-	}
-
 	f.err = "Connection failed: refused."
 	img, l = renderTestForm(t, f)
 	if got := img.RGBAAt(l.msgBox.Min.X+1, l.msgBox.Max.Y-2); got != formError {

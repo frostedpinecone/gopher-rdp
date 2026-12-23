@@ -208,28 +208,20 @@
     "new": "\t\tfalse && id < focusConnect {\n\t\tl.form.press(keySelectAll)"
   },
   {
-    "name": "Show the session at once",
-    "file": "display/gui/launcher.go",
-    "package": "./display/gui",
-    "run": "^TestConnectFormSuccessWindow$",
-    "old": "if !time.Now().Before(l.showAt) {",
-    "new": "if true || !time.Now().Before(l.showAt) {"
-  },
-  {
     "name": "Never show the session",
     "file": "display/gui/launcher.go",
     "package": "./display/gui",
     "run": "^TestConnectFormSuccessWindow$",
-    "old": "l.showAt = time.Now().Add(sessionDelay)",
-    "new": "l.showAt = time.Now().Add(1000 * sessionDelay)"
+    "old": "\tl.session = newSessionWindow(r.session, l.opts, l.retries)\n",
+    "new": "\tnewSessionWindow(r.session, l.opts, l.retries)\n"
   },
   {
-    "name": "Skip the success notice",
+    "name": "Leave the form's title on the session",
     "file": "display/gui/launcher.go",
     "package": "./display/gui",
     "run": "^TestConnectFormSuccessWindow$",
-    "old": "\tl.form.connected = true\n",
-    "new": "\tl.form.connected = false\n"
+    "old": "\tebiten.SetWindowTitle(\"gopher-rdp\")\n",
+    "new": ""
   },
   {
     "name": "Keep the form title in the session",

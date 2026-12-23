@@ -188,9 +188,6 @@ type connectForm struct {
 	status string
 	// busy is set while a connection attempt runs; input is ignored.
 	busy bool
-	// connected is set once a connection succeeded, while the form says
-	// so before the session takes over the window.
-	connected bool
 }
 
 // newConnectForm returns a form prefilled from opts. The focus starts on

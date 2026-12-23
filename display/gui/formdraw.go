@@ -40,8 +40,6 @@ var (
 	formAccent = color.RGBA{0x3d, 0xae, 0xe9, 0xff}
 	// formError marks an error message.
 	formError = color.RGBA{0xda, 0x44, 0x53, 0xff}
-	// formSuccess marks the message about a successful connection.
-	formSuccess = color.RGBA{0x27, 0xae, 0x60, 0xff}
 	// formSelection is the background of selected text. It is darker than
 	// the accent so that white text on it stays readable.
 	formSelection = color.RGBA{0x1d, 0x54, 0x6e, 0xff}
@@ -213,11 +211,8 @@ func renderForm(dst *image.RGBA, f *connectForm, l *formLayout, faces formFaces)
 	}
 	if len(l.message) > 0 {
 		mark := formAccent
-		switch {
-		case f.err != "":
+		if f.err != "" {
 			mark = formError
-		case f.connected:
-			mark = formSuccess
 		}
 		fill(dst, l.msgBox, formPanel)
 		outline(dst, l.msgBox, 1, formBorder)
