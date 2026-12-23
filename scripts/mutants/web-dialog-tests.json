@@ -28,8 +28,8 @@
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageDialogs$/^wide$",
-    "old": "dialog.classList.toggle(\"ended\", ended);",
-    "new": "dialog.classList.add(\"ended\");"
+    "old": "dialog.className = \"dialog \" + (d.mark || \"\");",
+    "new": "dialog.className = \"dialog ended\";"
   },
   {
     "name": "Ignore the one-byte end message",
@@ -44,16 +44,16 @@
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageDialogs$/^wide$",
-    "old": "      closeReason = \"The session ended.\";\n      showOverlay(\"Disconnected\", closeReason, true);",
-    "new": "      showOverlay(\"Disconnected\", \"The session ended.\", true);"
+    "old": "if (!ended) showDialog(",
+    "new": "if (true) showDialog("
   },
   {
     "name": "Tell a refused page that it lost its session",
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageDialogConnecting$",
-    "old": "var closeReason = \"This page could not connect to the viewer.\";",
-    "new": "var closeReason = \"This page is no longer connected to the session.\";"
+    "old": "closeReason = \"This page could not connect to the viewer.\", ended",
+    "new": "closeReason = \"This page is no longer connected to the session.\", ended"
   },
   {
     "name": "Let a dialog grow past a narrow window",
@@ -102,5 +102,181 @@
     "run": "^TestWebDialogColors$",
     "old": "--accent: #3daee9;",
     "new": "--accent: #cc7000;"
+  },
+  {
+    "name": "Let a late cancel end the session",
+    "file": "display/web/session.go",
+    "package": "./display/web",
+    "run": "^TestTabLateCancel$",
+    "old": "if client.State() == rdp.StateConnected {",
+    "new": "if false {"
+  },
+  {
+    "name": "Ignore a cancel while an attempt is under way",
+    "file": "display/web/session.go",
+    "package": "./display/web",
+    "run": "^TestTabCancelReconnect$/^one_monitor$/^attempt$",
+    "old": "if client.State() == rdp.StateConnected {",
+    "new": "if client.State() != rdp.StateDisconnected {"
+  },
+  {
+    "name": "Cancel without naming the user",
+    "file": "display/web/session.go",
+    "package": "./display/web",
+    "run": "^TestTabCancelReconnect$/^one_monitor$/^wait$",
+    "old": "client.CloseWithCause(display.ErrReconnectCanceled)",
+    "new": "client.CloseWithCause(display.ErrDisconnectShortcut)"
+  },
+  {
+    "name": "Mark a cancel as an error",
+    "file": "display/web/status.go",
+    "package": "./display/web",
+    "run": "^TestTabCancelReconnect$/^one_monitor$/^wait$",
+    "old": "cause == nil || errors.Is(cause, display.ErrReconnectCanceled)",
+    "new": "cause == nil"
+  },
+  {
+    "name": "Keep the attempts from the tabs",
+    "file": "display/web/recovery.go",
+    "package": "./display/web",
+    "run": "^TestTabSurvivesRDPDrop$",
+    "old": "\t\ttabs(func(b browserControls) { b.attempt(a) })\n",
+    "new": ""
+  },
+  {
+    "name": "Announce the end before the tab knows it",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^TestTabToldBeforeDone$",
+    "old": "\t\t\tv.tab.end(v.client.DisconnectCause())\n",
+    "new": ""
+  },
+  {
+    "name": "Keep the cause from the monitors' tabs",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestTabEndReason$/^two_monitors$/^logoff$",
+    "old": "\t\t\tcause = client.DisconnectCause()\n",
+    "new": ""
+  },
+  {
+    "name": "Keep a failed connection from the tab",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^TestTabEndReason$/^one_monitor$/^no_connection$",
+    "old": "conn.shutdown(v.log, refusalMessage(v.failure))",
+    "new": "conn.shutdown(v.log, nil)"
+  },
+  {
+    "name": "Keep a failed connection from the monitor's tab",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^TestTabEndReason$/^two_monitors$/^no_connection$",
+    "old": "\t\tconn.shutdown(d.Log(), refusalMessage(err))\n",
+    "new": ""
+  },
+  {
+    "name": "Leave the error out of the end",
+    "file": "display/web/status.go",
+    "package": "./display/web",
+    "run": "^TestTabEndReason$/^one_monitor$/^logoff$",
+    "old": "\t\ts.Detail = display.Sentence(cause.Error())\n",
+    "new": ""
+  },
+  {
+    "name": "Show the dialog of a quick reconnect",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageReconnectProgress$",
+    "old": "    }, 1000);\n",
+    "new": "    }, 0);\n"
+  },
+  {
+    "name": "Count down after the recovery",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageReconnectProgress$",
+    "old": "  function hideDialog() {\n    clearTimeout(dialogTimer);\n",
+    "new": "  function hideDialog() {\n"
+  },
+  {
+    "name": "Round the countdown down",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageReconnectProgress$",
+    "old": "Math.ceil(left / 1000)",
+    "new": "Math.floor(left / 1000)"
+  },
+  {
+    "name": "Name a limit that is not set",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageReconnectProgress$",
+    "old": "(a.limit ? \" of \" + a.limit : \"\")",
+    "new": "\" of \" + a.limit"
+  },
+  {
+    "name": "Keep F5 once the viewer is gone",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageReconnectProgress$",
+    "old": "    ended = true;\n  };",
+    "new": "  };"
+  },
+  {
+    "name": "Give Cancel the focus",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageCancelKeys$/^scancode$",
+    "old": "if (!keepFocus) dialog.focus(",
+    "new": "if (!keepFocus) (d.canCancel ? cancelButton : dialog).focus("
+  },
+  {
+    "name": "Take the focus back on each attempt",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageCancelKeys$/^scancode$",
+    "old": "var keepFocus = dialogShown() && d.canCancel;",
+    "new": "var keepFocus = false;"
+  },
+  {
+    "name": "Let the browser reload during a reconnect",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageCancelKeys$/^scancode$",
+    "old": "!ended && !forDialog) e.preventDefault();",
+    "new": "!ended && !forDialog) ;"
+  },
+  {
+    "name": "Send the dialog's keys to the session",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageCancelKeys$/^scancode$",
+    "old": "    if (!dialogShown()) return false;\n",
+    "new": "    return false;\n"
+  },
+  {
+    "name": "Hold a key that was let go during the reconnect",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageCancelKeys$/^scancode$",
+    "old": "      heldKeys.delete(e.code); // the next connection must not hold it\n",
+    "new": ""
+  },
+  {
+    "name": "Let Cancel be pressed twice",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageCancelKeys$/^scancode$",
+    "old": "    cancelButton.disabled = true;\n",
+    "new": ""
+  },
+  {
+    "name": "Leave the text field out after a reconnect",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageCancelKeys$/^unicode$",
+    "old": "    if (textField) textField.focus({preventScroll: true});\n    else if",
+    "new": "    if"
   }
 ]

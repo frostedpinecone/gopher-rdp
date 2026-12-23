@@ -52,17 +52,18 @@ func (c *wsConn) Write(data []byte) (int, error) {
 }
 
 // shutdown stops the sender loops and closes the socket to wake readers.
-// On an RDP disconnect, bound any in-flight write before waiting for the
-// write lock to send the final frame.
-func (c *wsConn) shutdown(log *slog.Logger, notify bool) {
+// To send last, if not nil, as the final message, it bounds any in-flight
+// write before waiting for the write lock. Every call returns once the
+// first one is done, whose message counts.
+func (c *wsConn) shutdown(log *slog.Logger, last []byte) {
 	c.closeOnce.Do(func() {
 		close(c.done)
-		if notify {
+		if last != nil {
 			if err := c.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
 				log.Warn("disconnect deadline failed", "error", err)
 			} else {
 				c.wmu.Lock()
-				err := writeWSFrame(c.Conn, []byte{wsMsgDisconnect})
+				err := writeWSFrame(c.Conn, last)
 				c.wmu.Unlock()
 				if err != nil {
 					log.Warn("disconnect write failed", "error", err)

@@ -328,7 +328,7 @@ func reconnectingContent(a rdp.ReconnectAttempt, dialAt, now time.Time) dialogCo
 	}
 	c.body = []string{"The connection to the remote computer was lost.", progress}
 	if a.Err != nil {
-		c.detail = sentence(a.Err.Error())
+		c.detail = display.Sentence(a.Err.Error())
 	}
 	return c
 }
@@ -345,40 +345,15 @@ func seconds(d time.Duration) string {
 // endedContent says why the session ended, adding the error as the
 // detail unless the user stopped the reconnect.
 func endedContent(cause error) dialogContent {
-	c := dialogContent{title: "Disconnected", body: []string{endReason(cause)}, mark: formError}
+	c := dialogContent{title: "Disconnected", body: []string{display.EndReason(cause)}, mark: formError}
 	switch {
 	case cause == nil:
 	case errors.Is(cause, display.ErrReconnectCanceled):
 		c.mark = formBorder
 	default:
-		c.detail = sentence(cause.Error())
+		c.detail = display.Sentence(cause.Error())
 	}
 	return c
-}
-
-// endReason says in plain words why a session ended. A failed reconnect
-// wraps the error of its last attempt, so it comes first.
-func endReason(cause error) string {
-	switch {
-	case cause == nil:
-		return "The session ended."
-	case errors.Is(cause, display.ErrReconnectCanceled):
-		return "You stopped reconnecting to the remote computer."
-	case errors.Is(cause, rdp.ErrReconnectFailed):
-		return "The connection to the remote computer was lost and could not be restored."
-	case errors.Is(cause, rdp.ErrAuthFailed):
-		return "The remote computer refused the sign-in."
-	case errors.Is(cause, rdp.ErrTLSFailed):
-		return "The secure connection to the remote computer failed."
-	case errors.Is(cause, rdp.ErrHeartbeatTimeout):
-		return "The remote computer stopped responding."
-	case errors.Is(cause, rdp.ErrServerRedirect):
-		return "The remote computer redirected the session to another server."
-	case errors.Is(cause, rdp.ErrDisconnected):
-		return "The remote computer ended the session."
-	default:
-		return "The connection to the remote computer ended."
-	}
 }
 
 // dialogLine is a line of the dialog's text, with its baseline relative

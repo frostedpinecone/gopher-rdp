@@ -404,22 +404,6 @@ func TestFormPassword(t *testing.T) {
 	}
 }
 
-// TestSentence checks the capitalization and full stop added to form
-// messages.
-func TestSentence(t *testing.T) {
-	tests := []struct{ in, want string }{
-		{"connection refused", "Connection refused."},
-		{"  done.  ", "Done."},
-		{"žabe", "Žabe."},
-		{"", ""},
-	}
-	for _, tt := range tests {
-		if got := sentence(tt.in); got != tt.want {
-			t.Errorf("sentence(%q) = %q, want %q", tt.in, got, tt.want)
-		}
-	}
-}
-
 // TestFailureMessage checks that a connection error gets one
 // "Connection failed" prefix.
 func TestFailureMessage(t *testing.T) {

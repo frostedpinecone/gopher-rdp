@@ -36,8 +36,8 @@ func TestWebSocketShutdown(t *testing.T) {
 			log := slog.New(slog.NewTextHandler(&logs, nil))
 			c := &recordingConn{errDeadline: tt.errDeadline, errWrite: tt.errWrite, errClose: tt.errClose}
 			conn := &wsConn{Conn: c, done: make(chan struct{})}
-			conn.shutdown(log, true)
-			conn.shutdown(log, true)
+			conn.shutdown(log, []byte{wsMsgDisconnect})
+			conn.shutdown(log, []byte{wsMsgDisconnect})
 			if c.deadlines != 1 || c.closes != 1 {
 				t.Fatalf("deadlines = %d, closes = %d, want one each", c.deadlines, c.closes)
 			}

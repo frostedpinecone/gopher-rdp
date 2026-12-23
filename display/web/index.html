@@ -15,7 +15,12 @@
 </style>
 </head>
 <body>
-<div id="overlay" class="backdrop starting"><div id="dialog" class="dialog" role="status"><h1 id="overlay-title">Connecting</h1><p id="overlay-text">Connecting to the remote computer…</p></div></div>
+<div id="overlay" class="backdrop starting"><div id="dialog" class="dialog" role="dialog" aria-labelledby="overlay-title" tabindex="-1">
+<div role="status"><h1 id="overlay-title">Connecting</h1><p id="overlay-text">Connecting to the remote computer…</p></div>
+<p id="overlay-progress"></p>
+<p id="overlay-detail" class="detail"></p>
+<div id="overlay-buttons" class="buttons" hidden><button id="overlay-cancel" type="button">Cancel</button></div>
+</div></div>
 <div id="mic-indicator" role="img" aria-label="Microphone in use" title="Microphone in use"></div>
 <canvas id="screen"></canvas>
 <script>
@@ -40,6 +45,10 @@
   var dialog = document.getElementById("dialog");
   var overlayTitle = document.getElementById("overlay-title");
   var overlayText = document.getElementById("overlay-text");
+  var overlayProgress = document.getElementById("overlay-progress");
+  var overlayDetail = document.getElementById("overlay-detail");
+  var overlayButtons = document.getElementById("overlay-buttons");
+  var cancelButton = document.getElementById("overlay-cancel");
   canvas.width = W;
   canvas.height = H;
 
@@ -724,22 +733,79 @@
   var remoteClipText = "";
   var lastSharedClipText = "";
 
-  // showOverlay covers the session with a dialog, marked in red when the
-  // session is over.
-  function showOverlay(title, text, ended) {
-    overlayTitle.textContent = title;
-    overlayText.textContent = text;
-    dialog.classList.toggle("ended", ended);
-    overlay.classList.remove("hidden");
+  var dialogTimer = null; // shows the dialog of a reconnect, or updates its countdown
+
+  // dialogShown reports whether the dialog covers the session.
+  function dialogShown() {
+    return !overlay.classList.contains("hidden");
   }
 
-  // closeReason is what the page can tell about a closed connection.
-  var closeReason = "This page could not connect to the viewer.";
+  // showDialog covers the session with a dialog that has a title, text,
+  // progress, a muted detail, a mark such as "ended" from dialog.css, and
+  // Cancel if canCancel is set. The dialog takes the focus and Cancel does
+  // not, so that keys typed for the session cannot press it.
+  function showDialog(d) {
+    clearTimeout(dialogTimer);
+    overlayTitle.textContent = d.title;
+    overlayText.textContent = d.text;
+    overlayProgress.textContent = d.progress || "";
+    overlayDetail.textContent = d.detail || "";
+    dialog.className = "dialog " + (d.mark || "");
+    var keepFocus = dialogShown() && d.canCancel;
+    overlayButtons.hidden = !d.canCancel;
+    overlay.classList.remove("hidden");
+    if (!keepFocus) dialog.focus({preventScroll: true});
+  }
+
+  // hideDialog shows the session again and gives it the keyboard.
+  function hideDialog() {
+    clearTimeout(dialogTimer);
+    overlay.classList.add("hidden");
+    cancelButton.disabled = false;
+    if (textField) textField.focus({preventScroll: true});
+    else if (dialog.contains(document.activeElement)) document.activeElement.blur();
+  }
+
+  // reconnectStarted shows the dialog of a reconnect that has reported no
+  // attempt after a second, as one that resizes the desktop does.
+  function reconnectStarted() {
+    clearTimeout(dialogTimer);
+    dialogTimer = setTimeout(function() {
+      showDialog({title: "Reconnecting", text: "Restoring the connection to the remote computer…", canCancel: true});
+    }, 1000);
+  }
+
+  // reconnectAttempt shows an attempt that dials in a.delay milliseconds.
+  function reconnectAttempt(a) {
+    var dialAt = performance.now() + a.delay;
+    showDialog({title: "Reconnecting", text: "The connection to the remote computer was lost.", detail: a.error, canCancel: true});
+    (function count() {
+      var left = dialAt - performance.now(), seconds = Math.ceil(left / 1000);
+      var attempt = "(attempt " + a.number + (a.limit ? " of " + a.limit : "") + ")";
+      if (seconds <= 0) {
+        overlayProgress.textContent = "Connecting again " + attempt + "…";
+        return;
+      }
+      overlayProgress.textContent = "Trying again in " + seconds + (seconds === 1 ? " second " : " seconds ") + attempt + ".";
+      dialogTimer = setTimeout(count, left - (seconds - 1) * 1000);
+    })();
+  }
+
+  cancelButton.addEventListener("click", function() {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    cancelButton.disabled = true;
+    ws.send(new Uint8Array([0x0F]));
+  });
+
+  // closeReason is what the page can tell about a connection that closes
+  // without a message. ended is set once a message gave the reason, or the
+  // connection closed.
+  var closeReason = "This page could not connect to the viewer.", ended = false;
 
   ws.onopen = function() {
     closeReason = "This page is no longer connected to the session.";
     overlay.classList.remove("starting");
-    overlay.classList.add("hidden");
+    hideDialog();
     // Log renderer type to server
     var rendererMsg = gl
       ? "canvas: using WebGL (" + gl.getParameter(gl.VERSION) + ") filter=" + (glFilter === gl.NEAREST ? "NEAREST" : "LINEAR")
@@ -754,15 +820,18 @@
 
   ws.onclose = function() {
     stopMic();
-    showOverlay("Disconnected", closeReason, true);
+    if (!ended) showDialog({title: "Disconnected", text: closeReason, mark: "ended"});
+    ended = true;
   };
 
   ws.onmessage = function(ev) {
     var buf = new Uint8Array(ev.data);
     if (buf[0] === 0x03) {
-      // The session ended; the message has no more bytes.
-      closeReason = "The session ended.";
-      showOverlay("Disconnected", closeReason, true);
+      // The session ended, or the viewer could not start one: [0x03][JSON]
+      var end = buf.length > 1 ? JSON.parse(new TextDecoder().decode(buf.subarray(1))) : {};
+      ended = true;
+      showDialog({title: end.title || "Disconnected", text: end.reason || "The session ended.", detail: end.detail,
+        mark: end.byUser ? "closed" : "ended"});
       ws.close();
       return;
     }
@@ -791,12 +860,15 @@
       }
       if (gl) glFlush();
     } else if (msgType === 0x0E) {
-      // Session status: [0x0E][1] while the client reconnects, [0x0E][0] once it is back
-      reconnecting = buf[1] === 1;
-      if (reconnecting) {
-        showOverlay("Reconnecting", "Restoring the connection to the remote computer…", false);
+      // Session status: [0x0E][1] when a reconnect starts, [0x0E][2][JSON]
+      // before each attempt and [0x0E][0] once the client is back
+      reconnecting = buf[1] !== 0;
+      if (buf[1] === 1) {
+        reconnectStarted();
+      } else if (buf[1] === 2) {
+        reconnectAttempt(JSON.parse(new TextDecoder().decode(buf.subarray(2))));
       } else {
-        overlay.classList.add("hidden");
+        hideDialog();
         // The new connection's lock keys start off.
         seenLocks = -1;
         checkLocks = true;
@@ -1188,6 +1260,7 @@
   if (kbMode === "unicode") {
     textField = document.createElement("textarea");
     textField.id = "text-input";
+    textField.tabIndex = -1; // Tab in the dialog stays out of it
     textField.setAttribute("aria-label", "Keyboard input for the remote desktop");
     textField.setAttribute("autocomplete", "off");
     textField.setAttribute("autocapitalize", "off");
@@ -1233,7 +1306,20 @@
   }
   window.addEventListener("focus", function() { checkLocks = true; });
 
+  // dialogKey reports whether the dialog takes a key instead of the
+  // session. Tab, Enter and Space work its button, and text can be copied
+  // from it. While the client reconnects the browser gets no other key:
+  // F5 would end the session. Once the session ended it gets them all.
+  function dialogKey(e) {
+    if (!dialogShown()) return false;
+    var forDialog = e.code === "Tab" || e.code === "Enter" || e.code === "NumpadEnter" || e.code === "Space" ||
+      e.code === "F11" || (e.code === "KeyC" && (e.ctrlKey || e.metaKey));
+    if (e.type === "keydown" && reconnecting && !ended && !forDialog) e.preventDefault();
+    return true;
+  }
+
   document.addEventListener("keydown", function(e) {
+    if (dialogKey(e)) return;
     syncLocks(e);
     // Ctrl+V / Cmd+V: let browser fire paste event (handled below).
     // Do NOT preventDefault — that would suppress the paste event.
@@ -1279,7 +1365,7 @@
   // (Safari/Firefox), inject stored remote clipboard text on user Cmd+C.
   if (isMac) {
     document.addEventListener("copy", function(e) {
-      if (remoteClipText) {
+      if (remoteClipText && !dialogShown()) {
         e.preventDefault();
         e.clipboardData.setData("text/plain", remoteClipText);
       }
@@ -1289,6 +1375,7 @@
   // Paste event: browser provides clipboard data without permission prompt
   document.addEventListener("paste", function(e) {
     e.preventDefault();
+    if (dialogShown()) return;
     var text = (e.clipboardData || window.clipboardData).getData("text/plain");
     if (text && text !== lastSharedClipText && ws.readyState === WebSocket.OPEN) {
       lastSharedClipText = text;
@@ -1311,6 +1398,10 @@
     }
   });
   document.addEventListener("keyup", function(e) {
+    if (dialogKey(e)) {
+      heldKeys.delete(e.code); // the next connection must not hold it
+      return;
+    }
     syncLocks(e);
     if (e.code === "F11") return;
     // macOS: suppress Meta (Cmd) release — we never sent it as Win key.

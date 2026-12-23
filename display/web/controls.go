@@ -23,7 +23,7 @@ type browserControls struct {
 func (b browserControls) send(operation string, data []byte, attrs ...any) {
 	if err := writeWSFrame(b.conn, data); err != nil {
 		b.log.Warn("browser notification failed", "operation", operation, "error", err)
-		b.conn.shutdown(b.log, false)
+		b.conn.shutdown(b.log, nil)
 		return
 	}
 	b.log.Info(operation+" sent to browser", attrs...)
@@ -74,6 +74,11 @@ func (b browserControls) stopCamera() {
 // status tells the viewer whether the client is reconnecting.
 func (b browserControls) status(state byte) {
 	b.send("session status", []byte{wsMsgStatus, state}, "reconnecting", state == statusReconnecting)
+}
+
+// attempt tells the viewer about the next reconnect attempt.
+func (b browserControls) attempt(a rdp.ReconnectAttempt) {
+	b.send("reconnect attempt", attemptMessage(a), "attempt", a.Number, "limit", a.Limit)
 }
 
 // resize forwards a confirmed desktop size to the viewer.

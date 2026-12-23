@@ -307,6 +307,7 @@ func TestTabSurvivesRDPDrop(t *testing.T) {
 	if got := nextMessage(t, tab, wsMsgStatus); !slices.Equal(got, []byte{wsMsgStatus, 1}) {
 		t.Fatalf("status at the loss %#x, want reconnecting", got)
 	}
+	nextAttempt(t, tab)
 	pressKey(t, tab, 0x10)
 	second := srv.Next(t, 10*time.Second)
 	// The size comes first, as a reconnect can also be a resize.

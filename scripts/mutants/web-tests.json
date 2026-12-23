@@ -4,15 +4,15 @@
     "file": "display/web/controls.go",
     "package": "./display/web",
     "run": "^TestBrowserControls$",
-    "old": "b.conn.shutdown(b.log, false)\n\t\treturn",
-    "new": "b.conn.shutdown(b.log, false)"
+    "old": "b.conn.shutdown(b.log, nil)\n\t\treturn",
+    "new": "b.conn.shutdown(b.log, nil)"
   },
   {
     "name": "Leave the failed viewer connected",
     "file": "display/web/controls.go",
     "package": "./display/web",
     "run": "^TestBrowserControls$/^camera_start$",
-    "old": "b.conn.shutdown(b.log, false)",
+    "old": "b.conn.shutdown(b.log, nil)",
     "new": ""
   },
   {
@@ -101,14 +101,14 @@
     "package": "./display/web",
     "run": "^TestWebSocketShutdown$/^deadline$",
     "old": "log.Warn(\"disconnect deadline failed\", \"error\", err)",
-    "new": "log.Warn(\"disconnect deadline failed\", \"error\", err)\n\t\t\t\t_ = writeWSFrame(c.Conn, []byte{wsMsgDisconnect})"
+    "new": "log.Warn(\"disconnect deadline failed\", \"error\", err)\n\t\t\t\t_ = writeWSFrame(c.Conn, last)"
   },
   {
     "name": "Omit the disconnect message",
     "file": "display/web/websocket.go",
     "package": "./display/web",
     "run": "^TestWebSocketShutdown$/^success$",
-    "old": "err := writeWSFrame(c.Conn, []byte{wsMsgDisconnect})",
+    "old": "err := writeWSFrame(c.Conn, last)",
     "new": "var err error"
   },
   {

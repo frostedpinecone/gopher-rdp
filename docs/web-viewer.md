@@ -15,18 +15,33 @@ mouse and optional media input. There is no separate web build step.
 4. Sign out within the remote OS if you want to end the remote login.
    Use Ctrl+C to stop the local process.
 
-If the network drops the RDP connection, the open tabs stay open. They
-keep the session's last picture, dimmed, and show a **Reconnecting**
-dialog over it while the client retries, as the
-[CLI's recovery settings](cli.md#session) allow. Keys and clicks in the
-meantime are discarded. Once the client is back, the tabs redraw the
-desktop. The terminal prints each attempt and the final reason. Closing
-a single display's tab ends the session, also during a retry.
+Closing a single display's tab ends the session, also while the client
+reconnects.
 
-When the session ends, the dialog is titled **Disconnected**. The last
-picture stays visible behind it until you close the tab. The dialogs look
-like the [desktop viewer's](gui-viewer.md#lost-and-ended-connections), but
-have no buttons and do not show the attempt or the reason.
+## Lost and ended connections
+
+If the network drops the RDP connection, the open tabs keep the
+session's last picture, dimmed, and show a **Reconnecting** dialog like
+the [desktop viewer's](gui-viewer.md#lost-and-ended-connections) while
+the client retries, as the [CLI's recovery settings](cli.md#session)
+allow. It shows the attempt, the attempt limit, a countdown and the
+error that led to the attempt. Once the client is back, the tabs redraw
+the desktop. A reconnect that resizes the desktop shows the dialog only
+if it takes longer than a second.
+
+Click **Cancel** to stop reconnecting, which ends the session for every
+tab. To cancel with the keyboard, press Tab to focus Cancel, then Enter
+or Space. Other keys and clicks are discarded meanwhile, F5 included, so
+that typing meant for the remote desktop neither stops the reconnect nor
+reloads the page.
+
+When the session ends, the dialog is titled **Disconnected** and says
+why, with the error below, such as `ERRINFO_LOGOFF_BY_USER` after a
+sign-out in the remote session. The last picture stays visible behind it
+until you close the tab. If the first connection fails, the dialog is
+titled **Could not connect** and shows the error. The terminal prints
+each attempt and the final reason too. To connect again, start the
+viewer again.
 
 ## Multiple displays
 

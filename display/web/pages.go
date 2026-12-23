@@ -63,7 +63,7 @@ func monitorPage(monitors []MonitorRect, token string) []byte {
 	}
 	body = fmt.Appendf(body, `</ul>
 <p class="detail">Keep this page open. Closing it ends the session.</p>
-<form action="/disconnect"><input type="hidden" name="token" value="%s"><button>Disconnect</button></form>
+<form class="buttons" action="/disconnect"><input type="hidden" name="token" value="%s"><button>Disconnect</button></form>
 <script>
 var proto=location.protocol==="https:"?"wss:":"ws:";
 var ws=new WebSocket(proto+"//"+location.host+"/ws/control?token="+encodeURIComponent(new URLSearchParams(location.search).get("token")||""));

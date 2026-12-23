@@ -114,9 +114,14 @@ func (d *Dispatcher) Close() {
 		clear(d.sessions)
 		d.mu.Unlock()
 
+		// The cause is still nil when the user ends a running session.
+		var cause error
+		if client != nil {
+			cause = client.DisconnectCause()
+		}
 		for _, s := range sessions {
 			if s != nil {
-				s.conn.shutdown(s.log, true)
+				s.conn.shutdown(s.log, endMessage(cause))
 			}
 		}
 		if client != nil {
@@ -277,7 +282,7 @@ func (d *Dispatcher) Attach(monitorIndex int, conn *wsConn, w, h int) error {
 	d.mu.Unlock()
 	d.attachMu.Unlock()
 	if old != nil {
-		old.conn.shutdown(old.log, false)
+		old.conn.shutdown(old.log, nil)
 	}
 
 	// The tab's window can have another size than the monitor. Tell it

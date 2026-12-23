@@ -222,6 +222,7 @@ func TestMonitorsSurviveRDPDrop(t *testing.T) {
 		if got := nextStatus(t, tab); got != statusReconnecting {
 			t.Fatalf("tab %d status at the loss %d, want reconnecting", i, got)
 		}
+		nextAttempt(t, tab)
 	}
 	recovered := srv.Next(t, 10*time.Second)
 	if got := rdptest.ClientMonitors(recovered.ConnectInitial); !slices.Equal(got, layout) {
@@ -393,7 +394,7 @@ func TestMonitorsEndDuringRetry(t *testing.T) {
 			} else {
 				openDisconnect(t, v.url)
 			}
-			nextMessage(t, tab, wsMsgDisconnect)
+			expectEnd(t, tab, "Disconnected", "The session ended.", "", true)
 			select {
 			case <-v.dispatcher.Done():
 			case <-time.After(10 * time.Second):
@@ -434,7 +435,11 @@ func TestMonitorsEndCloseControl(t *testing.T) {
 				go func() { _ = v.control.Close() }()
 				v.dispatcher.Close()
 			}
-			nextMessage(t, tab, wsMsgDisconnect)
+			if how == "logoff" {
+				expectEnd(t, tab, "Disconnected", "The remote computer ended the session.", "(ERRINFO_LOGOFF_BY_USER).", false)
+			} else {
+				expectEnd(t, tab, "Disconnected", "The session ended.", "", true)
+			}
 			select {
 			case <-v.dispatcher.Done():
 			case <-time.After(10 * time.Second):

@@ -185,7 +185,7 @@ func (l *launcher) submit() {
 	l.dirty = true
 	opts, err := l.form.request(l.base, l.size.X, l.size.Y)
 	if err != nil {
-		l.form.err = sentence(err.Error())
+		l.form.err = display.Sentence(err.Error())
 		return
 	}
 	l.form.err = ""

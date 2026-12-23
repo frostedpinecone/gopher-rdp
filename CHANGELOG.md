@@ -815,6 +815,11 @@
   session ends, a tab keeps the last picture, dimmed, behind the message
   instead of turning black, and the message says whether the session ended
   or only that page lost it.
+- The web viewer shows the progress of a reconnect: the attempt, a
+  countdown and the last error, with a Cancel button that ends the
+  session. It says why a session ended or why the first connection
+  failed, which only the terminal did. A quick reconnect, as for a resize
+  on some servers, no longer flashes a message.
 
 ## Inherited upstream history
 

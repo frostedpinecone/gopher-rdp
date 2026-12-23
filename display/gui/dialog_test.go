@@ -105,7 +105,7 @@ func TestDialogEndReason(t *testing.T) {
 			}
 			wantDetail := ""
 			if tc.cause != nil && !errors.Is(tc.cause, display.ErrReconnectCanceled) {
-				wantDetail = sentence(tc.cause.Error())
+				wantDetail = display.Sentence(tc.cause.Error())
 			}
 			if c.detail != wantDetail {
 				t.Errorf("detail %q, want %q", c.detail, wantDetail)

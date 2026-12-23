@@ -458,7 +458,11 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
 - [Browser dialog cases](../scripts/mutants/web-dialog-tests.json) check
   the look, words and size of the browser's dialogs and display list, the
   picture behind them, the token in the list's links and button, and that
-  their colours are the desktop viewer's. Run the list with
+  their colours are the desktop viewer's. They also check the countdown,
+  the keys at the dialog and Cancel, and in the
+  [status tests](../display/web/status_test.go) which attempts and reasons
+  reach the tabs, that a late cancel changes nothing and that the session's
+  end waits for the tab's last message. Run the list with
   `GOPHER_RDP_BROWSER` and `GOFLAGS=-tags=gui` set. The
   [tests](../display/web/browser_dialog_test.go) save a picture of each
   dialog when `GOPHER_RDP_SCREENSHOTS` names a directory.

@@ -73,7 +73,7 @@
   },
   {
     "name": "Name the last refusal of a failed reconnect",
-    "file": "display/gui/dialog.go",
+    "file": "display/disconnect.go",
     "package": "./display/gui",
     "run": "^TestDialogEndReason$",
     "old": "\tcase errors.Is(cause, rdp.ErrReconnectFailed):",

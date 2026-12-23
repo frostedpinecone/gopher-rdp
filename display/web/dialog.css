@@ -22,14 +22,17 @@
 .dialog.closed { border-left-color: var(--border); }
 .dialog.plain { padding-left: 1.5rem; border-left: 1px solid var(--border); }
 .dialog h1 { margin-bottom: 0.75rem; font-size: 1.3rem; font-weight: normal; }
-.dialog p + p { margin-top: 0.3rem; }
+.dialog p:empty, .dialog [hidden] { display: none; }
+.dialog p + p, #overlay-progress { margin-top: 0.3rem; }
 .dialog .detail { margin-top: 0.6rem; color: var(--muted); }
 .dialog ul { margin-top: 0.9rem; list-style: none; background: var(--field); border: 1px solid var(--border); }
 .dialog li + li { border-top: 1px solid var(--border); }
 .dialog a { display: block; padding: 0.45rem 0.6rem; color: var(--accent); text-decoration: none; }
 .dialog a:hover { background: var(--selection); color: var(--text); }
-.dialog form { margin-top: 1.35rem; text-align: right; }
+.dialog .buttons { margin-top: 1.35rem; text-align: right; }
 .dialog button { min-width: 6.6rem; padding: 0.45rem 1.2rem; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--border); }
 .dialog button:hover { border-color: var(--accent); }
 .dialog button:active { background: var(--field); }
+.dialog button:disabled { color: var(--muted); background: var(--panel); border-color: var(--border); }
+.dialog:focus { outline: none; }
 .dialog :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

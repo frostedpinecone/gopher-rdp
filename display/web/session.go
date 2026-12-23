@@ -4,6 +4,7 @@ import (
 	"log/slog"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/display"
 	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
 )
 
@@ -95,7 +96,7 @@ func (s *monitorSession) queueCursor(u rdp.PointerUpdate) {
 // run reads input while dedicated senders keep audio and H.264 frames
 // independent of bitmap and clipboard processing.
 func (s *monitorSession) run(client *rdp.Client) {
-	defer s.conn.shutdown(s.log, false)
+	defer s.conn.shutdown(s.log, nil)
 	go s.sendFrames(s.audioCh, "audio")
 	if s.h264Ch != nil {
 		go s.sendFrames(s.h264Ch, "H.264")
@@ -109,6 +110,10 @@ func (s *monitorSession) run(client *rdp.Client) {
 			s.log.Info("WebSocket disconnected", "error", err)
 			return
 		}
+		if len(payload) > 0 && payload[0] == inputCancel {
+			s.cancelReconnect(client)
+			continue
+		}
 		select {
 		case <-client.Done():
 			continue
@@ -120,9 +125,22 @@ func (s *monitorSession) run(client *rdp.Client) {
 	}
 }
 
+// cancelReconnect ends the session of a client that is reconnecting. A
+// click that arrives once the connection is back changes nothing.
+func (s *monitorSession) cancelReconnect(client *rdp.Client) {
+	if client.State() == rdp.StateConnected {
+		s.log.Info("ignored a cancel that came after the reconnect")
+		return
+	}
+	s.log.Info("reconnect canceled")
+	if err := client.CloseWithCause(display.ErrReconnectCanceled); err != nil {
+		s.log.Warn("RDP close failed", "error", err)
+	}
+}
+
 // sendFrames writes complete WebSocket frames from one media stream.
 func (s *monitorSession) sendFrames(ch <-chan []byte, stream string) {
-	defer s.conn.shutdown(s.log, false)
+	defer s.conn.shutdown(s.log, nil)
 	for {
 		select {
 		case frame := <-ch:
@@ -138,7 +156,7 @@ func (s *monitorSession) sendFrames(ch <-chan []byte, stream string) {
 
 // sendUpdates serializes the viewer's bitmap, pointer and clipboard updates.
 func (s *monitorSession) sendUpdates() {
-	defer s.conn.shutdown(s.log, false)
+	defer s.conn.shutdown(s.log, nil)
 	var frames bitmapBuffer
 	for {
 		var err error

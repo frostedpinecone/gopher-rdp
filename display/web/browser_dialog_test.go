@@ -13,8 +13,10 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 )
 
 // dialogEdges are the colours of the bar along a dialog's left edge.
@@ -66,11 +68,33 @@ func expectDialog(t *testing.T, page *browserPage, name, title, text, edge strin
 	}
 }
 
+// dialogText returns the dialog's progress, detail and whether it shows
+// Cancel.
+func dialogText(page *browserPage) (progress, detail string, cancel bool) {
+	page.t.Helper()
+	var got struct {
+		Progress, Detail string
+		Cancel           bool
+	}
+	page.eval(`(id => ({Progress: id("overlay-progress").innerText, Detail: id("overlay-detail").innerText,
+		Cancel: id("overlay-cancel").offsetWidth > 0}))(id => document.getElementById(id))`, &got)
+	return got.Progress, got.Detail, got.Cancel
+}
+
+// expectText checks the parts of the dialog that dialogText returns.
+func expectText(page *browserPage, when, progress, detail string, cancel bool) {
+	page.t.Helper()
+	if p, d, c := dialogText(page); p != progress || d != detail || c != cancel {
+		page.t.Errorf("%s: progress %q, detail %q, Cancel %t; want %q, %q, %t", when, p, d, c, progress, detail, cancel)
+	}
+}
+
 // TestPageDialogs shows the viewer's dialogs in a wide and a narrow
 // window: while the session reconnects and once it ended, over its dimmed
 // last picture, and after a connection closed without a word.
 func TestPageDialogs(t *testing.T) {
-	const restoring = "Restoring the connection to the remote computer…"
+	const lost = "The connection to the remote computer was lost."
+	const refused = "Dial tcp 192.0.2.10:3389: connect: connection refused."
 	red := color.RGBA{R: 200, A: 255}
 	dimmed := color.RGBA{R: 74, A: 255} // 37% of red
 	for _, size := range []struct {
@@ -93,23 +117,198 @@ func TestPageDialogs(t *testing.T) {
 			}
 			open()
 			p.socket.out <- []byte{0x0E, 1}
-			expectDialog(t, p.browserPage, "reconnecting-"+size.name, "Reconnecting", restoring, edgeAccent)
+			p.socket.out <- jsonMessage(attemptStatus{Number: 2, Limit: 5, Delay: 2900, Error: refused}, 0x0E, 2)
+			expectDialog(t, p.browserPage, "reconnecting-"+size.name, "Reconnecting", lost, edgeAccent)
+			expectText(p.browserPage, "attempt", "Trying again in 3 seconds (attempt 2 of 5).", refused, true)
 			if got := p.shown(5, 5); got != dimmed {
 				t.Errorf("behind the dialog the page shows %v, want %v", got, dimmed)
 			}
 			p.socket.out <- []byte{0x0E, 0}
 			p.expectFrame(5, 5, red, 5, 5)
 
-			p.socket.out <- []byte{0x03}
-			expectDialog(t, p.browserPage, "ended-"+size.name, "Disconnected", "The session ended.", edgeError)
+			p.socket.out <- jsonMessage(endStatus{Title: "Disconnected", Reason: "The remote computer ended the session.", Detail: refused}, 0x03)
+			expectDialog(t, p.browserPage, "ended-"+size.name, "Disconnected", "The remote computer ended the session.", edgeError)
 			waitFor(t, p.browserPage, "socket.readyState === WebSocket.CLOSED")
-			expectDialog(t, p.browserPage, "ended-"+size.name, "Disconnected", "The session ended.", edgeError)
+			expectText(p.browserPage, "after the connection closed", "", refused, false)
+
+			open()
+			p.socket.out <- jsonMessage(endStatus{Title: "Disconnected", Reason: "You stopped reconnecting.", ByUser: true}, 0x03)
+			expectDialog(t, p.browserPage, "canceled-"+size.name, "Disconnected", "You stopped reconnecting.", edgePlain)
+			expectText(p.browserPage, "canceled", "", "", false)
+
+			open()
+			p.socket.out <- []byte{0x03}
+			expectDialog(t, p.browserPage, "bare-end-"+size.name, "Disconnected", "The session ended.", edgeError)
 
 			open()
 			p.socket.out <- nil
 			expectDialog(t, p.browserPage, "closed-"+size.name, "Disconnected", "This page is no longer connected to the session.", edgeError)
 		})
 	}
+}
+
+// TestPageReconnectProgress follows a reconnect on the page: no dialog in
+// the first second without an attempt, a countdown, the dial, the next
+// attempt without a limit, and the end of the dialog on recovery, after
+// which its timers change nothing. Last, the viewer goes away.
+func TestPageReconnectProgress(t *testing.T) {
+	p := resizePage{openBrowser(t), serveViewerPage(t)}
+	p.window(640, 400, 1)
+	p.call("Page.navigate", map[string]any{"url": p.socket.url + "/?kb=scancode"})
+	p.socket.next(t, 0x0D)
+	hidden := func() (ok bool) {
+		p.eval("document.getElementById('overlay').classList.contains('hidden')", &ok)
+		return ok
+	}
+	// A quick reconnect, as for a resize, shows nothing.
+	p.socket.out <- []byte{0x0E, 1}
+	time.Sleep(700 * time.Millisecond)
+	if !hidden() {
+		t.Error("the dialog shows within a second of a reconnect without an attempt")
+	}
+	p.socket.out <- []byte{0x0E, 0}
+	time.Sleep(700 * time.Millisecond)
+	if !hidden() {
+		t.Error("the dialog shows after the reconnect ended")
+	}
+	p.socket.out <- []byte{0x0E, 1}
+	expectDialog(t, p.browserPage, "restoring", "Reconnecting", "Restoring the connection to the remote computer…", edgeAccent)
+	expectText(p.browserPage, "without an attempt", "", "", true)
+
+	p.eval(`window.seen = []; new MutationObserver(() => seen.push(document.getElementById("overlay-progress").textContent))
+		.observe(document.getElementById("overlay-progress"), {childList: true}); 0`, nil)
+	p.socket.out <- jsonMessage(attemptStatus{Number: 1, Limit: 3, Delay: 1500, Error: "EOF."}, 0x0E, 2)
+	waitFor(t, p.browserPage, "seen.at(-1) === 'Connecting again (attempt 1 of 3)…'")
+	var seen []string
+	p.eval("seen.filter((s, i) => s && s !== seen[i - 1])", &seen)
+	want := []string{"Trying again in 2 seconds (attempt 1 of 3).", "Trying again in 1 second (attempt 1 of 3).", "Connecting again (attempt 1 of 3)…"}
+	if !slices.Equal(seen, want) {
+		t.Errorf("the countdown read %q, want %q", seen, want)
+	}
+	p.socket.out <- jsonMessage(attemptStatus{Number: 2, Delay: 60000}, 0x0E, 2)
+	waitFor(t, p.browserPage, "seen.at(-1) === 'Trying again in 60 seconds (attempt 2).'")
+	expectText(p.browserPage, "without a limit", "Trying again in 60 seconds (attempt 2).", "", true)
+	p.socket.out <- []byte{0x0E, 0}
+	waitFor(t, p.browserPage, "document.getElementById('overlay').classList.contains('hidden')")
+	p.eval("seen.length = 0", nil)
+	time.Sleep(1200 * time.Millisecond)
+	var late int
+	if p.eval("seen.length", &late); late != 0 || !hidden() {
+		t.Errorf("after the recovery the countdown changed %d times, dialog hidden: %t", late, hidden())
+	}
+
+	// Once the viewer is gone, the browser gets its keys back.
+	p.socket.out <- jsonMessage(attemptStatus{Number: 1, Delay: 60000}, 0x0E, 2)
+	p.socket.out <- nil
+	expectDialog(t, p.browserPage, "viewer-gone", "Disconnected", "This page is no longer connected to the session.", edgeError)
+	p.eval("addEventListener('keydown', e => { window.prevented = e.defaultPrevented; }); 0", nil)
+	p.key("rawKeyDown", "F5", "F5", 116)
+	var prevented bool
+	if p.eval("window.prevented", &prevented); prevented {
+		t.Error("the page keeps F5 from the browser after the viewer is gone")
+	}
+}
+
+// TestPageCancelKeys types at the dialog of a reconnect in both keyboard
+// modes. Keys meant for the session neither reach it nor press Cancel,
+// and the browser does not act on F5. Tab and then Enter or Space cancel,
+// once, as a click does. After a recovery keys reach the session again,
+// without one that was let go meanwhile.
+func TestPageCancelKeys(t *testing.T) {
+	press := func(p *browserPage, code, key string, vk int) {
+		p.key("rawKeyDown", code, key, vk)
+		if text := map[string]string{"Enter": "\r", "Space": " "}[code]; text != "" {
+			p.call("Input.dispatchKeyEvent", map[string]any{"type": "char", "code": code, "key": key, "text": text})
+		}
+		p.key("keyUp", code, key, vk)
+	}
+	// Each mode with the element that has the focus in the session.
+	for mode, focus := range map[string]string{"scancode": "", "unicode": "text-input"} {
+		t.Run(mode, func(t *testing.T) {
+			page, socket := openBrowser(t), serveViewerPage(t)
+			for _, how := range []string{"Enter", "Space", "click"} {
+				page.call("Page.navigate", map[string]any{"url": socket.url + "/?w=640&h=400&kb=" + mode})
+				socket.next(t, 0x0D)
+				waitFor(t, page, "document.getElementById('overlay').classList.contains('hidden')")
+				page.eval("window.prevented = {}; addEventListener('keydown', e => { prevented[e.code] = e.defaultPrevented; }); 0", nil)
+				page.key("rawKeyDown", "ShiftLeft", "Shift", 16)
+				socket.next(t, 0x01)
+				socket.out <- jsonMessage(attemptStatus{Number: 1, Limit: 3, Delay: 60000}, 0x0E, 2)
+				waitFor(t, page, "document.activeElement.id === 'dialog'")
+				page.key("keyUp", "ShiftLeft", "Shift", 16)
+				press(page, "Enter", "Enter", 13)
+				press(page, "Space", " ", 32)
+				press(page, "Escape", "Escape", 27)
+				press(page, "KeyA", "a", 65)
+				press(page, "F5", "F5", 116)
+				var f5 bool
+				if page.eval("prevented.F5 && prevented.KeyA && !document.getElementById('overlay-cancel').disabled", &f5); !f5 {
+					t.Errorf("%s: keys typed for the session reached the browser or pressed Cancel", how)
+				}
+				// The next connection's first key comes alone.
+				socket.out <- []byte{0x0E, 0}
+				waitFor(t, page, "document.getElementById('overlay').classList.contains('hidden')")
+				waitFor(t, page, "document.activeElement.id === '"+focus+"'")
+				page.key("rawKeyDown", "ArrowUp", "ArrowUp", 38)
+				if got := socket.next(t, 0x01, 0x06, 0x0F); !slices.Equal(got, []byte{0x01, 0x48, 0, 0, 1}) {
+					t.Errorf("%s: the first key after the recovery went as % x, want arrow up", how, got)
+				}
+				page.key("keyUp", "ArrowUp", "ArrowUp", 38)
+				socket.next(t, 0x01)
+
+				socket.out <- jsonMessage(attemptStatus{Number: 1, Limit: 3, Delay: 60000}, 0x0E, 2)
+				waitFor(t, page, "document.activeElement.id === 'dialog'")
+				if how == "click" {
+					var at struct{ X, Y float64 }
+					page.eval("(r => ({X: r.x + r.width / 2, Y: r.y + r.height / 2}))(document.getElementById('overlay-cancel').getBoundingClientRect())", &at)
+					page.mouse("mousePressed", at.X, at.Y, true)
+					page.mouse("mouseReleased", at.X, at.Y, false)
+					page.mouse("mousePressed", at.X, at.Y, true)
+					page.mouse("mouseReleased", at.X, at.Y, false)
+				} else {
+					press(page, "Tab", "Tab", 9)
+					waitFor(t, page, "document.activeElement.id === 'overlay-cancel'")
+					// The countdown leaves the focus on Cancel.
+					socket.out <- jsonMessage(attemptStatus{Number: 2, Limit: 3, Delay: 60000}, 0x0E, 2)
+					waitFor(t, page, "document.getElementById('overlay-progress').textContent.includes('attempt 2')")
+					press(page, how, map[string]string{"Enter": "Enter", "Space": " "}[how], map[string]int{"Enter": 13, "Space": 32}[how])
+				}
+				if got := socket.next(t, 0x0F, 0x01, 0x06); !slices.Equal(got, []byte{0x0F}) {
+					t.Errorf("%s sent % x, want a cancel", how, got)
+				}
+				waitFor(t, page, "document.getElementById('overlay-cancel').disabled")
+				select {
+				case msg := <-socket.messages:
+					t.Errorf("%s: the page then sent % x", how, msg)
+				case <-time.After(200 * time.Millisecond):
+				}
+			}
+		})
+	}
+}
+
+// TestPageCancelSession runs the page with a viewer and a server: the
+// connection drops, the page shows the attempt, and Cancel ends the
+// session.
+func TestPageCancelSession(t *testing.T) {
+	srv := rdptest.Listen(t)
+	opts := recoveryOptions(srv)
+	opts.Port, _ = firstOnly(t, srv, false)
+	handler, done := NewAutoWebHandler(opts, nil)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	page := openBrowser(t)
+	page.call("Page.navigate", map[string]any{"url": server.URL + "/?kb=scancode"})
+	first := srv.Next(t, 10*time.Second)
+	waitFor(t, page, "document.getElementById('overlay').classList.contains('hidden')")
+	if err := first.Raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	expectDialog(t, page, "session-lost", "Reconnecting", "The connection to the remote computer was lost.", edgeAccent)
+	waitFor(t, page, "document.getElementById('overlay-progress').textContent === 'Connecting again (attempt 1 of 3)…'")
+	page.eval("document.getElementById('overlay-cancel').click()", nil)
+	expectDialog(t, page, "session-canceled", "Disconnected", "You stopped reconnecting to the remote computer.", edgePlain)
+	expectDone(t, done)
 }
 
 // TestPageDialogConnecting shows the dialog before the viewer answers,

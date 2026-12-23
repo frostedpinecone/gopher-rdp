@@ -213,7 +213,7 @@ func serveViewerPage(t *testing.T) *viewerSocket {
 		if err != nil {
 			return
 		}
-		defer conn.shutdown(slog.New(slog.DiscardHandler), false)
+		defer conn.shutdown(slog.New(slog.DiscardHandler), nil)
 		done := make(chan struct{})
 		defer close(done)
 		go func() {
@@ -221,7 +221,7 @@ func serveViewerPage(t *testing.T) *viewerSocket {
 				select {
 				case msg := <-v.out:
 					if msg == nil {
-						conn.shutdown(slog.New(slog.DiscardHandler), false)
+						conn.shutdown(slog.New(slog.DiscardHandler), nil)
 						return
 					}
 					if writeWSFrame(conn, msg) != nil {

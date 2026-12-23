@@ -137,8 +137,8 @@
   },
   {
     "name": "Leave out the full stop",
-    "file": "display/gui/formdraw.go",
-    "package": "./display/gui",
+    "file": "display/disconnect.go",
+    "package": "./display",
     "run": "^TestSentence$",
     "old": "if !strings.HasSuffix(s, \".\") {",
     "new": "if false && !strings.HasSuffix(s, \".\") {"

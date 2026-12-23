@@ -13,6 +13,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/frostedpinecone/gopher-rdp/display"
+
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/font/opentype"
@@ -399,25 +401,10 @@ func fitPrefix(s string, fits func(string) bool) string {
 	return s[:end]
 }
 
-// sentence turns an error or message into a sentence for the form,
-// starting with a capital letter and ending with a full stop.
-func sentence(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return s
-	}
-	r, size := utf8.DecodeRuneInString(s)
-	s = string(unicode.ToUpper(r)) + s[size:]
-	if !strings.HasSuffix(s, ".") {
-		s += "."
-	}
-	return s
-}
-
 // failureMessage describes a failed connection attempt for the form,
 // adding "Connection failed" unless the error already says so.
 func failureMessage(err error) string {
-	msg := sentence(err.Error())
+	msg := display.Sentence(err.Error())
 	if !strings.HasPrefix(strings.ToLower(msg), "connection failed") {
 		msg = "Connection failed: " + msg
 	}
