@@ -870,7 +870,9 @@
   the tabs of several monitors.
 - The web viewer's page decodes a small picture before it asks for H.264.
   Some browsers, such as WebKitGTK 2.54.5, say that they support it and then
-  fail on every picture.
+  fail on every picture. The page does this in the background and connects
+  without waiting for a slow answer: the first decoder can take many seconds.
+  A session that starts without H.264 turns it on when the answer comes.
 - On Linux, a session no longer ends with a heartbeat timeout only because
   the server has nothing to send, such as FreeRDP's shadow server while its
   screen stands still. The client reconnected every 15 seconds. It now also

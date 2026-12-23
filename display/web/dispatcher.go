@@ -179,6 +179,9 @@ func (d *Dispatcher) offerRetry(status endStatus, cause error) bool {
 	return true
 }
 
+// takeH264 does nothing: the tabs of several monitors get no H.264.
+func (d *Dispatcher) takeH264(*monitorSession) {}
+
 // retry connects again with the monitors' last sizes, if the dispatcher
 // waits for that. Several tabs can ask at once; the first one counts.
 func (d *Dispatcher) retry(s *monitorSession, width, height int) {

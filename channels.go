@@ -269,6 +269,10 @@ func (c *Client) h264Output() (pass func(*egfx.H264Frame), create func() (egfx.H
 	}
 }
 
+// CanOfferH264 reports whether the options let the client take H.264, if an
+// OnH264Frame callback or a decoder is set.
+func (c *Client) CanOfferH264() bool { return c.opts.GFX && !c.opts.NoAVC }
+
 // RestartGraphics prepares the graphics pipeline for a new receiver of the
 // session's picture, such as a viewer that attaches to a running session.
 // Call it after changing the OnH264Frame callback. If that changes whether

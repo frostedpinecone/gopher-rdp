@@ -244,8 +244,8 @@
     "file": "display/web/viewer.go",
     "package": "./display/web",
     "run": "^TestLateTabH264$",
-    "old": "\tif err := client.RestartGraphics(); err != nil {\n\t\tv.log.Debug(\"graphics not restarted\", \"error\", err)\n\t}\n",
-    "new": ""
+    "old": "\ts.queueDesktop(client, MonitorRect{Width: width, Height: height})\n\tif err := client.RestartGraphics(); err != nil {\n\t\tv.log.Debug(\"graphics not restarted\", \"error\", err)\n\t}\n",
+    "new": "\ts.queueDesktop(client, MonitorRect{Width: width, Height: height})\n"
   },
   {
     "name": "Keep the H.264 of an earlier tab",
@@ -254,5 +254,21 @@
     "run": "^TestLateTabH264$",
     "old": "\t\tclient.OnH264Frame(nil) // an earlier tab may have taken it\n",
     "new": ""
+  },
+  {
+    "name": "Ignore a page that decodes H.264 late",
+    "file": "display/web/session.go",
+    "package": "./display/web",
+    "run": "^TestLateTabH264$",
+    "old": "\t\ts.host.takeH264(s)\n",
+    "new": ""
+  },
+  {
+    "name": "Take a late decoder twice",
+    "file": "display/web/viewer.go",
+    "package": "./display/web",
+    "run": "^TestLateTabH264$",
+    "old": "\tif s.h264Ch != nil || v.tab.session.Load() != s {",
+    "new": "\tif v.tab.session.Load() != s {"
   }
 ]

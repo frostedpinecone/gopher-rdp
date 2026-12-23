@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -92,9 +93,22 @@ const countH264 = `
 		return draw.call(this, source, ...rest);
 	};`
 
+// inWorker returns a script that runs js at the start of the page's workers,
+// and counts them.
+func inWorker(js string) string {
+	return `
+	window.workers = 0;
+	window.Blob = class extends window.Blob {
+		constructor(parts, options) { super([` + strconv.Quote(js+";\n") + `, ...parts], options); }
+	};
+	window.Worker = class extends window.Worker {
+		constructor(url) { super(url); window.workers++; }
+	};`
+}
+
 // failingDecoder replaces the browser's H.264 decoder with one that accepts
 // its configuration and then fails, as WebKitGTK 2.54.5's does.
-const failingDecoder = `window.VideoDecoder = class {
+const failingDecoder = `self.VideoDecoder = class {
 	constructor(init) { this.init = init; }
 	configure() {}
 	decode() { setTimeout(() => this.init.error(new DOMException("no", "EncodingError"))); }
@@ -102,20 +116,29 @@ const failingDecoder = `window.VideoDecoder = class {
 	close() {}
 };`
 
-// TestPageOffersH264 opens the page in a browser whose decoder works and
-// in ones that say so and then fail, answer nothing or are missing. Only
-// the first page may ask for H.264.
+// TestPageOffersH264 opens the page in browsers with different decoders. It
+// may ask for H.264 as it connects only if a decoder answered with a picture
+// by then. It must connect soon in any case, stay responsive while a decoder
+// blocks, as WebKitGTK's first one can, and report one that works later. With
+// ?noavc=1 or a monitor's number it must not try.
 func TestPageOffersH264(t *testing.T) {
 	page := openBrowser(t)
 	page.call("Page.enable", nil)
+	const block = "const start = Date.now(); while (Date.now() - start < 1500);"
 	for _, tt := range []struct {
-		name, script string
-		want         bool
+		name, script, query string
+		asks, later         bool
+		workers             int
 	}{
-		{"working", "", true},
-		{"failing", failingDecoder, false},
-		{"silent", `window.VideoDecoder = class { configure() {} decode() {} flush() { return Promise.resolve(); } close() {} };`, false},
-		{"missing", "delete window.VideoDecoder;", false},
+		{name: "working", script: inWorker(""), asks: true, workers: 1},
+		{name: "failing", script: inWorker(failingDecoder), workers: 1},
+		{name: "silent", script: inWorker(`self.VideoDecoder = class { configure() {} decode() {} flush() { return Promise.resolve(); } };`), workers: 1},
+		{name: "slow", script: inWorker(block), later: true, workers: 1},
+		{name: "slow and failing", script: inWorker(block + failingDecoder), workers: 1},
+		{name: "missing", script: inWorker("") + "delete window.VideoDecoder;"},
+		{name: "no workers", script: inWorker("") + `window.Worker = class { constructor() { throw new Error("no"); } };`},
+		{name: "client without H.264", script: inWorker(""), query: "&noavc=1"},
+		{name: "monitor", script: inWorker(""), query: "&monitor=0"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			v := serveViewerPage(t)
@@ -124,12 +147,49 @@ func TestPageOffersH264(t *testing.T) {
 			if err := json.Unmarshal(added, &script); err != nil {
 				t.Fatal(err)
 			}
-			openViewer(t, page, v, "scancode")
-			if got := strings.Contains(<-v.queries, "avc=1"); got != tt.want {
-				t.Errorf("the page asked for H.264: %t, want %t", got, tt.want)
+			opened := time.Now()
+			page.call("Page.navigate", map[string]any{"url": v.url + "/?w=320&h=240&kb=scancode&nodpr=1" + tt.query})
+			select {
+			case query := <-v.queries:
+				if asks := strings.Contains(query, "avc=1"); asks != tt.asks {
+					t.Errorf("the page asked for H.264: %t, want %t", asks, tt.asks)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the page did not connect")
+			}
+			v.next(t, 0x0D)
+			var workers int
+			page.eval("workers", &workers)
+			if waited := time.Since(opened); waited > 1300*time.Millisecond {
+				t.Errorf("the page took %v to connect and answer", waited)
+			}
+			if workers != tt.workers {
+				t.Errorf("the page started %d workers, want %d", workers, tt.workers)
+			}
+			within := 200 * time.Millisecond
+			if strings.HasPrefix(tt.name, "slow") {
+				within = 2*time.Second - time.Since(opened)
+			}
+			if later := v.told(inputH264, within); later != tt.later {
+				t.Errorf("the page reported a decoder later: %t, want %t", later, tt.later)
 			}
 			page.call("Page.removeScriptToEvaluateOnNewDocument", map[string]any{"identifier": script.Identifier})
 		})
+	}
+}
+
+// told reports whether the page sends a message of a kind within a time.
+func (v *viewerSocket) told(kind byte, within time.Duration) bool {
+	timeout := time.After(within)
+	for {
+		select {
+		case msg := <-v.messages:
+			if len(msg) == 1 && msg[0] == kind {
+				return true
+			}
+		case <-timeout:
+			return false
+		}
 	}
 }
 

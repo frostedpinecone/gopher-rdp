@@ -179,8 +179,8 @@ func checkLatePages(t *testing.T, server *rdp.Options, pattern func(syscall.Sign
 	}{
 		{"with H.264", "", true},
 		{"second with H.264", "", again},
-		{"with a failing decoder", failingDecoder, false},
-		{"second with a failing decoder", failingDecoder, false},
+		{"with a failing decoder", inWorker(failingDecoder), false},
+		{"second with a failing decoder", inWorker(failingDecoder), false},
 	} {
 		// The former page stays open: closing the one that shows the session ends it.
 		page := openBrowser(t, "--use-angle=swiftshader", "--enable-unsafe-swiftshader")

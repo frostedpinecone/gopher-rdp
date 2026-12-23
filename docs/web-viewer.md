@@ -72,7 +72,9 @@ need those options.
 - In a single display, the browser uses the viewport and device pixel
   ratio. `-no-dpr` requests logical pixels. `-interpolate` selects
   bilinear filtering. The renderer tries WebGL and falls back to Canvas 2D.
-- The page asks for H.264 only after decoding a small test picture.
+- The page asks for H.264 only after decoding a small test picture. If that
+  takes longer than a moment, the session starts without H.264 and turns it
+  on when the picture is there.
   `-no-avc` turns off H.264 pass-through. This can help distinguish
   browser decoding problems from broader connection failures.
 - `-keyboard scancode` sends physical keys, including the key left of Z

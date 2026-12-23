@@ -67,6 +67,9 @@ type sessionHost interface {
 	// retry connects a new client if the host waits for that. The size is
 	// the tab's.
 	retry(s *monitorSession, width, height int)
+	// takeH264 gives the tab H.264, which its page found to decode only
+	// after it connected.
+	takeH264(s *monitorSession)
 }
 
 // connectError returns why client failed to connect with err. An attempt

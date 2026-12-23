@@ -262,6 +262,27 @@ func (v *autoViewer) currentClient() *rdp.Client {
 	return v.client
 }
 
+// takeH264 lets the server send the open tab H.264 from now on.
+func (v *autoViewer) takeH264(s *monitorSession) {
+	v.tabMu.Lock()
+	defer v.tabMu.Unlock()
+	if s.h264Ch != nil || v.tab.session.Load() != s {
+		return
+	}
+	s.h264Ch = make(chan []byte, 64)
+	go s.sendFrames(s.h264Ch, "H.264")
+	v.mu.Lock()
+	client, ready := v.client, v.ready
+	v.mu.Unlock()
+	if !ready {
+		return // show finds the queue
+	}
+	registerPaint(client, s.queueBitmaps, s.h264Ch, v.log)
+	if err := client.RestartGraphics(); err != nil {
+		v.log.Debug("graphics not restarted", "error", err)
+	}
+}
+
 // retry connects again at the tab's size, if the viewer waits for that.
 func (v *autoViewer) retry(s *monitorSession, width, height int) {
 	v.mu.Lock()

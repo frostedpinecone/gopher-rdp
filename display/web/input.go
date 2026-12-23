@@ -21,6 +21,7 @@ const clipboardAckTimeout = 250 * time.Millisecond
 const (
 	inputCancel byte = 0x0F // stops connecting: [0x0F]
 	inputRetry  byte = 0x10 // connects again: [0x10][width:u16 LE][height:u16 LE]
+	inputH264   byte = 0x11 // the page found that it decodes H.264: [0x11]
 )
 
 // inputClient receives decoded browser input for the RDP session.

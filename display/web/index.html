@@ -24,37 +24,64 @@
 <div id="mic-indicator" role="img" aria-label="Microphone in use" title="Microphone in use"></div>
 <canvas id="screen"></canvas>
 <script>
-// decodesH264 tells by decoding one whether the browser shows H.264
-// pictures. Asking is not enough: WebKitGTK 2.54.5 says that it supports the
-// stream and then fails on every picture. This one has 64×48 pixels.
-function decodesH264() {
+// decodePicture runs in a worker and answers whether it could decode an
+// H.264 picture of 64×48 pixels.
+function decodePicture() {
+  var fail = function() { postMessage(false); };
   var picture = atob(
     "AAAAAQkQAAAAAWdCwArZBHoQAAADABAAAAMDwPEiZIAAAAABaMuASyyAAAABZYiEOhGKAAMG" +
     "scAAR6Y4AAx0ScRQoAA5iRwABQ5jgAD4TJf/x/gkigACG/4gAAq0gACqohAABTOAAFLlNZsH" +
     "AAEF8AAQQsCAAETwAARpgABIrAAEjMIAARGQABNLAAEqEABFrXXT14A=");
+  try {
+    var decoder = new VideoDecoder({
+      output: function(frame) {
+        postMessage(frame.displayWidth === 64);
+        frame.close();
+      },
+      error: fail
+    });
+    decoder.configure({codec: "avc1.4d0028", optimizeForLatency: true});
+    decoder.decode(new EncodedVideoChunk({
+      type: "key", timestamp: 0, data: Uint8Array.from(picture, function(c) { return c.charCodeAt(0); })
+    }));
+    decoder.flush().catch(fail);
+  } catch (e) {
+    fail();
+  }
+}
+
+// testH264 tells whether the browser shows H.264 pictures, by decoding one.
+// Asking is not enough: WebKitGTK 2.54.5 says that it supports the stream
+// and then fails on every picture. Its first decoder can also block for
+// many seconds, while GStreamer lists its plugins, so a worker does this.
+// ?noavc=1 says that the client takes no H.264. The tabs of several monitors
+// get none either.
+function testH264(params) {
   return new Promise(function(resolve) {
-    var fail = function() { resolve(false); };
-    setTimeout(fail, 2000);
+    if (typeof VideoDecoder === "undefined" || params.get("noavc") === "1" || params.get("monitor") !== null) {
+      resolve(false);
+      return;
+    }
     try {
-      var decoder = new VideoDecoder({
-        output: function(frame) {
-          resolve(frame.displayWidth === 64);
-          frame.close();
-        },
-        error: fail
-      });
-      decoder.configure({codec: "avc1.4d0028", optimizeForLatency: true});
-      decoder.decode(new EncodedVideoChunk({
-        type: "key", timestamp: 0, data: Uint8Array.from(picture, function(c) { return c.charCodeAt(0); })
-      }));
-      decoder.flush().then(function() { decoder.close(); }).catch(fail);
+      var url = URL.createObjectURL(new Blob(["(" + decodePicture + ")()"], {type: "text/javascript"}));
+      var worker = new Worker(url);
+      var answer = function(ok) {
+        resolve(ok);
+        worker.terminate();
+        URL.revokeObjectURL(url);
+      };
+      worker.onmessage = function(e) { answer(e.data); };
+      worker.onerror = function() { answer(false); };
     } catch (e) {
-      fail(); // such as without WebCodecs
+      resolve(false); // such as where a policy forbids workers
     }
   });
 }
 
-decodesH264().then(function(hasH264) {
+// The page waits a moment for the answer, so that the client's first offer
+// to the server can include H.264. A later answer turns it on then.
+var h264Test = testH264(new URLSearchParams(location.search));
+Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300, false); })]).then(function(hasH264) {
   var params = new URLSearchParams(location.search);
   // Scale by devicePixelRatio so the canvas matches physical pixels.
   // Firefox and Chrome report fractional DPR correctly. The canvas pixel
@@ -633,6 +660,12 @@ decodesH264().then(function(hasH264) {
   var proto = location.protocol === "https:" ? "wss:" : "ws:";
   var ws = new WebSocket(proto + "//" + location.host + "/ws?w=" + W + "&h=" + H + "&monitor=" + (monIdx || "0") + avcParam + scaleParam + "&token=" + encodeURIComponent(params.get("token") || ""));
   ws.binaryType = "arraybuffer";
+  h264Test.then(function(late) {
+    if (!late || hasH264) return;
+    var tell = function() { ws.send(new Uint8Array([0x11])); };
+    if (ws.readyState === WebSocket.CONNECTING) ws.addEventListener("open", tell);
+    else if (ws.readyState === WebSocket.OPEN) tell();
+  });
   var away = false; // the session is recovering, or waits for Retry
 
   // H.264 decoder state. AVC420 pictures and both pictures of AVC444 are one

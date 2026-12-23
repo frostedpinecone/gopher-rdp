@@ -66,7 +66,11 @@ func NewWebHandler(client *rdp.Client, logger *slog.Logger, width, height int, k
 			if kbMode == rdp.KeyboardUnicode {
 				kb = "unicode"
 			}
-			http.Redirect(w, r, fmt.Sprintf("/?w=%d&h=%d&kb=%s&token=%s", width, height, kb, url.QueryEscape(r.URL.Query().Get("token"))), http.StatusFound)
+			address := fmt.Sprintf("/?w=%d&h=%d&kb=%s&token=%s", width, height, kb, url.QueryEscape(r.URL.Query().Get("token")))
+			if client != nil && !client.CanOfferH264() {
+				address += "&noavc=1"
+			}
+			http.Redirect(w, r, address, http.StatusFound)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
@@ -121,6 +125,9 @@ func viewerRedirect(opts *rdp.Options, token string) string {
 	}
 	if opts.NoDPR {
 		redirectURL += "&nodpr=1"
+	}
+	if opts.NoAVC || !opts.GFX {
+		redirectURL += "&noavc=1"
 	}
 	return redirectURL
 }

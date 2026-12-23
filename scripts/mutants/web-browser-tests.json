@@ -592,11 +592,59 @@
     "new": "var avcParam = typeof VideoDecoder !== \"undefined\" ? \"&avc=1\" : \"\";"
   },
   {
-    "name": "Wait for a decoder that never answers",
+    "name": "Wait for a slow decoder before connecting",
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageOffersH264$",
-    "old": "    setTimeout(fail, 2000);\n",
+    "old": "Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300, false); })]).then(",
+    "new": "h264Test.then("
+  },
+  {
+    "name": "Keep quiet about a decoder that answers late",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageOffersH264$",
+    "old": "    else if (ws.readyState === WebSocket.OPEN) tell();\n",
+    "new": ""
+  },
+  {
+    "name": "Report a decoder twice",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageOffersH264$",
+    "old": "    if (!late || hasH264) return;\n",
+    "new": "    if (!late) return;\n"
+  },
+  {
+    "name": "Report a decoder that failed late",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageOffersH264$",
+    "old": "    if (!late || hasH264) return;\n",
+    "new": "    if (hasH264) return;\n"
+  },
+  {
+    "name": "Test H.264 for a client that takes none",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageOffersH264$",
+    "old": "params.get(\"noavc\") === \"1\" || ",
+    "new": ""
+  },
+  {
+    "name": "Test H.264 in a monitor's tab",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageOffersH264$",
+    "old": " || params.get(\"monitor\") !== null",
+    "new": ""
+  },
+  {
+    "name": "Test a decoder that the page lacks",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageOffersH264$",
+    "old": "typeof VideoDecoder === \"undefined\" || ",
     "new": ""
   }
 ]

@@ -138,6 +138,9 @@ func (s *monitorSession) handleMessage(payload []byte) {
 	case payload[0] == inputRetry && len(payload) == 5:
 		s.host.retry(s, int(binary.LittleEndian.Uint16(payload[1:3])), int(binary.LittleEndian.Uint16(payload[3:5])))
 		return
+	case payload[0] == inputH264:
+		s.host.takeH264(s)
+		return
 	case client == nil:
 		return
 	case payload[0] == inputCancel:

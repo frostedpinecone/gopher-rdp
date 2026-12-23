@@ -229,6 +229,11 @@ func TestLateTabH264(t *testing.T) {
 		t.Cleanup(func() { _ = tab.Close() })
 		return tab
 	}
+	skipTo := func(tab net.Conn, column int) { // past the picture that it starts with
+		for x := -1; x != column; {
+			x, _, _, _, _ = nextBitmap(t, tab)
+		}
+	}
 	expectVideo := func(tab net.Conn, x byte) {
 		t.Helper()
 		g.draw(x, egfx.CodecAVC420, 0x65)
@@ -264,12 +269,23 @@ func TestLateTabH264(t *testing.T) {
 	third := open("")
 	g.expect("tab without H.264", "redraw")
 	g.draw(30, egfx.CodecUncompressed, 0)
-	for { // skip the picture that it starts with
-		if x, _, _, _, _ := nextBitmap(t, third); x == 30 {
-			break
+	skipTo(third, 30)
+	// Its page finds only now that it decodes H.264, and says so twice.
+	for range 2 {
+		if err := sendClientFrame(third, wsBinary, []byte{inputH264}); err != nil {
+			t.Fatal(err)
 		}
 	}
+	g.expect("late H.264", "H.264")
+	g.confirm()
+	expectVideo(third, 35)
+
+	fourth := open("")
+	g.expect("tab without H.264 again", "no H.264", "redraw")
+	g.confirm()
+	g.draw(40, egfx.CodecUncompressed, 0)
+	skipTo(fourth, 40)
 	last := open("")
-	checkFirstPicture(t, last, "second tab without H.264", 320, 240, 30)
+	checkFirstPicture(t, last, "second tab without H.264", 320, 240, 40)
 	g.expect("second tab without H.264", "redraw")
 }
