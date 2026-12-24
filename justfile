@@ -182,6 +182,13 @@ test-krdp *flags:
 stats-krdp *flags:
     scripts/krdp-test.sh --stats "$@"
 
+# Measure received bytes and frame times of the desktop viewer without the graphics pipeline during a fixed set of actions against FreeRDP's shadow server (GOPHER_RDP_SHADOW or freerdp-shadow-cli3 from PATH), both on Xvfb, in about half a minute; it builds gopher-rdp-stats unless GOPHER_RDP_STATS_BINARY names a viewer, needs ffplay, and flags such as -count go to go test.
+[group('verification')]
+[linux]
+[positional-arguments]
+stats-shadow *flags:
+    server="${GOPHER_RDP_SHADOW:-$(command -v freerdp-shadow-cli3 || true)}"; [ -n "$server" ] || { echo "stats-shadow: set GOPHER_RDP_SHADOW or put freerdp-shadow-cli3 on PATH" >&2; exit 1; }; binary="${GOPHER_RDP_STATS_BINARY:-}"; if [ -z "$binary" ]; then binary="$PWD/bin/{{ host_os }}-{{ host_arch }}/gopher-rdp-stats"; go build -tags gui -trimpath -o "$binary" ./client; fi; GOPHER_RDP_SHADOW="$server" GOPHER_RDP_STATS_BINARY="$binary" go test -count=1 -v -run '^TestShadowStats$' "$@" ./display/web
+
 # Build the xrdp test server's image and run the client, the browser page (Chromium from GOPHER_RDP_BROWSER or PATH) and the desktop viewer (on Xvfb, with xclip) against it in Docker; GOPHER_RDP_DOCKER_BUILD replaces the build command, and flags such as -v go to go test.
 [group('verification')]
 [linux]

@@ -188,6 +188,20 @@ viewer draws in software there, because Xvfb has no graphics card.
 just stats-krdp
 ```
 
+KRDP draws only through the graphics pipeline. For the desktop viewer's
+other path, the next recipe runs it with `-no-gfx -stats` against FreeRDP's
+shadow server through the same idle screen, typing, scrolling and video
+([TestShadowStats](../display/web/stats_live_test.go)). Both draw in
+software on Xvfb at 1280×1024, where the viewer keeps several processors
+busy whatever it shows, so compare the times, not the load. The recipe
+builds `gopher-rdp-stats` beside the other binaries, so a viewer that is
+running is not replaced. To measure another build, name it in
+`GOPHER_RDP_STATS_BINARY`.
+
+```bash
+just stats-shadow
+```
+
 The xrdp tests sign the library's client in to a real RDP server: xrdp
 and xorgxrdp in a Docker image built from
 [internal/xrdptest/docker](../internal/xrdptest/docker). Its test session

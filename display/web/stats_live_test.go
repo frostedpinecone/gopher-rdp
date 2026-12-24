@@ -114,6 +114,64 @@ func TestKRDPStats(t *testing.T) {
 	}
 }
 
+// statsBinaryEnv names the variable with a gopher-rdp binary that has the
+// desktop viewer, which turns TestShadowStats on.
+const statsBinaryEnv = "GOPHER_RDP_STATS_BINARY"
+
+// TestShadowStats runs gopher-rdp -stats with the desktop viewer and
+// without the graphics pipeline on FreeRDP's shadow server, and logs the
+// line that it prints during each of a fixed set of actions. Both draw
+// in software on Xvfb, where the viewer keeps several processors busy
+// whatever it shows, so its processor time says nothing. just
+// stats-shadow runs it.
+func TestShadowStats(t *testing.T) {
+	server, binary := os.Getenv(shadowEnv), os.Getenv(statsBinaryEnv)
+	if server == "" || binary == "" {
+		t.Skipf("set %s and %s, as just stats-shadow does", shadowEnv, statsBinaryEnv)
+	}
+	var text strings.Builder
+	for i := range 400 {
+		fmt.Fprintf(&text, "%3d The session draws this line of the document while it scrolls up the screen.\n", i)
+	}
+	textFile := filepath.Join(t.TempDir(), "text")
+	if err := os.WriteFile(textFile, []byte(text.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	x := startScreen(t, shadowWidth, shadowHeight)
+	port := freePort(t)
+	// The server listens on loopback for the length of the test, and shows
+	// only the test's pictures, so it takes any sign-in.
+	x.start(server, "/bind-address:127.0.0.1", "/port:"+strconv.Itoa(port), "/sec:tls", "-auth")
+	waitListening(t, port)
+	window := startScreen(t, shadowWidth, shadowHeight)
+	program := startStats(t, binary, window.env, "-host", "127.0.0.1", "-port", strconv.Itoa(port), "-user", "test",
+		"-pass", "test", "-no-gfx", "-no-clipboard", "-stats", statsInterval.String(),
+		"-gui", fmt.Sprintf("%dx%d", shadowWidth, shadowHeight), "-no-dpr")
+	program.wait(regexp.MustCompile(`(Stats: )`), time.Now()) // it is connected
+
+	for _, action := range []struct{ name, video string }{
+		{"idle", statsVideo(1, "null")},
+		{"typing", statsVideo(8, `drawtext=text='%{n}':fontsize=16:x=100+mod(n\,60)*12:y=200`)},
+		{"scrolling", statsVideo(30, "drawtext=expansion=none:textfile="+textFile+":fontsize=16:x=20:y=-300*t")},
+		{"video", fmt.Sprintf("testsrc2=size=%dx%d:rate=30", shadowWidth, shadowHeight)},
+	} {
+		player := x.start("ffplay", "-loglevel", "error", "-noborder", "-left", "0", "-top", "0", "-f", "lavfi", "-i", action.video)
+		time.Sleep(time.Second)
+		if action.name == "idle" {
+			if err := player.Signal(syscall.SIGSTOP); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Second) // for the last pictures
+		}
+		line := program.wait(regexp.MustCompile(`Stats: (.*)`), time.Now().Add(statsInterval))
+		t.Logf("%s: %s", action.name, line)
+		if action.name != "idle" && !strings.Contains(line, "shown after") {
+			t.Errorf("no frames were measured")
+		}
+		_ = player.Kill() // the next action plays its own
+	}
+}
+
 // statsProgram is a running gopher-rdp and the lines it has printed.
 type statsProgram struct {
 	t     *testing.T
