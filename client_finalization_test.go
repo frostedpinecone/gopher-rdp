@@ -35,9 +35,10 @@ type serverPacket struct {
 // server packet it starts reading ("< name").
 type finalizationConn struct {
 	net.Conn
-	packets []serverPacket
-	current []byte
-	events  []string
+	packets   []serverPacket
+	current   []byte
+	events    []string
+	failWrite string // return a short write for this event
 }
 
 // Read returns the rest of the current server packet, starting the next
@@ -57,7 +58,11 @@ func (f *finalizationConn) Read(b []byte) (int, error) {
 
 // Write logs the Share Data PDU the client sends.
 func (f *finalizationConn) Write(b []byte) (int, error) {
-	f.events = append(f.events, "> "+clientPDUName(b))
+	event := "> " + clientPDUName(b)
+	f.events = append(f.events, event)
+	if event == f.failWrite {
+		return len(b) - 1, io.ErrShortWrite
+	}
 	return len(b), nil
 }
 
@@ -202,6 +207,35 @@ func TestFinalization(t *testing.T) {
 			}
 			if !slices.Equal(delivered, times(wantChannels, "hi")) {
 				t.Fatalf("channel messages: got %d, want %d", len(delivered), wantChannels)
+			}
+		})
+	}
+}
+
+// TestFinalizationShortWrite leaves a complete server exchange available
+// so that reading or writing past the failed packet is visible.
+func TestFinalizationShortWrite(t *testing.T) {
+	events := []string{
+		"> synchronize 1006", "> control 4", "> control 1",
+		"< sync", "< cooperate", "> input 0 flags 0", "> font list",
+	}
+	for i, event := range events {
+		if !strings.HasPrefix(event, "> ") {
+			continue
+		}
+		t.Run(event[2:], func(t *testing.T) {
+			conn := &finalizationConn{
+				packets:   []serverPacket{syncPDU, cooperatePDU, fontMapPDU},
+				failWrite: event,
+			}
+			c, _ := connectedClient(t)
+			c.tpktConn = tpkt.NewConn(conn, discardLogger)
+			err := c.handleFinalization()
+			if !slices.Equal(conn.events, events[:i+1]) {
+				t.Errorf("events %q, want %q", conn.events, events[:i+1])
+			}
+			if !errors.Is(err, ErrFinalizationFailed) || !errors.Is(err, io.ErrShortWrite) {
+				t.Errorf("error %v, want finalization failure wrapping a short write", err)
 			}
 		})
 	}

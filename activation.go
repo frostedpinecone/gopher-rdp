@@ -232,7 +232,7 @@ func (c *Client) handleFinalization() error {
 	// The session's toggle keys start off; a viewer sends its own with
 	// SendLockKeys once connected.
 	if err := c.sendSync(0); err != nil {
-		c.log.LogAttrs(context.Background(), slog.LevelWarn, "failed to send input synchronize", slog.Any("err", err))
+		return fmt.Errorf("%w: sending input synchronize: %w", ErrFinalizationFailed, err)
 	}
 	if err := c.sendDataPDU(pdu.PDUType2FontList, pdu.EncodeFontList()); err != nil {
 		return fmt.Errorf("%w: sending font list: %w", ErrFinalizationFailed, err)

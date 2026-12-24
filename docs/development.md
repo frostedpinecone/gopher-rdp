@@ -634,7 +634,8 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   sends its finalization PDUs and reads the server's, the separate limits
   on share and virtual channel PDUs read per step, channel data, Set
   Error Info during finalization and the lock keys, all off, that the
-  client sends then.
+  client sends then. A short write at any of the five steps must stop
+  the exchange and preserve the write error.
 - [CLI cases](../scripts/mutants/client-cli-tests.json) check how the
   [command line](../client/main_test.go) becomes arguments and options,
   the display count before allocation, the profiles, the log file, the

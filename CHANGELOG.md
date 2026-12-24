@@ -968,6 +968,9 @@
   exceeds the limit fails before returning any names. An initial search
   with no matches now reports `STATUS_NO_SUCH_FILE`, while a request
   past the last match reports `STATUS_NO_MORE_FILES`.
+- If the initial lock-key synchronization fails, connection setup now
+  stops before sending Font List. The error preserves both
+  `ErrFinalizationFailed` and the underlying write failure.
 
 ## Inherited upstream history
 
