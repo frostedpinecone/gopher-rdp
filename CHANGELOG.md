@@ -895,6 +895,11 @@
 - Added the library methods `RestartGraphics`, for a new receiver of the
   picture in a running session, and `ReadFramebuffer`, which reads the
   screen between two updates.
+- Added the switches `-require-nla` and `-require-tls`, also for profiles.
+  With the first, the client refuses a server that does not select NLA, so
+  the password is sent only through CredSSP. With the second it refuses
+  Standard RDP Security. Until now only a program using the library could
+  ask for either, and the CLI always accepted a weaker mode.
 
 ## Inherited upstream history
 

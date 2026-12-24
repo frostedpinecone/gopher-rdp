@@ -16,6 +16,10 @@ Connection:
   -pass string             Password (omit for Windows login screen)
   -domain string           Windows domain
   -cookie string           Routing cookie
+  -require-nla             Refuse a server that does not select NLA, so that the
+                           password is sent only through CredSSP
+  -require-tls             Refuse Standard RDP Security, the mode without TLS;
+                           NLA stays optional and any certificate is accepted
 
 Display:
   -display N[,P]           Use 1 to 16 displays with -web or -gui

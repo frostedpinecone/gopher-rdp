@@ -23,6 +23,8 @@ for full commands.
 | `-pass` | none | Password. Prefer a [private profile](configuration.md#private-session-file) |
 | `-domain` | none | Windows domain |
 | `-cookie` | none | Routing cookie |
+| `-require-nla` | false | Refuse to connect without NLA, so that the password is sent only through CredSSP. See [server identity](security.md#server-identity) |
+| `-require-tls` | false | Refuse Standard RDP Security, the mode without TLS. NLA stays optional and any certificate is accepted |
 
 ## Display
 

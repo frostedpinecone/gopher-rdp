@@ -9,12 +9,28 @@ describes the behavior of this fork. For private reports see
 The default TLS configuration skips certificate chain and hostname
 verification. An encrypted connection by itself does not establish
 the identity of the remote server. The CLI negotiates security with the
-server and can fall back to older modes. It does not expose a flag for
-requiring NLA or verifying certificates.
+server and by default falls back to older modes: from NLA to TLS alone,
+where the password goes to a server whose certificate nobody checked,
+and from there to Standard RDP Security.
 
-If your environment requires verified server identity, do not use the CLI
-for that session. Embedders should decide their policy before calling
-`Connect`. The [Go options](../options.go) include these controls.
+Two switches stop that, on the command line or as a line in a profile.
+They apply to every connection of the run, including the connection
+form, Retry and automatic reconnects.
+
+| Switch | What it does |
+| --- | --- |
+| `-require-nla` | Refuses a server that does not select NLA. The password is sent only through CredSSP, and a failed sign-in is not tried again with TLS alone. |
+| `-require-tls` | Refuses a server that selects Standard RDP Security. NLA stays optional, so the password can still go to an unchecked certificate. |
+
+A run that meets such a server stops with an error such as
+`server did not select NLA` or `TLS is required` and does not go on in
+the weaker mode. Use `-require-nla` with every server that offers NLA.
+xrdp 0.10.1 offers none; see the [tested servers](compatibility.md).
+
+The CLI has no flag for verifying certificates. If your environment
+requires verified server identity, do not use the CLI for that session.
+Embedders should decide their policy before calling `Connect`. The
+[Go options](../options.go) include these controls.
 
 | Library setting | What it does |
 | --- | --- |

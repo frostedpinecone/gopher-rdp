@@ -766,5 +766,53 @@
     "run": "^TestGUISize$",
     "old": "if guiW > int(monW)+1 || guiH > int(monH) {",
     "new": "if guiW > int(monW)+1 && guiH > int(monH) {"
+  },
+  {
+    "name": "Ignore -require-nla",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestRequireSecurity$",
+    "old": "RequireNLA: f.requireNLA,",
+    "new": "RequireNLA: false && f.requireNLA,"
+  },
+  {
+    "name": "Ignore -require-tls",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestRequireSecurity$",
+    "old": "RequireTLS: f.requireTLS,",
+    "new": "RequireTLS: false && f.requireTLS,"
+  },
+  {
+    "name": "Require NLA whenever TLS is required",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestRequireSecurity$",
+    "old": "RequireNLA: f.requireNLA,",
+    "new": "RequireNLA: f.requireNLA || f.requireTLS,"
+  },
+  {
+    "name": "Require TLS whenever NLA is required",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestRequireSecurity$",
+    "old": "RequireTLS: f.requireTLS,",
+    "new": "RequireTLS: f.requireTLS || f.requireNLA,"
+  },
+  {
+    "name": "Read a profile's require-nla as a flag with a value",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestRequireSecurity$",
+    "old": "\"require-nla\": true, \"require-tls\": true,",
+    "new": "\"require-tls\": true,"
+  },
+  {
+    "name": "Read a profile's require-tls as a flag with a value",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestRequireSecurity$",
+    "old": "\"require-nla\": true, \"require-tls\": true,",
+    "new": "\"require-nla\": true,"
   }
 ]
