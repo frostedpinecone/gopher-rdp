@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,6 +37,22 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// TestVersionOutput checks the exact line scripts receive on stdout.
+func TestVersionOutput(t *testing.T) {
+	for _, arg := range []string{"-version", "--version"} {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], arg)
+		cmd.Dir = t.TempDir()
+		cmd.Env = append(os.Environ(), runMainEnv+"=1", "GOPHER_RDP_CHILD=")
+		var out, diag strings.Builder
+		cmd.Stdout, cmd.Stderr = &out, &diag
+		err := cmd.Run()
+		want := "gopher-rdp v" + version + " " + runtime.GOOS + "/" + runtime.GOARCH + "\n"
+		if err != nil || out.String() != want || diag.Len() != 0 {
+			t.Errorf("%s returned %v, stdout %q, stderr %q, want %q on stdout only", arg, err, out.String(), diag.String(), want)
+		}
+	}
+}
+
 // TestRun runs the program and checks its exit status and messages for
 // command lines that end before a session starts, and that profiles are
 // written when it exits early.
@@ -49,14 +66,18 @@ func TestRun(t *testing.T) {
 	}
 	cases := []runCase{
 		{nil, 1, "No config file or CLI options specified."},
-		{[]string{"-version"}, 0, "gopher-rdp v" + version},
 		{[]string{"-help"}, 0, "Usage: gopher-rdp [options]"},
 		{[]string{"-nope"}, 2, "flag provided but not defined: -nope"},
 		{[]string{"-config", "missing.conf"}, 1, "config file error"},
+		{[]string{"-config="}, 2, "-config requires a non-empty path"},
+		{[]string{"-user", "alice", "extra", "-version"}, 2, "unexpected positional argument"},
+		{[]string{"--", "-version"}, 2, "unexpected positional argument"},
+		{[]string{"-port", "0"}, 2, "decimal port"},
+		{[]string{"-usb", "0,0"}, 2, "use auto"},
 		{[]string{"-user", "alice"}, 1, "Error: -host is required"},
 		{[]string{"-host", "h", "-keyboard", "qwerty"}, 1, "Error: -keyboard must be"},
 		{[]string{"-host", "h", "-depth", "70000"}, 1, "Error: -depth 70000 is out of range"},
-		{[]string{"-host", "h", "-display", "2"}, 1, "Error: -display requires -web or -gui mode"},
+		{[]string{"-host", "127.0.0.1", "-port", "1", "-display", "2"}, 1, "Error: -display requires -web or -gui mode"},
 		{[]string{"-display", "17,16"}, 2, "display count 17 exceeds the maximum of 16"},
 		{[]string{"-host", "h", "-log", "-log-file", "missing/s.log"}, 1, "Failed to create missing/s.log"},
 		{[]string{"-host", "127.0.0.1", "-port", "1", "-user", "alice", "-pass", "x"}, 1,
@@ -133,7 +154,16 @@ func TestCommandLine(t *testing.T) {
 		{"config beside the executable wins", "host w.example\n", "host e.example\n", nil, []string{"-host", "e.example"}, exeConf, 0},
 		{"named config wins", "host w.example\n", "host e.example\n", []string{"-config", "other.conf"},
 			[]string{"-host", "h.example", "-user", "carol"}, "other.conf", 0},
-		{"-config without a value", "", "", []string{"-config"}, []string{"-config"}, "", 0},
+		{"missing path", "", "host default\n", []string{"-config"}, nil, "", 2},
+		{"empty path", "", "host default\n", []string{"-config", ""}, nil, "", 2},
+		{"empty path with equals", "", "host default\n", []string{"-config="}, nil, "", 2},
+		{"empty then named", "", "", []string{"-config=", "-config", "other.conf"}, nil, "", 2},
+		{"cookie with version", "", "", []string{"-cookie", "--version", "-port", "4090"},
+			[]string{"-cookie", "--version", "-port", "4090"}, "", 0},
+		{"cookie with profile", "", "", []string{"-cookie", "-config=other.conf", "-port", "4090"},
+			[]string{"-cookie", "-config=other.conf", "-port", "4090"}, "", 0},
+		{"end of flags", "", "", []string{"--", "-version", "-web", "9000"},
+			[]string{"--", "-version", "-web", "9000"}, "", 0},
 		{"nothing to run", "", "", nil, nil, "", 1},
 		{"missing config", "", "", []string{"-config", "missing.conf", "-host", "a"}, nil, "", 1},
 		{"version", "", "", []string{"-host", "a", "-version"}, nil, "", 0},
@@ -182,10 +212,11 @@ func TestJoinOptionalValues(t *testing.T) {
 		{[]string{"-log", "-host", "a"}, []string{"-log", "-host", "a"}},
 		{[]string{"-host", "a", "-log"}, []string{"-host", "a", "-log"}},
 		{[]string{"-user", "x", "-pass", "y"}, []string{"-user", "x", "-pass", "y"}},
+		{[]string{"-cookie", "-web", "9000"}, []string{"-cookie", "-web", "9000"}},
 	} {
-		got := joinOptionalValues(append([]string{"gopher-rdp"}, tc.args...))
-		if !slices.Equal(got[1:], tc.want) {
-			t.Errorf("joinOptionalValues(%q) = %q, want %q", tc.args, got[1:], tc.want)
+		got, _, _, done := scanArgs(append([]string{"gopher-rdp"}, tc.args...))
+		if done || !slices.Equal(got[1:], tc.want) {
+			t.Errorf("scanArgs(%q) = %q, want %q", tc.args, got, tc.want)
 		}
 	}
 }

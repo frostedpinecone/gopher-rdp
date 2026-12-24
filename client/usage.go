@@ -6,12 +6,14 @@ const usageText = `Usage: gopher-rdp [options]
 General:
   -version                 Show version and exit
   -help, -usage            Show this help message
-  -config file             Load options from config file
+  -config file             Load options from a non-empty profile path
                            Default: gopher-rdp.conf beside executable or in current directory
 
 Connection:
-  -host string             RDP server hostname or IP (required)
-  -port int                RDP server port (default 3389)
+  -host string             RDP server hostname or IP (optional with single-window -gui)
+  -port int                Decimal RDP port, 1 to 65535 (default 3389)
+                           With no host, the form keeps this port for a bare name.
+                           A port typed in the form overrides it.
   -user string             Username (defaults to local OS user)
   -pass string             Password (omit for Windows login screen)
   -domain string           Windows domain
@@ -94,11 +96,13 @@ Redirect (clipboard on by default):
                            Example:  -printer MyPrn:/tmp/print:driver=HP LaserJet:default
   -smartcard [socket]      Enable smartcard redirection via pcsclite
                            Default socket: /var/run/pcscd/pcscd.comm
-  -usb auto                Redirect all USB devices (HID and hubs excluded)
+  -usb auto                Select eligible USB devices automatically (also -usb '*')
   -usb vid:pid             Redirect USB device by vendor:product ID (hex, repeatable)
+                           One zero ID matches any ID in that position on Linux.
                            Example: -usb 1234:5678
   -usb bus,addr            Redirect USB device by bus number and address (decimal)
                            Example: -usb 1,5 (bus 1, device address 5)
+                           Both numeric formats reject all-zero pairs.
   -camera                  Enable webcam redirection via RDPECAM (web viewer only)
 
 Logging (disabled by default):
@@ -134,7 +138,9 @@ Config file format:
   # comments (full-line or inline after whitespace), blank lines ignored
   Repeatable keys (drive, serial, parallel, printer, usb) accumulate from config + CLI
   Boolean keys: "key true" or bare "key" = enabled, "key false" = disabled
+  This includes no-dpr and interpolate. The last setting wins.
   CLI flags override config values for scalar options
+  Use -flag=false on the CLI. Positional arguments are rejected.
 
   Example (gopher-rdp.conf):
     host 10.0.0.1

@@ -422,5 +422,21 @@
     "run": "^Test(RenderFormMessage|LayoutStable)$",
     "old": "top := l.panel.Max.Y + l.px(12)",
     "new": "top := l.panel.Max.Y - l.px(60)"
+  },
+  {
+    "name": "Lose a port configured without a host",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormPort$",
+    "old": "fallback = base.Port",
+    "new": "fallback = defaultRDPPort"
+  },
+  {
+    "name": "Keep a port after replacing a prefilled address",
+    "file": "display/gui/form.go",
+    "package": "./display/gui",
+    "run": "^TestFormPort$",
+    "old": "if base.Host == \"\" && base.Port != 0 {",
+    "new": "if base.Port != 0 {"
   }
 ]

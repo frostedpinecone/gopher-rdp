@@ -332,7 +332,7 @@
     "file": "client/main.go",
     "package": "./client",
     "run": "^TestParseConfigFile$",
-    "old": "\t\"grab-keyboard\": true,\n",
-    "new": ""
+    "old": "kind := flagKinds[key]",
+    "new": "kind := flagKinds[key]\n\tif key == \"grab-keyboard\" { kind = requiredValue }"
   }
 ]

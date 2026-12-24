@@ -971,6 +971,15 @@
 - If the initial lock-key synchronization fails, connection setup now
   stops before sending Font List. The error preserves both
   `ErrFinalizationFailed` and the underlying write failure.
+- Profile switches such as `no-dpr` and `interpolate` now preserve
+  later host and port overrides. A later `false` disables a switch.
+  The CLI preserves flag-like values, respects `--` and rejects
+  positional arguments and empty `-config` paths.
+- The CLI and profiles now require decimal ports from 1 to 65535.
+  The connection form keeps a port supplied without a host. Go callers
+  can still use zero for 3389. Other out-of-range ports return an error.
+- Numeric USB selectors with both components zero now fail at startup.
+  Use `auto` or `*` for automatic selection.
 
 ## Inherited upstream history
 

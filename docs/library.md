@@ -30,6 +30,11 @@ struct follows a different path through validation. In particular, zero
 dimensions become 1024 × 768. `NewClient` validates and retains the
 supplied options. Finish configuring them before use.
 
+`Options.Port` accepts 1 to 65535. The zero value means the caller
+omitted the port and selects 3389. Validation returns an error for a
+negative port or one above 65535. If your application accepts a port
+from the user, reject an explicit zero before setting `Options.Port`.
+
 | Setting | Library defaults | CLI defaults |
 | --- | --- | --- |
 | Port and initial display | 3389, 1600 × 900, 32 bpp | Same starting values, viewer size may override |

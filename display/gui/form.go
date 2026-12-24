@@ -375,7 +375,14 @@ func (t *textField) edit(k formKey) {
 // request returns a copy of base with the form's connection values and
 // the given session size, or an error describing what to correct.
 func (f *connectForm) request(base *rdp.Options, width, height int) (*rdp.Options, error) {
-	host, port, err := parseComputer(string(f.fields[focusComputer].value))
+	// A port supplied on its own remains the default when the user
+	// types over the selected suffix. A prefilled address is replaced
+	// in full when the user replaces the entire field.
+	fallback := defaultRDPPort
+	if base.Host == "" && base.Port != 0 {
+		fallback = base.Port
+	}
+	host, port, err := parseComputer(string(f.fields[focusComputer].value), fallback)
 	if err != nil {
 		return nil, err
 	}
@@ -411,9 +418,8 @@ func clampSessionSize(n int) uint16 {
 }
 
 // parseComputer splits "host", "host:port", "[v6]:port" or a bare IPv6
-// address into a host and port, using the default RDP port when none is
-// given.
-func parseComputer(s string) (string, int, error) {
+// address into a host and port, using fallback when no port is given.
+func parseComputer(s string, fallback int) (string, int, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return "", 0, errors.New("enter the computer name or address")
@@ -425,7 +431,7 @@ func parseComputer(s string) (string, int, error) {
 		if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
 			s = s[1 : len(s)-1]
 		}
-		return s, defaultRDPPort, nil
+		return s, fallback, nil
 	}
 	if host == "" {
 		return "", 0, errors.New("enter the computer name or address before the port")
@@ -450,11 +456,9 @@ func parsePort(s string) (int, bool) {
 }
 
 // formatComputer writes a host and port the way parseComputer reads
-// them, leaving out the default port.
+// them, leaving out the default port. With only a port configured,
+// show the suffix so the user knows which port a name alone will use.
 func formatComputer(host string, port int) string {
-	if host == "" {
-		return ""
-	}
 	if port <= 0 || port == defaultRDPPort {
 		return host
 	}

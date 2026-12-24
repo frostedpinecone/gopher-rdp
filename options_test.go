@@ -24,8 +24,6 @@ func TestValidateDefaults(t *testing.T) {
 		check func(*Options) bool
 	}{
 		{"port 0", Options{Port: 0}, func(o *Options) bool { return o.Port == 3389 }},
-		{"negative port", Options{Port: -1}, func(o *Options) bool { return o.Port == 3389 }},
-		{"port past 65535", Options{Port: 65536}, func(o *Options) bool { return o.Port == 3389 }},
 		{"port 1", Options{Port: 1}, func(o *Options) bool { return o.Port == 1 }},
 		{"port 65535", Options{Port: 65535}, func(o *Options) bool { return o.Port == 65535 }},
 		{"screen", Options{}, func(o *Options) bool { return o.Width == 1024 && o.Height == 768 && o.Depth == 32 }},
@@ -84,6 +82,8 @@ func TestValidateErrors(t *testing.T) {
 		text string // in the error otherwise
 	}{
 		{"no host", Options{Host: "-"}, ErrNoHost, ""},
+		{"negative port", Options{Port: -1}, nil, "port -1"},
+		{"port past 65535", Options{Port: 65536}, nil, "port 65536"},
 		{"desktop scale", Options{DesktopScaleFactor: 110}, nil, "desktop-scale 110 is not supported"},
 		{"negative heartbeat", Options{HeartbeatTimeout: -time.Second}, nil, "heartbeat timeout -1s is negative"},
 		{"one-nanosecond heartbeat", Options{HeartbeatTimeout: time.Nanosecond}, nil, "heartbeat timeout 1ns is too short"},

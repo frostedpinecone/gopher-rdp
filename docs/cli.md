@@ -3,7 +3,9 @@
 Use these flags with the [client binary](../REQUIREMENTS.md). Brackets mark
 optional arguments. The defaults below apply to the CLI before loading a
 [configuration file](configuration.md). See [Run examples](../RUN_EXAMPLES.md)
-for full commands.
+for full commands. Use `-host` for the destination. Positional arguments
+are rejected, including any text after `--`. A flag that requires a value
+consumes the next argument even when it begins with a dash.
 
 ## General
 
@@ -11,14 +13,14 @@ for full commands.
 | --- | --- | --- |
 | `-version`, `--version` | off | Print version and exit before connecting |
 | `-help`, `-usage` | off | Print usage and exit before connecting |
-| `-config file` | automatic | Use one profile. See [file selection](configuration.md#file-selection-and-overrides) |
+| `-config file` | automatic | Use one profile. An empty path stops startup. See [file selection](configuration.md#file-selection-and-overrides) |
 
 ## Connection
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-host` | required | RDP server hostname or IP. Without it, `-gui` opens the [connection form](gui-viewer.md#connection-form) |
-| `-port` | 3389 | RDP server port |
+| `-host` | required except with single-window `-gui` | RDP server hostname or IP. The [connection form](gui-viewer.md#connection-form) can prompt for it |
+| `-port` | 3389 | Decimal RDP port, 1 to 65535. With no host configured, a name entered in the form uses this port unless you type another one |
 | `-user` | OS user | Username, defaults to the local user when available |
 | `-pass` | none | Password. Prefer a [private profile](configuration.md#private-session-file) |
 | `-domain` | none | Windows domain |
@@ -102,9 +104,9 @@ The Go library has [separate defaults](library.md#defaults).
 | `-serial name:/dev/path` | none | Redirect a serial port (repeatable) |
 | `-parallel name:/dev/path` | none | Redirect a parallel port (repeatable) |
 | `-smartcard [socket]` | none | Select WinSCard on Windows or pcsc-lite on Linux and macOS |
-| `-usb auto` | none | Redirect eligible newly attached devices on Linux |
-| `-usb vid:pid` | none | Select by hexadecimal vendor and product IDs on Linux (repeatable) |
-| `-usb bus,addr` | none | Select by decimal bus and device address on Linux (repeatable) |
+| `-usb auto`, `-usb '*'` | none | Redirect eligible newly attached devices on Linux |
+| `-usb vid:pid` | none | Select by hexadecimal vendor and product IDs on Linux (repeatable). A single zero ID is a wildcard. Two zero IDs are invalid |
+| `-usb bus,addr` | none | Select by decimal bus and device address on Linux (repeatable). The pair `0,0` is invalid |
 | `-camera` | false | Enable webcam redirection via RDPECAM (web viewer only) |
 
 See [device redirection](device-redirection.md) for audio, drive, printer,

@@ -342,33 +342,44 @@ func (uf *usbFlag) Set(s string) error {
 		*uf = append(*uf, rdp.USBRedirect{})
 		return nil
 	}
+	selector, err := numericUSBSelector(s)
+	if err != nil {
+		return err
+	}
+	if selector == (rdp.USBRedirect{}) {
+		return errors.New("usb selector values cannot both be zero (use auto for automatic selection)")
+	}
+	*uf = append(*uf, selector)
+	return nil
+}
+
+// numericUSBSelector parses a hex vendor/product or decimal bus/address pair.
+func numericUSBSelector(s string) (rdp.USBRedirect, error) {
 	// Try vid:pid format first (hex values)
 	if idx := strings.IndexByte(s, ':'); idx > 0 {
 		vid, err := strconv.ParseUint(s[:idx], 16, 16)
 		if err != nil {
-			return fmt.Errorf("usb vid:pid - invalid VID %q (use hex, e.g. 1234:5678)", s[:idx])
+			return rdp.USBRedirect{}, fmt.Errorf("usb vid:pid - invalid VID %q (use hex, e.g. 1234:5678)", s[:idx])
 		}
 		pid, err := strconv.ParseUint(s[idx+1:], 16, 16)
 		if err != nil {
-			return fmt.Errorf("usb vid:pid - invalid PID %q (use hex, e.g. 1234:5678)", s[idx+1:])
+			return rdp.USBRedirect{}, fmt.Errorf("usb vid:pid - invalid PID %q (use hex, e.g. 1234:5678)", s[idx+1:])
 		}
-		*uf = append(*uf, rdp.USBRedirect{VID: uint16(vid), PID: uint16(pid)})
-		return nil
+		return rdp.USBRedirect{VID: uint16(vid), PID: uint16(pid)}, nil
 	}
 	// Try bus,addr format (decimal values)
 	if idx := strings.IndexByte(s, ','); idx > 0 {
 		bus, err := strconv.ParseUint(s[:idx], 10, 8)
 		if err != nil {
-			return fmt.Errorf("usb bus,addr - invalid bus %q (use decimal, e.g. 1,5)", s[:idx])
+			return rdp.USBRedirect{}, fmt.Errorf("usb bus,addr - invalid bus %q (use decimal, e.g. 1,5)", s[:idx])
 		}
 		addr, err := strconv.ParseUint(s[idx+1:], 10, 8)
 		if err != nil {
-			return fmt.Errorf("usb bus,addr - invalid addr %q (use decimal, e.g. 1,5)", s[idx+1:])
+			return rdp.USBRedirect{}, fmt.Errorf("usb bus,addr - invalid addr %q (use decimal, e.g. 1,5)", s[idx+1:])
 		}
-		*uf = append(*uf, rdp.USBRedirect{BusNum: uint8(bus), DevAddr: uint8(addr)})
-		return nil
+		return rdp.USBRedirect{BusNum: uint8(bus), DevAddr: uint8(addr)}, nil
 	}
-	return fmt.Errorf("usb format: auto, vid:pid (hex, e.g. 1234:5678), or bus,addr (decimal, e.g. 1,5)")
+	return rdp.USBRedirect{}, errors.New("usb format: auto, vid:pid (hex, e.g. 1234:5678), or bus,addr (decimal, e.g. 1,5)")
 }
 
 // FilterHandler implements [slog.Handler] with component filtering and
@@ -507,24 +518,35 @@ func parseLogLevel(s string) slog.Level {
 	}
 }
 
-// isBoolStyleFlag lists the flags that also work without a value, so a
-// config value must follow as -key=value.
-var isBoolStyleFlag = map[string]bool{
-	"gui": true, "web": true, "log": true, "log-file": true, "audio-out": true, "audio-in": true, "smartcard": true,
-	"auto-reconnect": true,
-	"wallpaper":      true, "window-drag": true, "menu-animations": true,
-	"theming": true, "cursor-shadow": true, "cursor-settings": true,
-	"font-smoothing": true, "desktop-composition": true, "disable-visuals": true,
-	"grab-keyboard": true,
-}
+// valueKind describes how a flag consumes an argument.
+type valueKind uint8
 
-// isBareBoolFlag lists the plain [flag.Bool] flags.
-var isBareBoolFlag = map[string]bool{
-	"no-clipboard": true, "admin": true,
-	"no-gfx": true, "no-avc": true, "camera": true, "exit-on-disconnect": true,
-	"require-nla": true, "require-tls": true,
-	"single-auth-attempt": true,
-}
+const (
+	requiredValue valueKind = iota // takes the next argument, even a flag-like value
+	optionalValue                  // also works as a bare flag
+	booleanValue                   // explicit values must use -name=value
+)
+
+// flagKinds lets profile expansion and the command-line scan follow the
+// same registrations as the parser, without setting any live flags.
+var flagKinds = func() map[string]valueKind {
+	fs := flag.NewFlagSet("client", flag.ContinueOnError)
+	defineFlags(fs)
+	kinds := make(map[string]valueKind)
+	fs.VisitAll(func(f *flag.Flag) {
+		switch v := f.Value.(type) {
+		case *optionalString, *audioFlag:
+			kinds[f.Name] = optionalValue
+		case interface{ IsBoolFlag() bool }:
+			if v.IsBoolFlag() {
+				kinds[f.Name] = booleanValue
+			}
+		default:
+			kinds[f.Name] = requiredValue
+		}
+	})
+	return kinds
+}()
 
 // configSource is the config file a run read: its path as given and
 // the identity of the file read, which no output may overwrite.
@@ -588,20 +610,20 @@ func configLine(line string) (key, value string, ok bool) {
 
 // configArgs returns the command-line arguments for one config entry.
 func configArgs(key, value string) ([]string, error) {
-	switch {
-	case isBoolStyleFlag[key] && value == "":
-		return []string{"-" + key}, nil
-	case isBoolStyleFlag[key]:
-		return []string{"-" + key + "=" + value}, nil
-	case isBareBoolFlag[key] && strings.EqualFold(value, "false"):
-		return nil, nil
-	case isBareBoolFlag[key] && value != "" && !strings.EqualFold(value, "true"):
-		return nil, fmt.Errorf("flag %q: expected true or false, got %q", key, value)
-	case isBareBoolFlag[key]:
-		return []string{"-" + key}, nil
-	default:
+	kind := flagKinds[key]
+	if kind == requiredValue {
 		return []string{"-" + key, value}, nil
 	}
+	if value == "" {
+		return []string{"-" + key}, nil
+	}
+	if kind == booleanValue {
+		value = strings.ToLower(value)
+		if value != "true" && value != "false" {
+			return nil, fmt.Errorf("flag %q: expected true or false, got %q", key, value)
+		}
+	}
+	return []string{"-" + key + "=" + value}, nil
 }
 
 // profilingAddr is where the profiling server listens.
@@ -659,8 +681,16 @@ func defineFlags(fs *flag.FlagSet) *cliFlags {
 
 // defineConnection registers the server, account and session flags.
 func (f *cliFlags) defineConnection(fs *flag.FlagSet) {
-	fs.StringVar(&f.host, "host", "", "RDP server hostname or IP (required)")
-	fs.IntVar(&f.port, "port", 3389, "RDP server port")
+	fs.StringVar(&f.host, "host", "", "RDP server hostname or IP (optional with single-window -gui)")
+	f.port = 3389
+	fs.Func("port", "Decimal RDP port, 1 to 65535 (default 3389)", func(value string) error {
+		n, err := strconv.ParseUint(value, 10, 16)
+		if err != nil || n == 0 {
+			return errors.New("expected a decimal port from 1 to 65535")
+		}
+		f.port = int(n)
+		return nil
+	})
 	fs.StringVar(&f.user, "user", "", "Username (defaults to local OS user)")
 	fs.StringVar(&f.pass, "pass", "", "Password")
 	fs.StringVar(&f.domain, "domain", "", "Windows domain")
@@ -716,7 +746,7 @@ func (f *cliFlags) defineRedirects(fs *flag.FlagSet) {
 	fs.Var(&f.parallels, "parallel", "Redirect parallel port (repeatable): name:/dev/path (e.g. LPT1:/dev/lp0)")
 	fs.Var(&f.printers, "printer", "Redirect printer (repeatable): name:/output/dir[:driver=X][:ipp=URL][:default]")
 	fs.Var(&f.smartcard, "smartcard", "Enable smartcard redirection (optional: socket path)")
-	fs.Var(&f.usb, "usb", "Redirect USB device (repeatable): vid:pid (hex) or bus,addr (decimal)")
+	fs.Var(&f.usb, "usb", "Redirect USB devices (repeatable): auto, *, vid:pid (hex) or bus,addr (decimal)")
 	fs.BoolVar(&f.camera, "camera", false, "Enable webcam redirection via RDPECAM (web viewer only)")
 }
 
@@ -758,6 +788,10 @@ func run() int {
 	}
 	// CommandLine exits the process itself on a parse error.
 	_ = flag.CommandLine.Parse(args[1:])
+	if flag.CommandLine.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "unexpected positional argument (use -host for the server and -help for usage)")
+		return 2
+	}
 	if err := checkOutputs(f, config); err != nil {
 		cliLogf("Error: %v", err)
 		return 1
@@ -790,14 +824,14 @@ func run() int {
 // when the program should stop: after -version or -help, when nothing is
 // configured, or when the config file cannot be read.
 func commandLine(osArgs []string, exeDir string) ([]string, *configSource, int) {
-	args, configPath, hasCLIArgs, done := scanArgs(osArgs)
+	args, configPath, code, done := scanArgs(osArgs)
 	if done {
-		return nil, nil, 0
+		return nil, nil, code
 	}
 	if configPath == "" {
 		configPath = findConfigFile(exeDir)
 	}
-	if configPath == "" && !hasCLIArgs {
+	if configPath == "" && len(args) == 1 {
 		fmt.Fprintf(os.Stderr, "No config file or CLI options specified.\n")
 		fmt.Fprintf(os.Stderr, "Place gopher-rdp.conf in the current directory, or use -config file, or pass CLI flags.\n")
 		fmt.Fprintf(os.Stderr, "Run with -help for usage.\n")
@@ -815,7 +849,7 @@ func commandLine(osArgs []string, exeDir string) ([]string, *configSource, int) 
 		// single-valued flags.
 		args = slices.Concat(args[:1], cfgArgs, args[1:])
 	}
-	return joinOptionalValues(args), config, 0
+	return args, config, 0
 }
 
 // checkOutputs refuses a log file or profile that is the config file,
@@ -843,30 +877,61 @@ func checkOutputs(f *cliFlags, config *configSource) error {
 	return nil
 }
 
-// scanArgs handles -version and -help, reporting done, and removes
-// -config, returning its path. hasCLIArgs reports other arguments.
-func scanArgs(osArgs []string) (args []string, configPath string, hasCLIArgs, done bool) {
+// scanArgs removes -config, handles early exits and joins optional
+// values. Consume required values even when they look like other flags.
+// Leave the first positional argument and everything after it for Parse.
+func scanArgs(osArgs []string) (args []string, configPath string, code int, done bool) {
 	args = []string{osArgs[0]}
-	for i := 1; i < len(osArgs); i++ {
-		arg := osArgs[i]
-		switch {
-		case arg == "-version" || arg == "--version":
-			fmt.Printf("gopher-rdp v%s %s/%s\n", version, runtime.GOOS, runtime.GOARCH)
-			return nil, "", false, true
-		case arg == "-help" || arg == "--help" || arg == "-usage" || arg == "--usage":
-			flag.Usage()
-			return nil, "", false, true
-		case arg == "-config" && i+1 < len(osArgs):
-			configPath = osArgs[i+1]
-			i++
-		case strings.HasPrefix(arg, "-config="):
-			configPath = arg[len("-config="):]
-		default:
-			hasCLIArgs = true
-			args = append(args, arg)
+	for rest := osArgs[1:]; len(rest) > 0; {
+		arg := rest[0]
+		if !strings.HasPrefix(arg, "-") || arg == "-" || arg == "--" {
+			return append(args, rest...), configPath, 0, false
 		}
+		switch arg {
+		case "-version", "--version":
+			fmt.Printf("gopher-rdp v%s %s/%s\n", version, runtime.GOOS, runtime.GOARCH)
+			return nil, "", 0, true
+		case "-help", "--help", "-usage", "--usage":
+			flag.Usage()
+			return nil, "", 0, true
+		}
+		name, value, n := splitOption(rest)
+		switch {
+		case name == "config":
+			if value == "" {
+				fmt.Fprintln(os.Stderr, "-config requires a non-empty path")
+				return nil, "", 2, true
+			}
+			configPath = value
+		case n == 2 && flagKinds[name] == optionalValue:
+			args = append(args, arg+"="+value)
+		default:
+			args = append(args, rest[:n]...)
+		}
+		rest = rest[n:]
 	}
-	return args, configPath, hasCLIArgs, false
+	return args, configPath, 0, false
+}
+
+// splitOption returns the name, value and number of arguments consumed.
+// Only a size like WxH can follow -gui as a separate value.
+func splitOption(args []string) (name, value string, n int) {
+	name, value, inline := strings.Cut(strings.TrimPrefix(args[0][1:], "-"), "=")
+	if inline || len(args) == 1 {
+		return name, value, 1
+	}
+	switch flagKinds[name] {
+	case booleanValue:
+		return name, "", 1
+	case optionalValue:
+		next := args[1]
+		if strings.HasPrefix(next, "-") || (name == "gui" && !strings.Contains(next, "x")) {
+			return name, "", 1
+		}
+	case requiredValue:
+		// Even a value starting with a dash belongs to this flag.
+	}
+	return name, args[1], 2
 }
 
 // findConfigFile returns gopher-rdp.conf in exeDir, else in the working
@@ -882,32 +947,6 @@ func findConfigFile(exeDir string) string {
 		return "gopher-rdp.conf"
 	}
 	return ""
-}
-
-// joinOptionalValues rewrites "-gui WxH", "-web PORT", "-log COMPS",
-// "-log-file NAME", "-audio-out OPTS", "-audio-in OPTS" and
-// "-smartcard SOCKET" as -flag=value. These flags also work without a
-// value, so the flag package would read a separate value as the first
-// positional argument and stop.
-func joinOptionalValues(args []string) []string {
-	for i := 1; i < len(args)-1; i++ {
-		next := args[i+1]
-		if strings.HasPrefix(next, "-") {
-			continue
-		}
-		var join bool
-		switch args[i] {
-		case "-gui":
-			join = strings.Contains(next, "x")
-		case "-web", "-log", "-log-file", "-audio-out", "-audio-in", "-smartcard":
-			join = true
-		}
-		if join {
-			args[i] += "=" + next
-			args = slices.Delete(args, i+1, i+2)
-		}
-	}
-	return args
 }
 
 // startCPUProfile starts a CPU profile written to path, when path is

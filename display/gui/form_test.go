@@ -31,6 +31,7 @@ func TestParseComputer(t *testing.T) {
 		{"[fe80::2]", "fe80::2", 3389, true},
 		{"host:1", "host", 1, true},
 		{"host:65535", "host", 65535, true},
+		{"host:04000", "host", 4000, true},
 		{"", "", 0, false},
 		{"   ", "", 0, false},
 		{":3390", "", 0, false},
@@ -42,7 +43,7 @@ func TestParseComputer(t *testing.T) {
 		{"host:abc", "", 0, false},
 	}
 	for _, tt := range tests {
-		host, port, err := parseComputer(tt.in)
+		host, port, err := parseComputer(tt.in, defaultRDPPort)
 		if (err == nil) != tt.ok || host != tt.host || port != tt.port {
 			t.Errorf("parseComputer(%q) = %q, %d, %v; want %q, %d, ok=%v",
 				tt.in, host, port, err, tt.host, tt.port, tt.ok)
@@ -63,7 +64,7 @@ func TestFormatComputer(t *testing.T) {
 		{"desktop", 3390, "desktop:3390"},
 		{"fe80::1", 3391, "[fe80::1]:3391"},
 		{"fe80::1", 3389, "fe80::1"},
-		{"", 3392, ""},
+		{"", 3392, ":3392"},
 	}
 	for _, tt := range tests {
 		got := formatComputer(tt.host, tt.port)
@@ -73,7 +74,7 @@ func TestFormatComputer(t *testing.T) {
 		if tt.host == "" || tt.port == 0 {
 			continue
 		}
-		host, port, err := parseComputer(got)
+		host, port, err := parseComputer(got, defaultRDPPort)
 		if err != nil || host != tt.host || port != tt.port {
 			t.Errorf("parseComputer(%q) = %q, %d, %v; want %q, %d",
 				got, host, port, err, tt.host, tt.port)
@@ -339,6 +340,38 @@ func TestShifted(t *testing.T) {
 	for _, tt := range tests {
 		if got := shifted(tt.in); got != tt.want {
 			t.Errorf("shifted(%d) = %d, want %d", tt.in, got, tt.want)
+		}
+	}
+}
+
+// TestFormPort types over the selected Computer field. A port configured
+// by itself remains the default. A prefilled host and port are one address.
+func TestFormPort(t *testing.T) {
+	for _, tc := range []struct {
+		host, typed string
+		want        int
+	}{
+		{"", "desk", 3391},
+		{"", "desk:3389", 3389},
+		{"", "desk:04000", 4000},
+		{"old", "desk", 3389},
+	} {
+		base := &rdp.Options{Host: tc.host, Port: 3391}
+		f := newConnectForm(base)
+		if tc.host == "" && f.fields[focusComputer].display() != ":3391" {
+			t.Errorf("initial field %q, want :3391", f.fields[focusComputer].display())
+		}
+		if tc.host != "" {
+			f.click(focusComputer, 0)
+			f.press(keySelectAll)
+		}
+		f.typeRunes([]rune(tc.typed))
+		o, err := f.request(base, 800, 600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if o.Host != "desk" || o.Port != tc.want {
+			t.Errorf("typed %q over %q: got %s:%d, want desk:%d", tc.typed, tc.host, o.Host, o.Port, tc.want)
 		}
 	}
 }

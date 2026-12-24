@@ -159,7 +159,14 @@ product ID pair can match several devices.
 | --- | --- |
 | `usb 1234:5678` | Vendor and product IDs in hexadecimal |
 | `usb 1,5` | Bus number and device address in decimal |
-| `usb auto` | Newly attached devices, subject to class filtering |
+| `usb auto` or `usb *` | Newly attached devices, subject to class filtering |
+
+In a vendor and product pair, a single zero ID matches any value in
+that position. For example, `usb 1234:0000` selects every product from
+vendor `1234`. Bus numbers and addresses are literal. The client
+rejects all-zero numeric pairs such as `0000:0000` and `0,0`.
+On the command line, quote the star as `-usb '*'` to prevent shell
+expansion.
 
 Repeated entries accumulate. Automatic selection excludes classes such
 as keyboards and mice (HID), hubs, audio and smartcards. Explicit device

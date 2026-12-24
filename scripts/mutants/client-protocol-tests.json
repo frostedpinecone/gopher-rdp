@@ -4,16 +4,16 @@
     "file": "client/main.go",
     "package": "./client",
     "run": "^TestParseConfigFile$/^toggle_true$",
-    "old": "\tcase isBoolStyleFlag[key] && value == \"\":",
-    "new": "\tcase isBoolStyleFlag[key] && (value == \"\" || value == \"true\"):"
+    "old": "if value == \"\" {\n\t\treturn []string{\"-\" + key}, nil",
+    "new": "if value == \"\" || value == \"true\" {\n\t\treturn []string{\"-\" + key}, nil"
   },
   {
     "name": "Drop explicit false from the config",
     "file": "client/main.go",
     "package": "./client",
     "run": "^TestParseConfigFile$/^toggle_false$",
-    "old": "\tcase isBoolStyleFlag[key]:\n",
-    "new": "\tcase isBoolStyleFlag[key] && value == \"false\":\n\t\treturn nil, nil\n\tcase isBoolStyleFlag[key]:\n"
+    "old": "return []string{\"-\" + key + \"=\" + value}, nil",
+    "new": "if value == \"false\" { return nil, nil }\n\treturn []string{\"-\" + key + \"=\" + value}, nil"
   },
   {
     "name": "Drop the drive read-only mode",

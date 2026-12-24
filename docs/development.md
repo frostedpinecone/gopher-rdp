@@ -640,7 +640,11 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   [command line](../client/main_test.go) becomes arguments and options,
   the display count before allocation, the profiles, the log file, the
   profiling server's Host check and the exit status of runs that stop
-  before a session. They also check that `-require-nla`, `-require-tls`
+  before a session. The [destination tests](../client/destination_test.go)
+  cover profile switches followed by overrides, decimal port boundaries
+  and USB selectors from both sources. Each CLI mutation selects the
+  tests it needs. `TestVersionOutput` checks the version on stdout and
+  requires empty stderr. The CLI cases also check that `-require-nla`, `-require-tls`
   and `-single-auth-attempt` set [their options](../client/security_test.go)
   from the command line and from a profile, and that SIGINT
   [ends a session](../client/interrupt_unix_test.go) in the terminal and in
@@ -652,8 +656,8 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   [-stats prints](../client/stats_test.go).
 - [Option cases](../scripts/mutants/options-tests.json) check the
   defaults `Options.Validate` fills in and what [it refuses](../options_test.go):
-  a missing host, unsupported scales, monitor layouts and redirected
-  devices without a name or a usable path.
+  a missing host, out-of-range ports, unsupported scales, monitor
+  layouts and redirected devices without a name or a usable path.
 - [Reset cases](../scripts/mutants/client-reset-tests.json) check that a
   reconnect [clears every session value](../client_reset_test.go), keeps
   the auto-reconnect cookie, and closes the handlers that hold devices,

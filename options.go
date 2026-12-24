@@ -31,7 +31,7 @@ const (
 type Options struct {
 	// Connection
 	Host string // Target hostname or IP
-	Port int    // Target port (default: 3389)
+	Port int    // Target port from 1 to 65535. Zero selects 3389.
 
 	// Authentication
 	Username string // Login username
@@ -222,14 +222,11 @@ func DefaultOptions() *Options {
 // Validate checks the options and fills in defaults for what is left
 // out: the port, screen size and depth, the smart card socket, a
 // silent logger and the local user name. It refuses a missing host, an
-// unsupported desktop scale, an invalid monitor count, position or
-// desktop span, and redirected devices without a name or usable path.
+// invalid port, an unsupported desktop scale, an invalid monitor count,
+// position or desktop span, and devices without a name or usable path.
 func (o *Options) Validate() error {
 	if o.Host == "" {
 		return ErrNoHost
-	}
-	if o.Port <= 0 || o.Port > 65535 {
-		o.Port = 3389
 	}
 	if o.Width == 0 {
 		o.Width = 1024
@@ -240,7 +237,7 @@ func (o *Options) Validate() error {
 	if o.Depth == 0 {
 		o.Depth = 32
 	}
-	for _, check := range []func() error{o.checkScale, o.checkHeartbeat, o.checkMonitors, o.checkRedirects} {
+	for _, check := range []func() error{o.checkPort, o.checkScale, o.checkHeartbeat, o.checkMonitors, o.checkRedirects} {
 		if err := check(); err != nil {
 			return err
 		}
@@ -257,6 +254,17 @@ func (o *Options) Validate() error {
 		if u, err := user.Current(); err == nil {
 			o.Username = u.Username
 		}
+	}
+	return nil
+}
+
+// checkPort preserves the zero value as the default for Go callers.
+func (o *Options) checkPort() error {
+	if o.Port < 0 || o.Port > 65535 {
+		return fmt.Errorf("port %d is out of range (1 to 65535, or 0 for the default)", o.Port)
+	}
+	if o.Port == 0 {
+		o.Port = 3389
 	}
 	return nil
 }

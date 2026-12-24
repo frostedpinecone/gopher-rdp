@@ -55,7 +55,7 @@ func TestParseConfigFile(t *testing.T) {
 		{
 			name:    "bare-bool flags",
 			content: "admin\nno-clipboard\nno-gfx false\n",
-			want:    []string{"-admin", "-no-clipboard"},
+			want:    []string{"-admin", "-no-clipboard", "-no-gfx=false"},
 		},
 		{
 			name:    "repeatable flags",
@@ -105,7 +105,7 @@ func TestParseConfigFile(t *testing.T) {
 		{
 			name:    "bare-bool case",
 			content: "admin TRUE\nno-gfx False\n",
-			want:    []string{"-admin"},
+			want:    []string{"-admin=true", "-no-gfx=false"},
 		},
 	}
 

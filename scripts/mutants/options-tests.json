@@ -12,31 +12,31 @@
     "file": "options.go",
     "package": ".",
     "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
-    "old": "\tif o.Port <= 0 || o.Port > 65535 {",
-    "new": "\tif o.Port < 0 || o.Port > 65535 {"
+    "old": "if o.Port == 0 {",
+    "new": "if false && o.Port == 0 {"
   },
   {
-    "name": "Keep a port past 65535",
+    "name": "Accept a port past 65535",
     "file": "options.go",
     "package": ".",
     "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
-    "old": "\tif o.Port <= 0 || o.Port > 65535 {",
-    "new": "\tif o.Port <= 0 || o.Port > 65536 {"
+    "old": "\tif o.Port < 0 || o.Port > 65535 {",
+    "new": "\tif o.Port < 0 || o.Port > 65536 {"
   },
   {
-    "name": "Replace port 65535",
+    "name": "Reject port 65535",
     "file": "options.go",
     "package": ".",
     "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
-    "old": "\tif o.Port <= 0 || o.Port > 65535 {",
-    "new": "\tif o.Port <= 0 || o.Port >= 65535 {"
+    "old": "\tif o.Port < 0 || o.Port > 65535 {",
+    "new": "\tif o.Port < 0 || o.Port >= 65535 {"
   },
   {
-    "name": "Replace port 1",
+    "name": "Reject port 1",
     "file": "options.go",
     "package": ".",
     "run": "^(TestValidateDefaults|TestValidateErrors|TestValidateRedirects)$",
-    "old": "\tif o.Port <= 0 || o.Port > 65535 {",
+    "old": "\tif o.Port < 0 || o.Port > 65535 {",
     "new": "\tif o.Port <= 1 || o.Port > 65535 {"
   },
   {
@@ -454,5 +454,13 @@
     "run": "^TestInitialMonitorLimits$",
     "old": "height > maxMonitorSpan",
     "new": "false && height > maxMonitorSpan"
+  },
+  {
+    "name": "Accept a negative port",
+    "file": "options.go",
+    "package": ".",
+    "run": "^TestValidateErrors$",
+    "old": "\tif o.Port < 0 || o.Port > 65535 {",
+    "new": "\tif o.Port < -1 || o.Port > 65535 {"
   }
 ]

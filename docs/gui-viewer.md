@@ -20,8 +20,14 @@ first if you need to end the login.
 Start a single-window viewer with `-gui` and no host or no password,
 and the window opens with a connection form instead. Flags and the
 `-config` profile fill in what they provide, and the form waits for you.
-Type the computer as a name or address, adding `:port` for a port other
-than 3389. Press Enter or click **Connect**. An error appears under the
+Type the computer as a name or address. If you supplied only a port,
+the form shows a selected suffix such as `:3391`. Type a name over it
+to use that port, or type `desk:3392` to choose another. If the form
+starts with a full address such as `old:3391`, keep the suffix when
+editing the name to keep the port. Replacing the whole address with
+a bare name uses 3389. Ports are decimal, so `desk:04000` uses 4000.
+
+Press Enter or click **Connect**. An error appears under the
 form, so you can correct it and try again. Once connected, the session
 fills the same window at the window's current size.
 

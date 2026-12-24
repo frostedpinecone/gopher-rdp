@@ -46,7 +46,8 @@ sign-in details in the tracked [sample](../gopher-rdp.conf).
 
 The CLI reads one file, selecting the first match in this order.
 
-1. An explicit `-config file` or `-config=file`. An unreadable file stops startup.
+1. An explicit `-config file` or `-config=file`. A missing or empty path,
+   or an unreadable file, stops startup before automatic discovery.
 2. `gopher-rdp.conf` beside the executable.
 3. `gopher-rdp.conf` in the working directory.
 
@@ -54,6 +55,8 @@ Without a file you can still supply options on the command line.
 The parser prepends file options to command-line arguments. Later scalar
 flags such as `-port` win. Repeatable `drive`, `printer`, `serial`, `parallel`
 and `usb` entries accumulate. Review the entire file before sharing devices.
+Use decimal digits for `port`. The range is 1 to 65535 and `04000` means
+4000. Omit the setting for the default of 3389.
 
 ## Syntax
 
@@ -63,14 +66,12 @@ and `usb` entries accumulate. Review the entire file before sharing devices.
   followed by `#` starts a trailing comment, even inside a password.
 - Values are literal. Shell quotes, `~` and environment variables are not
   expanded. Use absolute paths for devices and directories.
-- For visual settings, `auto-reconnect` and `grab-keyboard`, write `true`
-  or `false`.
-  A bare switch enables it. For `camera`, `admin`, `no-clipboard`, `no-gfx`,
-  `no-avc`, `exit-on-disconnect`, `require-nla`, `require-tls` and
-  `single-auth-attempt`, `false` omits that occurrence. Removing an earlier
-  entry is the clearest way to turn it off.
+- For boolean switches, including `no-dpr` and `interpolate`, a bare key
+  or `true` enables the switch. Use `false` to disable it, even after an
+  earlier entry enabled it. On the command line use `-interpolate=false`
+  to override a profile.
 - For optional arguments such as `web`, `gui` and `audio-out`, omit the
-  entire line to disable them. Use `-no-dpr` and `-interpolate` on the CLI.
+  entire line to disable them.
 
 For example, add these lines to a profile dedicated to two browser displays.
 The second display is primary. Launch this profile without a GUI flag.
