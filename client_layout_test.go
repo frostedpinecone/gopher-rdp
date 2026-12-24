@@ -260,9 +260,11 @@ func TestReconnectKeepsMonitorLayout(t *testing.T) {
 				if channel {
 					sent = readyDisp(c)
 				}
+				// Connection setup also rounds odd widths down. Only
+				// display control raises a short side to 200 pixels.
 				layout := []disp.MonitorLayout{
 					{Flags: disp.MonitorLayoutPrimary, Width: 1920, Height: 1080},
-					{Left: -1280, Top: -100, Width: 1281, Height: 1024},
+					{Left: -1280, Top: -100, Width: 1281, Height: 180},
 				}
 				if err := c.ResizeMulti(layout); err != nil {
 					t.Fatal(err)
@@ -276,7 +278,7 @@ func TestReconnectKeepsMonitorLayout(t *testing.T) {
 				}
 				got := rdptest.ClientMonitors(replacementConnectInitial(t, peer))
 				want := []rdptest.Monitor{
-					{Width: 1920, Height: 1080, Primary: true}, {X: -1280, Y: -100, Width: 1280, Height: 1024},
+					{Width: 1920, Height: 1080, Primary: true}, {X: -1280, Y: -100, Width: 1280, Height: 200},
 				}
 				if !slices.Equal(got, want) {
 					t.Errorf("replacement announced %+v, want %+v", got, want)

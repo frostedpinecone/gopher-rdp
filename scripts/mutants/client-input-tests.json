@@ -85,7 +85,7 @@
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
     "old": "monitors = slices.Clone(monitors)",
-    "new": "monitors = monitors[:len(monitors):len(monitors)]"
+    "new": "monitors = slices.Clip(monitors)"
   },
   {
     "name": "Measure the desktop from x = 0",

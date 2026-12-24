@@ -64,6 +64,20 @@ func TestSendMouseClamps(t *testing.T) {
 	}
 }
 
+// sendWheel reports which delta caused a panic in event count or size
+// calculations, including the minimum signed integer.
+func sendWheel(t *testing.T, c *Client, delta int, horizontal bool) {
+	t.Helper()
+	defer func() {
+		if v := recover(); v != nil {
+			t.Fatalf("SendMouseWheel with delta %d panicked: %v", delta, v)
+		}
+	}()
+	if err := c.SendMouseWheel(-1, 70000, delta, horizontal); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestSendMouseWheel checks that each click goes as its own event of
 // 120 units, a nine-bit two's complement rotation with PTRFLAGS_WHEEL
 // (0x0200) or PTRFLAGS_HWHEEL (0x0400), at most 64 a call, at the
@@ -86,9 +100,7 @@ func TestSendMouseWheel(t *testing.T) {
 	} {
 		c, conn := connectedClient(t)
 		c.serverInputFlags.Store(0x0100)
-		if err := c.SendMouseWheel(-1, 70000, tc.delta, tc.horizontal); err != nil {
-			t.Fatal(err)
-		}
+		sendWheel(t, c, tc.delta, tc.horizontal)
 		// The Input PDU's event count and padding, then each event's
 		// time (two words), message type 0x8001, flags and position.
 		got := lastWords(t, conn, 2+6*tc.events)
@@ -244,7 +256,7 @@ func TestResizeMultiBounds(t *testing.T) {
 	if err := c.ResizeMulti(wide); err == nil || c.pendingResize.width != 4480 {
 		t.Fatalf("desktop wider than 32766 pixels: err %v, width %d", err, c.pendingResize.width)
 	}
-	if err := c.ResizeMulti(nil); err == nil || c.pendingResize.width != 4480 || c.pendingResize.height != 1180 {
+	if err := c.ResizeMulti(nil); !errors.Is(err, disp.ErrPrimaryCount) || c.pendingResize.width != 4480 || c.pendingResize.height != 1180 {
 		t.Fatalf("empty layout: err %v, desktop %dx%d", err, c.pendingResize.width, c.pendingResize.height)
 	}
 }
@@ -535,6 +547,11 @@ func TestNewServerWithoutMouseX(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := <-connected; err != nil {
+			t.Fatal(err)
+		}
+		// The peer has finished reading. An unexpected write must
+		// reach the assertion below even if it would block forever.
+		if err := conn.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
 			t.Fatal(err)
 		}
 		if err := c.SendMouseX(0, 0, 0x8001); !errors.Is(err, ErrNotSupported) {

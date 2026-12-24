@@ -349,7 +349,7 @@
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.mppcDecomp = mppc.Decompressor{}\n",
-    "new": ""
+    "new": "\t_ = mppc.Decompressor{}\n"
   },
   {
     "name": "clearDrawing: drop c.orderState = orders.InitialState()",
@@ -373,7 +373,7 @@
     "package": ".",
     "run": "^(TestResetForReconnect|TestCloseStopsHandlers)$",
     "old": "\tc.pointerCache = [caps.PointerCacheSize]*PointerUpdate{}\n",
-    "new": ""
+    "new": "\t_ = caps.PointerCacheSize\n"
   },
   {
     "name": "clearDrawing: drop c.framebuf = nil",

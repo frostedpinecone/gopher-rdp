@@ -93,7 +93,7 @@
     "package": ".",
     "run": "^TestServerEndsSession$/^finalizing$/^redirect$",
     "old": "_, kind, payload, err := c.decodeSharePDU(userData)",
-    "new": "_, kind, payload, err := c.decodeSharePDU(userData)\n\tif errors.Is(err, ErrServerRedirect) {\n\t\terr = nil\n\t}"
+    "new": "_, kind, payload, err := c.decodeSharePDU(userData)\n\tif _, redirected := err.(*RedirectError); redirected {\n\t\terr = nil\n\t}"
   },
   {
     "name": "Lose the active connection's terminal error",
@@ -165,7 +165,7 @@
     "package": ".",
     "run": "^TestSetupDisconnect$/^redirect$",
     "old": "control, _, rest, err := c.decodeSharePDU(userData)",
-    "new": "control, _, rest, err := c.decodeSharePDU(userData)\n\tif errors.Is(err, ErrServerRedirect) {\n\t\terr = nil\n\t}"
+    "new": "control, _, rest, err := c.decodeSharePDU(userData)\n\tif _, redirected := err.(*RedirectError); redirected {\n\t\terr = nil\n\t}"
   },
   {
     "name": "Drop a standard redirect during reactivation",
