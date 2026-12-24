@@ -191,9 +191,14 @@ func (c *Client) sendConfirmActive() error {
 	return nil
 }
 
-// finalizationReads bounds how many server PDUs, virtual channel data
-// included, each finalization step reads while it waits for its reply.
+// finalizationReads bounds how many I/O-channel PDUs each finalization
+// step reads while it waits for its reply.
 const finalizationReads = 10
+
+// finalizationChannelReads bounds virtual channel PDUs per finalization
+// step so channel traffic does not exhaust finalizationReads while a
+// peer that never finishes finalization still fails cleanly.
+const finalizationChannelReads = 1024
 
 // handleFinalization runs connection finalization (MS-RDPBCGR 1.3.1.1):
 //  1. Send Synchronize, Control Cooperate and Control Request Control.
@@ -243,13 +248,23 @@ func (c *Client) handleFinalization() error {
 }
 
 // awaitFinalization reads server PDUs until done reports that the reply
-// named by step has arrived, for at most finalizationReads PDUs.
+// named by step has arrived, allowing up to finalizationReads I/O-channel
+// PDUs and up to finalizationChannelReads virtual channel PDUs.
 func (c *Client) awaitFinalization(step string, done func(pduType2 uint8) bool) error {
-	for range finalizationReads {
-		pduType2, err := c.readFinalizationPDU()
+	var shareReads, channelReads int
+	for shareReads < finalizationReads {
+		pduType2, isChannel, err := c.readFinalizationPDU()
 		if err != nil {
 			return fmt.Errorf("%w: waiting for %s: %w", ErrFinalizationFailed, step, err)
 		}
+		if isChannel {
+			channelReads++
+			if channelReads > finalizationChannelReads {
+				break
+			}
+			continue
+		}
+		shareReads++
 		if done(pduType2) {
 			return nil
 		}
@@ -258,27 +273,27 @@ func (c *Client) awaitFinalization(step string, done func(pduType2 uint8) bool) 
 }
 
 // readFinalizationPDU reads one server PDU and returns its Share Data
-// type. Virtual channel data goes to its handler and returns type 0, and
-// drawing and other Share Data PDUs are dispatched as on an active
-// desktop, in the order they arrive. A Set Error Info PDU with a nonzero
-// code is an error. The type is read from the uncompressed header, so it
-// is known even when the payload uses bulk compression that the client
-// cannot expand.
-func (c *Client) readFinalizationPDU() (uint8, error) {
+// type and whether it arrived on a virtual channel. Virtual channel data
+// goes to its handler and returns (0, true, nil); drawing and other
+// Share Data PDUs are dispatched as on an active desktop, in the order
+// they arrive. A Set Error Info PDU with a nonzero code is an error. The
+// type is read from the uncompressed header, so it is known even when
+// the payload uses bulk compression that the client cannot expand.
+func (c *Client) readFinalizationPDU() (uint8, bool, error) {
 	channelID, userData, err := c.readDecryptedPDU()
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if channelID != c.ioChannelID {
 		c.handleVirtualChannelData(channelID, userData)
-		return 0, nil
+		return 0, true, nil
 	}
 	_, kind, payload, err := c.decodeSharePDU(userData)
 	c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "finalization PDU", slog.Int("pduType2", int(kind)))
 	if err == nil && payload != nil {
 		c.dispatchShareData(kind, payload)
 	}
-	return kind, err
+	return kind, false, err
 }
 
 // handleReactivation handles server deactivation/reactivation.

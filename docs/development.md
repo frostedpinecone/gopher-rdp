@@ -619,9 +619,10 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   whole first, and a message stops when its connection ends.
 - [Finalization cases](../scripts/mutants/client-finalization-tests.json)
   check the order in which [the client](../client_finalization_test.go)
-  sends its finalization PDUs and reads the server's, the limit on PDUs
-  read per step, channel data, Set Error Info during finalization and
-  the lock keys, all off, that the client sends then.
+  sends its finalization PDUs and reads the server's, the separate limits
+  on share and virtual channel PDUs read per step, channel data, Set
+  Error Info during finalization and the lock keys, all off, that the
+  client sends then.
 - [CLI cases](../scripts/mutants/client-cli-tests.json) check how the
   [command line](../client/main_test.go) becomes arguments and options,
   the display count before allocation, the profiles, the log file, the

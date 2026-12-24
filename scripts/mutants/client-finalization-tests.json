@@ -148,24 +148,48 @@
     "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
-    "old": "\t\tpduType2, err := c.readFinalizationPDU()\n\t\tif err != nil {",
-    "new": "\t\tpduType2, err := c.readFinalizationPDU()\n\t\tif err != nil && pduType2 != 0 {"
+    "old": "\t\tpduType2, isChannel, err := c.readFinalizationPDU()\n\t\tif err != nil {",
+    "new": "\t\tpduType2, isChannel, err := c.readFinalizationPDU()\n\t\tif err != nil && pduType2 != 0 && !isChannel {"
   },
   {
     "name": "Drop channel data",
     "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
-    "old": "\t\tc.handleVirtualChannelData(channelID, userData)\n\t\treturn 0, nil\n",
-    "new": "\t\treturn 0, nil\n"
+    "old": "\t\tc.handleVirtualChannelData(channelID, userData)\n\t\treturn 0, true, nil\n",
+    "new": "\t\treturn 0, true, nil\n"
   },
   {
     "name": "Read channel data as share data",
     "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
-    "old": "\tif channelID != c.ioChannelID {\n\t\tc.handleVirtualChannelData(channelID, userData)\n\t\treturn 0, nil",
-    "new": "\tif false && channelID != c.ioChannelID {\n\t\tc.handleVirtualChannelData(channelID, userData)\n\t\treturn 0, nil"
+    "old": "\tif channelID != c.ioChannelID {\n\t\tc.handleVirtualChannelData(channelID, userData)\n\t\treturn 0, true, nil",
+    "new": "\tif false && channelID != c.ioChannelID {\n\t\tc.handleVirtualChannelData(channelID, userData)\n\t\treturn 0, true, nil"
+  },
+  {
+    "name": "Count virtual channel packets against finalizationReads",
+    "file": "activation.go",
+    "package": ".",
+    "run": "^TestFinalization$|^TestChannelTrafficDuringReactivation$",
+    "old": "\t\tif isChannel {\n\t\t\tchannelReads++\n\t\t\tif channelReads > finalizationChannelReads {\n\t\t\t\tbreak\n\t\t\t}\n\t\t\tcontinue\n\t\t}",
+    "new": "\t\tif isChannel {\n\t\t\tchannelReads++\n\t\t\tshareReads++\n\t\t\tif channelReads > finalizationChannelReads {\n\t\t\t\tbreak\n\t\t\t}\n\t\t\tcontinue\n\t\t}"
+  },
+  {
+    "name": "Allow one more virtual channel PDU per step",
+    "file": "activation.go",
+    "package": ".",
+    "run": "^TestFinalization$",
+    "old": "const finalizationChannelReads = 1024",
+    "new": "const finalizationChannelReads = 1025"
+  },
+  {
+    "name": "Allow one fewer virtual channel PDU per step",
+    "file": "activation.go",
+    "package": ".",
+    "run": "^TestFinalization$",
+    "old": "const finalizationChannelReads = 1024",
+    "new": "const finalizationChannelReads = 1023"
   },
   {
     "name": "Ignore error info",
@@ -188,8 +212,8 @@
     "file": "activation.go",
     "package": ".",
     "run": "^TestFinalization$",
-    "old": "\treturn kind, err\n}",
-    "new": "\treturn kind &^ 0xff, err\n}"
+    "old": "\treturn kind, false, err\n}",
+    "new": "\treturn kind &^ 0xff, false, err\n}"
   },
   {
     "name": "Read compressed payloads as plain data",

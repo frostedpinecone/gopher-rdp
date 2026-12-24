@@ -940,6 +940,11 @@
   writes back up, stale queued input is dropped on disconnect or
   reconnect, and a stalled network write no longer freezes the window,
   Right Ctrl+F4 or closing it.
+- Connection finalization and reactivation no longer count virtual channel
+  packets against the 10-PDU share limit while waiting for Synchronize,
+  Control or Font Map, using a separate 1,024-PDU virtual channel ceiling
+  instead so servers that open several channels before Font Map do not
+  fail setup.
 
 ## Inherited upstream history
 

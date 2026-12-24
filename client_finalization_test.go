@@ -139,6 +139,15 @@ func TestFinalization(t *testing.T) {
 			slices.Concat(clientStart, []string{"< sync", "< cooperate"}, fontList, []string{"< granted", "< font map"}), ""},
 		{"channel data and a zero error code", []serverPacket{channelPDU, syncPDU, errorInfoPDU(0, 0), cooperatePDU, fontMapPDU},
 			slices.Concat(clientStart, []string{"< channel", "< sync", "< error 0", "< cooperate"}, fontList, []string{"< font map"}), ""},
+		{"many channel PDUs before control and font map",
+			slices.Concat(times(15, channelPDU), []serverPacket{syncPDU, cooperatePDU}, times(15, channelPDU), times(9, updatePDU), []serverPacket{fontMapPDU}),
+			slices.Concat(clientStart, times(15, "< channel"), []string{"< sync", "< cooperate"}, fontList, times(15, "< channel"), times(9, "< update"), []string{"< font map"}), ""},
+		{"channel flood at limit succeeds",
+			slices.Concat([]serverPacket{syncPDU, cooperatePDU}, times(1024, channelPDU), []serverPacket{fontMapPDU}),
+			slices.Concat(clientStart, []string{"< sync", "< cooperate"}, fontList, times(1024, "< channel"), []string{"< font map"}), ""},
+		{"channel flood past limit fails",
+			slices.Concat([]serverPacket{syncPDU, cooperatePDU}, times(1025, channelPDU), []serverPacket{fontMapPDU}),
+			slices.Concat(clientStart, []string{"< sync", "< cooperate"}, fontList, times(1025, "< channel")), "did not receive"},
 		{"control before sync", []serverPacket{cooperatePDU, grantedPDU, syncPDU, fontMapPDU},
 			slices.Concat(clientStart, []string{"< cooperate", "< granted", "< sync"}, fontList, []string{"< font map"}), ""},
 		{"ten PDUs before font list", slices.Concat([]serverPacket{syncPDU}, times(8, updatePDU), []serverPacket{grantedPDU, fontMapPDU}),
@@ -185,8 +194,14 @@ func TestFinalization(t *testing.T) {
 			if tc.err == "" && err != nil || tc.err != "" && (!errors.Is(err, ErrFinalizationFailed) || !strings.Contains(err.Error(), tc.err)) {
 				t.Fatalf("error %v, want one containing %q", err, tc.err)
 			}
-			if want := slices.Contains(tc.events, "< channel"); want != slices.Equal(delivered, []string{"hi"}) {
-				t.Fatalf("channel messages %q", delivered)
+			wantChannels := 0
+			for _, ev := range tc.events {
+				if ev == "< channel" {
+					wantChannels++
+				}
+			}
+			if !slices.Equal(delivered, times(wantChannels, "hi")) {
+				t.Fatalf("channel messages: got %d, want %d", len(delivered), wantChannels)
 			}
 		})
 	}
@@ -310,4 +325,67 @@ func TestDrawingDuringFinalization(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestChannelTrafficDuringReactivation sends more than finalizationReads
+// virtual channel packets before the Font Map on both initial connection
+// and reactivation, verifying that both succeed and deliver every packet.
+func TestChannelTrafficDuringReactivation(t *testing.T) {
+	const count = finalizationReads + 5
+	synctest.Test(t, func(t *testing.T) {
+		conn, peer := net.Pipe()
+		defer peer.Close()
+
+		opts := DefaultOptions()
+		opts.Host, opts.HeartbeatTimeout = "example.invalid", 0
+		opts.Width, opts.Height = 640, 480
+		c, err := NewClient(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		c.dialContext = func(context.Context, string, string) (net.Conn, error) {
+			return conn, nil
+		}
+
+		var resizes int
+		c.OnResize(func(_, _ int) { resizes++ })
+
+		result := make(chan error, 1)
+		go func() { result <- c.Connect() }()
+
+		server := rdptest.Handshake(t, peer)
+		// Send count virtual channel packets on the first static channel
+		// (rdpdr, which has no handler registered here and is safely ignored
+		// after channel dispatch) before Font Map on initial connect.
+		vcPkt := rdptest.SendData(rdptest.FirstChannel, channelChunk(2, chunkFirst|chunkLast, "hi"))
+		for range count {
+			if _, err := server.Write(vcPkt); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := server.Write(rdptest.FontMap()); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-result; err != nil {
+			t.Fatalf("initial Connect with %d VC packets failed: %v", count, err)
+		}
+
+		// Register a channel handler for the reactivation round to prove
+		// every virtual channel packet is also dispatched during reactivation.
+		var received int
+		c.registerChannelHandler("rdpdr", func(_ uint16, _ []byte) { received++ })
+		rdptest.Reactivate(t, server, times(count, vcPkt)...)
+		synctest.Wait()
+
+		if c.State() != StateConnected {
+			t.Fatalf("state after reactivation = %v, want Connected", c.State())
+		}
+		if resizes != 1 {
+			t.Errorf("OnResize calls = %d, want 1", resizes)
+		}
+		if received != count {
+			t.Errorf("VC packets delivered during reactivation = %d, want %d", received, count)
+		}
+	})
 }
