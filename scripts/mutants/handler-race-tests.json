@@ -142,5 +142,13 @@
     "run": "^TestFramebufferDuringReset$",
     "old": "\tc.framebufMu.Lock()\n\tc.framebuf = nil\n\tc.framebufMu.Unlock()\n",
     "new": "\tc.framebuf = nil\n"
+  },
+  {
+    "name": "Copy a framebuffer rectangle without the lock",
+    "file": "screen.go",
+    "package": ".",
+    "run": "^TestFramebufferDuringReset$/^FramebufferWriteRectTopDown$",
+    "old": "\tc.framebufMu.RLock()\n\tdefer c.framebufMu.RUnlock()\n\tfb := c.framebuf\n",
+    "new": "\tfb := c.framebuf\n"
   }
 ]

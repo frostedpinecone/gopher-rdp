@@ -4,10 +4,11 @@ package rdp
 
 import (
 	"fmt"
+	"image"
 	"testing"
 )
 
-// TestFramebufferDuringReset reads the screen's size and both top-down
+// TestFramebufferDuringReset reads the screen's size and its top-down
 // copies while a reconnect clears a 4×4 framebuffer and the next
 // connection installs a 6×6 one. Each read sees a whole screen or none.
 // Only the race detector can see an access to the framebuffer outside
@@ -29,6 +30,10 @@ func TestFramebufferDuringReset(t *testing.T) {
 		{"FramebufferWriteTopDown", func(c *Client) (int, int, bool) {
 			w, h := c.FramebufferWriteTopDown(buf)
 			return w, h, true
+		}},
+		{"FramebufferWriteRectTopDown", func(c *Client) (int, int, bool) {
+			r := c.FramebufferWriteRectTopDown(buf, image.Rect(0, 0, 6, 6))
+			return r.Dx(), r.Dy(), true
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

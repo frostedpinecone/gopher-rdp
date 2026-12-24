@@ -431,7 +431,8 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   pointer with clear pixels, cached pointers' images and the bound of a
   child's pointer cache, the single window's screen when it opens,
   after a reactivation and after reconnects at the same and another
-  size, ordinary updates mixed with the graphics channel's, and the
+  size, ordinary updates mixed with the graphics channel's, that an
+  ordinary update copies only the area it changed to the screen, and the
   Right Ctrl+F4
   disconnect shortcut in both desktop viewers. Use the [GUI mutation command](#run-a-gui-mutation-case)
   below for individual cases.
@@ -479,7 +480,8 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   per-pixel model of the framebuffer.
 - [Bitmap update cases](../scripts/mutants/client-bitmap-tests.json) check
   uncompressed row order and padding, cropping, color depth conversion,
-  and framebuffer reads and writes across every edge of the screen.
+  and framebuffer reads and writes across every edge of the screen,
+  among them the [top-down copy of one rectangle](../framebuffer_test.go).
   [FuzzBitmapRects](../client_bitmap_fuzz_test.go) checks that a bitmap
   changes nothing outside its destination.
 - [Input and resize cases](../scripts/mutants/client-input-tests.json)
@@ -634,7 +636,8 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
 - [Handler lock cases](../scripts/mutants/handler-race-tests.json) check
   that every public method using a channel handler reads it under the
   lock that connection setup and reconnects write it under, and that a
-  reconnect clears the framebuffer under the lock screen reads take. The
+  reconnect clears the framebuffer under the lock that screen reads take,
+  the copy of one rectangle among them. The
   [handler](../client_handlers_race_test.go) and
   [framebuffer](../client_framebuffer_race_test.go) tests build only with
   the race detector: run the list with `GOFLAGS=-race`, and the tests

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"image"
 	"log/slog"
 	"strconv"
 
@@ -129,6 +130,30 @@ func (c *Client) FramebufferWriteTopDown(dst []byte) (int, int) {
 		copy(dst[dstOff:dstOff+dstStride], c.framebuf.Pixels[srcOff:srcOff+dstStride])
 	}
 	return w, h
+}
+
+// FramebufferWriteRectTopDown copies the part of r that lies in the
+// framebuffer into dst, as top-down RGBA rows without padding, and
+// returns that part. It copies nothing and returns an empty rectangle
+// if there is no framebuffer, r lies outside it, or dst has fewer than
+// four bytes for each pixel of the part.
+func (c *Client) FramebufferWriteRectTopDown(dst []byte, r image.Rectangle) image.Rectangle {
+	c.framebufMu.RLock()
+	defer c.framebufMu.RUnlock()
+	fb := c.framebuf
+	if fb == nil {
+		return image.Rectangle{}
+	}
+	r = r.Intersect(image.Rect(0, 0, fb.Width, fb.Height)) // empty outside it
+	row := r.Dx() * 4
+	if len(dst) < row*r.Dy() {
+		return image.Rectangle{}
+	}
+	for y := range r.Dy() {
+		src := (fb.Height-1-r.Min.Y-y)*fb.Stride + r.Min.X*4
+		copy(dst[y*row:(y+1)*row], fb.Pixels[src:src+row])
+	}
+	return r
 }
 
 // DumpFramebuffer writes a PPM snapshot in the working directory and

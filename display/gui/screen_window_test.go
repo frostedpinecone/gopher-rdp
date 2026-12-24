@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"image"
 	"os"
 	"os/exec"
 	"slices"
@@ -172,13 +173,30 @@ func screenSend(t *testing.T, c *rdp.Client, peer *rdptest.Session, packets ...[
 // screenBitmaps builds a slow-path bitmap update with a one-pixel
 // rectangle at each x on the top row, of the 16 bpp colour lo and hi.
 func screenBitmaps(lo, hi byte, xs ...uint16) []byte {
-	payload := le16(1, uint16(len(xs))) // UPDATETYPE_BITMAP and the rectangle count
-	for _, x := range xs {
+	pixels := make([]screenPixel, len(xs))
+	for i, x := range xs {
+		pixels[i] = screenPixel{x, lo, hi}
+	}
+	return screenPixels(pixels...)
+}
+
+// screenPixel is a one-pixel rectangle at x on the top row and its 16
+// bpp colour.
+type screenPixel struct {
+	x      uint16
+	lo, hi byte
+}
+
+// screenPixels builds a slow-path bitmap update that draws the pixels
+// in order, as one batch.
+func screenPixels(pixels ...screenPixel) []byte {
+	payload := le16(1, uint16(len(pixels))) // UPDATETYPE_BITMAP and the rectangle count
+	for _, p := range pixels {
 		// destLeft, destTop, destRight, destBottom, a width of two (the
 		// row's second pixel is padding), height, bitsPerPixel, flags
 		// and bitmapLength.
-		payload = append(payload, le16(x, 0, x, 0, 2, 1, 16, 0, 4)...)
-		payload = append(payload, lo, hi, 0, 0)
+		payload = append(payload, le16(p.x, 0, p.x, 0, 2, 1, 16, 0, 4)...)
+		payload = append(payload, p.lo, p.hi, 0, 0)
 	}
 	return rdptest.ShareData(pdu.PDUType2Update, 0, payload)
 }
@@ -294,6 +312,94 @@ func TestSessionScreenWindow(t *testing.T) {
 	samples.check(t)
 }
 
+// reactivateAt starts a reactivation at another desktop size on an
+// established session and sends draw where a server draws the new
+// desktop: after the client's Font List and before the Font Map that
+// ends the reactivation, which the returned function sends.
+func reactivateAt(t *testing.T, peer *rdptest.Session, width, height uint16, draw ...[]byte) (finish func()) {
+	t.Helper()
+	exchange := func(read int, messages ...[]byte) {
+		t.Helper()
+		for range read {
+			if _, err := rdptest.ReadTPKT(peer.TLS); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, m := range messages {
+			if _, err := peer.TLS.Write(m); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	exchange(0, rdptest.DeactivateAll(), rdptest.DesktopDemandActive(width, height, 32))
+	exchange(4, rdptest.Synchronize(), rdptest.Cooperate()) // after Confirm Active, Synchronize and two Controls
+	exchange(2, draw...)                                    // after Input Synchronize and Font List
+	return func() { exchange(0, rdptest.FontMap()) }
+}
+
+// TestSessionDirtyWindow checks that an ordinary update reaches the
+// screen through the area it changed alone. The test paints a mark on
+// the viewer's screen that the framebuffer does not hold, so a copy of
+// the whole frame would remove it. One changed pixel leaves the mark.
+// Two rectangles in one batch, the second drawn twice, show their last
+// colours and the framebuffer's pixel between them, which a mark
+// covered. During a reactivation at another size the first update makes
+// the viewer take the framebuffer's size, before OnResize, and after it
+// one pixel changes alone again. It runs only through
+// scripts/gui-window-test.sh.
+func TestSessionDirtyWindow(t *testing.T) {
+	if !inScreenProcess(t) {
+		return
+	}
+	opts := &rdp.Options{}
+	c, _, peer := screenSession(t, opts)
+	g := newGame(c, opts, windowW, windowH)
+	var samples screenSamples
+	red, green, blue := [4]byte{255, 0, 0, 255}, [4]byte{0, 255, 0, 255}, [4]byte{0, 0, 255, 255}
+	mark, none := [4]byte{255, 0, 255, 255}, [4]byte{0, 0, 0, 255}
+	paint := func(x int) {
+		g.mu.Lock()
+		writeRect(g.screen, image.Rect(x, 0, x+1, 1), mark[:])
+		g.mu.Unlock()
+	}
+
+	screenSend(t, c, peer, screenBitmaps(0, 248, 0, 1, 2, 3, 4, 5))
+	samples.expect("six pixels", g, red, red, red, red, red, red)
+	paint(5)
+	screenSend(t, c, peer, screenBitmaps(224, 7, 0))
+	samples.expect("one changed pixel", g, green, red, red, red, red, mark)
+	paint(2)
+	g.mu.Lock()
+	g.fbBuf = nil // as in a viewer that attached before the session had a framebuffer
+	g.mu.Unlock()
+	screenSend(t, c, peer, screenPixels(screenPixel{1, 224, 7}, screenPixel{3, 224, 7}, screenPixel{3, 31, 0}))
+	samples.expect("two rectangles in one batch", g, green, green, red, blue, red, mark)
+
+	finish := reactivateAt(t, peer, 400, 300, screenBitmaps(0, 248, 0))
+	size := func() (int, int) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return g.width, g.height
+	}
+	for deadline := time.Now().Add(msgTimeout); ; time.Sleep(time.Millisecond) {
+		if w, h := size(); w == 400 && h == 300 {
+			break
+		}
+		if time.Now().After(deadline) {
+			w, h := size()
+			finish()
+			t.Fatalf("the viewer is %dx%d after the reactivation's first update, want 400x300 before OnResize", w, h)
+		}
+	}
+	samples.expect("drawn during a reactivation at another size", g, red, none)
+	finish()
+	screenSend(t, c, peer)
+	paint(1)
+	screenSend(t, c, peer, screenBitmaps(224, 7, 0))
+	samples.expect("one changed pixel at the new size", g, green, mark)
+	samples.check(t)
+}
+
 // checkShown checks that Draw reports each frame that draw sends once, while
 // the times are wanted, and that a window that does not draw keeps few.
 func checkShown(t *testing.T, c *rdp.Client, g *game, draw func()) {
@@ -347,7 +453,7 @@ func TestSessionGraphicsWindow(t *testing.T) {
 	screenSend(t, c, peer, gfxFill(1, 2, 255, 0, 0))
 	samples.expect("a graphics fill between them", g, green, red, green)
 	g.mu.Lock()
-	carried := g.bitmapsInFrame
+	carried := !g.dirty.Empty()
 	g.mu.Unlock()
 	if carried {
 		t.Error("the ordinary updates' batch left its mark for the batches after it")

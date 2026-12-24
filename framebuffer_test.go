@@ -3,6 +3,7 @@ package rdp
 import (
 	"bytes"
 	"fmt"
+	"image"
 	"testing"
 )
 
@@ -376,5 +377,108 @@ func TestFramebufferShortBuffers(t *testing.T) {
 	dst := bytes.Repeat([]byte{0x5a}, 3*2*4-1)
 	if n := f.c.framebuf.ReadRect(dst, 1, 1, 3, 2); n != 0 || bytes.ContainsFunc(dst, func(r rune) bool { return r != 0x5a }) {
 		t.Fatalf("ReadRect into a short buffer = %d, %x", n, dst)
+	}
+}
+
+// rectClient returns a client whose w×h framebuffer holds, in each
+// pixel, its column, its row from the top, 7 and 255.
+func rectClient(t *testing.T, w, h int) *Client {
+	t.Helper()
+	c, err := NewClient(&Options{Host: "example.invalid", Username: "test", Width: 320, Height: 240})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	c.framebuf = NewFramebuffer(w, h)
+	for y := range h {
+		for x := range w {
+			at := (h-1-y)*c.framebuf.Stride + x*4 // the rows are stored bottom-up
+			copy(c.framebuf.Pixels[at:], []byte{byte(x), byte(y), 7, 255})
+		}
+	}
+	return c
+}
+
+// readRect calls FramebufferWriteRectTopDown and reports a panic as a
+// failure: no rectangle may crash the viewer.
+func readRect(t *testing.T, c *Client, dst []byte, r image.Rectangle) (got image.Rectangle) {
+	t.Helper()
+	defer func() {
+		if v := recover(); v != nil {
+			t.Errorf("FramebufferWriteRectTopDown(%d bytes, %v) panicked: %v", len(dst), r, v)
+		}
+	}()
+	return c.FramebufferWriteRectTopDown(dst, r)
+}
+
+// TestFramebufferWriteRectTopDown copies rectangles of a 5×4 framebuffer:
+// the rows come top-down and without padding, a rectangle that reaches
+// past an edge gives the part inside, and one outside, a buffer that is
+// too small or a missing framebuffer copy nothing.
+func TestFramebufferWriteRectTopDown(t *testing.T) {
+	c := rectClient(t, 5, 4)
+	pixels := func(r image.Rectangle) []byte {
+		var want []byte
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			for x := r.Min.X; x < r.Max.X; x++ {
+				want = append(want, byte(x), byte(y), 7, 255)
+			}
+		}
+		return want
+	}
+	for _, tc := range []struct {
+		name     string
+		ask, got image.Rectangle
+	}{
+		{"inside", image.Rect(1, 1, 4, 3), image.Rect(1, 1, 4, 3)},
+		{"one pixel", image.Rect(4, 3, 5, 4), image.Rect(4, 3, 5, 4)},
+		{"whole", image.Rect(0, 0, 5, 4), image.Rect(0, 0, 5, 4)},
+		{"past the right and bottom", image.Rect(3, 2, 9, 9), image.Rect(3, 2, 5, 4)},
+		{"past the left and top", image.Rect(-3, -2, 2, 1), image.Rect(0, 0, 2, 1)},
+		{"larger than the framebuffer", image.Rect(-100, -100, 1<<20, 1<<20), image.Rect(0, 0, 5, 4)},
+		{"outside", image.Rect(5, 0, 8, 2), image.Rectangle{}},
+		{"empty", image.Rect(2, 2, 2, 3), image.Rectangle{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dst := bytes.Repeat([]byte{0xEE}, 5*4*4+4)
+			got := readRect(t, c, dst, tc.ask)
+			n := tc.got.Dx() * tc.got.Dy() * 4
+			if got != tc.got || !bytes.Equal(dst[:n], pixels(tc.got)) {
+				t.Errorf("copied %v as %v, want %v as %v", got, dst[:n], tc.got, pixels(tc.got))
+			}
+			if rest := dst[n:]; !bytes.Equal(rest, bytes.Repeat([]byte{0xEE}, len(rest))) {
+				t.Errorf("wrote past the rectangle's %d bytes: %v", n, rest)
+			}
+		})
+	}
+
+	short := bytes.Repeat([]byte{0xEE}, 3*2*4-1)
+	if got := readRect(t, c, short, image.Rect(1, 1, 4, 3)); !got.Empty() || !bytes.Equal(short, bytes.Repeat([]byte{0xEE}, len(short))) {
+		t.Errorf("a buffer one byte too small: copied %v into %v", got, short)
+	}
+	c.framebuf = nil
+	if got := readRect(t, c, make([]byte, 64), image.Rect(0, 0, 2, 2)); !got.Empty() {
+		t.Errorf("without a framebuffer: copied %v", got)
+	}
+}
+
+// BenchmarkFramebufferCopy compares the copy of a whole frame, which the
+// desktop viewer made for every batch of ordinary updates, with the
+// copy of a 16×16 rectangle, at three screen sizes.
+func BenchmarkFramebufferCopy(b *testing.B) {
+	for _, size := range []image.Point{{1280, 1024}, {1920, 1080}, {3840, 2160}} {
+		c := &Client{framebuf: NewFramebuffer(size.X, size.Y)}
+		dst := make([]byte, size.X*size.Y*4)
+		b.Run(fmt.Sprintf("%dx%d/frame", size.X, size.Y), func(b *testing.B) {
+			b.SetBytes(int64(len(dst)))
+			for b.Loop() {
+				c.FramebufferWriteTopDown(dst)
+			}
+		})
+		b.Run(fmt.Sprintf("%dx%d/rectangle", size.X, size.Y), func(b *testing.B) {
+			for b.Loop() {
+				c.FramebufferWriteRectTopDown(dst, image.Rect(100, 100, 116, 116))
+			}
+		})
 	}
 }

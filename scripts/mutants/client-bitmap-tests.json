@@ -294,5 +294,37 @@
     "run": "^(TestUncompressedBitmaps|TestBitmapLengthMismatch|TestCompressedBitmaps|TestPalettedBitmapEdge|TestFramebufferWriteEdges|TestFramebufferReadEdges|TestCopyRectEdges|TestFramebufferShortBuffers|TestWriteRect|TestWriteRect_Clipping|TestReadRect|TestCopyRect_NonOverlapping|TestCopyRect_Overlapping|TestWriteRectBpp_24bpp|TestWriteRectBpp_16bpp_Strided|TestWriteRectBpp_32bpp_Strided|TestHandleFastPathPDU_SingleUpdate|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_FragFirstNextLast|TestHandleFastPathPDU_BufferReuse|FuzzBitmapRects)$",
     "old": "x, y := int(r.DestLeft), int(r.DestTop)",
     "new": "x, y := int(r.DestLeft), int(r.DestLeft)"
+  },
+  {
+    "name": "Copy a rectangle's rows from the bottom",
+    "file": "screen.go",
+    "package": ".",
+    "run": "^TestFramebufferWriteRectTopDown$",
+    "old": "src := (fb.Height-1-r.Min.Y-y)*fb.Stride + r.Min.X*4",
+    "new": "src := (r.Min.Y+y)*fb.Stride + r.Min.X*4"
+  },
+  {
+    "name": "Copy a rectangle from the left edge",
+    "file": "screen.go",
+    "package": ".",
+    "run": "^TestFramebufferWriteRectTopDown$",
+    "old": "src := (fb.Height-1-r.Min.Y-y)*fb.Stride + r.Min.X*4",
+    "new": "src := (fb.Height-1-r.Min.Y-y)*fb.Stride + 0*r.Min.X"
+  },
+  {
+    "name": "Copy a rectangle past the framebuffer",
+    "file": "screen.go",
+    "package": ".",
+    "run": "^TestFramebufferWriteRectTopDown$",
+    "old": "r = r.Intersect(image.Rect(0, 0, fb.Width, fb.Height)) // empty outside it",
+    "new": "_ = r.Intersect(image.Rect(0, 0, fb.Width, fb.Height))"
+  },
+  {
+    "name": "Copy a rectangle into a buffer that is too small",
+    "file": "screen.go",
+    "package": ".",
+    "run": "^TestFramebufferWriteRectTopDown$",
+    "old": "\tif len(dst) < row*r.Dy() {\n\t\treturn image.Rectangle{}\n\t}\n",
+    "new": "\tif false && len(dst) < row*r.Dy() {\n\t\treturn image.Rectangle{}\n\t}\n"
   }
 ]

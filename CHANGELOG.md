@@ -895,6 +895,14 @@
 - Added the library methods `RestartGraphics`, for a new receiver of the
   picture in a running session, and `ReadFramebuffer`, which reads the
   screen between two updates.
+- Without the graphics pipeline, the desktop viewer now copies only the area
+  that a batch of updates changed to its window, not the whole frame. At
+  1280×1024, a typed character reached the viewer's picture in under
+  0.05 ms where it took 0.7 to 0.9 ms. Updates that change most of the
+  screen take as long as before, and so does the time until the window
+  shows a frame.
+- Added the library method `FramebufferWriteRectTopDown`, which copies one
+  rectangle of the framebuffer.
 - A redirected drive no longer stops the session while it reads, writes or
   lists a directory. Each drive now answers its requests in order on a
   goroutine of its own. Until now they ran where the client reads the

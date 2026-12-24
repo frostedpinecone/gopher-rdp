@@ -731,16 +731,16 @@
     "name": "Copy no ordinary update to the screen",
     "file": "display/gui/gui.go",
     "package": "./display/gui",
-    "run": "^(TestSessionScreenWindow|TestSessionGraphicsWindow)$",
-    "old": "\t\tif g.bitmapsInFrame {\n",
-    "new": "\t\tif false && g.bitmapsInFrame {\n"
+    "run": "^(TestSessionScreenWindow|TestSessionGraphicsWindow|TestSessionDirtyWindow)$",
+    "old": "\t\tif !g.dirty.Empty() {\n",
+    "new": "\t\tif false && !g.dirty.Empty() {\n"
   },
   {
     "name": "Carry a batch's ordinary updates into the next",
     "file": "display/gui/gui.go",
     "package": "./display/gui",
     "run": "^TestSessionGraphicsWindow$",
-    "old": "\t\t\tg.bitmapsInFrame = false\n",
+    "old": "\t\t\tg.dirty = image.Rectangle{}\n",
     "new": ""
   },
   {
@@ -748,8 +748,8 @@
     "file": "display/gui/gui.go",
     "package": "./display/gui",
     "run": "^(TestSessionScreenWindow|TestSessionGraphicsWindow)$",
-    "old": "\t\tg.bitmapsInFrame = true\n",
-    "new": "\t\t_ = g.bitmapsInFrame\n"
+    "old": "\t\tg.dirty = g.dirty.Union(image.Rect(u.X, u.Y, u.X+u.Width, u.Y+u.Height))\n",
+    "new": "\t\t_ = g.dirty.Union(image.Rect(u.X, u.Y, u.X+u.Width, u.Y+u.Height))\n"
   },
   {
     "name": "Request the fullscreen size before the window has it",
@@ -854,5 +854,45 @@
     "run": "^TestSessionGraphicsWindow$",
     "old": "ok && len(g.unshown) < maxUnshown {",
     "new": "ok {"
+  },
+  {
+    "name": "Copy the whole frame for every batch",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionDirtyWindow$",
+    "old": "w != bounds.Dx() || h != bounds.Dy() {",
+    "new": "w != bounds.Dx() || h == bounds.Dy() {"
+  },
+  {
+    "name": "Keep the old screen for a framebuffer of another size",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionDirtyWindow$",
+    "old": "w != bounds.Dx() || h != bounds.Dy() {",
+    "new": "false && (w != bounds.Dx() || h != bounds.Dy()) {"
+  },
+  {
+    "name": "Copy only the area of the batch's last update",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionDirtyWindow$",
+    "old": "g.dirty = g.dirty.Union(image.Rect(u.X, u.Y, u.X+u.Width, u.Y+u.Height))",
+    "new": "g.dirty = image.Rect(u.X, u.Y, u.X+u.Width, u.Y+u.Height)"
+  },
+  {
+    "name": "Put the changed area one pixel to the right",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionDirtyWindow$",
+    "old": "writeRect(g.screen, r, g.fbBuf[:r.Dx()*r.Dy()*4])",
+    "new": "writeRect(g.screen, r.Add(image.Pt(1, 0)), g.fbBuf[:r.Dx()*r.Dy()*4])"
+  },
+  {
+    "name": "Make no room for the changed area",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionDirtyWindow$",
+    "old": "\t\tg.fbBuf = make([]byte, need)\n\t}\n\tif r = g.client.FramebufferWriteRectTopDown",
+    "new": "\t\t_ = make([]byte, need)\n\t}\n\tif r = g.client.FramebufferWriteRectTopDown"
   }
 ]

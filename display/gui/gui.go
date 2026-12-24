@@ -202,11 +202,11 @@ type game struct {
 	fbBuf        []byte // reusable buffer for framebuffer→screen blit (top-down RGBA)
 	mu           sync.Mutex
 	// inPaint is true while a batch holds mu, from OnBeginPaint to
-	// OnEndPaint, and bitmapsInFrame once an ordinary update in it has
-	// changed the framebuffer. Only the client's receive goroutine,
-	// which runs every drawing callback, reads them.
-	inPaint        bool
-	bitmapsInFrame bool
+	// OnEndPaint, and dirty is the area of the framebuffer that the
+	// ordinary updates in it have changed. Only the client's receive
+	// goroutine, which runs every drawing callback, reads them.
+	inPaint bool
+	dirty   image.Rectangle
 	// unshown holds when each frame that Draw has yet to show began, while
 	// someone asks for the times. mu guards it.
 	unshown []time.Time
@@ -333,9 +333,9 @@ func (g *game) registerPaint() {
 		// each strided rectangle to before the callback, so the copy
 		// never covers a newer one. A batch with neither, such as a
 		// pointer change, leaves the screen alone.
-		if g.bitmapsInFrame {
-			g.blitFramebuffer()
-			g.bitmapsInFrame = false
+		if !g.dirty.Empty() {
+			g.blitDirty()
+			g.dirty = image.Rectangle{}
 		}
 		// Draw does not run while the window is minimized.
 		if start, ok := g.client.FrameStart(); ok && len(g.unshown) < maxUnshown {
@@ -350,11 +350,11 @@ func (g *game) registerPaint() {
 		defer g.lockPaint()()
 		g.drawStrided(x, y, w, h, data, stride)
 	})
-	// Other updates draw into the framebuffer, which the end of their
-	// batch copies to the screen.
-	g.client.OnBitmap(func(*rdp.BitmapUpdate) {
+	// Other updates draw into the framebuffer. The end of their batch
+	// copies the area they changed to the screen.
+	g.client.OnBitmap(func(u *rdp.BitmapUpdate) {
 		defer g.lockPaint()()
-		g.bitmapsInFrame = true
+		g.dirty = g.dirty.Union(image.Rect(u.X, u.Y, u.X+u.Width, u.Y+u.Height))
 	})
 	g.client.OnResize(g.resized)
 }
@@ -379,6 +379,26 @@ func (g *game) blitFramebuffer() {
 		g.screen = ebiten.NewImage(rw, rh)
 	}
 	g.screen.WritePixels(g.fbBuf[:rw*rh*4])
+}
+
+// blitDirty copies the area that the batch's ordinary updates changed
+// from the client's framebuffer to the screen: a batch that changes a
+// few pixels then costs no copy of the whole frame. A framebuffer of
+// another size than the screen, whose OnResize is yet to come, is copied
+// whole. mu is held.
+func (g *game) blitDirty() {
+	bounds := g.screen.Bounds()
+	if w, h := g.client.FramebufferDims(); w != bounds.Dx() || h != bounds.Dy() {
+		g.blitFramebuffer()
+		return
+	}
+	r := g.dirty.Intersect(bounds)
+	if need := r.Dx() * r.Dy() * 4; len(g.fbBuf) < need {
+		g.fbBuf = make([]byte, need)
+	}
+	if r = g.client.FramebufferWriteRectTopDown(g.fbBuf, r); !r.Empty() {
+		writeRect(g.screen, r, g.fbBuf[:r.Dx()*r.Dy()*4])
+	}
 }
 
 // showFramebuffer replaces the screen with a black one of the session's

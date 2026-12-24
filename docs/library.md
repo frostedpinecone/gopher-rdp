@@ -227,6 +227,9 @@ the server drew whether or not drawing callbacks are set, so a viewer
 that sets them after `Connect` can start from it. To reuse storage, size a
 buffer from `FramebufferDims` and call `FramebufferWriteTopDown`. A
 zero-size result can mean a resize made the buffer too small.
+`FramebufferWriteRectTopDown` copies one rectangle the same way, clipped
+to the screen, and returns the part it copied. A viewer that keeps its own
+picture can thus fetch only the area an update changed.
 
 A viewer that joins a running session sets its drawing callbacks and then
 calls `ReadFramebuffer`. It gets the screen between two updates, so no
