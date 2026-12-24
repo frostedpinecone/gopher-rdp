@@ -30,9 +30,9 @@ func TestStatsLine(t *testing.T) {
 	s := rdp.Stats{Received: rdp.ReceivedBytes{Graphics: 2_500_000, FastPath: 1500, SlowPath: 999, Audio: 1, Other: 0}}
 	for in, want := range map[time.Duration]string{
 		0: "received 2.5 MB (graphics 2.5 MB, fast path 1.5 kB, slow path 999 B, audio 1 B, other 0 B); " +
-			"0 frames; drawn none; shown none",
+			"0 frames; drawn none; shown none; input none",
 		2 * time.Second: "received 2.5 MB in 2.0 s, 1.3 MB/s (graphics 2.5 MB, fast path 1.5 kB, slow path 999 B, audio 1 B, other 0 B); " +
-			"0 frames, 0.0/s; drawn none; shown none",
+			"0 frames, 0.0/s; drawn none; shown none; input none",
 	} {
 		if got := statsLine(&s, in); got != want {
 			t.Errorf("over %s:\n got %s\nwant %s", in, got, want)
@@ -71,6 +71,10 @@ func TestSessionStats(t *testing.T) {
 			t.Fatal(err)
 		}
 		peer := srv.Next(t, 10*time.Second)
+		if err := client.SendKeyboard(0x1e, true); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(400 * time.Millisecond) // an interval with the key and no frame
 		if _, err := peer.TLS.Write(rdptest.Frame(1, 2, 3)); err != nil {
 			t.Fatal(err)
 		}
@@ -92,7 +96,7 @@ func TestSessionStats(t *testing.T) {
 	if len(lines) < 4 || lines[0] != "Connecting" {
 		t.Fatalf("lines %q, want none before the connection and at least one interval", lines)
 	}
-	frames := 0
+	frames, keys := 0, 0
 	for _, line := range lines[1 : len(lines)-2] {
 		if !strings.HasPrefix(line, "Stats: received ") {
 			t.Errorf("line %q, want an interval", line)
@@ -100,12 +104,16 @@ func TestSessionStats(t *testing.T) {
 		if strings.Contains(line, "; 1 frames") && strings.Contains(line, "shown after ") {
 			frames++
 		}
+		if strings.Contains(line, "; shown none; input after ") {
+			keys++
+		}
 	}
-	if frames != 1 {
-		t.Errorf("%d intervals have the frame, want one, in %q", frames, lines)
+	if frames != 1 || keys != 1 {
+		t.Errorf("%d intervals have the frame and %d the key alone, want one each, in %q", frames, keys, lines)
 	}
 	if n := len(lines); lines[n-2] != "Closed" ||
-		!strings.HasPrefix(lines[n-1], "Stats of the session: received ") || !strings.Contains(lines[n-1], "; 1 frames; ") {
+		!strings.HasPrefix(lines[n-1], "Stats of the session: received ") || !strings.Contains(lines[n-1], "; 1 frames; ") ||
+		!strings.Contains(lines[n-1], "; input after ") {
 		t.Errorf("the session ends with %q, want its total", lines)
 	}
 }

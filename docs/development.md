@@ -616,6 +616,11 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   before a session. They also check that `-require-nla` and
   `-require-tls` set [their options](../client/security_test.go) from the
   command line and from a profile.
+- [Statistics cases](../scripts/mutants/stats-tests.json) check the bytes
+  counted for each kind of packet, the [frame times](../stats_test.go) and
+  their histogram, also across a reconnect, the frames a web viewer's page
+  reports as shown, the times of input events, and the lines that
+  [-stats prints](../client/stats_test.go).
 - [Option cases](../scripts/mutants/options-tests.json) check the
   defaults `Options.Validate` fills in and what [it refuses](../options_test.go):
   a missing host, unsupported scales, monitor layouts and redirected

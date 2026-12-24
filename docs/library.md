@@ -294,6 +294,9 @@ fmt.Println(last.Received.Total(), last.Drawn.Count(), last.Drawn.Quantile(0.95)
 on the screen, turn on `TimeShownFrames`. A viewer of your own then takes
 `FrameStart` in its `OnEndPaint` callback and passes it to `FrameShown` once
 it shows the frame. The web and the desktop viewer do this already.
+`Input` times each input event from the `Send` call until the client has
+written it to the connection, which includes the wait for a message that
+was being written.
 
 ### Exchange clipboard data
 

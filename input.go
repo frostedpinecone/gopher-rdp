@@ -2,10 +2,23 @@ package rdp
 
 import (
 	"math"
+	"time"
 
 	"github.com/frostedpinecone/gopher-rdp/protocol/caps"
 	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 )
+
+// sendInput sends an Input PDU and counts in [Stats.Input] how long it
+// took, most of all how long it waited for a message that was being
+// written.
+func (c *Client) sendInput(payload []byte) error {
+	start := time.Now()
+	err := c.sendDataPDU(pdu.PDUType2Input, payload)
+	if err == nil {
+		c.stats.input.add(start)
+	}
+	return err
+}
 
 // sendSync sends a Synchronize input event with the toggle keys in
 // keys on.
@@ -13,7 +26,7 @@ func (c *Client) sendSync(keys LockKeys) error {
 	var buf [pdu.InputPDUHeaderSize + pdu.SyncEventSize]byte
 	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
 	payload = pdu.AppendSyncEvent(payload, uint32(keys))
-	return c.sendDataPDU(pdu.PDUType2Input, payload)
+	return c.sendInput(payload)
 }
 
 // SendKeyboard sends a keyboard event
@@ -39,7 +52,7 @@ func (c *Client) SendKeyboardExtended(scancode uint16, pressed, extended bool) e
 	var buf [pdu.InputPDUHeaderSize + pdu.ScancodeEventSize]byte
 	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
 	payload = pdu.AppendScancodeEvent(payload, scancode, flags)
-	return c.sendDataPDU(pdu.PDUType2Input, payload)
+	return c.sendInput(payload)
 }
 
 // SendUnicode sends a Unicode keyboard event (TS_UNICODE_KEYBOARD_EVENT,
@@ -58,7 +71,7 @@ func (c *Client) SendUnicode(codepoint uint16, pressed bool) error {
 	var buf [pdu.InputPDUHeaderSize + pdu.UnicodeEventSize]byte
 	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
 	payload = pdu.AppendUnicodeEvent(payload, codepoint, flags)
-	return c.sendDataPDU(pdu.PDUType2Input, payload)
+	return c.sendInput(payload)
 }
 
 // SendPause presses and releases the Pause key, which has no scancode of
@@ -76,7 +89,7 @@ func (c *Client) SendPause() error {
 	payload = pdu.AppendScancodeEvent(payload, numLock, 0)
 	payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsExtended1|pdu.KbdFlagsRelease)
 	payload = pdu.AppendScancodeEvent(payload, numLock, pdu.KbdFlagsRelease)
-	return c.sendDataPDU(pdu.PDUType2Input, payload)
+	return c.sendInput(payload)
 }
 
 // LockKeys holds the keyboard's toggle keys that are on, with the bits
@@ -114,7 +127,7 @@ func (c *Client) SendMouse(x, y int, buttons uint16) error {
 	var buf [pdu.InputPDUHeaderSize + pdu.MouseEventSize]byte
 	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
 	payload = pdu.AppendMouseEvent(payload, buttons, clampUint16(x), clampUint16(y))
-	return c.sendDataPDU(pdu.PDUType2Input, payload)
+	return c.sendInput(payload)
 }
 
 // SendMouseX presses or releases the back or forward mouse button, the
@@ -133,7 +146,7 @@ func (c *Client) SendMouseX(x, y int, flags uint16) error {
 	var buf [pdu.InputPDUHeaderSize + pdu.MouseXEventSize]byte
 	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
 	payload = pdu.AppendMouseXEvent(payload, flags, clampUint16(x), clampUint16(y))
-	return c.sendDataPDU(pdu.PDUType2Input, payload)
+	return c.sendInput(payload)
 }
 
 // clampUint16 limits v to the range of an unsigned 16-bit field.
@@ -193,5 +206,5 @@ func (c *Client) SendMouseWheel(x, y int, delta int, horizontal bool) error {
 	for range clicks {
 		payload = pdu.AppendMouseEvent(payload, flags, px, py)
 	}
-	return c.sendDataPDU(pdu.PDUType2Input, payload)
+	return c.sendInput(payload)
 }

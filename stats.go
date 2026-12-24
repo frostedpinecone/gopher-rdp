@@ -25,6 +25,11 @@ type Stats struct {
 	// stays empty unless [Client.TimeShownFrames] is on and the viewer
 	// calls [Client.FrameShown].
 	Shown FrameTimes
+	// Input times each input event, such as a key or a move of the
+	// mouse, from the call that sends it until the client has written
+	// it to the connection. An event waits while another message is
+	// written, such as a file's data from a redirected drive.
+	Input FrameTimes
 }
 
 // ReceivedBytes counts the bytes of the server's packets by what they
@@ -53,6 +58,7 @@ func (s *Stats) Since(earlier *Stats) Stats {
 	for i := range timeBuckets {
 		d.Drawn.counts[i] -= earlier.Drawn.counts[i]
 		d.Shown.counts[i] -= earlier.Shown.counts[i]
+		d.Input.counts[i] -= earlier.Input.counts[i]
 	}
 	return d
 }
@@ -140,8 +146,8 @@ func (t *frameCounter) load() FrameTimes {
 type sessionStats struct {
 	graphics, fastPath, slowPath, audio, other atomic.Uint64
 
-	drawn, shown frameCounter
-	timeShown    atomic.Bool
+	drawn, shown, input frameCounter
+	timeShown           atomic.Bool
 
 	size    int       // bytes of the last packet, until they are counted
 	arrived time.Time // when the last packet did
@@ -269,6 +275,7 @@ func (c *Client) Stats() Stats {
 		},
 		Drawn: s.drawn.load(),
 		Shown: s.shown.load(),
+		Input: s.input.load(),
 	}
 }
 

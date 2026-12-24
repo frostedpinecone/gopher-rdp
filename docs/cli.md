@@ -163,7 +163,7 @@ error, but a forced stop leaves them incomplete.
 The lines go to standard error, also without `-log`:
 
 ```text
-Stats: received 2.9 MB in 3.0 s, 966.8 kB/s (graphics 2.9 MB, fast path 0 B, slow path 0 B, audio 0 B, other 900 B); 83 frames, 27.7/s; drawn after 8.96 ms, 95% within 19.97 ms; shown after 10.50 ms, 95% within 37.89 ms
+Stats: received 2.9 MB in 3.0 s, 966.8 kB/s (graphics 2.9 MB, fast path 0 B, slow path 0 B, audio 0 B, other 900 B); 83 frames, 27.7/s; drawn after 8.96 ms, 95% within 19.97 ms; shown after 10.50 ms, 95% within 37.89 ms; input after 0.02 ms, 95% within 0.05 ms
 ```
 
 - **Received** counts the server's packets after the sign-in, without TLS.
@@ -178,6 +178,10 @@ Stats: received 2.9 MB in 3.0 s, 966.8 kB/s (graphics 2.9 MB, fast path 0 B, slo
   reports that to the program, which adds the way back. A page in a hidden
   tab reports nothing. The desktop viewer with several displays does not
   report it either.
+- **Input** is the time from a key, button or mouse move until the program
+  has written it to the connection. It grows when the event waits for
+  another message that is being written, such as a file's data from a
+  redirected drive on a slow connection.
 
 Network delay is not included, since the client does not know when the server
 sent a frame.

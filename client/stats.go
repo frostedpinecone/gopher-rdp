@@ -45,12 +45,12 @@ func statsLine(s *rdp.Stats, in time.Duration) string {
 		rate = fmt.Sprintf(" in %.1f s, %s/s", seconds, byteSize(uint64(float64(b.Total())/seconds)))
 		frames = fmt.Sprintf(", %.1f/s", float64(s.Drawn.Count())/seconds)
 	}
-	return fmt.Sprintf("received %s%s (graphics %s, fast path %s, slow path %s, audio %s, other %s); %d frames%s; drawn %s; shown %s",
+	return fmt.Sprintf("received %s%s (graphics %s, fast path %s, slow path %s, audio %s, other %s); %d frames%s; drawn %s; shown %s; input %s",
 		byteSize(b.Total()), rate, byteSize(b.Graphics), byteSize(b.FastPath), byteSize(b.SlowPath),
-		byteSize(b.Audio), byteSize(b.Other), s.Drawn.Count(), frames, frameTimes(&s.Drawn), frameTimes(&s.Shown))
+		byteSize(b.Audio), byteSize(b.Other), s.Drawn.Count(), frames, frameTimes(&s.Drawn), frameTimes(&s.Shown), frameTimes(&s.Input))
 }
 
-// frameTimes describes how long frames took.
+// frameTimes describes how long frames or input events took.
 func frameTimes(t *rdp.FrameTimes) string {
 	if t.Count() == 0 {
 		return "none"

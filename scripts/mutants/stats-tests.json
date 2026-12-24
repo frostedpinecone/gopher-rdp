@@ -294,5 +294,61 @@
     "run": "^TestShownFrames$",
     "old": "\tif timed && len(q.frames) == 0 {\n",
     "new": "\tif timed {\n"
+  },
+  {
+    "name": "Count no input event",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestStatsInput$",
+    "old": "\t\tc.stats.input.add(start)\n",
+    "new": "\t\t_ = start\n"
+  },
+  {
+    "name": "Count an input event that was not written",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestStatsInput$",
+    "old": "\tif err == nil {\n\t\tc.stats.input.add(start)",
+    "new": "\tif err == nil || c != nil {\n\t\tc.stats.input.add(start)"
+  },
+  {
+    "name": "Time an input event from its write",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestStatsInput$",
+    "old": "\tstart := time.Now()\n\terr := c.sendDataPDU(pdu.PDUType2Input, payload)\n",
+    "new": "\terr := c.sendDataPDU(pdu.PDUType2Input, payload)\n\tstart := time.Now()\n"
+  },
+  {
+    "name": "Keep earlier input events in an interval",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestStatsInput$",
+    "old": "\t\td.Input.counts[i] -= earlier.Input.counts[i]\n",
+    "new": ""
+  },
+  {
+    "name": "Report no input times",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestStatsInput$",
+    "old": "\t\tInput: s.input.load(),\n",
+    "new": "\t\tInput: FrameTimes{},\n"
+  },
+  {
+    "name": "Print the shown times as input times",
+    "file": "client/stats.go",
+    "package": "./client",
+    "run": "^TestSessionStats$",
+    "old": "frameTimes(&s.Shown), frameTimes(&s.Input))",
+    "new": "frameTimes(&s.Shown), frameTimes(&s.Shown))"
+  },
+  {
+    "name": "Print no input times",
+    "file": "client/stats.go",
+    "package": "./client",
+    "run": "^(TestSessionStats|TestStatsLine)$",
+    "old": "; drawn %s; shown %s; input %s\",",
+    "new": "; drawn %s; shown %s\"+\"%.0s\","
   }
 ]

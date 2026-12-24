@@ -358,3 +358,58 @@ func TestStatsAllocations(t *testing.T) {
 		t.Errorf("%v allocations for a packet, want none", allocations)
 	}
 }
+
+// refusingConn fails every write.
+type refusingConn struct{ net.Conn }
+
+// Write writes nothing.
+func (refusingConn) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+// TestStatsInput times input events from the call that sends them until
+// they are written. One that waits for the write of a channel message
+// counts that wait, an interval counts only its own events, and an event
+// that could not be written is not counted.
+func TestStatsInput(t *testing.T) {
+	const hold = 200 * time.Millisecond
+	c, conn := channelSession(t, nil)
+	c.setState(StateConnected)
+	if err := c.SendKeyboard(0x1e, true); err != nil {
+		t.Fatal(err)
+	}
+	first := c.Stats()
+	if n, took := first.Input.Count(), first.Input.Quantile(1); n != 1 || took >= hold/2 {
+		t.Fatalf("%d input events, the slowest after %v; want one that waited for nothing", n, took)
+	}
+
+	held := &heldWriter{packetCapture: conn, writing: make(chan struct{}), release: make(chan struct{})}
+	c.tpktConn = tpkt.NewConn(held, discardLogger)
+	sent, typed := make(chan error, 1), make(chan error, 1)
+	go func() { sent <- c.sendChannelData("rdpdr", []byte("a file's data")) }()
+	<-held.writing
+	go func() { typed <- c.SendKeyboard(0x1e, false) }()
+	waitForStack(t, "(*Client).sendDataPDU(", "sync.(*Mutex).Lock")
+	time.Sleep(hold)
+	close(held.release)
+	if err := <-sent; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-typed; err != nil {
+		t.Fatal(err)
+	}
+	now := c.Stats()
+	since := now.Since(&first)
+	if n, took := since.Input.Count(), since.Input.Quantile(1); n != 1 || took < hold*15/16 {
+		t.Errorf("%d input events since the first, the slowest after %v; want one that waited %v for the message", n, took, hold)
+	}
+	if n := now.Input.Count(); n != 2 {
+		t.Errorf("%d input events in all, want 2", n)
+	}
+
+	c.tpktConn = tpkt.NewConn(refusingConn{}, discardLogger)
+	if err := c.SendKeyboard(0x1e, true); err == nil {
+		t.Fatal("an input event was sent on a connection that refuses writes")
+	}
+	if last := c.Stats(); last.Input.Count() != 2 {
+		t.Errorf("%d input events after one that could not be written, want 2", last.Input.Count())
+	}
+}

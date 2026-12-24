@@ -903,6 +903,10 @@
   shows a frame.
 - Added the library method `FramebufferWriteRectTopDown`, which copies one
   rectangle of the framebuffer.
+- `-stats` also prints how long input events took to be written to the
+  connection, and the library's `Stats` has them as `Input`. A key or a
+  mouse move waits while another message is written, such as a file's data
+  from a redirected drive.
 - With `-log RDPDR`, the client logs for each redirected drive at the end
   of a session how many requests it got, how many waited at most behind a
   running one, and the largest request and reply.
