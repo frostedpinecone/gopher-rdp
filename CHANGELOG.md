@@ -903,6 +903,9 @@
   shows a frame.
 - Added the library method `FramebufferWriteRectTopDown`, which copies one
   rectangle of the framebuffer.
+- With `-log RDPDR`, the client logs for each redirected drive at the end
+  of a session how many requests it got, how many waited at most behind a
+  running one, and the largest request and reply.
 - A redirected drive no longer stops the session while it reads, writes or
   lists a directory. Each drive now answers its requests in order on a
   goroutine of its own. Until now they ran where the client reads the

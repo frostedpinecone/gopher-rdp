@@ -20,8 +20,8 @@
     "file": "protocol/rdpdr/rdpdr.go",
     "package": "./protocol/rdpdr",
     "run": "^TestRequestQueueClose$",
-    "old": "\t\t\tq.close()\n\t\t\tcontinue",
-    "new": "\t\t\tcloseDevice(dev)\n\t\t\tcontinue"
+    "old": "\t\tif use := q.close(); use.requests > 0 {\n",
+    "new": "\t\tcloseDevice(dev)\n\t\tif use := (queueUse{}); use.requests > 0 {\n"
   },
   {
     "name": "Keep the reader's buffer in a waiting request",
@@ -36,8 +36,8 @@
     "file": "protocol/rdpdr/queue.go",
     "package": "./protocol/rdpdr",
     "run": "^TestRequestQueueOrder$",
-    "old": "if !q.running {",
-    "new": "if !q.running || len(q.waiting) > 0 {"
+    "old": "\tif q.running {\n",
+    "new": "\tif q.running && len(q.waiting) == 0 {\n"
   },
   {
     "name": "Keep a goroutine marked for an empty queue",
@@ -132,8 +132,8 @@
     "file": "protocol/rdpdr/queue.go",
     "package": "./protocol/rdpdr",
     "run": "^TestRequestQueueClose$",
-    "old": "\tif q.closed {\n\t\tq.mu.Unlock()\n\t\treturn\n\t}\n\tq.closed = true",
-    "new": "\tif false && q.closed {\n\t\tq.mu.Unlock()\n\t\treturn\n\t}\n\tq.closed = true"
+    "old": "\tif q.closed {\n\t\tq.mu.Unlock()\n\t\treturn queueUse{}\n\t}\n\tq.closed = true",
+    "new": "\tif false && q.closed {\n\t\tq.mu.Unlock()\n\t\treturn queueUse{}\n\t}\n\tq.closed = true"
   },
   {
     "name": "Leave an idle device open on Close",
@@ -156,7 +156,87 @@
     "file": "protocol/rdpdr/queue.go",
     "package": ".",
     "run": "^TestDriveRequestKeepsSession$",
-    "old": "if !q.running {",
-    "new": "if !q.running || len(q.waiting) > 0 {"
+    "old": "\tif q.running {\n",
+    "new": "\tif q.running && len(q.waiting) == 0 {\n"
+  },
+  {
+    "name": "Count no stall",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueFull$",
+    "old": "\t\t\tq.use.stalls++\n",
+    "new": "\t\t\tq.use.stalls += 0\n"
+  },
+  {
+    "name": "Count a stall for every try",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueFull$",
+    "old": "\t\tif first {\n\t\t\tq.use.stalls++",
+    "new": "\t\tif first || q.room == nil {\n\t\t\tq.use.stalls++"
+  },
+  {
+    "name": "Count no request",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueLog$",
+    "old": "\tq.use.requests++\n",
+    "new": "\tq.use.requests += 0\n"
+  },
+  {
+    "name": "Forget the largest request",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueOrder$",
+    "old": "q.use.largest = max(q.use.largest, len(req.Payload))",
+    "new": "q.use.largest = len(req.Payload)"
+  },
+  {
+    "name": "Forget the most waiting requests",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueFull$",
+    "old": "q.use.peakWaiting = max(q.use.peakWaiting, len(q.waiting))",
+    "new": "q.use.peakWaiting = len(q.waiting)"
+  },
+  {
+    "name": "Forget the most waiting bytes",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueBytes$",
+    "old": "q.use.peakBytes = max(q.use.peakBytes, q.bytes)",
+    "new": "q.use.peakBytes = q.bytes"
+  },
+  {
+    "name": "Count a request that starts at once as waiting",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueCloseIdle$",
+    "old": "\tif q.running {\n\t\tq.use.peakWaiting = max(q.use.peakWaiting, len(q.waiting))\n\t\tq.use.peakBytes = max(q.use.peakBytes, q.bytes)\n\t\treturn nil, true\n\t}\n",
+    "new": "\tq.use.peakWaiting = max(q.use.peakWaiting, len(q.waiting))\n\tq.use.peakBytes = max(q.use.peakBytes, q.bytes)\n\tif q.running {\n\t\treturn nil, true\n\t}\n"
+  },
+  {
+    "name": "Log a drive that got no request",
+    "file": "protocol/rdpdr/rdpdr.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueLog$",
+    "old": "if use := q.close(); use.requests > 0 {",
+    "new": "if use := q.close(); use.requests >= 0 {"
+  },
+  {
+    "name": "Keep no largest reply",
+    "file": "protocol/rdpdr/rdpdr.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueLog$",
+    "old": "size <= largest || h.largestReply.CompareAndSwap(largest, size)",
+    "new": "size >= largest || h.largestReply.CompareAndSwap(largest, size)"
+  },
+  {
+    "name": "Take the last reply for the largest",
+    "file": "protocol/rdpdr/rdpdr.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueLog$",
+    "old": "size <= largest || h.largestReply.CompareAndSwap(largest, size)",
+    "new": "h.largestReply.CompareAndSwap(largest, size)"
   }
 ]

@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -54,6 +55,14 @@ type heldQueue struct {
 
 	mu   sync.Mutex
 	sent [][]byte
+	log  bytes.Buffer // what the handler logged; read it after Close
+}
+
+// used returns how the session has used the queue.
+func (qh *heldQueue) used() queueUse {
+	qh.q.mu.Lock()
+	defer qh.q.mu.Unlock()
+	return qh.q.use
 }
 
 // newHeldQueue returns a handler whose device heldDeviceID has a
@@ -66,7 +75,7 @@ func newHeldQueue(t *testing.T) *heldQueue {
 		defer qh.mu.Unlock()
 		qh.sent = append(qh.sent, slices.Clone(p))
 		return nil
-	}, slog.New(slog.DiscardHandler), "PC")
+	}, slog.New(slog.NewTextHandler(&qh.log, nil)), "PC")
 	qh.q = &requestQueue{dev: qh.dev}
 	qh.h.devices[heldDeviceID], qh.h.queues[heldDeviceID] = qh.dev, qh.q
 	return qh
@@ -213,12 +222,17 @@ func TestRequestQueueOrder(t *testing.T) {
 		if qh.busy() || qh.dev.closes.Load() != 0 {
 			t.Errorf("queue busy %t, device closed %d times; want an idle queue and an open device", qh.busy(), qh.dev.closes.Load())
 		}
+		// Only the second request waited: the others started at once.
+		want2 := queueUse{requests: 3, peakWaiting: 1, peakBytes: len("second"), largest: len("second")}
+		if got := qh.used(); got != want2 {
+			t.Errorf("the queue counted %+v, want %+v", got, want2)
+		}
 	})
 }
 
 // TestRequestQueueFull fills the queue behind a held request. The next
-// request makes ProcessPDU wait until a request leaves the queue, and
-// every request is answered in order.
+// two requests make ProcessPDU wait, each until a request leaves the
+// queue, and the requests that did not wait are answered in order.
 func TestRequestQueueFull(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		qh := newHeldQueue(t)
@@ -226,17 +240,30 @@ func TestRequestQueueFull(t *testing.T) {
 		for id := uint32(1); id <= last; id++ {
 			qh.accept(id, nil)
 		}
-		waiting := qh.deliver(heldRequest(last+1, nil))
-		if isClosed(waiting) {
-			qh.failf("ProcessPDU returned with %d requests waiting, want it to wait", maxQueuedRequests+1)
+		first, second := qh.deliver(heldRequest(last+1, nil)), qh.deliver(heldRequest(last+2, nil))
+		if isClosed(first) || isClosed(second) {
+			qh.failf("ProcessPDU returned with %d requests waiting, want it to wait", maxQueuedRequests)
 		}
 		qh.release(1)
-		if !isClosed(waiting) {
-			qh.failf("ProcessPDU still waits after a request left the queue")
+		if isClosed(first) == isClosed(second) {
+			qh.failf("after one request left the queue, ProcessPDU returned for both waiting requests or for neither")
+		}
+		qh.release(1)
+		if !isClosed(first) || !isClosed(second) {
+			qh.failf("ProcessPDU still waits after two requests left the queue")
 		}
 		qh.release(int(last))
-		if ids, _ := qh.answers(); !slices.Equal(ids, counted(1, last+1)) {
-			t.Errorf("answers %v, want 1 to %d in order", ids, last+1)
+		ids, _ := qh.answers()
+		if len(ids) != int(last)+2 || !slices.Equal(ids[:last], counted(1, last)) {
+			t.Errorf("answers %v, want 1 to %d in order and the two that waited", ids, last)
+		}
+		// One request behind a running one, on a queue that held more.
+		qh.accept(last+3, nil)
+		qh.accept(last+4, nil)
+		qh.release(2)
+		want := queueUse{requests: int(last) + 4, peakWaiting: maxQueuedRequests, stalls: 2}
+		if got := qh.used(); got != want {
+			t.Errorf("the queue counted %+v, want %+v", got, want)
 		}
 	})
 }
@@ -262,6 +289,32 @@ func TestRequestQueueBytes(t *testing.T) {
 		ids, outputs := qh.answers()
 		if !slices.Equal(ids, []uint32{1, 2, 3}) || len(outputs[1]) != len(large) {
 			t.Errorf("answers %v, the second with %d bytes; want 1, 2 and 3 and %d bytes", ids, len(outputs[1]), len(large))
+		}
+		want := queueUse{requests: 3, peakWaiting: 1, peakBytes: len(large), largest: len(large), stalls: 1}
+		if got := qh.used(); got != want {
+			t.Errorf("the queue counted %+v, want %+v", got, want)
+		}
+	})
+}
+
+// TestRequestQueueLog closes a handler twice after a drive answered a
+// request of 9 bytes and one of 6, the second while the first ran. It
+// logs once how the drive's queue was used, with the largest reply, and
+// nothing for a queue that got no request.
+func TestRequestQueueLog(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		qh := newHeldQueue(t)
+		qh.h.devices[heldDeviceID+1] = &heldDevice{}
+		qh.h.queues[heldDeviceID+1] = &requestQueue{dev: qh.h.devices[heldDeviceID+1]}
+		qh.accept(1, []byte("the first"))
+		qh.accept(2, []byte("second"))
+		qh.release(2)
+		qh.h.Close()
+		qh.h.Close()
+		want := `level=INFO msg="drive requests" device=held requests=2 mostWaiting=1 mostWaitingBytes=6 largestRequest=9 stalls=0 largestReply=9`
+		lines := strings.Split(strings.TrimSpace(qh.log.String()), "\n")
+		if len(lines) != 1 || !strings.HasSuffix(lines[0], want) {
+			t.Errorf("the handler logged %q, want one line ending in %q", lines, want)
 		}
 	})
 }
@@ -333,6 +386,9 @@ func TestRequestQueueCloseIdle(t *testing.T) {
 		qh.h.Close()
 		if n := qh.dev.closes.Load(); n != 1 || qh.busy() {
 			t.Errorf("device closed %d times, queue busy %t; want one close and an idle queue", n, qh.busy())
+		}
+		if got, want := qh.used(), (queueUse{requests: 1}); got != want {
+			t.Errorf("the queue counted %+v for one request that started at once, want %+v", got, want)
 		}
 	})
 }

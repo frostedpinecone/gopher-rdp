@@ -41,7 +41,9 @@ Each drive answers its requests one at a time, apart from the screen and
 the sound. A read that waits for a slow disk or a network mount holds up
 the other requests to that drive, but the session goes on drawing. When
 the session ends during such a read, the drive's files close once the
-read returns.
+read returns. With `-log RDPDR`, the client logs for each drive at the
+end of the session how many requests it got, how many waited at most
+behind a running one, and the largest request and reply.
 
 ## Browser media
 

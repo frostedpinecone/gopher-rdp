@@ -16,6 +16,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"unicode/utf16"
 )
 
@@ -245,6 +246,7 @@ type Handler struct {
 	mu              sync.Mutex
 	devices         map[uint32]Device
 	queues          map[uint32]*requestQueue // of the drives, by device ID
+	largestReply    atomic.Int64             // the most output bytes of one completion
 }
 
 // NewHandler creates an RDPDR handler.
@@ -305,16 +307,24 @@ func (h *Handler) AddSmartcard(deviceID uint32, backend ScardBackend) {
 // drop unfinished jobs and stop submitting others. A drive drops the
 // requests that wait for it. One that is in the middle of a request
 // closes its files when that request returns, which Close does not wait
-// for.
+// for. Close logs how many requests waited for each drive at most.
 func (h *Handler) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for id, dev := range h.devices {
-		if q := h.queues[id]; q != nil {
-			q.close()
+		q := h.queues[id]
+		if q == nil {
+			closeDevice(dev)
 			continue
 		}
-		closeDevice(dev)
+		// What the limits on a drive's waiting requests are judged by.
+		if use := q.close(); use.requests > 0 {
+			h.log.LogAttrs(context.Background(), slog.LevelInfo, "drive requests",
+				slog.String("device", dev.Name()), slog.Int("requests", use.requests),
+				slog.Int("mostWaiting", use.peakWaiting), slog.Int("mostWaitingBytes", use.peakBytes),
+				slog.Int("largestRequest", use.largest), slog.Int("stalls", use.stalls),
+				slog.Int64("largestReply", h.largestReply.Load()))
+		}
 	}
 }
 
@@ -725,6 +735,11 @@ func (h *Handler) sendIOCompletion(deviceID, completionID, ioStatus uint32, outp
 		slog.Int("completionID", int(completionID)),
 		slog.String("ioStatus", fmt.Sprintf("0x%08X", ioStatus)),
 		slog.Int("outputLen", len(outputData)))
+	for size := int64(len(outputData)); ; {
+		if largest := h.largestReply.Load(); size <= largest || h.largestReply.CompareAndSwap(largest, size) {
+			break
+		}
+	}
 	const hdr = 16 // shared header(4) + deviceID(4) + completionID(4) + ioStatus(4)
 	need := hdr + len(outputData)
 	// Allocate per-call — this function is called from multiple goroutines

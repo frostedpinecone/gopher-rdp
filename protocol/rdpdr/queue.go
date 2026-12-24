@@ -29,6 +29,17 @@ type requestQueue struct {
 	running bool          // a goroutine is running the queue
 	closed  bool          // the handler closed: no request starts
 	room    chan struct{} // closed when the queue shrinks or closes; nil unless an add waits
+	use     queueUse
+}
+
+// queueUse describes how a session used a requestQueue, for the limits
+// on what waits.
+type queueUse struct {
+	requests    int // the requests that were queued
+	peakWaiting int // the most that waited at once behind a running one
+	peakBytes   int // the most payload bytes they held at once
+	largest     int // the largest payload of one request
+	stalls      int // how often an add had to wait for room
 }
 
 // add queues req and starts a goroutine to run the queue unless one is
@@ -36,8 +47,8 @@ type requestQueue struct {
 // did when requests ran on the caller. After close it drops the request:
 // the session is over.
 func (q *requestQueue) add(h *Handler, req *IORequest) {
-	for {
-		room, done := q.tryAdd(h, req)
+	for first := true; ; first = false {
+		room, done := q.tryAdd(h, req, first)
 		if done {
 			return
 		}
@@ -47,8 +58,9 @@ func (q *requestQueue) add(h *Handler, req *IORequest) {
 
 // tryAdd queues req when the queue has room for it and reports true, as
 // it does after close without queuing it. Otherwise it returns a channel
-// that closes when the queue shrinks or closes.
-func (q *requestQueue) tryAdd(h *Handler, req *IORequest) (room <-chan struct{}, done bool) {
+// that closes when the queue shrinks or closes, and counts a stall if
+// this is the add's first try.
+func (q *requestQueue) tryAdd(h *Handler, req *IORequest, first bool) (room <-chan struct{}, done bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	switch {
@@ -56,6 +68,9 @@ func (q *requestQueue) tryAdd(h *Handler, req *IORequest) (room <-chan struct{},
 		return nil, true
 	case len(q.waiting) >= maxQueuedRequests,
 		len(q.waiting) > 0 && q.bytes+len(req.Payload) > maxQueuedRequestBytes:
+		if first {
+			q.use.stalls++
+		}
 		if q.room == nil {
 			q.room = make(chan struct{})
 		}
@@ -65,10 +80,15 @@ func (q *requestQueue) tryAdd(h *Handler, req *IORequest) (room <-chan struct{},
 	req.Payload = bytes.Clone(req.Payload)
 	q.waiting = append(q.waiting, req)
 	q.bytes += len(req.Payload)
-	if !q.running {
-		q.running = true
-		go q.run(h)
+	q.use.requests++
+	q.use.largest = max(q.use.largest, len(req.Payload))
+	if q.running {
+		q.use.peakWaiting = max(q.use.peakWaiting, len(q.waiting))
+		q.use.peakBytes = max(q.use.peakBytes, q.bytes)
+		return nil, true
 	}
+	q.running = true
+	go q.run(h)
 	return nil, true
 }
 
@@ -112,21 +132,22 @@ func (q *requestQueue) next() (*IORequest, bool) {
 // closes the device at once when no request is running. Otherwise the
 // queue's goroutine closes it when that request returns: a read from a
 // disk cannot be interrupted, and closing the session must not wait for
-// it.
-func (q *requestQueue) close() {
+// it. The first close returns how the session used the queue.
+func (q *requestQueue) close() queueUse {
 	q.mu.Lock()
 	if q.closed {
 		q.mu.Unlock()
-		return
+		return queueUse{}
 	}
 	q.closed = true
 	q.waiting, q.bytes = nil, 0
 	q.makeRoom()
-	running := q.running
+	running, use := q.running, q.use
 	q.mu.Unlock()
 	if !running {
 		closeDevice(q.dev)
 	}
+	return use
 }
 
 // makeRoom wakes the adds that wait for the queue. The caller holds mu.
