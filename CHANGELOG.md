@@ -895,6 +895,9 @@
 - Added the library methods `RestartGraphics`, for a new receiver of the
   picture in a running session, and `ReadFramebuffer`, which reads the
   screen between two updates.
+- A device that answers after a reconnect, such as a serial port whose read
+  returned late, no longer sends that answer to the new connection, whose
+  server could take it for the answer to another request.
 - Added the switches `-require-nla` and `-require-tls`, also for profiles.
   With the first, the client refuses a server that does not select NLA, so
   the password is sent only through CredSSP. With the second it refuses

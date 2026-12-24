@@ -65,18 +65,23 @@ func (c *Client) redirectsDevices() bool {
 func (c *Client) mapChannels(core *mcs.ServerCoreData, sec *mcs.ServerSecurityData, network *mcs.ServerNetworkData, channels []mcs.ChannelDef) {
 	c.serverCore = core
 	c.serverSec = sec
-	c.ioChannelID = network.IOChannelID
 	c.channelIDs = network.ChannelIDs
-	c.channelMap = make(map[uint16]string, len(c.channelIDs))
-	c.channelOpts = make(map[uint16]uint32, len(c.channelIDs))
+	names := make(map[uint16]string, len(c.channelIDs))
+	options := make(map[uint16]uint32, len(c.channelIDs))
 	c.vcReassembly = make(map[uint16]channelMessage)
 	for i, id := range c.channelIDs {
 		if i < len(channels) {
-			c.channelMap[id] = channels[i].Name
-			c.channelOpts[id] = channels[i].Options
+			names[id] = channels[i].Name
+			options[id] = channels[i].Options
 			c.logMcs.LogAttrs(context.Background(), slog.LevelDebug, "channel mapped", slog.String("name", channels[i].Name), slog.Int("id", int(id)), util.Hex8("opts", channels[i].Options))
 		}
 	}
+	// A device of the previous connection may still be answering; see
+	// sendDeviceData, which reads these under writeMu.
+	c.writeMu.Lock()
+	c.ioChannelID = network.IOChannelID
+	c.channelMap, c.channelOpts = names, options
+	c.writeMu.Unlock()
 }
 
 // setupChannels creates the handlers for the static channels and for
@@ -580,9 +585,11 @@ func (c *Client) setupDeviceRedirection() {
 		computerName = "RDPCLIENT"
 	}
 	rdpdrLog := c.opts.Logger.With("component", "RDPDR")
-	storeHandler(c, &c.rdpdrHandler, rdpdr.NewHandler(func(data []byte) error {
-		return c.sendChannelData("rdpdr", data)
-	}, rdpdrLog, computerName))
+	var devices *rdpdr.Handler
+	devices = rdpdr.NewHandler(func(data []byte) error {
+		return c.sendDeviceData(devices, data)
+	}, rdpdrLog, computerName)
+	storeHandler(c, &c.rdpdrHandler, devices)
 	c.addRedirectedDevices(rdpdrLog)
 	c.registerChannelHandler("rdpdr", func(_ uint16, data []byte) {
 		if c.rdpdrHandler == nil {
@@ -590,6 +597,22 @@ func (c *Client) setupDeviceRedirection() {
 		}
 		c.rdpdrHandler.ProcessPDU(data)
 	})
+}
+
+// sendDeviceData sends a device redirection message for the handler that
+// wrote it. A device can answer from a goroutine of its own long after
+// the request, such as a drive after a read from a network mount. When a
+// reconnect has replaced the handler by then, the message is refused:
+// the new session numbers its requests anew, and its server would take
+// an old answer for one of its own. writeMu orders the check before the
+// next connection maps its channels.
+func (c *Client) sendDeviceData(from *rdpdr.Handler, data []byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if loadHandler(c, &c.rdpdrHandler) != from {
+		return fmt.Errorf("%w: the device answered for an earlier connection", ErrNotConnected)
+	}
+	return c.writeChannelData("rdpdr", data)
 }
 
 // addRedirectedDevices registers each configured device with the rdpdr

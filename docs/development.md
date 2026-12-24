@@ -585,7 +585,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   reconnect while display control is unavailable. The
   [validation tests](../client_resize_validation_test.go) inspect the
   next Connect Initial after a rejected layout, a failed write and
-  a connection loss while capabilities arrive.
+  a connection loss while capabilities arrive. A device handler that a
+  reconnect replaced [sends nothing](../client_drive_test.go) to the new
+  connection.
 - [Finalization cases](../scripts/mutants/client-finalization-tests.json)
   check the order in which [the client](../client_finalization_test.go)
   sends its finalization PDUs and reads the server's, the limit on PDUs

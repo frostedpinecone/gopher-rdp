@@ -68,16 +68,16 @@
     "file": "channels.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
-    "old": "\t\t\tc.channelOpts[id] = channels[i].Options\n",
-    "new": "\t\t\tc.channelOpts[id] = 0\n"
+    "old": "\t\t\toptions[id] = channels[i].Options\n",
+    "new": "\t\t\toptions[id] = 0\n"
   },
   {
     "name": "Map channel names off by one",
     "file": "channels.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
-    "old": "\t\t\tc.channelMap[id] = channels[i].Name\n",
-    "new": "\t\t\tc.channelMap[id] = channels[max(i-1, 0)].Name\n"
+    "old": "\t\t\tnames[id] = channels[i].Name\n",
+    "new": "\t\t\tnames[id] = channels[max(i-1, 0)].Name\n"
   },
   {
     "name": "Ignore dynamic channels",
@@ -542,5 +542,13 @@
     "run": "^TestResizeLossDuringOffer$",
     "old": " && req.allowedBy(loadHandler(c, &c.dispHandler))",
     "new": ""
+  },
+  {
+    "name": "Send an earlier connection's device answer",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestDeviceAnswerAfterReconnect$",
+    "old": "if loadHandler(c, &c.rdpdrHandler) != from {",
+    "new": "if false && loadHandler(c, &c.rdpdrHandler) != from {"
   }
 ]

@@ -144,12 +144,16 @@ func (c *Client) staticChannelID(name string) uint16 {
 }
 
 // sendChannelData sends data on a named static virtual channel.
-// Prepends CHANNEL_PDU_HEADER and wraps in MCS/X.224/TPKT.
-// Hold writeMu across all fragments of a message.
 func (c *Client) sendChannelData(name string, data []byte) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	return c.writeChannelData(name, data)
+}
 
+// writeChannelData writes data to a named static virtual channel.
+// Prepends CHANNEL_PDU_HEADER and wraps in MCS/X.224/TPKT.
+// The caller holds writeMu, across all fragments of the message.
+func (c *Client) writeChannelData(name string, data []byte) error {
 	channelID := c.staticChannelID(name)
 	if channelID == 0 {
 		return fmt.Errorf("channel %q not found", name)
