@@ -548,7 +548,63 @@
     "file": "channels.go",
     "package": ".",
     "run": "^TestDeviceAnswerAfterReconnect$",
-    "old": "if loadHandler(c, &c.rdpdrHandler) != from {",
-    "new": "if false && loadHandler(c, &c.rdpdrHandler) != from {"
+    "old": "\t\treturn loadHandler(c, &c.rdpdrHandler) == from\n",
+    "new": "\t\treturn true || loadHandler(c, &c.rdpdrHandler) == from\n"
+  },
+  {
+    "name": "Hold the write lock for a whole message",
+    "file": "vchannel.go",
+    "package": ".",
+    "run": "^TestChannelMessageLetsOthersPass$",
+    "old": "\tc.writeMu.Lock()\n\tconnection, known := c.ended, c.staticChannelID(name) != 0\n\tc.writeMu.Unlock()\n\tif !known {\n\t\treturn fmt.Errorf(\"channel %q not found\", name)\n\t}\n\tfor off := 0; off < size; {\n\t\tend := off + min(vcChunkSize, size-off)\n\t\tc.writeMu.Lock()\n\t\terr := errConnectionReplaced\n\t\tif c.ended == connection && (current == nil || current()) {\n\t\t\terr = c.writeChannelChunk(name, data[off:end], uint32(size), off == 0, end == size)\n\t\t}\n\t\tc.writeMu.Unlock()\n",
+    "new": "\tc.writeMu.Lock()\n\tdefer c.writeMu.Unlock()\n\tconnection, known := c.ended, c.staticChannelID(name) != 0\n\tif !known {\n\t\treturn fmt.Errorf(\"channel %q not found\", name)\n\t}\n\tfor off := 0; off < size; {\n\t\tend := off + min(vcChunkSize, size-off)\n\t\terr := errConnectionReplaced\n\t\tif c.ended == connection && (current == nil || current()) {\n\t\t\terr = c.writeChannelChunk(name, data[off:end], uint32(size), off == 0, end == size)\n\t\t}\n"
+  },
+  {
+    "name": "Send two messages of a channel at once",
+    "file": "vchannel.go",
+    "package": ".",
+    "run": "^TestChannelMessageLetsOthersPass$",
+    "old": "\torder.Lock()\n\tdefer order.Unlock()\n",
+    "new": "\t_ = order\n"
+  },
+  {
+    "name": "Continue a message on the next connection",
+    "file": "vchannel.go",
+    "package": ".",
+    "run": "^TestChannelMessageStopsAfterReconnect$",
+    "old": "if c.ended == connection && (current == nil || current()) {",
+    "new": "if (c.ended == connection || true) && (current == nil || current()) {"
+  },
+  {
+    "name": "Accept an empty message for a channel that does not exist",
+    "file": "vchannel.go",
+    "package": ".",
+    "run": "^TestChannelMessageStopsAfterReconnect$",
+    "old": "\tif !known {\n",
+    "new": "\tif false && !known {\n"
+  },
+  {
+    "name": "Keep the count when a connection ends",
+    "file": "reconnect.go",
+    "package": ".",
+    "run": "^TestChannelMessageStopsAfterReconnect$",
+    "old": "\tc.ended++\n",
+    "new": ""
+  },
+  {
+    "name": "Mark a middle chunk as the first",
+    "file": "vchannel.go",
+    "package": ".",
+    "run": "^TestChannelMessageLetsOthersPass$",
+    "old": "\tif first {\n\t\tflags |= channelFlagFirst",
+    "new": "\tif first || !last {\n\t\tflags |= channelFlagFirst"
+  },
+  {
+    "name": "Mark a middle chunk as the last",
+    "file": "vchannel.go",
+    "package": ".",
+    "run": "^TestChannelMessageLetsOthersPass$",
+    "old": "\tif last {\n\t\tflags |= channelFlagLast",
+    "new": "\tif last || !first {\n\t\tflags |= channelFlagLast"
   }
 ]

@@ -903,6 +903,12 @@
   shows a frame.
 - Added the library method `FramebufferWriteRectTopDown`, which copies one
   rectangle of the framebuffer.
+- Keys and the mouse no longer wait for a whole message of another channel,
+  such as the megabyte of a file that the server reads from a redirected
+  drive. Such a message now goes out in its 1600-byte chunks, and input
+  and other channels go between them. On a 27 Mbit/s connection each input
+  event had waited about a third of a second during such a copy, and the
+  desktop viewer's window stalled with it.
 - `-stats` also prints how long input events took to be written to the
   connection, and the library's `Stats` has them as `Input`. A key or a
   mouse move waits while another message is written, such as a file's data

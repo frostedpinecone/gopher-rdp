@@ -370,7 +370,7 @@ func (c *Client) readDataPDU() (channelID uint16, userData []byte, err error) {
 }
 
 // writeMCSData frames a single payload for a setup or channel write.
-// During the session the caller holds writeMu across all fragments.
+// During the session the caller holds writeMu.
 func (c *Client) writeMCSData(channelID uint16, payload []byte) error {
 	data := mcs.EncodeSendDataRequest(c.userChannelID, channelID, payload)
 	if data == nil {

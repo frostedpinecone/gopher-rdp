@@ -603,7 +603,10 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   next Connect Initial after a rejected layout, a failed write and
   a connection loss while capabilities arrive. A device handler that a
   reconnect replaced [sends nothing](../client_drive_test.go) to the new
-  connection.
+  connection. The [send tests](../client_channel_send_test.go) hold one
+  chunk of a long message in the connection: a key and another channel's
+  message pass it, a second message of the same channel waits for the
+  whole first, and a message stops when its connection ends.
 - [Finalization cases](../scripts/mutants/client-finalization-tests.json)
   check the order in which [the client](../client_finalization_test.go)
   sends its finalization PDUs and reads the server's, the limit on PDUs

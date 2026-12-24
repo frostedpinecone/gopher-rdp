@@ -70,6 +70,7 @@ func (c *Client) clearConnection() {
 	// Take writeMu to wait for any in-flight sendDataPDU/sendChannelData
 	// to finish, then zero the fields they read.
 	c.writeMu.Lock()
+	c.ended++
 	c.tlsConn = nil
 	c.tpktConn = nil
 	c.crypto = nil

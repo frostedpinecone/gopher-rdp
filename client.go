@@ -110,7 +110,15 @@ type Client struct {
 	conn        net.Conn // replace under closeMu so Close can interrupt a reconnect
 	tpktConn    *tpkt.Conn
 	tlsConn     *tls.Conn
-	writeMu     sync.Mutex // serializes all outgoing writes
+	writeMu     sync.Mutex // serializes all outgoing writes, one packet at a time
+	// ended counts the connections that clearConnection has ended. A
+	// channel message that finds another count between two of its
+	// chunks stops. writeMu guards it.
+	ended uint64
+	// sendOrder holds, by name, the lock that sends one message of a
+	// static channel at a time. orderMu guards the map.
+	orderMu   sync.Mutex
+	sendOrder map[string]*sync.Mutex
 
 	// Negotiated parameters
 	requestedProtocols uint32 // in the last Connection Request

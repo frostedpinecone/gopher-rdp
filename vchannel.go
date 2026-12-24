@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"slices"
+	"sync"
 
 	"github.com/frostedpinecone/gopher-rdp/protocol/mcs"
 	"github.com/frostedpinecone/gopher-rdp/protocol/sec"
@@ -143,17 +144,76 @@ func (c *Client) staticChannelID(name string) uint16 {
 	return 0
 }
 
+// errConnectionReplaced stops a channel message that belongs to an
+// earlier connection than the current one.
+var errConnectionReplaced = fmt.Errorf("%w: the message is for an earlier connection", ErrNotConnected)
+
 // sendChannelData sends data on a named static virtual channel.
 func (c *Client) sendChannelData(name string, data []byte) error {
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	return c.writeChannelData(name, data)
+	return c.sendChannelMessage(name, data, nil)
 }
 
-// writeChannelData writes data to a named static virtual channel.
-// Prepends CHANNEL_PDU_HEADER and wraps in MCS/X.224/TPKT.
-// The caller holds writeMu, across all fragments of the message.
-func (c *Client) writeChannelData(name string, data []byte) error {
+// sendChannelMessage sends data on a named static virtual channel in
+// chunks of at most vcChunkSize bytes. It takes writeMu for one chunk at
+// a time, so that an input event or another channel's chunk can go out
+// between two of them: behind a megabyte of a redirected drive's file, on
+// a slow connection, a key otherwise waits for a third of a second. One
+// message of a channel goes out at a time, since the server puts a
+// channel's chunks together in the order they arrive. A message that a
+// reconnect overtakes stops, since the rest of it would begin in the
+// middle of a message on the new connection. current, if set, says
+// before each chunk whether the sender still belongs to the connection.
+func (c *Client) sendChannelMessage(name string, data []byte, current func() bool) error {
+	size := len(data)
+	if size > min(math.MaxInt, math.MaxUint32) {
+		return fmt.Errorf("channel message too large: %d bytes", size)
+	}
+	order := c.channelOrder(name)
+	order.Lock()
+	defer order.Unlock()
+
+	c.writeMu.Lock()
+	connection, known := c.ended, c.staticChannelID(name) != 0
+	c.writeMu.Unlock()
+	if !known {
+		return fmt.Errorf("channel %q not found", name)
+	}
+	for off := 0; off < size; {
+		end := off + min(vcChunkSize, size-off)
+		c.writeMu.Lock()
+		err := errConnectionReplaced
+		if c.ended == connection && (current == nil || current()) {
+			err = c.writeChannelChunk(name, data[off:end], uint32(size), off == 0, end == size)
+		}
+		c.writeMu.Unlock()
+		if err != nil {
+			return err
+		}
+		off = end
+	}
+	return nil
+}
+
+// channelOrder returns the lock that orders the messages of a static
+// channel.
+func (c *Client) channelOrder(name string) *sync.Mutex {
+	c.orderMu.Lock()
+	defer c.orderMu.Unlock()
+	if c.sendOrder == nil {
+		c.sendOrder = make(map[string]*sync.Mutex)
+	}
+	order := c.sendOrder[name]
+	if order == nil {
+		order = new(sync.Mutex)
+		c.sendOrder[name] = order
+	}
+	return order
+}
+
+// writeChannelChunk writes one chunk of a message of total bytes to a
+// named static virtual channel. It prepends CHANNEL_PDU_HEADER and wraps
+// the chunk in MCS, X.224 and TPKT. The caller holds writeMu.
+func (c *Client) writeChannelChunk(name string, chunk []byte, total uint32, first, last bool) error {
 	channelID := c.staticChannelID(name)
 	if channelID == 0 {
 		return fmt.Errorf("channel %q not found", name)
@@ -163,47 +223,24 @@ func (c *Client) writeChannelData(name string, data []byte) error {
 		channelFlagLast         uint32 = 0x00000002
 		channelFlagShowProtocol uint32 = 0x00000010
 	)
-
-	showProto := c.channelOpts[channelID]&mcs.ChannelOptionShowProtocol != 0
-	size := len(data)
-	if size > min(math.MaxInt, math.MaxUint32) {
-		return fmt.Errorf("channel message too large: %d bytes", size)
+	var flags uint32
+	if first {
+		flags |= channelFlagFirst
 	}
-	totalLen := uint32(size)
-
-	for off := 0; off < size; {
-		end := off + min(vcChunkSize, size-off)
-		chunk := data[off:end]
-
-		// CHANNEL_PDU_HEADER flags
-		var flags uint32
-		if off == 0 {
-			flags |= channelFlagFirst
-		}
-		if end == size {
-			flags |= channelFlagLast
-		}
-		if showProto {
-			flags |= channelFlagShowProtocol
-		}
-
-		// CHANNEL_PDU_HEADER: totalLength(4) + flags(4) + chunk
-		pdu := make([]byte, 8+len(chunk))
-		binary.LittleEndian.PutUint32(pdu[0:4], totalLen)
-		binary.LittleEndian.PutUint32(pdu[4:8], flags)
-		copy(pdu[8:], chunk)
-
-		var payload []byte
-		if c.crypto != nil {
-			payload = c.crypto.Encrypt(pdu, sec.Encrypt)
-		} else {
-			payload = pdu
-		}
-
-		if err := c.writeMCSData(channelID, payload); err != nil {
-			return err
-		}
-		off = end
+	if last {
+		flags |= channelFlagLast
 	}
-	return nil
+	if c.channelOpts[channelID]&mcs.ChannelOptionShowProtocol != 0 {
+		flags |= channelFlagShowProtocol
+	}
+
+	// CHANNEL_PDU_HEADER: totalLength(4) + flags(4) + chunk
+	pdu := make([]byte, 8+len(chunk))
+	binary.LittleEndian.PutUint32(pdu[0:4], total)
+	binary.LittleEndian.PutUint32(pdu[4:8], flags)
+	copy(pdu[8:], chunk)
+	if c.crypto != nil {
+		pdu = c.crypto.Encrypt(pdu, sec.Encrypt)
+	}
+	return c.writeMCSData(channelID, pdu)
 }

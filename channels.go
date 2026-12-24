@@ -604,15 +604,12 @@ func (c *Client) setupDeviceRedirection() {
 // the request, such as a drive after a read from a network mount. When a
 // reconnect has replaced the handler by then, the message is refused:
 // the new session numbers its requests anew, and its server would take
-// an old answer for one of its own. writeMu orders the check before the
-// next connection maps its channels.
+// an old answer for one of its own. writeMu, which the check runs under,
+// orders it before the next connection maps its channels.
 func (c *Client) sendDeviceData(from *rdpdr.Handler, data []byte) error {
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	if loadHandler(c, &c.rdpdrHandler) != from {
-		return fmt.Errorf("%w: the device answered for an earlier connection", ErrNotConnected)
-	}
-	return c.writeChannelData("rdpdr", data)
+	return c.sendChannelMessage("rdpdr", data, func() bool {
+		return loadHandler(c, &c.rdpdrHandler) == from
+	})
 }
 
 // addRedirectedDevices registers each configured device with the rdpdr
