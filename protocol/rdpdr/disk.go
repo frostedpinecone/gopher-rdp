@@ -46,10 +46,11 @@ type DiskDevice struct {
 	readOnly bool
 	log      *slog.Logger
 
-	mu      sync.Mutex
-	files   map[uint32]*openFile
-	nextID  uint32
-	readBuf []byte // reusable read buffer (avoids per-read allocation)
+	mu          sync.Mutex
+	files       map[uint32]*openFile
+	nextID      uint32
+	readBuf     []byte // reusable read buffer (avoids per-read allocation)
+	listingRoom int    // bytes available to directory searches on this drive
 
 	locks     []byteLock    // the locked ranges of every open file
 	lockWaits []lockRequest // lock requests waiting for a range, oldest first
@@ -63,11 +64,10 @@ type openFile struct {
 	claim         shareClaim
 	deleteOnClose bool
 
-	// Directory enumeration state
-	dirEntries []fs.DirEntry
-	dirIndex   int
-	dirPattern string
-	dirStarted bool
+	// Directory searches share a budget. The drive queue runs one
+	// request at a time and closes the drive after the last request.
+	dirEntries []string
+	dirBytes   int
 }
 
 // ID returns the device ID.
@@ -139,13 +139,14 @@ func NewDiskDevice(id uint32, name, localPath string, readOnly bool, log *slog.L
 		log.Error("cannot open redirected drive", "path", localPath, "error", err)
 	}
 	return &DiskDevice{
-		id:       id,
-		name:     name,
-		root:     root,
-		readOnly: readOnly,
-		log:      log.With("device", name),
-		files:    make(map[uint32]*openFile),
-		nextID:   1,
+		id:          id,
+		name:        name,
+		root:        root,
+		readOnly:    readOnly,
+		log:         log.With("device", name),
+		files:       make(map[uint32]*openFile),
+		nextID:      1,
+		listingRoom: maxListingBytes,
 	}
 }
 
@@ -170,6 +171,7 @@ func (d *DiskDevice) Close() {
 // closeFile closes an open file's handle and logs a failure: the server
 // has no reply waiting for it.
 func (d *DiskDevice) closeFile(of *openFile) {
+	d.endListing(of)
 	if err := of.f.Close(); err != nil {
 		d.log.LogAttrs(context.Background(), slog.LevelWarn, "close file failed",
 			slog.String("path", of.path), slog.Any("err", err))
@@ -270,6 +272,8 @@ func osErrToNTStatus(err error) uint32 {
 		return StatusObjectNameCollision
 	case errors.Is(err, os.ErrPermission):
 		return StatusAccessDenied
+	case errors.Is(err, errListingLimit):
+		return StatusInsufficientResources
 	case errors.Is(err, errNotDirectory), errors.Is(err, syscall.ENOTDIR):
 		return StatusNotADirectory
 	case errors.Is(err, syscall.EISDIR):

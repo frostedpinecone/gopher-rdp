@@ -388,17 +388,13 @@ func TestDriveQueryDirectoryPatterns(t *testing.T) {
 	for _, tt := range tests {
 		dh := newDriveHarness(t, false)
 		id := dh.open("", FileDirectoryFile)
-		var names []string
-		for i := range 8 {
-			status, out := dh.irp(IrpDirControl, IrpMnQueryDir, id, dirReq(FileNamesInformation, i == 0, tt.pattern))
-			if status != StatusSuccess {
-				break
-			}
-			names = append(names, decodeUTF16LE(out[16:]))
+		for i, name := range tt.want {
+			dh.queryName(id, i == 0, tt.pattern, StatusSuccess, name)
 		}
-		if !slices.Equal(names, tt.want) {
-			t.Errorf("%s listed %q, want %q", tt.pattern, names, tt.want)
+		if len(tt.want) == 0 {
+			dh.queryName(id, true, tt.pattern, StatusNoSuchFile, "")
 		}
+		dh.queryName(id, false, tt.pattern, StatusNoMoreFiles, "")
 	}
 }
 

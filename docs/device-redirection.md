@@ -45,6 +45,15 @@ read returns. With `-log RDPDR`, the client logs for each drive at the
 end of the session how many requests it got, how many waited at most
 behind a running one, and the largest request and reply.
 
+For each directory search the client reads up to 128 names at a time
+and saves only matching names, in sorted order. Searches on one drive
+share an 8 MiB limit for the names and the slots that hold them. A
+search that would exceed the limit returns
+`STATUS_INSUFFICIENT_RESOURCES` before sending any results. Try a
+narrower pattern or finish other searches on that drive. The client
+frees the space when it sends the last result, starts a new search on
+the same handle or closes the handle.
+
 ## Browser media
 
 Use the [web viewer](web-viewer.md) for microphone or camera input. Add

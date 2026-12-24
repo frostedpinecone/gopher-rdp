@@ -150,7 +150,7 @@ func TestDrivePathLengthOverflow(t *testing.T) {
 		offset       int
 	}{
 		{"create", IrpCreate, 0, make([]byte, 32), 28},
-		{"directory", IrpDirControl, IrpMnQueryDir, make([]byte, 32), 5},
+		{"directory", IrpDirControl, IrpMnQueryDir, dirReq(FileNamesInformation, true, ""), 5},
 		{"rename", IrpSetInfo, 0, make([]byte, 38), 34},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

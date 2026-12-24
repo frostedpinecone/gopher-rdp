@@ -3,12 +3,23 @@ package rdpdr
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
+
+// maxListingBytes bounds the name bytes and string slots retained across
+// all outstanding directory searches on one drive.
+const maxListingBytes = 8 << 20
+
+// errListingLimit refuses a search before returning a partial listing.
+var errListingLimit = errors.New("directory search exceeds drive budget")
 
 // handleQueryDirectory processes IRP_MJ_DIRECTORY_CONTROL with
 // IRP_MN_QUERY_DIRECTORY: DR_DRIVE_QUERY_DIRECTORY_REQ's
@@ -25,7 +36,7 @@ func (d *DiskDevice) handleQueryDirectory(h *Handler, req *IORequest) {
 	infoClass := binary.LittleEndian.Uint32(p[0:4])
 	initialQuery := p[4] != 0
 	pathLen := binary.LittleEndian.Uint32(p[5:9])
-	if int64(pathLen) > int64(len(p)-32) {
+	if initialQuery && int64(pathLen) > int64(len(p)-32) {
 		replyZeroed(h, req, StatusInvalidParameter, lengthAndPadding)
 		return
 	}
@@ -41,14 +52,18 @@ func (d *DiskDevice) handleQueryDirectory(h *Handler, req *IORequest) {
 		return
 	}
 	if initialQuery {
-		if err := d.startListing(of, decodeUTF16LE(p[32:32+pathLen])); err != nil {
+		if err := d.startListing(of, decodeUTF16LE(p[32:][:pathLen])); err != nil {
 			replyZeroed(h, req, osErrToNTStatus(err), lengthAndPadding)
 			return
 		}
 	}
 	name, info, ok := d.nextEntry(of)
 	if !ok {
-		replyZeroed(h, req, StatusNoMoreFiles, lengthAndPadding)
+		status := StatusNoMoreFiles
+		if initialQuery {
+			status = StatusNoSuchFile
+		}
+		replyZeroed(h, req, status, lengthAndPadding)
 		return
 	}
 	out := withLength(buildDirInfo(infoClass, name, info))
@@ -57,62 +72,94 @@ func (d *DiskDevice) handleQueryDirectory(h *Handler, req *IORequest) {
 	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out)
 }
 
-// startListing reads the entries of an open directory and keeps the file name
-// part of the search path as the pattern for the requests that follow.
+// startListing replaces any earlier search, even if the new one fails.
+// Only a complete snapshot can be continued by later requests.
 func (d *DiskDevice) startListing(of *openFile, path string) error {
+	d.endListing(of)
 	pattern := path
 	if i := strings.LastIndexAny(path, `\/`); i >= 0 {
 		pattern = path[i+1:]
 	}
 	d.log.LogAttrs(context.Background(), slog.LevelDebug, "QueryDirectory pattern",
 		slog.String("pattern", pattern), slog.String("path", of.path))
-	entries, err := fs.ReadDir(d.root.FS(), filepath.ToSlash(of.path))
+	dir, err := d.root.Open(of.path)
 	if err != nil {
 		return err
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	of.dirEntries, of.dirIndex, of.dirPattern, of.dirStarted = entries, 0, pattern, true
+	entries, size, err := readListing(dir, pattern, d.listingRoom)
+	if errClose := dir.Close(); err == nil {
+		err = errClose
+	}
+	if err != nil {
+		return err
+	}
+	of.dirEntries, of.dirBytes = entries, size
+	d.listingRoom -= size
 	return nil
 }
 
-// nextEntry returns the next entry of a directory listing that matches
-// its pattern, and false at the end of the listing. Entries that cannot
-// be read within the share, such as broken symbolic links, are skipped.
-func (d *DiskDevice) nextEntry(of *openFile) (string, fs.FileInfo, bool) {
+// readListing keeps only matching names, sorted as before. Read in
+// batches so a large directory cannot allocate a full listing before
+// the budget check. Charge 16 bytes per string slot, including unused
+// capacity, enough for a pointer and a length on 64-bit systems.
+func readListing(dir *os.File, pattern string, budget int) ([]string, int, error) {
+	all := pattern == "" || pattern == "*" || pattern == "*.*"
+	var names []string
+	var nameBytes int
+	if all {
+		names = []string{".", ".."}
+		nameBytes = 3
+	}
+	first := len(names)
+	p := []rune(strings.ToLower(pattern))
 	for {
-		d.mu.Lock()
-		idx, pattern := of.dirIndex, of.dirPattern
-		if !of.dirStarted || idx >= len(of.dirEntries)+2 {
-			d.mu.Unlock()
-			return "", nil, false
+		batch, err := dir.Readdirnames(128)
+		for _, name := range batch {
+			if all || matchPattern(p, name) {
+				names = append(names, name)
+				nameBytes += len(name)
+			}
 		}
-		of.dirIndex++
-		d.mu.Unlock()
-		name, path, ok := listingEntry(of, idx, pattern)
-		if !ok {
-			continue
+		size := nameBytes + 16*cap(names)
+		if size > budget {
+			return nil, 0, errListingLimit
+		}
+		if errors.Is(err, io.EOF) {
+			slices.Sort(names[first:])
+			return names, size, nil
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+}
+
+// endListing returns a snapshot's space on exhaustion, restart or close.
+func (d *DiskDevice) endListing(of *openFile) {
+	d.listingRoom += of.dirBytes
+	of.dirEntries, of.dirBytes = nil, 0
+}
+
+// nextEntry skips entries that can no longer be read within the share.
+// Release the snapshot with the last result, even if the server never
+// asks for another entry.
+func (d *DiskDevice) nextEntry(of *openFile) (string, fs.FileInfo, bool) {
+	for len(of.dirEntries) > 0 {
+		name := of.dirEntries[0]
+		of.dirEntries[0] = ""
+		of.dirEntries = of.dirEntries[1:]
+		if len(of.dirEntries) == 0 {
+			d.endListing(of)
+		}
+		path := filepath.Join(of.path, name)
+		if name == ".." {
+			path = filepath.Dir(of.path)
 		}
 		if info, err := d.root.Stat(path); err == nil {
 			return name, info, true
 		}
 	}
-}
-
-// listingEntry returns the name and share path of entry idx of a
-// directory listing, and whether the pattern selects it: "." and ".."
-// come first, listed only for a pattern that matches everything.
-func listingEntry(of *openFile, idx int, pattern string) (name, path string, ok bool) {
-	all := pattern == "" || pattern == "*" || pattern == "*.*"
-	switch idx {
-	case 0:
-		return ".", of.path, all
-	case 1:
-		return "..", filepath.Dir(of.path), all
-	default:
-		name := of.dirEntries[idx-2].Name()
-		return name, filepath.Join(of.path, name), all || matchPattern(pattern, name)
-	}
+	return "", nil, false
 }
 
 // buildDirInfo builds a directory entry (MS-FSCC 2.4) in
@@ -145,12 +192,12 @@ func buildDirInfo(infoClass uint32, name string, info fs.FileInfo) []byte {
 	return append(buf, nameUTF16...)
 }
 
-// matchPattern reports whether name matches a Windows search pattern,
+// matchPattern reports whether name matches a lowercased search pattern,
 // without regard to case: * matches any run of characters and ? any one
 // character. Every other character matches itself, so a name holding
 // brackets is found by its own name.
-func matchPattern(pattern, name string) bool {
-	p, n := []rune(strings.ToLower(pattern)), []rune(strings.ToLower(name))
+func matchPattern(p []rune, name string) bool {
+	n := []rune(strings.ToLower(name))
 	pi, ni := 0, 0
 	star, resume := -1, 0 // the last * seen and where its match ends
 	for ni < len(n) {

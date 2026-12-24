@@ -420,8 +420,8 @@
     "file": "protocol/rdpdr/disk_dir.go",
     "package": "./protocol/rdpdr",
     "run": "^TestDriveQueryDirectoryPatterns$",
-    "old": "p, n := []rune(strings.ToLower(pattern)), []rune(strings.ToLower(name))",
-    "new": "p, n := []rune(pattern), []rune(strings.ToLower(name))"
+    "old": "p := []rune(strings.ToLower(pattern))",
+    "new": "p := []rune(pattern)"
   },
   {
     "name": "Require a character for a trailing *",
@@ -926,5 +926,85 @@
     "run": "^TestDriveIncompleteRequests$",
     "old": "func (d *DiskDevice) handleQueryInfo(h *Handler, req *IORequest) {\n\tif len(req.Payload) < 32 {",
     "new": "func (d *DiskDevice) handleQueryInfo(h *Handler, req *IORequest) {\n\tif len(req.Payload) < 8 {"
+  },
+  {
+    "name": "Retain the directory after the last result",
+    "file": "protocol/rdpdr/disk_dir.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveListingRelease$",
+    "old": "if len(of.dirEntries) == 0 {",
+    "new": "if false && len(of.dirEntries) == 0 {"
+  },
+  {
+    "name": "Keep a directory snapshot after closing its file",
+    "file": "protocol/rdpdr/disk.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveListingRelease$",
+    "old": "\td.endListing(of)\n",
+    "new": ""
+  },
+  {
+    "name": "Reuse the search budget without releasing the previous snapshot",
+    "file": "protocol/rdpdr/disk_dir.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveListingBudget$",
+    "old": "\td.endListing(of)\n\tpattern := path",
+    "new": "\tpattern := path"
+  },
+  {
+    "name": "Budget each search separately",
+    "file": "protocol/rdpdr/disk_dir.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveListingBudget$",
+    "old": "readListing(dir, pattern, d.listingRoom)",
+    "new": "readListing(dir, pattern, maxListingBytes)"
+  },
+  {
+    "name": "Omit file names from the budget",
+    "file": "protocol/rdpdr/disk_dir.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveListingBudget$",
+    "old": "nameBytes + 16*cap(names)",
+    "new": "0*nameBytes + 16*cap(names)"
+  },
+  {
+    "name": "Refuse an exact directory budget fit",
+    "file": "protocol/rdpdr/disk_dir.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveListingBudget$",
+    "old": "if size > budget {",
+    "new": "if size >= budget {"
+  },
+  {
+    "name": "Read the whole directory before checking its budget",
+    "file": "protocol/rdpdr/disk_dir.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveListingBatches$",
+    "old": "dir.Readdirnames(128)",
+    "new": "dir.Readdirnames(-1)"
+  },
+  {
+    "name": "Return only the first directory batch",
+    "file": "protocol/rdpdr/disk_dir.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveListingBatches$",
+    "old": "if errors.Is(err, io.EOF) {",
+    "new": "if err == nil || errors.Is(err, io.EOF) {"
+  },
+  {
+    "name": "Report exhaustion on a missing first match",
+    "file": "protocol/rdpdr/disk_dir.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveQueryDirectoryPatterns$",
+    "old": "status = StatusNoSuchFile",
+    "new": "status = StatusNoMoreFiles"
+  },
+  {
+    "name": "Require a path on a directory continuation",
+    "file": "protocol/rdpdr/disk_dir.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveListingContinuation$",
+    "old": "if initialQuery && int64(pathLen)",
+    "new": "if int64(pathLen)"
   }
 ]

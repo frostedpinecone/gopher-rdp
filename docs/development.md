@@ -754,7 +754,8 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   [sharing modes](../protocol/rdpdr/drive_share_test.go),
   [file locks](../protocol/rdpdr/drive_lock_test.go),
   [incomplete requests](../protocol/rdpdr/drive_lengths_test.go),
-  search patterns and FILETIME conversion, and
+  search patterns, [the shared directory search limit](../protocol/rdpdr/drive_listing_test.go),
+  the order and status of search results, FILETIME conversion, and
   [the RDPDR handler](../protocol/rdpdr/rdpdr_core_test.go)'s device
   order, printer ports, printer cache lengths and capability response.
   [FuzzDriveIRP](../protocol/rdpdr/rdpdr_fuzz_test.go) checks the reply

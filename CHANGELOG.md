@@ -963,6 +963,11 @@
   (MS-RDPBCGR 2.2.8.1.2, including Standard RDP Security RC4 encryption
   when active) whenever the server advertises fast-path input support,
   falling back to slow-path Share Data Input PDUs otherwise.
+- Directory searches on each redirected drive now share an 8 MiB limit
+  for saved names and release them with the last result. A search that
+  exceeds the limit fails before returning any names. An initial search
+  with no matches now reports `STATUS_NO_SUCH_FILE`, while a request
+  past the last match reports `STATUS_NO_MORE_FILES`.
 
 ## Inherited upstream history
 
