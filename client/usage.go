@@ -20,6 +20,8 @@ Connection:
                            password is sent only through CredSSP
   -require-tls             Refuse Standard RDP Security, the mode without TLS;
                            NLA stays optional and any certificate is accepted
+  -single-auth-attempt     Stop version probes, TLS fallback and automatic reconnects
+                           if NLA fails after sending credentials
 
 Display:
   -display N[,P]           Use 1 to 16 displays with -web or -gui

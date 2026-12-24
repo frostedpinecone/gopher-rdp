@@ -25,6 +25,7 @@ for full commands.
 | `-cookie` | none | Routing cookie |
 | `-require-nla` | false | Refuse to connect without NLA, so that the password is sent only through CredSSP. See [server identity](security.md#server-identity) |
 | `-require-tls` | false | Refuse Standard RDP Security, the mode without TLS. NLA stays optional and any certificate is accepted |
+| `-single-auth-attempt` | false | Stop version probes, TLS fallback and automatic reconnects if NLA fails after sending credentials, to avoid account lockouts |
 
 ## Display
 

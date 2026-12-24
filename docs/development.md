@@ -632,9 +632,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   [command line](../client/main_test.go) becomes arguments and options,
   the display count before allocation, the profiles, the log file, the
   profiling server's Host check and the exit status of runs that stop
-  before a session. They also check that `-require-nla` and
-  `-require-tls` set [their options](../client/security_test.go) from the
-  command line and from a profile, and that SIGINT
+  before a session. They also check that `-require-nla`, `-require-tls`
+  and `-single-auth-attempt` set [their options](../client/security_test.go)
+  from the command line and from a profile, and that SIGINT
   [ends a session](../client/interrupt_unix_test.go) in the terminal and in
   the web viewer with its closing lines.
 - [Statistics cases](../scripts/mutants/stats-tests.json) check the bytes

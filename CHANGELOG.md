@@ -951,6 +951,11 @@
   (converting 32-bit wire BGRX to opaque RGBA instead of leaving red/blue
   swapped and raw alpha unchanged), and reject truncated or oversized
   payloads.
+- Added the `-single-auth-attempt` switch (and `single-auth-attempt`
+  profile option) to wire `Options.SingleAuthAttempt` in the CLI, stopping
+  TLS/CredSSP version probes, TLS fallback and automatic reconnects once
+  NLA has sent credentials so a server that drops the socket cannot
+  trigger repeated failed logons and lock out an account.
 
 ## Inherited upstream history
 

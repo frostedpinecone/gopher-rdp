@@ -13,7 +13,7 @@ server and by default falls back to older modes: from NLA to TLS alone,
 where the password goes to a server whose certificate nobody checked,
 and from there to Standard RDP Security.
 
-Two switches stop that, on the command line or as a line in a profile.
+Three switches tighten that, on the command line or as a line in a profile.
 They apply to every connection of the run, including the connection
 form, Retry and automatic reconnects.
 
@@ -21,6 +21,7 @@ form, Retry and automatic reconnects.
 | --- | --- |
 | `-require-nla` | Refuses a server that does not select NLA. The password is sent only through CredSSP, and a failed sign-in is not tried again with TLS alone. |
 | `-require-tls` | Refuses a server that selects Standard RDP Security. NLA stays optional, so the password can still go to an unchecked certificate. |
+| `-single-auth-attempt` | Stops TLS/CredSSP version probes, TLS fallback and automatic reconnects once NLA has sent credentials, so a server that drops the socket instead of returning an error code cannot trigger repeated failed logons and lock out an account. |
 
 A run that meets such a server stops with an error such as
 `server did not select NLA` or `TLS is required` and does not go on in

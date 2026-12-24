@@ -772,32 +772,32 @@
     "file": "client/main.go",
     "package": "./client",
     "run": "^TestRequireSecurity$",
-    "old": "RequireNLA: f.requireNLA,",
-    "new": "RequireNLA: false && f.requireNLA,"
+    "old": "RequireNLA:        f.requireNLA,",
+    "new": "RequireNLA:        false && f.requireNLA,"
   },
   {
     "name": "Ignore -require-tls",
     "file": "client/main.go",
     "package": "./client",
     "run": "^TestRequireSecurity$",
-    "old": "RequireTLS: f.requireTLS,",
-    "new": "RequireTLS: false && f.requireTLS,"
+    "old": "RequireTLS:        f.requireTLS,",
+    "new": "RequireTLS:        false && f.requireTLS,"
   },
   {
     "name": "Require NLA whenever TLS is required",
     "file": "client/main.go",
     "package": "./client",
     "run": "^TestRequireSecurity$",
-    "old": "RequireNLA: f.requireNLA,",
-    "new": "RequireNLA: f.requireNLA || f.requireTLS,"
+    "old": "RequireNLA:        f.requireNLA,",
+    "new": "RequireNLA:        f.requireNLA || f.requireTLS,"
   },
   {
     "name": "Require TLS whenever NLA is required",
     "file": "client/main.go",
     "package": "./client",
     "run": "^TestRequireSecurity$",
-    "old": "RequireTLS: f.requireTLS,",
-    "new": "RequireTLS: f.requireTLS || f.requireNLA,"
+    "old": "RequireTLS:        f.requireTLS,",
+    "new": "RequireTLS:        f.requireTLS || f.requireNLA,"
   },
   {
     "name": "Read a profile's require-nla as a flag with a value",
@@ -814,6 +814,22 @@
     "run": "^TestRequireSecurity$",
     "old": "\"require-nla\": true, \"require-tls\": true,",
     "new": "\"require-nla\": true,"
+  },
+  {
+    "name": "Ignore -single-auth-attempt",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestRequireSecurity$|^TestRunSingleAuthAttempt$",
+    "old": "SingleAuthAttempt: f.singleAuthAttempt,",
+    "new": "SingleAuthAttempt: false && f.singleAuthAttempt,"
+  },
+  {
+    "name": "Read a profile's single-auth-attempt as a flag with a value",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestRequireSecurity$",
+    "old": "\t\"single-auth-attempt\": true,\n",
+    "new": ""
   },
   {
     "name": "Go on in the terminal after a stop signal",

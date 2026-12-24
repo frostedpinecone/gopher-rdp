@@ -523,6 +523,7 @@ var isBareBoolFlag = map[string]bool{
 	"no-clipboard": true, "admin": true,
 	"no-gfx": true, "no-avc": true, "camera": true, "exit-on-disconnect": true,
 	"require-nla": true, "require-tls": true,
+	"single-auth-attempt": true,
 }
 
 // configSource is the config file a run read: its path as given and
@@ -608,9 +609,9 @@ const profilingAddr = "localhost:6060"
 
 // cliFlags holds the parsed command line.
 type cliFlags struct {
-	host, user, pass, domain, cookie string
-	port                             int
-	requireNLA, requireTLS           bool
+	host, user, pass, domain, cookie          string
+	port                                      int
+	requireNLA, requireTLS, singleAuthAttempt bool
 
 	displays                  displayFlag
 	depth                     int
@@ -666,6 +667,7 @@ func (f *cliFlags) defineConnection(fs *flag.FlagSet) {
 	fs.StringVar(&f.cookie, "cookie", "", "Routing cookie")
 	fs.BoolVar(&f.requireNLA, "require-nla", false, "Refuse to connect without NLA, so that the password is sent only through CredSSP")
 	fs.BoolVar(&f.requireTLS, "require-tls", false, "Refuse Standard RDP Security, the mode without TLS")
+	fs.BoolVar(&f.singleAuthAttempt, "single-auth-attempt", false, "Stop retrying after NLA sends credentials, to avoid account lockouts")
 	fs.BoolVar(&f.admin, "admin", false, "Connect to the console (admin) session")
 	fs.IntVar(&f.heartbeat, "heartbeat", 10, "Heartbeat timeout in seconds, 0 to disable (default 10)")
 	fs.BoolVar(&f.autoReconnect, "auto-reconnect", true, "Enable automatic reconnection (default true)")
@@ -1093,9 +1095,10 @@ func buildOptions(f *cliFlags, logger *slog.Logger) (*rdp.Options, []rdp.Monitor
 		Password: f.pass,
 		Domain:   f.domain,
 		// The viewers copy the options for a form, a Retry and a new
-		// layout, so every connection of the run keeps these two.
-		RequireNLA: f.requireNLA,
-		RequireTLS: f.requireTLS,
+		// layout, so every connection of the run keeps these controls.
+		RequireNLA:        f.requireNLA,
+		RequireTLS:        f.requireTLS,
+		SingleAuthAttempt: f.singleAuthAttempt,
 		// Until a viewer knows the monitor sizes, the desktop is the
 		// default monitor's size.
 		Width:                1600,
