@@ -945,6 +945,12 @@
   Control or Font Map, using a separate 1,024-PDU virtual channel ceiling
   instead so servers that open several channels before Font Map do not
   fail setup.
+- Set Surface Bits and Stream Surface Bits now skip the optional 24-byte
+  extended bitmap header when `EX_COMPRESSED_BITMAP_HEADER_PRESENT` is
+  set, convert uncompressed pixels according to their declared color depth
+  (converting 32-bit wire BGRX to opaque RGBA instead of leaving red/blue
+  swapped and raw alpha unchanged), and reject truncated or oversized
+  payloads.
 
 ## Inherited upstream history
 

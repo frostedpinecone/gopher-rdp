@@ -494,6 +494,11 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   among them the [top-down copy of one rectangle](../framebuffer_test.go).
   [FuzzBitmapRects](../client_bitmap_fuzz_test.go) checks that a bitmap
   changes nothing outside its destination.
+- [Surface command cases](../scripts/mutants/client-surface-tests.json)
+  check [Set and Stream Surface Bits](../client_surface_test.go): skipping
+  the optional 24-byte extended bitmap header, acknowledging trailing
+  frame markers, converting uncompressed 32-bit BGRX and lower color
+  depths to opaque RGBA, paletted 8-bit delivery, and NSCodec opacity.
 - [Input and resize cases](../scripts/mutants/client-input-tests.json)
   check how mouse, wheel and refresh positions are clamped, the wheel's
   events of one click each and their limit, the requested

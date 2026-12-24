@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"time"
 
@@ -178,6 +179,9 @@ func uncompressedRows(dst []byte, w, h, bpp int, data []byte) ([]byte, error) {
 	size := bppToBytes(bpp)
 	row := w * size
 	if row <= 0 || h <= 0 {
+		return nil, fmt.Errorf("%w: %dx%d at %d bpp", errBitmapFormat, w, h, bpp)
+	}
+	if (row+3)&^3 > math.MaxInt/h {
 		return nil, fmt.Errorf("%w: %dx%d at %d bpp", errBitmapFormat, w, h, bpp)
 	}
 	stride := row

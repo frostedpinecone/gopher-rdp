@@ -10,14 +10,36 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/util"
 )
 
-// handleSurfaceCommands parses surface command PDUs (frame markers) and
-// sends frame acknowledge responses. The server uses frame markers to track
-// rendering progress; the client must acknowledge them when advertising
-// CAPSTYPE_FRAME_ACKNOWLEDGE.
-//
-// Surface command format: cmdType(2 LE) + cmdData...
-// Frame marker:  cmdType=0x0004, frameAction(2 LE) + frameId(4 LE)
-// frameAction: 0x0000=BEGIN, 0x0001=END
+// Surface command types (MS-RDPBCGR 2.2.9.1.2.1.10.1).
+const (
+	// surfCmdSetBits draws a bitmap rectangle onto the desktop surface.
+	surfCmdSetBits uint16 = 0x0001
+	// surfCmdFrameMark marks the start or end of a server frame.
+	surfCmdFrameMark uint16 = 0x0004
+	// surfCmdStreamBits streams bitmap rectangles onto the desktop surface.
+	surfCmdStreamBits uint16 = 0x0006
+)
+
+// TS_BITMAP_DATA_EX header sizes, flags and codec IDs (MS-RDPBCGR 2.2.9.2.1.1).
+const (
+	// surfBitsFixedSize is destRect (8) plus fixed TS_BITMAP_DATA_EX (12).
+	surfBitsFixedSize = 20
+	// surfExHeaderSize is the optional TS_COMPRESSED_BITMAP_HEADER_EX size.
+	surfExHeaderSize = 24
+	// surfFlagExHeader marks that TS_COMPRESSED_BITMAP_HEADER_EX is present.
+	surfFlagExHeader byte = 0x01
+	// surfFrameEnd marks the end of a surface frame (MS-RDPBCGR 2.2.9.2.3).
+	surfFrameEnd uint16 = 0x0001
+	// surfCodecNone identifies uncompressed pixel data in wire format.
+	surfCodecNone byte = 0x00
+	// surfCodecNSCodec identifies NSCodec-compressed pixel data.
+	surfCodecNSCodec byte = 0x01
+)
+
+// handleSurfaceCommands parses surface command PDUs (frame markers and
+// surface bits) and sends frame acknowledge responses. The server uses
+// frame markers to track rendering progress; the client must acknowledge
+// them when advertising CAPSTYPE_FRAME_ACKNOWLEDGE.
 func (c *Client) handleSurfaceCommands(data []byte) {
 	off := 0
 	for off+2 <= len(data) {
@@ -25,50 +47,22 @@ func (c *Client) handleSurfaceCommands(data []byte) {
 		off += 2
 		c.logFp.LogAttrs(context.Background(), slog.LevelDebug, "surface cmd", util.Hex4("type", cmdType))
 		switch cmdType {
-		case 0x0004: // CMDTYPE_FRAME_MARKER
+		case surfCmdFrameMark:
 			if off+6 > len(data) {
 				return
 			}
 			frameAction := binary.LittleEndian.Uint16(data[off : off+2])
 			frameID := binary.LittleEndian.Uint32(data[off+2 : off+6])
 			off += 6
-			if frameAction == 0x0001 { // FRAME_END
+			if frameAction == surfFrameEnd {
 				c.sendFrameAcknowledge(frameID)
 			}
-		case 0x0001, 0x0006: // CMDTYPE_SET_SURFACE_BITS, CMDTYPE_STREAM_SURFACE_BITS
-			// TS_SURFCMD_SET_SURF_BITS / TS_SURFCMD_STREAM_SURF_BITS (MS-RDPBCGR 2.2.9.2.1):
-			//   destLeft(2) + destTop(2) + destRight(2) + destBottom(2)
-			// followed immediately by TS_BITMAP_DATA_EX (MS-RDPBCGR 2.2.9.2.3):
-			//   bpp(1) + flags(1) + reserved(1) + codecID(1) + width(2) + height(2) + bitmapDataLength(4)
-			// Total header: 8 + 12 = 20 bytes minimum
-			if off+20 > len(data) {
-				c.logFp.LogAttrs(context.Background(), slog.LevelWarn, "surface bits: header truncated", slog.Int("off", off), slog.Int("need", off+20), slog.Int("have", len(data)))
+		case surfCmdSetBits, surfCmdStreamBits:
+			nextOff, ok := c.dispatchSurfaceBits(data, off)
+			if !ok {
 				return
 			}
-			destLeft := int(binary.LittleEndian.Uint16(data[off : off+2]))
-			destTop := int(binary.LittleEndian.Uint16(data[off+2 : off+4]))
-			// off+4: destRight(2), off+6: destBottom(2) — not needed, dimensions from TS_BITMAP_DATA_EX
-
-			// TS_BITMAP_DATA_EX starts at off+8
-			// bpp := data[off+8]
-			// flags := data[off+9]
-			// reserved := data[off+10]
-			codecID := data[off+11]
-			width := int(binary.LittleEndian.Uint16(data[off+12 : off+14]))
-			height := int(binary.LittleEndian.Uint16(data[off+14 : off+16]))
-			bitmapDataLength := int(binary.LittleEndian.Uint32(data[off+16 : off+20]))
-			payloadStart := off + 20
-			if payloadStart+bitmapDataLength > len(data) {
-				c.logFp.LogAttrs(context.Background(), slog.LevelWarn, "surface bits: payload truncated", slog.Int("off", off), slog.Int("bitmapDataLen", bitmapDataLength), slog.Int("totalLen", len(data)))
-				return
-			}
-			payload := data[payloadStart : payloadStart+bitmapDataLength]
-
-			c.logFp.LogAttrs(context.Background(), slog.LevelDebug, "surface bits", util.Hex2("codecID", codecID), slog.Int("width", width), slog.Int("height", height), slog.Int("x", destLeft), slog.Int("y", destTop), slog.Int("bytes", bitmapDataLength))
-			c.handleSurfaceBits(destLeft, destTop, codecID, width, height, payload)
-
-			// Advance past the entire command: dest rect(8) + TS_BITMAP_DATA_EX header(12) + bitmapData
-			off = payloadStart + bitmapDataLength
+			off = nextOff
 		default:
 			// Unknown surface command — can't determine length, stop parsing.
 			return
@@ -76,14 +70,58 @@ func (c *Client) handleSurfaceCommands(data []byte) {
 	}
 }
 
-// handleSurfaceBits decodes a codec-compressed bitmap and writes it to
-// the framebuffer. It sends the decoded buffer to the display directly,
-// avoiding the second copy that emitDirtyRect makes.
-func (c *Client) handleSurfaceBits(destLeft, destTop int, codecID byte, width, height int, payload []byte) {
-	c.logFp.LogAttrs(context.Background(), slog.LevelDebug, "surface bits", util.Hex2("codecID", codecID), slog.Int("width", width), slog.Int("height", height), slog.Int("x", destLeft), slog.Int("y", destTop), slog.Int("bytes", len(payload)))
+// dispatchSurfaceBits parses one Set Surface Bits or Stream Surface Bits
+// command starting at off, dispatches its bitmap, and returns the offset
+// of the next command.
+func (c *Client) dispatchSurfaceBits(data []byte, off int) (int, bool) {
+	// TS_SURFCMD_SET_SURF_BITS / TS_SURFCMD_STREAM_SURF_BITS (MS-RDPBCGR 2.2.9.2.1):
+	//   destLeft(2) + destTop(2) + destRight(2) + destBottom(2)
+	// followed immediately by TS_BITMAP_DATA_EX (MS-RDPBCGR 2.2.9.2.1.1):
+	//   bpp(1) + flags(1) + reserved(1) + codecID(1) + width(2) + height(2) +
+	//   bitmapDataLength(4) + [exBitmapDataHeader(24)] + bitmapData
+	if off+surfBitsFixedSize > len(data) {
+		c.logFp.LogAttrs(context.Background(), slog.LevelWarn, "surface bits: header truncated",
+			slog.Int("off", off), slog.Int("need", off+surfBitsFixedSize), slog.Int("have", len(data)))
+		return 0, false
+	}
+	destLeft := int(binary.LittleEndian.Uint16(data[off : off+2]))
+	destTop := int(binary.LittleEndian.Uint16(data[off+2 : off+4]))
+	bpp := int(data[off+8])
+	flags := data[off+9]
+	codecID := data[off+11]
+	width := int(binary.LittleEndian.Uint16(data[off+12 : off+14]))
+	height := int(binary.LittleEndian.Uint16(data[off+14 : off+16]))
+	bitmapDataLen := binary.LittleEndian.Uint32(data[off+16 : off+20])
+
+	payloadStart := off + surfBitsFixedSize
+	if flags&surfFlagExHeader != 0 {
+		payloadStart += surfExHeaderSize
+	}
+	if payloadStart > len(data) || int64(bitmapDataLen) > int64(len(data)-payloadStart) {
+		c.logFp.LogAttrs(context.Background(), slog.LevelWarn, "surface bits: payload truncated",
+			slog.Int("off", off), slog.Uint64("bitmapDataLen", uint64(bitmapDataLen)), slog.Int("totalLen", len(data)))
+		return 0, false
+	}
+	payloadEnd := payloadStart + int(bitmapDataLen)
+	payload := data[payloadStart:payloadEnd]
+
+	c.logFp.LogAttrs(context.Background(), slog.LevelDebug, "surface bits",
+		util.Hex2("codecID", codecID), slog.Int("bpp", bpp),
+		slog.Int("width", width), slog.Int("height", height),
+		slog.Int("x", destLeft), slog.Int("y", destTop), slog.Int("bytes", len(payload)))
+	c.handleSurfaceBits(destLeft, destTop, bpp, codecID, width, height, payload)
+	return payloadEnd, true
+}
+
+// handleSurfaceBits decodes a surface bitmap, writes it to the
+// framebuffer, and delivers it to the bitmap callback. Uncompressed 32 bpp
+// wire pixels (BGRX) are converted to opaque RGBA; other depths follow
+// [Client.drawBitmap].
+func (c *Client) handleSurfaceBits(destLeft, destTop, bpp int, codecID byte, width, height int, payload []byte) {
 	var data []byte
+	outBpp := 32
 	switch codecID {
-	case 0x01: // NSCodec
+	case surfCodecNSCodec:
 		var err error
 		c.decompBuf, c.nscodecBuf, err = nscodec.Decompress(c.decompBuf, c.nscodecBuf, width, height, payload, c.logFp)
 		if err != nil {
@@ -96,8 +134,15 @@ func (c *Client) handleSurfaceBits(destLeft, destTop int, codecID byte, width, h
 			c.decompBuf[i] = 0xFF
 		}
 		data = c.decompBuf
-	case 0x00: // Uncompressed
-		data = payload
+	case surfCodecNone:
+		pixels, err := uncompressedRows(c.decompBuf, width, height, bpp, payload)
+		if err != nil {
+			c.logFp.LogAttrs(context.Background(), slog.LevelError, "uncompressed surface bits invalid", slog.Any("err", err))
+			return
+		}
+		c.decompBuf = pixels
+		data = pixels
+		outBpp = bpp
 	default:
 		c.logFp.LogAttrs(context.Background(), slog.LevelWarn, "unsupported surface codec", util.Hex2("codecID", codecID))
 		return
@@ -105,12 +150,14 @@ func (c *Client) handleSurfaceBits(destLeft, destTop int, codecID byte, width, h
 
 	c.stats.drew = true
 	if c.framebuf != nil {
-		c.framebuf.WriteRect(destLeft, destTop, width, height, data)
+		c.framebuf.WriteRectBpp(destLeft, destTop, width, height, outBpp, width, data)
 	}
-	if fn := loadCallback(c, &c.onBitmap); fn != nil {
+	if outBpp == 8 && c.framebuf != nil {
+		c.emitDirtyRect(destLeft, destTop, width, height)
+	} else if fn := loadCallback(c, &c.onBitmap); fn != nil {
 		fn(&BitmapUpdate{
 			X: destLeft, Y: destTop, Width: width, Height: height,
-			BitsPerPixel: 32,
+			BitsPerPixel: outBpp,
 			Data:         data,
 		})
 	}

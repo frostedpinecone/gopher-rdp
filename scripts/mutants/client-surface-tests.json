@@ -1,0 +1,58 @@
+[
+  {
+    "name": "Do not skip the optional 24-byte extended bitmap header",
+    "file": "surface.go",
+    "package": ".",
+    "run": "^TestSurfaceBitsExtendedHeader$",
+    "old": "\tif flags&surfFlagExHeader != 0 {\n\t\tpayloadStart += surfExHeaderSize\n\t}",
+    "new": "\tif false && flags&surfFlagExHeader != 0 {\n\t\tpayloadStart += surfExHeaderSize\n\t}"
+  },
+  {
+    "name": "Ignore Stream Surface Bits commands",
+    "file": "surface.go",
+    "package": ".",
+    "run": "^TestSurfaceBitsExtendedHeader$|^TestSurfaceBitsUncompressedFormats$",
+    "old": "\t\tcase surfCmdSetBits, surfCmdStreamBits:",
+    "new": "\t\tcase surfCmdSetBits:"
+  },
+  {
+    "name": "Skip frame end acknowledgment",
+    "file": "surface.go",
+    "package": ".",
+    "run": "^TestSurfaceBitsExtendedHeader$",
+    "old": "\t\t\tif frameAction == surfFrameEnd {\n\t\t\t\tc.sendFrameAcknowledge(frameID)\n\t\t\t}",
+    "new": "\t\t\tif false && frameAction == surfFrameEnd {\n\t\t\t\tc.sendFrameAcknowledge(frameID)\n\t\t\t}"
+  },
+  {
+    "name": "Copy uncompressed surface bits without BGRX conversion or opacity",
+    "file": "surface.go",
+    "package": ".",
+    "run": "^TestSurfaceBitsUncompressedFormats$",
+    "old": "\tcase surfCodecNone:\n\t\tpixels, err := uncompressedRows(c.decompBuf, width, height, bpp, payload)\n\t\tif err != nil {\n\t\t\tc.logFp.LogAttrs(context.Background(), slog.LevelError, \"uncompressed surface bits invalid\", slog.Any(\"err\", err))\n\t\t\treturn\n\t\t}\n\t\tc.decompBuf = pixels\n\t\tdata = pixels\n\t\toutBpp = bpp",
+    "new": "\tcase surfCodecNone:\n\t\t_, _ = uncompressedRows(nil, 0, 0, 0, nil)\n\t\t_ = bpp\n\t\tdata = payload"
+  },
+  {
+    "name": "Treat all uncompressed surface bits as 32 bpp in framebuffer and callback",
+    "file": "surface.go",
+    "package": ".",
+    "run": "^TestSurfaceBitsUncompressedFormats$",
+    "old": "\t\toutBpp = bpp",
+    "new": "\t\t_ = bpp"
+  },
+  {
+    "name": "Do not emit dirty rect for 8 bpp surface bits",
+    "file": "surface.go",
+    "package": ".",
+    "run": "^TestSurfaceBitsUncompressedFormats$",
+    "old": "\tif outBpp == 8 && c.framebuf != nil {\n\t\tc.emitDirtyRect(destLeft, destTop, width, height)\n\t} else if fn := loadCallback(c, &c.onBitmap); fn != nil {",
+    "new": "\tif false && outBpp == 8 && c.framebuf != nil {\n\t\tc.emitDirtyRect(destLeft, destTop, width, height)\n\t} else if fn := loadCallback(c, &c.onBitmap); fn != nil {"
+  },
+  {
+    "name": "Leave NSCodec alpha unforced",
+    "file": "surface.go",
+    "package": ".",
+    "run": "^TestSurfaceBitsUncompressedFormats$",
+    "old": "\t\tfor i := 3; i < len(c.decompBuf); i += 4 {\n\t\t\tc.decompBuf[i] = 0xFF\n\t\t}",
+    "new": "\t\tfor i := 3; i < 0 && i < len(c.decompBuf); i += 4 {\n\t\t\tc.decompBuf[i] = 0xFF\n\t\t}"
+  }
+]
