@@ -1,0 +1,82 @@
+[
+  {
+    "name": "Send desktop GUI input synchronously on the caller goroutine",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestGameInputDoesNotBlockOnStalledSocket$",
+    "old": "\t\tinput:        inputQ,",
+    "new": "\t\tinput:        clientSink{client, logger},"
+  },
+  {
+    "name": "Do not coalesce adjacent mouse moves",
+    "file": "display/gui/input_queue.go",
+    "package": "./display/gui",
+    "run": "^TestInputQueueOrderAndCoalescing$",
+    "old": "\tif e.isMouseMove() && prev.isMouseMove() {",
+    "new": "\tif false && e.isMouseMove() && prev.isMouseMove() {"
+  },
+  {
+    "name": "Do not coalesce adjacent resizes",
+    "file": "display/gui/input_queue.go",
+    "package": "./display/gui",
+    "run": "^TestInputQueueOrderAndCoalescing$",
+    "old": "\treturn e.kind == inputKindResize && prev.kind == inputKindResize",
+    "new": "\treturn false && e.kind == inputKindResize && prev.kind == inputKindResize"
+  },
+  {
+    "name": "Coalesce mouse button events as moves",
+    "file": "display/gui/input_queue.go",
+    "package": "./display/gui",
+    "run": "^TestInputQueueOrderAndCoalescing$",
+    "old": "\treturn e.kind == inputKindMouse && e.flags == pdu.PtrFlagsMove",
+    "new": "\treturn e.kind == inputKindMouse && (e.flags == pdu.PtrFlagsMove || true)"
+  },
+  {
+    "name": "Allow the input queue to grow past inputQueueLimit",
+    "file": "display/gui/input_queue.go",
+    "package": "./display/gui",
+    "run": "^TestInputQueueBoundedDrop$",
+    "old": "\t} else if n < inputQueueLimit {",
+    "new": "\t} else if n >= 0 {"
+  },
+  {
+    "name": "Leave queued input intact on clear",
+    "file": "display/gui/input_queue.go",
+    "package": "./display/gui",
+    "run": "^TestInputQueueClearAndStaleConnection$",
+    "old": "\tclear(q.events)\n\tq.events = q.events[:0]",
+    "new": "\t_ = q.events"
+  },
+  {
+    "name": "Deliver events queued for an ended connection",
+    "file": "display/gui/input_queue.go",
+    "package": "./display/gui",
+    "run": "^TestInputQueueClearAndStaleConnection$",
+    "old": "\t\tif closedChan(ev.done) {\n\t\t\tcontinue\n\t\t}",
+    "new": "\t\tif false && closedChan(ev.done) {\n\t\t\tcontinue\n\t\t}"
+  },
+  {
+    "name": "Accept new events after close",
+    "file": "display/gui/input_queue.go",
+    "package": "./display/gui",
+    "run": "^TestInputQueueCloseAndSessionDone$",
+    "old": "\tif q.closed {\n\t\tq.mu.Unlock()\n\t\treturn\n\t}",
+    "new": "\tif false && q.closed {\n\t\tq.mu.Unlock()\n\t\treturn\n\t}"
+  },
+  {
+    "name": "Keep the input worker running after sessionDone closes",
+    "file": "display/gui/input_queue.go",
+    "package": "./display/gui",
+    "run": "^TestInputQueueCloseAndSessionDone$",
+    "old": "\t\tcase <-q.sessionDone:\n\t\t\treturn inputEvent{}, false",
+    "new": "\t\tcase <-make(chan struct{}):\n\t\t\treturn inputEvent{}, false"
+  },
+  {
+    "name": "Leave queued input across OnReconnecting",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestGameClearInputOnReconnecting$",
+    "old": "\t\tg.clearInput()\n\t\tg.dialog.reconnecting(time.Now())",
+    "new": "\t\tg.dialog.reconnecting(time.Now())"
+  }
+]

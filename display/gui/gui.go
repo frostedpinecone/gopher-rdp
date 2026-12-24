@@ -191,7 +191,8 @@ func DPR() float64 {
 // game implements ebiten.Game for the RDP viewer.
 type game struct {
 	client       *rdp.Client
-	input        inputSink     // the client, or a recorder in tests
+	input        inputSink     // the client's queue, or a recorder in tests
+	inputQueue   *inputQueue   // nil when a test builds game directly
 	grab         *keyboardGrab // holds the keyboard while focused; nil when off
 	log          *slog.Logger
 	keyboardMode rdp.KeyboardMode
@@ -280,9 +281,11 @@ func newGame(client *rdp.Client, opts *rdp.Options, width, height int) *game {
 
 	screen := ebiten.NewImage(width, height)
 	screen.Fill(color.NRGBA{0, 0, 0, 0xFF}) // opaque black — prevents desktop bleed-through
+	inputQ := newClientInputQueue(client, logger)
 	g := &game{
 		client:       client,
-		input:        clientSink{client, logger},
+		input:        inputQ,
+		inputQueue:   inputQ,
 		grab:         newKeyboardGrab(opts.GrabKeyboard, logger),
 		log:          logger,
 		keyboardMode: opts.KeyboardMode,
@@ -458,6 +461,7 @@ func (g *game) registerSession() {
 	prevDisconnect := g.client.GetOnDisconnect()
 	g.client.OnDisconnect(func(err error) {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "RDP disconnected", slog.Any("error", err))
+		g.clearInput()
 		g.dialog.ended(err, time.Now())
 		if prevDisconnect != nil {
 			prevDisconnect(err)
@@ -466,6 +470,7 @@ func (g *game) registerSession() {
 	prevReconnecting := g.client.GetOnReconnecting()
 	g.client.OnReconnecting(func() {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "RDP reconnecting")
+		g.clearInput()
 		g.dialog.reconnecting(time.Now())
 		if prevReconnecting != nil {
 			prevReconnecting()
@@ -681,9 +686,24 @@ func (g *game) Update() error {
 	return nil
 }
 
+// clearInput discards queued input that has not started writing yet.
+func (g *game) clearInput() {
+	if g.inputQueue != nil {
+		g.inputQueue.clear()
+	}
+}
+
+// closeInput stops accepting new input and releases the queue's worker.
+func (g *game) closeInput() {
+	if g.inputQueue != nil {
+		g.inputQueue.close()
+	}
+}
+
 // disconnect ends the session, or the retry that is to replace it, for the
 // shortcut.
 func (g *game) disconnect() {
+	g.closeInput()
 	if g.window == nil || !g.window.retries.cancel(display.ErrDisconnectShortcut) {
 		_ = g.client.CloseWithCause(display.ErrDisconnectShortcut)
 	}

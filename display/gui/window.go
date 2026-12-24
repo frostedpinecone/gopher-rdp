@@ -210,6 +210,10 @@ func (w *sessionWindow) retry() {
 		select {
 		case w.results <- r:
 		case <-w.closed:
+			if r.session != nil {
+				r.session.closeInput()
+				r.session.sound.close()
+			}
 		}
 	}()
 }
@@ -220,6 +224,7 @@ func (w *sessionWindow) receive(r connectResult) {
 	switch {
 	case !w.retries.finish(r.client):
 		if r.session != nil {
+			r.session.closeInput()
 			r.session.sound.close()
 		}
 	case r.err != nil:
@@ -233,6 +238,7 @@ func (w *sessionWindow) receive(r connectResult) {
 
 // close closes the last client that retry created.
 func (w *sessionWindow) close() {
+	w.closeInput()
 	close(w.closed)
 	w.logError("RDP close failed", w.retries.close())
 }
@@ -242,5 +248,6 @@ func (w *sessionWindow) close() {
 func (g *game) takeOver(old *game) {
 	g.grab = old.grab
 	g.view = old.view
+	old.closeInput()
 	old.sound.close()
 }

@@ -934,6 +934,12 @@
   the password is sent only through CredSSP. With the second it refuses
   Standard RDP Security. Until now only a program using the library could
   ask for either, and the CLI always accepted a weaker mode.
+- The single-window desktop viewer now sends keyboard, mouse and resize
+  input through a bounded background queue instead of writing directly on
+  Ebitengine's UI loop. Adjacent pointer moves and resizes coalesce while
+  writes back up, stale queued input is dropped on disconnect or
+  reconnect, and a stalled network write no longer freezes the window,
+  Right Ctrl+F4 or closing it.
 
 ## Inherited upstream history
 

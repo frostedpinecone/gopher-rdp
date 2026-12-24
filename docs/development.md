@@ -419,6 +419,12 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   lengths, the child windows' log file and log groups, audio
   conversion, and the [single window's state](../display/gui/session_state_test.go)
   when its session ends before it attaches. Add `-tags gui` to `go test`.
+- [GUI input queue cases](../scripts/mutants/gui-input-queue-tests.json)
+  check the single-window viewer's [asynchronous input queue](../display/gui/input_queue_test.go):
+  non-blocking input on a stalled socket, ordering and coalescing of
+  adjacent pointer moves and resizes, bounded drops, clearing on
+  reconnect, skipping stale-connection events, and worker shutdown on
+  close and `SessionDone`. Run the list with `GOFLAGS=-tags=gui`.
 - [GUI window cases](../scripts/mutants/gui-window-tests.json) check bitmap
   placement and clipping, key and mouse flags, drags past the window's
   edge, surrogate pairs and shortcuts in Unicode mode, the order of
