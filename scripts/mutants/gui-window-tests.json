@@ -397,7 +397,7 @@
     "package": "./display/gui",
     "run": "^TestKeyboardGrabWindow$",
     "old": "if disconnectPressed() {",
-    "new": "if !g.disconnected.Load() && disconnectPressed() {"
+    "new": "if !inDialog && disconnectPressed() {"
   },
   {
     "name": "Exit on plain F12 while the child overlay is visible",
@@ -405,7 +405,7 @@
     "package": "./display/gui",
     "run": "^TestChildKeyboardGrabWindow$",
     "old": "if disconnectPressed() {",
-    "new": "if disconnectPressed() || (g.disconnected.Load() && inpututil.IsKeyJustPressed(ebiten.KeyF12)) {"
+    "new": "if disconnectPressed() || (inDialog && inpututil.IsKeyJustPressed(ebiten.KeyF12)) {"
   },
   {
     "name": "Ignore the disconnect shortcut after connecting through the form",
@@ -692,8 +692,8 @@
     "file": "display/gui/child.go",
     "package": "./display/gui",
     "run": "^TestChildPointerCacheWindow$",
-    "old": "\t\tif i := int(le.Uint16(payload[1:3])); i < len(g.cursorCache) {\n",
-    "new": "\t\tif i := int(le.Uint16(payload[1:3])); true {\n"
+    "old": "cursorCache [caps.PointerCacheSize]*cursor",
+    "new": "cursorCache [caps.PointerCacheSize+1]*cursor"
   },
   {
     "name": "Show a newly attached viewer black",
