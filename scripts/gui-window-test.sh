@@ -2,13 +2,14 @@
 # File:          gui-window-test.sh
 # Repository:    gopher-rdp
 # Path:          scripts/gui-window-test.sh
-# Last changed:  2026-12-19
+# Last changed:  2026-12-24
 # Summary:       Run the desktop viewer's window tests on a private Xvfb display.
 #
 # Description:
-#   Runs the window tests (Test...Window) in ./display/gui with the gui build tag under
-#   xvfb-run. They open a child viewer, a session viewer and the connection form on that
-#   private X display, draw into them, and send key, mouse and resize events with xdotool.
+#   Runs the window tests (Test...Window) in ./display/gui and ./client with the gui build
+#   tag under xvfb-run. They open a child viewer, a session viewer and the connection form on
+#   that private X display, draw into them, and send key, mouse and resize events with xdotool.
+#   The ones in ./client run the program itself with -gui and stop it with a signal.
 #   The form test's connection attempts go to a stand-in that never opens a network
 #   connection. With GOPHER_RDP_XRDP=1, as `just test-xrdp` sets, the TestXrdp...Window
 #   tests connect the viewer to xrdp containers on loopback, and their clipboard checks
@@ -30,7 +31,7 @@ Usage: scripts/gui-window-test.sh [go test flags...]
        scripts/gui-window-test.sh --exec TEST_BINARY [arguments...]
 
 Run the desktop viewer's window tests (the Test...Window tests in
-./display/gui) on a private Xvfb display. Extra flags, such as -v or
+./display/gui and ./client) on a private Xvfb display. Extra flags, such as -v or
 -race, go to go test. With --exec, run the supplied test binary in
 the current directory on the same kind of private display.
 
@@ -52,7 +53,8 @@ case "${1:-}" in
 	;;
 *)
 	cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
-	set -- go test -count=1 -tags gui -run '^Test[A-Za-z]*Window$' "$@" ./display/gui
+	# One package at a time: their windows share the display and its focus.
+	set -- go test -count=1 -p 1 -tags gui -run '^Test[A-Za-z]*Window$' "$@" ./display/gui ./client
 	;;
 esac
 

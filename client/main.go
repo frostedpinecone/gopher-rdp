@@ -14,14 +14,12 @@ import (
 	"net/http"
 	httppprof "net/http/pprof"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"runtime/pprof"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
@@ -1048,8 +1046,9 @@ func runClient(f *cliFlags, logger *slog.Logger) int {
 		cliLogf("Error: %v", err)
 		return 1
 	}
+	stop := watchStopSignals()
 	if webAddr != "" {
-		return serveWeb(webAddr, opts, monitors, logger, f)
+		return serveWeb(webAddr, opts, monitors, logger, f, stop)
 	}
 	if f.gui.set {
 		if err := applyGUISize(f, opts, monitors); err != nil {
@@ -1057,7 +1056,7 @@ func runClient(f *cliFlags, logger *slog.Logger) int {
 			return 1
 		}
 	}
-	return runSession(f, opts, monitors, logger, useForm)
+	return runSession(f, opts, monitors, logger, useForm, stop)
 }
 
 // buildOptions turns the flags into client options and the monitor
@@ -1211,11 +1210,12 @@ func checkModes(f *cliFlags, webAddr string) error {
 	return nil
 }
 
-// serveWeb runs the web viewer on addr until its session ends. With
-// several monitors the dispatcher connects when the first browser tab
-// does; with one, the connection waits for the browser's resolution. It
-// returns 1 if the last session could not start or was lost.
-func serveWeb(addr string, opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Logger, f *cliFlags) int {
+// serveWeb runs the web viewer on addr until its session ends or stop
+// asks the program to end. With several monitors the dispatcher connects
+// when the first browser tab does; with one, the connection waits for
+// the browser's resolution. It returns 1 if the last session could not
+// start or was lost.
+func serveWeb(addr string, opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Logger, f *cliFlags, stop *stopSignal) int {
 	addr = web.ListenAddr(addr)
 	token := rand.Text()
 	session := &sessionLog{done: make(chan struct{}), stats: f.stats}
@@ -1227,7 +1227,11 @@ func serveWeb(addr string, opts *rdp.Options, monitors []rdp.MonitorConfig, logg
 	}
 	srv := &http.Server{Addr: addr, Handler: web.WithSessionToken(handler, token), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
-		<-done
+		select {
+		case <-done:
+		case <-stop.done:
+			session.stop(stop.line(""))
+		}
 		if err := srv.Close(); err != nil {
 			cliLogf("Web server close failed: %v", err)
 		}
@@ -1236,7 +1240,7 @@ func serveWeb(addr string, opts *rdp.Options, monitors []rdp.MonitorConfig, logg
 		cliLogf("Web server error: %v", err)
 		return 1
 	}
-	session.end(session.cause(), "Disconnected (web viewer closed)")
+	session.end(session.cause(), stop.line("Disconnected (web viewer closed)"))
 	return session.exitCode()
 }
 
@@ -1338,9 +1342,11 @@ func shiftToPrimary(monitors []rdp.MonitorConfig) []rdp.MonitorConfig {
 }
 
 // runSession connects and runs the connection form, the desktop viewer
-// or, without -gui, a terminal session that ends on an interrupt or a
-// disconnect.
-func runSession(f *cliFlags, opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Logger, useForm bool) int {
+// or, without -gui, a terminal session. Each ends when stop asks the
+// program to end, the viewers also with their window and the terminal
+// session with a disconnect.
+func runSession(f *cliFlags, opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Logger, useForm bool, stop *stopSignal) int {
+	const windowClosed = "Disconnected by user (window closed)"
 	session := &sessionLog{done: make(chan struct{}), stats: f.stats}
 	if f.gui.set {
 		setH264Decoder(opts, logger)
@@ -1351,8 +1357,8 @@ func runSession(f *cliFlags, opts *rdp.Options, monitors []rdp.MonitorConfig, lo
 		client, err := runGUIForm(opts, int(opts.Width), int(opts.Height),
 			func(o *rdp.Options) (*rdp.Client, error) {
 				return connectClient(o, logger, false, session)
-			}, session)
-		return session.finishGUI(client, err)
+			}, session, stop.done)
+		return session.finishGUI(client, err, stop.line(windowClosed))
 	}
 	client, err := connectClient(opts, logger, !f.gui.set, session)
 	if err != nil {
@@ -1362,16 +1368,13 @@ func runSession(f *cliFlags, opts *rdp.Options, monitors []rdp.MonitorConfig, lo
 		if len(monitors) > 1 {
 			cliLogf("Multi-display GUI: %d monitors", len(monitors))
 		}
-		err := runGUI(client, opts, monitors, f.logOut, int(opts.Width), int(opts.Height), session)
-		return session.finishGUI(client, err)
+		err := runGUI(client, opts, monitors, f.logOut, int(opts.Width), int(opts.Height), session, stop.done)
+		return session.finishGUI(client, err, stop.line(windowClosed))
 	}
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(sigChan)
 	select {
-	case sig := <-sigChan:
+	case <-stop.done:
 		closeClient(client)
-		session.end(client.DisconnectCause(), fmt.Sprintf("Disconnected (%s)", sig))
+		session.end(client.DisconnectCause(), stop.line(""))
 	case <-session.done:
 		closeClient(client)
 	}

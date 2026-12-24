@@ -91,7 +91,9 @@ just test-gui
 
 The window tests open a child viewer window, a session viewer and the
 connection form on a private Xvfb display, draw into them and send key,
-mouse and resize events with xdotool. A plain `go test` skips them. They
+mouse and resize events with xdotool. Those of the [client](../client/interrupt_window_test.go)
+run the program itself with `-gui` and stop it with a signal. A plain
+`go test` skips them. They
 need `xvfb-run` with `--auto-display`, Xvfb, xauth, timeout, setxkbmap,
 xdotool, ImageMagick and libXfixes, which the pointer tests load to read
 the pointer X shows. The [launcher](../scripts/gui-window-test.sh)
@@ -432,7 +434,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   child's pointer cache, the single window's screen when it opens,
   after a reactivation and after reconnects at the same and another
   size, ordinary updates mixed with the graphics channel's, that an
-  ordinary update copies only the area it changed to the screen, and the
+  ordinary update copies only the area it changed to the screen, that
+  SIGINT [ends the program](../client/interrupt_window_test.go) with one
+  window, with two and with the connection form, and the
   Right Ctrl+F4
   disconnect shortcut in both desktop viewers. Use the [GUI mutation command](#run-a-gui-mutation-case)
   below for individual cases.
@@ -618,7 +622,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   profiling server's Host check and the exit status of runs that stop
   before a session. They also check that `-require-nla` and
   `-require-tls` set [their options](../client/security_test.go) from the
-  command line and from a profile.
+  command line and from a profile, and that SIGINT
+  [ends a session](../client/interrupt_unix_test.go) in the terminal and in
+  the web viewer with its closing lines.
 - [Statistics cases](../scripts/mutants/stats-tests.json) check the bytes
   counted for each kind of packet, the [frame times](../stats_test.go) and
   their histogram, also across a reconnect, the frames a web viewer's page

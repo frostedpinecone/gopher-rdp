@@ -91,7 +91,7 @@ func TestSessionLog(t *testing.T) {
 						t.Fatal("terminal callback did not wake the CLI")
 					}
 				}
-				if code := s.finishGUI(c, nil); code != 0 {
+				if code := s.finishGUI(c, nil, "Disconnected by user (window closed)"); code != 0 {
 					t.Fatalf("viewer exited with %d", code)
 				}
 				if remote && tc.name == "provider" {
@@ -120,7 +120,7 @@ func TestSessionRecovery(t *testing.T) {
 	s := &sessionLog{done: make(chan struct{})}
 	s.watch(c)
 	got := sessionMessages(t, func() {
-		if code := s.finishGUI(nil, nil); code != 0 {
+		if code := s.finishGUI(nil, nil, "Disconnected by user (window closed)"); code != 0 {
 			t.Fatalf("canceled form exited with %d", code)
 		}
 		c.GetOnReconnecting()()
@@ -132,7 +132,7 @@ func TestSessionRecovery(t *testing.T) {
 			t.Fatal("recovery ended the session")
 		default:
 		}
-		s.finishGUI(c, nil)
+		s.finishGUI(c, nil, "Disconnected by user (window closed)")
 	})
 	want := []string{
 		"Connection lost, reconnecting...",
@@ -204,7 +204,7 @@ func TestSessionLogRetry(t *testing.T) {
 		s.watch(clients[1])
 		s.connectFailed(io.ErrUnexpectedEOF)
 		s.watch(clients[2])
-		s.finishGUI(clients[0], nil)
+		s.finishGUI(clients[0], nil, "Disconnected by user (window closed)")
 	})
 	want := []string{"Disconnected by user (reconnect canceled)", "Connection failed: unexpected EOF", "Disconnected by user (window closed)"}
 	if !slices.Equal(got, want) {

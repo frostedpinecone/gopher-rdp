@@ -116,8 +116,12 @@ func RunForm(opts *rdp.Options, width, height int, connect ConnectFunc, options 
 }
 
 // Update handles form input and connection results, or runs the session.
+// It ends the window once the viewer was asked to end.
 func (l *launcher) Update() error {
 	showWindow(l.log)
+	if l.retries.stopped() {
+		return ebiten.Termination
+	}
 	if l.session != nil {
 		return l.session.Update()
 	}

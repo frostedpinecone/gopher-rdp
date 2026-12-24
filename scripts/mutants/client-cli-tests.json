@@ -20,8 +20,8 @@
     "file": "client/session.go",
     "package": "./client",
     "run": "^TestSessionLog$/^shortcut$",
-    "old": "s.end(client.DisconnectCause(),",
-    "new": "s.end(nil,"
+    "old": "s.end(client.DisconnectCause(), closed)",
+    "new": "s.end(nil, closed)"
   },
   {
     "name": "Use the wrong MCS disconnect reason",
@@ -814,5 +814,69 @@
     "run": "^TestRequireSecurity$",
     "old": "\"require-nla\": true, \"require-tls\": true,",
     "new": "\"require-nla\": true,"
+  },
+  {
+    "name": "Go on in the terminal after a stop signal",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestRunInterrupt$/^terminal$",
+    "old": "\tselect {\n\tcase <-stop.done:\n\t\tcloseClient(client)\n\t\tsession.end(client.DisconnectCause(), stop.line(\"\"))\n\tcase <-session.done:",
+    "new": "\tselect {\n\tcase <-session.done:"
+  },
+  {
+    "name": "Go on in the web viewer after a stop signal",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestRunInterrupt$/^web",
+    "old": "\t\tcase <-stop.done:\n\t\t\tsession.stop(stop.line(\"\"))\n",
+    "new": ""
+  },
+  {
+    "name": "Leave the web viewer's session open at a stop signal",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestRunInterrupt$/^web$",
+    "old": "\t\t\tsession.stop(stop.line(\"\"))\n",
+    "new": ""
+  },
+  {
+    "name": "Report a web session that a signal ended as closed by its page",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestRunInterrupt$/^web",
+    "old": "session.end(session.cause(), stop.line(\"Disconnected (web viewer closed)\"))",
+    "new": "session.end(session.cause(), \"Disconnected (web viewer closed)\")"
+  },
+  {
+    "name": "Take a stop signal without ending",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestRunInterrupt$/^terminal$",
+    "old": "\t\ts.take(sig)\n",
+    "new": "\t\t_ = sig\n"
+  },
+  {
+    "name": "Announce Retry for a session the program is ending",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestSessionLogStop$",
+    "old": "\tif s.stopping.Load() {\n\t\treturn\n\t}\n\ts.end(s.cause(), \"Disconnected\")",
+    "new": "\ts.end(s.cause(), \"Disconnected\")"
+  },
+  {
+    "name": "Leave the client open at a stop",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestSessionLogStop$",
+    "old": "\ts.end(client.DisconnectCause(), line)\n\tcloseClient(client)\n",
+    "new": "\ts.end(client.DisconnectCause(), line)\n"
+  },
+  {
+    "name": "Name a signal that did not come",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestSessionLogStop$",
+    "old": "\tif sig, ok := s.got.Load().(os.Signal); ok {\n",
+    "new": "\tif sig, ok := s.got.Load().(os.Signal); ok || sig == nil {\n"
   }
 ]

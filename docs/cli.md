@@ -64,6 +64,11 @@ in all. Even with unlimited retries, recovery stops if the server
 rejects credentials, disconnects or redirects the session, or cannot
 accept the saved multi-monitor layout.
 
+Ctrl+C in the terminal, or SIGTERM, ends the program in every mode as
+closing the viewer does: it closes the session, prints
+`Disconnected (interrupt)` and, with `-stats`, the session's total, and
+exits with status 0. A second signal ends it at once.
+
 ## Visual effects
 
 The CLI enables all visual effects by default. To turn one off, use

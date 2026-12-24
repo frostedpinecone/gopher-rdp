@@ -894,5 +894,45 @@
     "run": "^TestSessionDirtyWindow$",
     "old": "\t\tg.fbBuf = make([]byte, need)\n\t}\n\tif r = g.client.FramebufferWriteRectTopDown",
     "new": "\t\t_ = make([]byte, need)\n\t}\n\tif r = g.client.FramebufferWriteRectTopDown"
+  },
+  {
+    "name": "Keep the session window open after a stop signal",
+    "file": "display/gui/window.go",
+    "package": "./client",
+    "run": "^TestRunInterruptWindow$/^one_window$",
+    "old": "\tif w.retries.stopped() {\n\t\treturn ebiten.Termination\n\t}\n",
+    "new": "\tif false && w.retries.stopped() {\n\t\treturn ebiten.Termination\n\t}\n"
+  },
+  {
+    "name": "Keep the connection form open after a stop signal",
+    "file": "display/gui/launcher.go",
+    "package": "./client",
+    "run": "^TestRunInterruptWindow$/^form$",
+    "old": "\tif l.retries.stopped() {\n\t\treturn ebiten.Termination\n\t}\n",
+    "new": "\tif false && l.retries.stopped() {\n\t\treturn ebiten.Termination\n\t}\n"
+  },
+  {
+    "name": "Keep the monitors' windows open after a stop signal",
+    "file": "display/gui/broker.go",
+    "package": "./client",
+    "run": "^TestRunInterruptWindow$/^two_windows$",
+    "old": "\t\tcase <-state.retries.stop:\n\t\t\tstate.shutdown()\n",
+    "new": ""
+  },
+  {
+    "name": "Give the viewer no stop to wait for",
+    "file": "display/gui/window.go",
+    "package": "./client",
+    "run": "^TestRunInterruptWindow$/^one_window$",
+    "old": "return func(o *retryOptions) { o.stop = stop }",
+    "new": "return func(o *retryOptions) { _ = stop }"
+  },
+  {
+    "name": "Report a session that a signal ended as closed by its window",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestRunInterruptWindow$/^one_window$",
+    "old": "session, stop.done)\n\t\treturn session.finishGUI(client, err, stop.line(windowClosed))\n\t}\n\tselect {",
+    "new": "session, stop.done)\n\t\treturn session.finishGUI(client, err, windowClosed)\n\t}\n\tselect {"
   }
 ]

@@ -3,9 +3,12 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
+	"os/signal"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
@@ -23,6 +26,44 @@ type sessionLog struct {
 	mu       sync.Mutex
 	reported bool  // the end of the last client's session is
 	failure  error // why the last client could not connect
+
+	stopping atomic.Bool // the program is ending: a viewer's offer of Retry is not announced
+}
+
+// stopSignal watches for the signals that ask the program to end.
+type stopSignal struct {
+	done chan struct{} // closed at the first of them
+	got  atomic.Value  // that signal, an os.Signal
+}
+
+// watchStopSignals waits for SIGINT or SIGTERM. The first one closes
+// done and ends the watch, so that a second one ends the program at
+// once, as it does without a watch.
+func watchStopSignals() *stopSignal {
+	s := &stopSignal{done: make(chan struct{})}
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		sig := <-signals
+		signal.Stop(signals)
+		s.take(sig)
+	}()
+	return s
+}
+
+// take notes the signal that ends the program.
+func (s *stopSignal) take(sig os.Signal) {
+	s.got.Store(sig)
+	close(s.done)
+}
+
+// line returns the message for a session that the signal ended, or
+// otherwise, the message for one that ended without a signal.
+func (s *stopSignal) line(otherwise string) string {
+	if sig, ok := s.got.Load().(os.Signal); ok {
+		return fmt.Sprintf("Disconnected (%s)", sig)
+	}
+	return otherwise
 }
 
 // watch keeps temporary connection loss separate from final shutdown. A
@@ -63,7 +104,8 @@ func attemptMessage(a rdp.ReconnectAttempt) string {
 // finishGUI handles both the connection form and a preconnected viewer.
 // Closing the form before connecting is not a disconnect. The session it
 // reports is that of the client watched last, which Retry may have created.
-func (s *sessionLog) finishGUI(client *rdp.Client, viewerErr error) int {
+// closed is the message for a session that the viewer's end closed.
+func (s *sessionLog) finishGUI(client *rdp.Client, viewerErr error, closed string) int {
 	if client != nil {
 		closeClient(client)
 		client = s.client.Load()
@@ -74,9 +116,22 @@ func (s *sessionLog) finishGUI(client *rdp.Client, viewerErr error) int {
 		return 1
 	}
 	if client != nil {
-		s.end(client.DisconnectCause(), "Disconnected by user (window closed)")
+		s.end(client.DisconnectCause(), closed)
 	}
 	return 0
+}
+
+// stop ends the watched client's session because the program is ending:
+// it reports it with line first, so that what the viewer makes of the
+// closed session, such as an offer of Retry, is not announced.
+func (s *sessionLog) stop(line string) {
+	s.stopping.Store(true)
+	client := s.client.Load()
+	if client == nil {
+		return
+	}
+	s.end(client.DisconnectCause(), line)
+	closeClient(client)
 }
 
 // cause returns why the watched client's session ended, or nil.
@@ -118,6 +173,9 @@ func (s *sessionLog) connectFailed(err error) {
 
 // waiting says how to go on once a web viewer offers Retry.
 func (s *sessionLog) waiting() {
+	if s.stopping.Load() {
+		return
+	}
 	s.end(s.cause(), "Disconnected")
 	cliLogf("Press Retry in the browser to connect again, or close the page to stop")
 }

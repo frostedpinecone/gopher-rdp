@@ -128,6 +128,13 @@ func RunMulti(client *rdp.Client, opts *rdp.Options, monitors []MonitorInfo, chi
 	state.registerBrokerCallbacks(client)
 	state.catchUp(client)
 	go state.watchEnd(client)
+	go func() {
+		select {
+		case <-state.retries.stop:
+			state.shutdown()
+		case <-state.quit:
+		}
+	}()
 
 	var wg sync.WaitGroup
 	for i := range state.children {

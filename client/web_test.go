@@ -23,13 +23,23 @@ import (
 // through.
 func connectViewer(t *testing.T, base string) (net.Conn, *bufio.Reader) {
 	t.Helper()
+	return openViewerTab(t, base, "")
+}
+
+// openViewerTab opens the tab of the first display of the web viewer at
+// base, with the session token the program printed, if any.
+func openViewerTab(t *testing.T, base, token string) (net.Conn, *bufio.Reader) {
+	t.Helper()
 	addr := strings.TrimPrefix(base, "http://")
 	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	req := "GET /ws?monitor=0&w=320&h=240 HTTP/1.1\r\nHost: " + addr + "\r\nUpgrade: websocket\r\n" +
+	if token != "" {
+		token = "&token=" + token
+	}
+	req := "GET /ws?monitor=0&w=320&h=240" + token + " HTTP/1.1\r\nHost: " + addr + "\r\nUpgrade: websocket\r\n" +
 		"Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
 	if _, err := conn.Write([]byte(req)); err != nil {
 		t.Fatal(err)

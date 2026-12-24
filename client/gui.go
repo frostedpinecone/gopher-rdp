@@ -51,8 +51,8 @@ func runGUIChild() {
 // runGUI runs the desktop viewer for a connected client: one window,
 // or one window per monitor, whose processes log to logOut when set.
 // session watches the clients that Retry creates.
-func runGUI(client *rdp.Client, opts *rdp.Options, monitors []rdp.MonitorConfig, logOut *os.File, w, h int, session *sessionLog) error {
-	options := []gui.Option{gui.AllowRetry(session.watch), gui.OnConnectFailure(session.connectFailed)}
+func runGUI(client *rdp.Client, opts *rdp.Options, monitors []rdp.MonitorConfig, logOut *os.File, w, h int, session *sessionLog, stop <-chan struct{}) error {
+	options := []gui.Option{gui.AllowRetry(session.watch), gui.OnConnectFailure(session.connectFailed), gui.StopOn(stop)}
 	if len(monitors) > 1 {
 		monInfos := make([]gui.MonitorInfo, len(monitors))
 		for i, m := range monitors {
@@ -69,6 +69,6 @@ func runGUI(client *rdp.Client, opts *rdp.Options, monitors []rdp.MonitorConfig,
 
 // runGUIForm shows the connection form in a viewer window and connects
 // with connect when the user submits it; see gui.RunForm.
-func runGUIForm(opts *rdp.Options, w, h int, connect func(*rdp.Options) (*rdp.Client, error), session *sessionLog) (*rdp.Client, error) {
-	return gui.RunForm(opts, w, h, connect, gui.AllowRetry(session.watch), gui.OnConnectFailure(session.connectFailed))
+func runGUIForm(opts *rdp.Options, w, h int, connect func(*rdp.Options) (*rdp.Client, error), session *sessionLog, stop <-chan struct{}) (*rdp.Client, error) {
+	return gui.RunForm(opts, w, h, connect, gui.AllowRetry(session.watch), gui.OnConnectFailure(session.connectFailed), gui.StopOn(stop))
 }

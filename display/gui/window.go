@@ -11,10 +11,11 @@ import (
 	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/hajimehoshi/ebiten/v2"
 )
 
-// Option changes what the single-window viewer does after it lost its
-// connection.
+// Option changes what a viewer does after it lost its connection, or
+// when it ends.
 type Option func(*retryOptions)
 
 // retryOptions holds what the options of a viewer set.
@@ -22,6 +23,17 @@ type retryOptions struct {
 	allowed bool
 	watch   func(*rdp.Client)
 	failed  func(error)
+	stop    <-chan struct{} // closed to end the viewer; nil for never
+}
+
+// stopped reports whether the viewer was asked to end.
+func (o *retryOptions) stopped() bool {
+	select {
+	case <-o.stop:
+		return true
+	default:
+		return false
+	}
 }
 
 // newRetryOptions applies options to the defaults.
@@ -51,6 +63,12 @@ func AllowRetry(watch func(*rdp.Client)) Option {
 // which [rdp.Client.OnDisconnect] does not report.
 func OnConnectFailure(fn func(error)) Option {
 	return func(o *retryOptions) { o.failed = fn }
+}
+
+// StopOn ends the viewer once stop is closed, as closing its windows
+// does: for a program that was asked to end, such as by SIGINT.
+func StopOn(stop <-chan struct{}) Option {
+	return func(o *retryOptions) { o.stop = stop }
 }
 
 // retrier creates the clients of a viewer's Retry, one at a time.
@@ -145,8 +163,11 @@ func (w *sessionWindow) adopt(g *game) {
 }
 
 // Update takes over the session of a finished retry, then runs the
-// current one.
+// current one. It ends the window once the viewer was asked to end.
 func (w *sessionWindow) Update() error {
+	if w.retries.stopped() {
+		return ebiten.Termination
+	}
 	select {
 	case r := <-w.results:
 		w.receive(r)

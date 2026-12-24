@@ -903,6 +903,11 @@
   shows a frame.
 - Added the library method `FramebufferWriteRectTopDown`, which copies one
   rectangle of the framebuffer.
+- Ctrl+C in the terminal and SIGTERM now end the desktop viewer and the web
+  viewer as closing them does: the session is closed, its end is printed
+  and, with `-stats`, its total. Until now only a session without a viewer
+  did that, and a viewer's program just stopped. A second signal ends the
+  program at once.
 - Keys and the mouse no longer wait for a whole message of another channel,
   such as the megabyte of a file that the server reads from a redirected
   drive. Such a message now goes out in its 1600-byte chunks, and input
