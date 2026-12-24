@@ -43,6 +43,9 @@ callbacks and translates local input into client calls.
    ([bitmaps](../bitmap.go), [drawing orders](../orders.go),
    [surface commands](../surface.go) and [pointers](../pointer.go)),
    input-related events and [virtual channel](../vchannel.go) traffic.
+   Each redirected drive answers its requests on a
+   [goroutine of its own](../protocol/rdpdr/queue.go), in order, so a slow
+   disk or network mount does not keep the loop from the next packet.
    The application's [callbacks](../callbacks.go) determine how to present
    or forward them. [Input](../input.go) and [display requests](../resize.go)
    travel back through the same client.

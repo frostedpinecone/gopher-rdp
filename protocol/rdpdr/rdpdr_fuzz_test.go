@@ -2,6 +2,7 @@ package rdpdr
 
 import (
 	"encoding/binary"
+	"runtime"
 	"testing"
 )
 
@@ -66,7 +67,8 @@ func FuzzDriveIRP(f *testing.F) {
 }
 
 // FuzzProcessPDU feeds arbitrary messages to a handler with a drive and
-// two printers, which must not panic.
+// two printers, which must not panic. It waits for the drive's queue, so
+// that a request ends with the input that sent it.
 func FuzzProcessPDU(f *testing.F) {
 	name := utf16z("Office")
 	f.Add(pdu(ComponentRDPDR, PakIDServerAnnounce, le16(1), le16(13), le32(0x1234)))
@@ -89,5 +91,16 @@ func FuzzProcessPDU(f *testing.F) {
 			}
 		}()
 		h.ProcessPDU(data)
+		drain(h.queues[7])
 	})
+}
+
+// drain waits until no goroutine runs q.
+func drain(q *requestQueue) {
+	for busy := true; busy; {
+		runtime.Gosched()
+		q.mu.Lock()
+		busy = q.running
+		q.mu.Unlock()
+	}
 }

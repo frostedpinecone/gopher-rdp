@@ -895,6 +895,11 @@
 - Added the library methods `RestartGraphics`, for a new receiver of the
   picture in a running session, and `ReadFramebuffer`, which reads the
   screen between two updates.
+- A redirected drive no longer stops the session while it reads, writes or
+  lists a directory. Each drive now answers its requests in order on a
+  goroutine of its own. Until now they ran where the client reads the
+  connection, so a slow disk or a network mount froze the picture and the
+  sound.
 - A device that answers after a reconnect, such as a serial port whose read
   returned late, no longer sends that answer to the new connection, whose
   server could take it for the answer to another request.

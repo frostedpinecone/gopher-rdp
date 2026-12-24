@@ -1,0 +1,162 @@
+[
+  {
+    "name": "Run a drive's request on the reader",
+    "file": "protocol/rdpdr/rdpdr.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueOrder$",
+    "old": "\tif queue != nil {\n",
+    "new": "\tif false && queue != nil {\n"
+  },
+  {
+    "name": "Give a drive no queue",
+    "file": "protocol/rdpdr/rdpdr.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDriveQueue$",
+    "old": "h.queues[deviceID] = &requestQueue{dev: dev}",
+    "new": "_ = &requestQueue{dev: dev}"
+  },
+  {
+    "name": "Close a drive under its queue",
+    "file": "protocol/rdpdr/rdpdr.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueClose$",
+    "old": "\t\t\tq.close()\n\t\t\tcontinue",
+    "new": "\t\t\tcloseDevice(dev)\n\t\t\tcontinue"
+  },
+  {
+    "name": "Keep the reader's buffer in a waiting request",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueOrder$",
+    "old": "req.Payload = bytes.Clone(req.Payload)",
+    "new": "_ = bytes.Clone(req.Payload)"
+  },
+  {
+    "name": "Start a second goroutine for a busy queue",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueOrder$",
+    "old": "if !q.running {",
+    "new": "if !q.running || len(q.waiting) > 0 {"
+  },
+  {
+    "name": "Keep a goroutine marked for an empty queue",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueOrder$",
+    "old": "\t\tq.running = false\n",
+    "new": "\t\t_ = false\n"
+  },
+  {
+    "name": "Let any number of requests wait",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueFull$",
+    "old": "case len(q.waiting) >= maxQueuedRequests,",
+    "new": "case len(q.waiting) >= maxQueuedRequests+999,"
+  },
+  {
+    "name": "Keep ProcessPDU waiting when a request leaves the queue",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueFull$",
+    "old": "\tq.bytes -= len(req.Payload)\n\tq.makeRoom()\n",
+    "new": "\tq.bytes -= len(req.Payload)\n"
+  },
+  {
+    "name": "Let any amount of request data wait",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueBytes$",
+    "old": "q.bytes+len(req.Payload) > maxQueuedRequestBytes:",
+    "new": "q.bytes+len(req.Payload) > 999*maxQueuedRequestBytes:"
+  },
+  {
+    "name": "Make a large request wait for an empty queue",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueBytes$",
+    "old": "len(q.waiting) > 0 && q.bytes+len(req.Payload)",
+    "new": "q.bytes+len(req.Payload)"
+  },
+  {
+    "name": "Count no request data",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueBytes$",
+    "old": "\tq.bytes += len(req.Payload)\n",
+    "new": "\tq.bytes += 0 * len(req.Payload)\n"
+  },
+  {
+    "name": "Keep ProcessPDU waiting when the queue closes",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueClose$",
+    "old": "\tq.waiting, q.bytes = nil, 0\n\tq.makeRoom()\n",
+    "new": "\tq.waiting, q.bytes = nil, 0\n"
+  },
+  {
+    "name": "Run the waiting requests after close",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueClose$",
+    "old": "\tq.waiting, q.bytes = nil, 0\n",
+    "new": "\tq.bytes = 0\n"
+  },
+  {
+    "name": "Take requests after close",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueClose$",
+    "old": "\tcase q.closed:\n",
+    "new": "\tcase false && q.closed:\n"
+  },
+  {
+    "name": "Close the device under a running request",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueClose$",
+    "old": "\tif !running {\n\t\tcloseDevice(q.dev)",
+    "new": "\tif !running || q.closed {\n\t\tcloseDevice(q.dev)"
+  },
+  {
+    "name": "Leave the device open after a request that outlived the session",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueClose$",
+    "old": "\t\tif closed {\n\t\t\tcloseDevice(q.dev)",
+    "new": "\t\tif false && closed {\n\t\t\tcloseDevice(q.dev)"
+  },
+  {
+    "name": "Close the device again on a second Close",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueClose$",
+    "old": "\tif q.closed {\n\t\tq.mu.Unlock()\n\t\treturn\n\t}\n\tq.closed = true",
+    "new": "\tif false && q.closed {\n\t\tq.mu.Unlock()\n\t\treturn\n\t}\n\tq.closed = true"
+  },
+  {
+    "name": "Leave an idle device open on Close",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueCloseIdle$",
+    "old": "\tif !running {\n\t\tcloseDevice(q.dev)",
+    "new": "\tif false && !running {\n\t\tcloseDevice(q.dev)"
+  },
+  {
+    "name": "Run a drive's request on the session's reader",
+    "file": "protocol/rdpdr/rdpdr.go",
+    "package": ".",
+    "run": "^TestDriveRequestKeepsSession$",
+    "old": "\tif queue != nil {\n",
+    "new": "\tif false && queue != nil {\n"
+  },
+  {
+    "name": "Answer a drive's requests out of order",
+    "file": "protocol/rdpdr/queue.go",
+    "package": ".",
+    "run": "^TestDriveRequestKeepsSession$",
+    "old": "if !q.running {",
+    "new": "if !q.running || len(q.waiting) > 0 {"
+  }
+]

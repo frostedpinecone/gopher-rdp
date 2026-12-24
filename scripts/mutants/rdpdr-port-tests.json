@@ -44,8 +44,8 @@
     "file": "protocol/rdpdr/rdpdr.go",
     "package": "./protocol/rdpdr",
     "run": "^TestHandlerClosesPorts$",
-    "old": "\t\tif c, ok := dev.(interface{ Close() }); ok {",
-    "new": "\t\tif c, ok := dev.(interface{ Close() }); ok && dev.Type() != DeviceTypeSerial && dev.Type() != DeviceTypeParallel {"
+    "old": "\t\tcloseDevice(dev)\n",
+    "new": "\t\tif dev.Type() != DeviceTypeSerial && dev.Type() != DeviceTypeParallel {\n\t\t\tcloseDevice(dev)\n\t\t}\n"
   },
   {
     "name": "Take a serial input length past the message",

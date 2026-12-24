@@ -58,6 +58,9 @@ const (
 const invalidPortHandle = ^uintptr(0)
 
 // Device is the interface that all redirected devices must implement.
+// HandleIRP runs on the goroutine that calls [Handler.ProcessPDU], whose
+// caller reuses the request's payload once HandleIRP returns. A drive's
+// HandleIRP runs on its queue's goroutine, with a copy of the payload.
 type Device interface {
 	ID() uint32
 	Type() uint32
@@ -241,6 +244,7 @@ type Handler struct {
 	serverIOCode1   uint32 // server's ioCode1 from general capability
 	mu              sync.Mutex
 	devices         map[uint32]Device
+	queues          map[uint32]*requestQueue // of the drives, by device ID
 }
 
 // NewHandler creates an RDPDR handler.
@@ -251,14 +255,19 @@ func NewHandler(sendFn func([]byte) error, log *slog.Logger, computerName string
 		log:          log,
 		computerName: computerName,
 		devices:      make(map[uint32]Device),
+		queues:       make(map[uint32]*requestQueue),
 	}
 }
 
-// AddDrive registers a disk device for redirection.
+// AddDrive registers a disk device for redirection. Its requests run in
+// order on a goroutine of their own, so that [Handler.ProcessPDU] does
+// not wait for the disk.
 func (h *Handler) AddDrive(deviceID uint32, name, localPath string, readOnly bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.devices[deviceID] = NewDiskDevice(deviceID, name, localPath, readOnly, h.log)
+	dev := NewDiskDevice(deviceID, name, localPath, readOnly, h.log)
+	h.devices[deviceID] = dev
+	h.queues[deviceID] = &requestQueue{dev: dev}
 }
 
 // AddSerial registers a serial port device for redirection.
@@ -293,14 +302,19 @@ func (h *Handler) AddSmartcard(deviceID uint32, backend ScardBackend) {
 // Close releases resources held by RDPDR devices: it cancels waiting
 // smart card calls and closes the smart card backend, and closes the
 // files of drives and the handles of serial and parallel ports. Printers
-// drop unfinished jobs and stop submitting others.
+// drop unfinished jobs and stop submitting others. A drive drops the
+// requests that wait for it. One that is in the middle of a request
+// closes its files when that request returns, which Close does not wait
+// for.
 func (h *Handler) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, dev := range h.devices {
-		if c, ok := dev.(interface{ Close() }); ok {
-			c.Close()
+	for id, dev := range h.devices {
+		if q := h.queues[id]; q != nil {
+			q.close()
+			continue
 		}
+		closeDevice(dev)
 	}
 }
 
@@ -659,7 +673,8 @@ func (h *Handler) handleDeviceReply(body []byte) {
 }
 
 // handleIORequest parses DR_DEVICE_IOREQUEST and dispatches to the
-// appropriate device.
+// appropriate device: a drive's request to its queue, and any other
+// device's on this goroutine.
 func (h *Handler) handleIORequest(body []byte) {
 	if len(body) < 20 {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "IO request too short")
@@ -685,6 +700,7 @@ func (h *Handler) handleIORequest(body []byte) {
 
 	h.mu.Lock()
 	dev, ok := h.devices[req.DeviceID]
+	queue := h.queues[req.DeviceID]
 	h.mu.Unlock()
 
 	if !ok {
@@ -693,12 +709,16 @@ func (h *Handler) handleIORequest(body []byte) {
 		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusNoSuchFile, nil)
 		return
 	}
-
+	if queue != nil {
+		queue.add(h, req)
+		return
+	}
 	dev.HandleIRP(h, req)
 }
 
 // sendIOCompletion sends a DR_DEVICE_IOCOMPLETION PDU.
-// Safe to call from multiple goroutines (serial read, smartcard operations).
+// Safe to call from multiple goroutines (drive queues, serial reads,
+// smartcard operations).
 func (h *Handler) sendIOCompletion(deviceID, completionID, ioStatus uint32, outputData []byte) {
 	h.log.LogAttrs(context.Background(), slog.LevelDebug, "IO completion",
 		slog.Int("deviceID", int(deviceID)),
@@ -708,7 +728,8 @@ func (h *Handler) sendIOCompletion(deviceID, completionID, ioStatus uint32, outp
 	const hdr = 16 // shared header(4) + deviceID(4) + completionID(4) + ioStatus(4)
 	need := hdr + len(outputData)
 	// Allocate per-call — this function is called from multiple goroutines
-	// (serial read, smartcard GetStatusChange/Connect) so a shared buffer races.
+	// (drive queues, serial read, smartcard GetStatusChange/Connect) so a
+	// shared buffer races.
 	pdu := make([]byte, need)
 	binary.LittleEndian.PutUint16(pdu[0:2], ComponentRDPDR)
 	binary.LittleEndian.PutUint16(pdu[2:4], PakIDDeviceIOCompletion)

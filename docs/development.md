@@ -709,6 +709,13 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   order, printer ports, printer cache lengths and capability response.
   [FuzzDriveIRP](../protocol/rdpdr/rdpdr_fuzz_test.go) checks the reply
   to any drive request, and `FuzzProcessPDU` the handler's messages.
+- [Drive queue cases](../scripts/mutants/rdpdr-queue-tests.json) check
+  that a drive's requests run [off the reader](../protocol/rdpdr/queue_test.go)
+  and in order, with a copy of their data, the limits on waiting requests
+  and their bytes, and what closing does to waiting and running requests
+  and to the device. They also check, with [a FIFO that waits for a
+  writer](../client_drive_unix_test.go), that a session draws during a
+  drive request and closes while one waits.
 - [Smart card cases](../scripts/mutants/rdpdr-scard-tests.json) check
   [the smart card device](../protocol/rdpdr/scard_fixes_test.go)'s
   replies to failed calls, buffer sizes, wire lengths, reader names, its

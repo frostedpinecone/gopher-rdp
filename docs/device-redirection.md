@@ -37,6 +37,12 @@ and writes against those locks, so they protect only programs that use
 them. Both cover one session and one `drive` entry: programs on your
 computer and other sessions can still open and change the file.
 
+Each drive answers its requests one at a time, apart from the screen and
+the sound. A read that waits for a slow disk or a network mount holds up
+the other requests to that drive, but the session goes on drawing. When
+the session ends during such a read, the drive's files close once the
+read returns.
+
 ## Browser media
 
 Use the [web viewer](web-viewer.md) for microphone or camera input. Add
