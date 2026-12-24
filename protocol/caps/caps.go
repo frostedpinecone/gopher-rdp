@@ -173,18 +173,28 @@ func putPointer(buf []byte, off int) {
 // Input capability flags (MS-RDPBCGR 2.2.7.1.6) that either side sets
 // for the input events it supports.
 const (
-	InputFlagScancodes uint16 = 0x0001 // INPUT_FLAG_SCANCODES
-	InputFlagMouseX    uint16 = 0x0004 // INPUT_FLAG_MOUSEX: back and forward buttons
+	// InputFlagScancodes is INPUT_FLAG_SCANCODES: scancode key events.
+	InputFlagScancodes uint16 = 0x0001
+	// InputFlagMouseX is INPUT_FLAG_MOUSEX: back and forward buttons.
+	InputFlagMouseX uint16 = 0x0004
+	// InputFlagFastPathInput is INPUT_FLAG_FASTPATH_INPUT (RDP 5.0/5.1).
+	InputFlagFastPathInput uint16 = 0x0008
+	// InputFlagUnicode is INPUT_FLAG_UNICODE: Unicode key events.
+	InputFlagUnicode uint16 = 0x0010
+	// InputFlagFastPathInput2 is INPUT_FLAG_FASTPATH_INPUT2 (RDP 5.2+).
+	InputFlagFastPathInput2 uint16 = 0x0020
 	// InputFlagMouseHWheel is TS_INPUT_FLAG_MOUSE_HWHEEL: horizontal
 	// wheel events.
 	InputFlagMouseHWheel uint16 = 0x0100
 )
 
-// putInput advertises scan codes, the back and forward buttons, the
-// horizontal wheel and the keyboard layout.
+// putInput advertises scan codes, extended mouse buttons, fast-path
+// input, Unicode keys, the horizontal wheel and the keyboard layout.
 func putInput(buf []byte, off int) {
 	putCapHeader(buf, off, TypeInput, inputSize)
-	binary.LittleEndian.PutUint16(buf[off+4:], InputFlagScancodes|InputFlagMouseX|InputFlagMouseHWheel)
+	flags := InputFlagScancodes | InputFlagMouseX | InputFlagFastPathInput |
+		InputFlagUnicode | InputFlagFastPathInput2 | InputFlagMouseHWheel
+	binary.LittleEndian.PutUint16(buf[off+4:], flags)
 	binary.LittleEndian.PutUint32(buf[off+8:], 0x00000409) // keyboardLayout
 	binary.LittleEndian.PutUint32(buf[off+12:], 4)         // keyboardType
 	binary.LittleEndian.PutUint32(buf[off+20:], 12)        // keyboardFunctionKey

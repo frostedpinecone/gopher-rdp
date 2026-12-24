@@ -180,12 +180,14 @@ func TestEncodePointerFields(t *testing.T) {
 	}
 }
 
-// TestEncodeInputFlags checks keyboard type, layout and scan codes.
+// TestEncodeInputFlags checks keyboard type, layout and input flags.
 func TestEncodeInputFlags(t *testing.T) {
 	data := EncodeInput()
 	flags := binary.LittleEndian.Uint16(data[4:6])
-	if flags != 0x0105 { // scancodes, extended mouse events and the horizontal wheel
-		t.Errorf("inputFlags = 0x%04X, want 0x0105", flags)
+	// scancodes (0x0001), mousex (0x0004), fast-path input (0x0008),
+	// unicode (0x0010), fast-path input 2 (0x0020) and hwheel (0x0100).
+	if flags != 0x013D {
+		t.Errorf("inputFlags = 0x%04X, want 0x013D", flags)
 	}
 	kbLayout := binary.LittleEndian.Uint32(data[8:12])
 	if kbLayout != 0x409 {

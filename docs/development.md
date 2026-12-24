@@ -509,6 +509,13 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   extended mouse events and sideways wheel turns, which the client sends
   only to a server that announces them and announces in its own input
   capabilities.
+- [Fast-path input cases](../scripts/mutants/fastpath-input-tests.json)
+  check fast-path input capability advertisement, `TS_FP_INPUT_PDU` event
+  and length framing (including 1-byte vs 2-byte length boundaries, inline
+  vs explicit `numEvents` and `sigOff` offsets), `EncryptFastPathInPlace`
+  MAC and key updates, client routing across `INPUT_FLAG_FASTPATH_INPUT`
+  and `INPUT_FLAG_FASTPATH_INPUT2`, Standard RDP Security encryption, wide
+  scancode fallback and slow-path fallback.
 - [Connection cases](../scripts/mutants/client-connect-tests.json) check
   the order of TLS and CredSSP retries, the TLS-only and legacy fallbacks,
   refused credentials, certificate checks, the TLS time limit and that

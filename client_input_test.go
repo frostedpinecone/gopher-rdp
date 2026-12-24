@@ -1,6 +1,7 @@
 package rdp
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -14,6 +15,8 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 	"github.com/frostedpinecone/gopher-rdp/protocol/caps"
 	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
+	"github.com/frostedpinecone/gopher-rdp/protocol/sec"
+	"github.com/frostedpinecone/gopher-rdp/protocol/tpkt"
 )
 
 // connectedClient returns a capture client in the connected state.
@@ -301,16 +304,18 @@ func TestSendLockKeys(t *testing.T) {
 }
 
 // TestSendMouseX sends the back and forward buttons as a TS_POINTERX_EVENT
-// (message type 0x8002) when the server's input capabilities announce
+// (message type 0x8002) over slow-path or TS_FP_POINTERX_EVENT over
+// fast-path when the server's input capabilities announce
 // INPUT_FLAG_MOUSEX (0x0004), and refuses without sending otherwise.
 func TestSendMouseX(t *testing.T) {
 	c, conn := connectedClient(t)
 	if err := c.SendMouseX(10, 20, 0x8001); !errors.Is(err, ErrNotSupported) || len(conn.packets) != 0 {
 		t.Fatalf("without INPUT_FLAG_MOUSEX, SendMouseX returned %v and sent %d packets", err, len(conn.packets))
 	}
-	c.applyServerCapability(caps.CapabilitySet{Type: caps.TypeInput, Payload: []byte{0x35, 0x00, 0, 0}})
-	if got := c.serverInputFlags.Load(); got != 0x0035 {
-		t.Fatalf("the server's input flags read as %#04x, want 0x0035", got)
+	// Slow-path server (scancodes + mousex, no fast-path input).
+	c.applyServerCapability(caps.CapabilitySet{Type: caps.TypeInput, Payload: []byte{0x05, 0x00, 0, 0}})
+	if got := c.serverInputFlags.Load(); got != 0x0005 {
+		t.Fatalf("the server's input flags read as %#04x, want 0x0005", got)
 	}
 	for _, flags := range []uint16{0x8001, 0x0001, 0x8002, 0x0002} {
 		if err := c.SendMouseX(-5, 70000, flags); err != nil {
@@ -320,12 +325,189 @@ func TestSendMouseX(t *testing.T) {
 		// words), message type, flags and clamped position.
 		want := []uint16{1, 0, 0, 0, 0x8002, flags, 0, 0xffff}
 		if got := lastWords(t, conn, len(want)); !slices.Equal(got, want) {
-			t.Errorf("flags %#04x went out as %#04x, want %#04x", flags, got, want)
+			t.Errorf("slow-path flags %#04x went out as %#04x, want %#04x", flags, got, want)
+		}
+	}
+	// Fast-path server (scancodes + mousex + unicode + fast-path input 2).
+	c.applyServerCapability(caps.CapabilitySet{Type: caps.TypeInput, Payload: []byte{0x35, 0x00, 0, 0}})
+	if got := c.serverInputFlags.Load(); got != 0x0035 {
+		t.Fatalf("the server's input flags read as %#04x, want 0x0035", got)
+	}
+	for _, flags := range []uint16{0x8001, 0x0001, 0x8002, 0x0002} {
+		if err := c.SendMouseX(-5, 70000, flags); err != nil {
+			t.Fatal(err)
+		}
+		want := []byte{0x04, 0x09, 0x40, byte(flags), byte(flags >> 8), 0x00, 0x00, 0xff, 0xff}
+		if got := conn.packets[len(conn.packets)-1]; !bytes.Equal(got, want) {
+			t.Errorf("fast-path flags %#04x went out as %x, want %x", flags, got, want)
 		}
 	}
 	c.setState(StateDisconnected)
 	if err := c.SendMouseX(0, 0, 0x8001); !errors.Is(err, ErrNotConnected) {
 		t.Errorf("SendMouseX while disconnected returned %v", err)
+	}
+}
+
+// TestFastPathInput checks every input method against servers that
+// advertise INPUT_FLAG_FASTPATH_INPUT (0x0008) or
+// INPUT_FLAG_FASTPATH_INPUT2 (0x0020).
+func TestFastPathInput(t *testing.T) {
+	for _, fpFlag := range []uint16{caps.InputFlagFastPathInput, caps.InputFlagFastPathInput2} {
+		c, conn := connectedClient(t)
+		c.serverInputFlags.Store(uint32(fpFlag | caps.InputFlagMouseX | caps.InputFlagMouseHWheel))
+
+		check := func(name string, err error, want []byte) {
+			t.Helper()
+			if err != nil {
+				t.Fatalf("%s (flag %#04x): %v", name, fpFlag, err)
+			}
+			got := conn.packets[len(conn.packets)-1]
+			if !bytes.Equal(got, want) {
+				t.Errorf("%s (flag %#04x) = %x, want %x", name, fpFlag, got, want)
+			}
+		}
+
+		// Keyboard press, release, extended press, extended release.
+		check("SendKeyboard down", c.SendKeyboard(0x1e, true), []byte{0x04, 0x04, 0x00, 0x1e})
+		check("SendKeyboard up", c.SendKeyboard(0x1e, false), []byte{0x04, 0x04, 0x01, 0x1e})
+		check("SendKeyboardExtended down", c.SendKeyboardExtended(0x48, true, true), []byte{0x04, 0x04, 0x02, 0x48})
+		check("SendKeyboardExtended up", c.SendKeyboardExtended(0x48, false, true), []byte{0x04, 0x04, 0x03, 0x48})
+
+		// Scancodes above 0xFF fall back to slow-path instead of truncating.
+		if err := c.SendKeyboardExtended(0x0100, true, false); err != nil {
+			t.Fatalf("wide scancode: %v", err)
+		}
+		if got := conn.packets[len(conn.packets)-1]; got[0] != tpkt.Version {
+			t.Errorf("wide scancode first byte = %#02x, want slow-path TPKT %#02x", got[0], tpkt.Version)
+		}
+
+		// Unicode press and release.
+		check("SendUnicode down", c.SendUnicode(0x20ac, true), []byte{0x04, 0x05, 0x80, 0xac, 0x20})
+		check("SendUnicode up", c.SendUnicode(0x20ac, false), []byte{0x04, 0x05, 0x81, 0xac, 0x20})
+
+		// Pause: 4 scancode events in one fast-path PDU.
+		check("SendPause", c.SendPause(), []byte{
+			0x10, 0x0a,
+			0x04, 0x1d,
+			0x00, 0x45,
+			0x05, 0x1d,
+			0x01, 0x45,
+		})
+
+		// Lock keys: 1-byte TS_FP_SYNC_EVENT.
+		check("SendLockKeys", c.SendLockKeys(NumLock|CapsLock), []byte{0x04, 0x03, 0x66})
+
+		// Mouse move matching MS-RDPBCGR 4.7 body, plus coordinate clamping.
+		check("SendMouse move", c.SendMouse(683, 367, 0x0800), []byte{0x04, 0x09, 0x20, 0x00, 0x08, 0xab, 0x02, 0x6f, 0x01})
+		check("SendMouse clamp", c.SendMouse(-5, 70000, 0x9000), []byte{0x04, 0x09, 0x20, 0x00, 0x90, 0x00, 0x00, 0xff, 0xff})
+
+		// Mouse wheel: 1 click (inline count, 1-byte length), horizontal click,
+		// and 20 clicks (explicit numEvents byte + 2-byte length).
+		check("SendMouseWheel +1", c.SendMouseWheel(10, 20, 1, false), []byte{0x04, 0x09, 0x20, 0x78, 0x02, 0x0a, 0x00, 0x14, 0x00})
+		check("SendMouseWheel -1 horiz", c.SendMouseWheel(10, 20, -1, true), []byte{0x04, 0x09, 0x20, 0x88, 0x05, 0x0a, 0x00, 0x14, 0x00})
+		if err := c.SendMouseWheel(-1, 70000, 20, false); err != nil {
+			t.Fatalf("SendMouseWheel(20): %v", err)
+		}
+		got20 := conn.packets[len(conn.packets)-1]
+		// 3-byte header (hdr=0x00, len=144 -> 0x80 0x90) + numEvents(20) + 20*7 events.
+		want20 := append([]byte{0x00, 0x80, 0x90, 20}, bytes.Repeat([]byte{0x20, 0x78, 0x02, 0x00, 0x00, 0xff, 0xff}, 20)...)
+		if !bytes.Equal(got20, want20) {
+			t.Errorf("SendMouseWheel(20) = %x, want %x", got20, want20)
+		}
+
+		// Stats.Input counts fast-path input sends.
+		stats := c.Stats()
+		if got := stats.Input.Count(); got != len(conn.packets) {
+			t.Errorf("Stats.Input.Count() = %d, want %d", got, len(conn.packets))
+		}
+	}
+}
+
+// TestFastPathInputEncrypted checks Standard RDP Security encryption on
+// fast-path input PDUs, including the explicit numEvents byte after
+// dataSignature and keystream continuity with slow-path PDUs.
+func TestFastPathInputEncrypted(t *testing.T) {
+	newCrypto := func() *sec.RDPCrypto {
+		t.Helper()
+		state, err := sec.NewRDPCrypto(bytes.Repeat([]byte{3}, 32), bytes.Repeat([]byte{4}, 32), sec.Method128Bit, discardLogger)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	c, conn := connectedClient(t)
+	c.serverInputFlags.Store(uint32(caps.InputFlagFastPathInput2))
+	c.crypto = newCrypto()
+	ref := newCrypto()
+
+	// 1-event encrypted mouse move: header 0x84, length 17 (0x11), MAC(8) + RC4(7).
+	if err := c.SendMouse(683, 367, 0x0800); err != nil {
+		t.Fatalf("SendMouse: %v", err)
+	}
+	wantMouse := slices.Concat([]byte{0x84, 0x11}, ref.Encrypt([]byte{0x20, 0x00, 0x08, 0xab, 0x02, 0x6f, 0x01}, sec.Encrypt)[4:])
+	if !bytes.Equal(conn.packets[0], wantMouse) {
+		t.Fatalf("encrypted fast-path mouse = %x, want %x", conn.packets[0], wantMouse)
+	}
+
+	// 20-click wheel: header 0x80, 2-byte length 152 (0x80 0x98), MAC(8) + RC4(numEvents(20) + 140).
+	if err := c.SendMouseWheel(10, 20, 20, false); err != nil {
+		t.Fatalf("SendMouseWheel: %v", err)
+	}
+	plainWheel := append([]byte{20}, bytes.Repeat([]byte{0x20, 0x78, 0x02, 0x0a, 0x00, 0x14, 0x00}, 20)...)
+	wantWheel := slices.Concat([]byte{0x80, 0x80, 0x98}, ref.Encrypt(plainWheel, sec.Encrypt)[4:])
+	if !bytes.Equal(conn.packets[1], wantWheel) {
+		t.Fatalf("encrypted fast-path wheel = %x, want %x", conn.packets[1], wantWheel)
+	}
+
+	// A slow-path PDU immediately afterwards stays in sync with the same cipher.
+	if err := c.sendDataPDU(20, []byte{0xfa}); err != nil {
+		t.Fatalf("sendDataPDU: %v", err)
+	}
+	plainSlow := []byte{19, 0, 0x17, 0, 0xee, 3, 0x78, 0x56, 0x34, 0x12, 0, 1, 1, 0, 20, 0, 0, 0, 0xfa}
+	headerSlow := []byte{3, 0, 0, 45, 2, 0xf0, 0x80, 0x64, 0, 5, 3, 0xeb, 0x70, 31}
+	wantSlow := slices.Concat(headerSlow, ref.Encrypt(plainSlow, sec.Encrypt))
+	if !bytes.Equal(conn.packets[2], wantSlow) {
+		t.Fatalf("slow-path after fast-path = %x, want %x", conn.packets[2], wantSlow)
+	}
+}
+
+// TestFastPathInputFallback checks that servers without fast-path input
+// capabilities still receive slow-path TPKT input PDUs, and that
+// finalization's sendSync always stays slow-path.
+func TestFastPathInputFallback(t *testing.T) {
+	c, conn := connectedClient(t)
+	c.serverInputFlags.Store(uint32(caps.InputFlagScancodes | caps.InputFlagMouseX | caps.InputFlagUnicode | caps.InputFlagMouseHWheel))
+
+	calls := []struct {
+		name string
+		fn   func() error
+	}{
+		{"SendKeyboard", func() error { return c.SendKeyboard(0x1e, true) }},
+		{"SendUnicode", func() error { return c.SendUnicode('A', true) }},
+		{"SendPause", func() error { return c.SendPause() }},
+		{"SendLockKeys", func() error { return c.SendLockKeys(CapsLock) }},
+		{"SendMouse", func() error { return c.SendMouse(10, 20, 0x0800) }},
+		{"SendMouseX", func() error { return c.SendMouseX(10, 20, 0x8001) }},
+		{"SendMouseWheel", func() error { return c.SendMouseWheel(10, 20, 1, true) }},
+	}
+	for _, call := range calls {
+		if err := call.fn(); err != nil {
+			t.Fatalf("%s: %v", call.name, err)
+		}
+		got := conn.packets[len(conn.packets)-1]
+		if got[0] != tpkt.Version {
+			t.Errorf("%s first byte = %#02x, want TPKT %#02x", call.name, got[0], tpkt.Version)
+		}
+	}
+
+	// Even when fast-path is negotiated, sendSync (used by finalization)
+	// stays slow-path.
+	c.serverInputFlags.Store(uint32(caps.InputFlagFastPathInput2))
+	if err := c.sendSync(0); err != nil {
+		t.Fatalf("sendSync: %v", err)
+	}
+	if got := conn.packets[len(conn.packets)-1]; got[0] != tpkt.Version {
+		t.Errorf("sendSync first byte = %#02x, want TPKT %#02x", got[0], tpkt.Version)
 	}
 }
 

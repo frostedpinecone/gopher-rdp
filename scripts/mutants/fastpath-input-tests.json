@@ -1,0 +1,218 @@
+[
+  {
+    "name": "Do not advertise INPUT_FLAG_FASTPATH_INPUT",
+    "file": "protocol/caps/caps.go",
+    "package": "./protocol/caps",
+    "run": "^TestEncodeInputFlags$",
+    "old": "InputFlagMouseX | InputFlagFastPathInput |",
+    "new": "InputFlagMouseX |"
+  },
+  {
+    "name": "Do not advertise INPUT_FLAG_UNICODE",
+    "file": "protocol/caps/caps.go",
+    "package": "./protocol/caps",
+    "run": "^TestEncodeInputFlags$",
+    "old": "InputFlagUnicode | InputFlagFastPathInput2",
+    "new": "InputFlagFastPathInput2"
+  },
+  {
+    "name": "Do not advertise INPUT_FLAG_FASTPATH_INPUT2",
+    "file": "protocol/caps/caps.go",
+    "package": "./protocol/caps",
+    "run": "^TestEncodeInputFlags$",
+    "old": "InputFlagUnicode | InputFlagFastPathInput2 | InputFlagMouseHWheel",
+    "new": "InputFlagUnicode | InputFlagMouseHWheel"
+  },
+  {
+    "name": "Do not mask scancode event flags to five bits",
+    "file": "protocol/fastpath/input.go",
+    "package": "./protocol/fastpath",
+    "run": "^TestAppendInputEvents$",
+    "old": "header := (InputEventScancode << 5) | (flags & 0x1F)",
+    "new": "header := (InputEventScancode << 5) | flags"
+  },
+  {
+    "name": "Do not mask Unicode event flags to five bits",
+    "file": "protocol/fastpath/input.go",
+    "package": "./protocol/fastpath",
+    "run": "^TestAppendInputEvents$",
+    "old": "header := (InputEventUnicode << 5) | (flags & 0x1F)",
+    "new": "header := (InputEventUnicode << 5) | flags"
+  },
+  {
+    "name": "Do not mask sync event flags to five bits",
+    "file": "protocol/fastpath/input.go",
+    "package": "./protocol/fastpath",
+    "run": "^TestAppendInputEvents$",
+    "old": "return append(dst, (InputEventSync<<5)|(toggleFlags&0x1F))",
+    "new": "return append(dst, (InputEventSync<<5)|toggleFlags)"
+  },
+  {
+    "name": "Encode fast-path MouseX with mouse event code",
+    "file": "protocol/fastpath/input.go",
+    "package": "./protocol/fastpath",
+    "run": "^TestAppendInputEvents$",
+    "old": "dst = append(dst, InputEventMouseX<<5)",
+    "new": "dst = append(dst, InputEventMouse<<5)"
+  },
+  {
+    "name": "Allow zero events in AppendInputPDU",
+    "file": "protocol/fastpath/input.go",
+    "package": "./protocol/fastpath",
+    "run": "^TestAppendInputPDU$",
+    "old": "if numEvents < 1 || numEvents > MaxInputEvents {",
+    "new": "if numEvents < 0 || numEvents > MaxInputEvents {"
+  },
+  {
+    "name": "Allow 256 events in AppendInputPDU",
+    "file": "protocol/fastpath/input.go",
+    "package": "./protocol/fastpath",
+    "run": "^TestAppendInputPDU$",
+    "old": "if numEvents < 1 || numEvents > MaxInputEvents {",
+    "new": "if numEvents < 1 || numEvents > MaxInputEvents+1 {"
+  },
+  {
+    "name": "Allow empty event payload in AppendInputPDU",
+    "file": "protocol/fastpath/input.go",
+    "package": "./protocol/fastpath",
+    "run": "^TestAppendInputPDU$",
+    "old": "if len(events) == 0 {\n\t\treturn nil, 0, errEmptyInputEvents",
+    "new": "if false && len(events) == 0 {\n\t\treturn nil, 0, errEmptyInputEvents"
+  },
+  {
+    "name": "Force explicit numEvents byte at 15 events",
+    "file": "protocol/fastpath/input.go",
+    "package": "./protocol/fastpath",
+    "run": "^TestAppendInputPDU$",
+    "old": "if numEvents <= maxInlineEvents {",
+    "new": "if numEvents < maxInlineEvents {"
+  },
+  {
+    "name": "Use two-byte length at 127 bytes",
+    "file": "protocol/fastpath/input.go",
+    "package": "./protocol/fastpath",
+    "run": "^TestAppendInputPDU$",
+    "old": "twoByteLen := total > maxOneBytePDULen",
+    "new": "twoByteLen := total >= maxOneBytePDULen"
+  },
+  {
+    "name": "Use one-byte length at 128 bytes",
+    "file": "protocol/fastpath/input.go",
+    "package": "./protocol/fastpath",
+    "run": "^TestAppendInputPDU$",
+    "old": "twoByteLen := total > maxOneBytePDULen",
+    "new": "twoByteLen := total > maxOneBytePDULen+1"
+  },
+  {
+    "name": "Omit the high bit of length1 in two-byte length",
+    "file": "protocol/fastpath/input.go",
+    "package": "./protocol/fastpath",
+    "run": "^TestAppendInputPDU$",
+    "old": "dst = binary.BigEndian.AppendUint16(dst, 0x8000|uint16(total))",
+    "new": "dst = binary.BigEndian.AppendUint16(dst, uint16(total))"
+  },
+  {
+    "name": "Allow PDU one byte past MaxInputPDUSize",
+    "file": "protocol/fastpath/input.go",
+    "package": "./protocol/fastpath",
+    "run": "^TestAppendInputPDU$",
+    "old": "if total < 0 || total > MaxInputPDUSize {",
+    "new": "if total < 0 || total > MaxInputPDUSize+1 {"
+  },
+  {
+    "name": "Return sigOff without dst prefix length",
+    "file": "protocol/fastpath/input.go",
+    "package": "./protocol/fastpath",
+    "run": "^TestAppendInputPDU$",
+    "old": "\tsigOff = len(dst)\n\tif encrypted {",
+    "new": "\tsigOff = 2\n\tif encrypted {"
+  },
+  {
+    "name": "Skip key update in EncryptFastPathInPlace",
+    "file": "protocol/sec/crypto.go",
+    "package": "./protocol/sec",
+    "run": "^TestEncryptFastPathInPlace$",
+    "old": "func (rc *RDPCrypto) EncryptFastPathInPlace(buf []byte) {\n\trc.encMu.Lock()\n\tdefer rc.encMu.Unlock()\n\n\tif rc.encryptCount == keyUpdateThreshold {",
+    "new": "func (rc *RDPCrypto) EncryptFastPathInPlace(buf []byte) {\n\trc.encMu.Lock()\n\tdefer rc.encMu.Unlock()\n\n\tif false && rc.encryptCount == keyUpdateThreshold {"
+  },
+  {
+    "name": "Omit MAC in EncryptFastPathInPlace",
+    "file": "protocol/sec/crypto.go",
+    "package": "./protocol/sec",
+    "run": "^TestEncryptFastPathInPlace$",
+    "old": "\tplaintext := buf[8:]\n\trc.generateMAC(buf[:8], plaintext)",
+    "new": "\tplaintext := buf[8:]\n\t_ = plaintext"
+  },
+  {
+    "name": "Ignore INPUT_FLAG_FASTPATH_INPUT",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestFastPathInput$",
+    "old": "const fastPathFlags = uint32(caps.InputFlagFastPathInput | caps.InputFlagFastPathInput2)",
+    "new": "const fastPathFlags = uint32(caps.InputFlagFastPathInput2)"
+  },
+  {
+    "name": "Ignore INPUT_FLAG_FASTPATH_INPUT2",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestFastPathInput$",
+    "old": "const fastPathFlags = uint32(caps.InputFlagFastPathInput | caps.InputFlagFastPathInput2)",
+    "new": "const fastPathFlags = uint32(caps.InputFlagFastPathInput)"
+  },
+  {
+    "name": "Always use fast-path input without server capability",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestFastPathInputFallback$",
+    "old": "return c.serverInputFlags.Load()&fastPathFlags != 0",
+    "new": "return true || c.serverInputFlags.Load()&fastPathFlags != 0"
+  },
+  {
+    "name": "Truncate wide scancodes onto fast-path",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestFastPathInput$",
+    "old": "if c.useFastPathInput() && scancode <= math.MaxUint8 {",
+    "new": "if c.useFastPathInput() && scancode <= math.MaxUint16 {"
+  },
+  {
+    "name": "Do not record input stats for fast-path sends",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestFastPathInput$",
+    "old": "\tif err := c.writeFastPathInput(numEvents, events); err != nil {\n\t\treturn err\n\t}\n\tc.stats.input.add(start)",
+    "new": "\tif err := c.writeFastPathInput(numEvents, events); err != nil {\n\t\treturn err\n\t}\n\t_ = start"
+  },
+  {
+    "name": "Skip encryption on fast-path input with Standard RDP Security",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestFastPathInputEncrypted$",
+    "old": "\tif c.crypto != nil {\n\t\tc.crypto.EncryptFastPathInPlace(buf[sigOff:])\n\t}",
+    "new": "\tif false && c.crypto != nil {\n\t\tc.crypto.EncryptFastPathInPlace(buf[sigOff:])\n\t}"
+  },
+  {
+    "name": "Send fast-path Pause without EXTENDED1 prefix",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestFastPathInput$",
+    "old": "events := fastpath.AppendScancodeEvent(buf[:0], ctrl, fastpath.InputKbdExtended1)",
+    "new": "events := fastpath.AppendScancodeEvent(buf[:0], ctrl, 0)"
+  },
+  {
+    "name": "Send fast-path MouseX as ordinary mouse event",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestSendMouseX$",
+    "old": "return c.sendFastPathInput(1, fastpath.AppendMouseXEvent(buf[:0], flags, clampUint16(x), clampUint16(y)))",
+    "new": "return c.sendFastPathInput(1, fastpath.AppendMouseEvent(buf[:0], flags, clampUint16(x), clampUint16(y)))"
+  },
+  {
+    "name": "Send fast-path lock keys without toggle flags",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestFastPathInput$",
+    "old": "return c.sendFastPathInput(1, fastpath.AppendSyncEvent(buf[:0], byte(keys)))",
+    "new": "return c.sendFastPathInput(1, fastpath.AppendSyncEvent(buf[:0], 0))"
+  }
+]

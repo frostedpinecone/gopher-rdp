@@ -322,3 +322,66 @@ func TestNewRDPCryptoShortRandom(t *testing.T) {
 		t.Errorf("24-byte randoms: %v", err)
 	}
 }
+
+// TestEncryptFastPathInPlace checks MAC placement, in-place RC4
+// encryption, shared keystream order with slow-path Encrypt, and key
+// update at 4096 packets.
+func TestEncryptFastPathInPlace(t *testing.T) {
+	clientRandom := make([]byte, 32)
+	serverRandom := make([]byte, 32)
+	for i := range clientRandom {
+		clientRandom[i] = byte(i + 1)
+		serverRandom[i] = byte(i + 65)
+	}
+	discard := slog.New(slog.DiscardHandler)
+	rc, err := NewRDPCrypto(clientRandom, serverRandom, Method128Bit, discard)
+	if err != nil {
+		t.Fatalf("NewRDPCrypto: %v", err)
+	}
+	ref, err := NewRDPCrypto(clientRandom, serverRandom, Method128Bit, discard)
+	if err != nil {
+		t.Fatalf("NewRDPCrypto ref: %v", err)
+	}
+	_, encKey, _ := deriveSessionKeys(clientRandom, serverRandom, Method128Bit)
+	serverDec, err := rc4.NewCipher(encKey)
+	if err != nil {
+		t.Fatalf("rc4.NewCipher: %v", err)
+	}
+
+	// First packet: fast-path in-place must match slow-path MAC and ciphertext.
+	plain1 := []byte{0x20, 0x00, 0x08, 0xab, 0x02, 0x6f, 0x01}
+	buf := append(make([]byte, 8), plain1...)
+	rc.EncryptFastPathInPlace(buf)
+	want1 := ref.Encrypt(plain1, Encrypt)[4:] // strip 4-byte slow-path header
+	if !bytes.Equal(buf, want1) {
+		t.Fatalf("EncryptFastPathInPlace = %x, want %x", buf, want1)
+	}
+	dec1 := make([]byte, len(plain1))
+	serverDec.XORKeyStream(dec1, buf[8:])
+	if !bytes.Equal(dec1, plain1) {
+		t.Fatalf("server decrypted %x, want %x", dec1, plain1)
+	}
+
+	// Second packet: slow-path Encrypt shares the same RC4 keystream.
+	plain2 := []byte("slow-path after fast-path")
+	enc2 := rc.Encrypt(plain2, Encrypt)
+	dec2 := make([]byte, len(plain2))
+	serverDec.XORKeyStream(dec2, enc2[12:])
+	if !bytes.Equal(dec2, plain2) {
+		t.Fatalf("mixed stream decrypted %x, want %x", dec2, plain2)
+	}
+
+	// Advance to keyUpdateThreshold and verify EncryptFastPathInPlace updates.
+	for rc.encryptCount < keyUpdateThreshold {
+		pkt := append(make([]byte, 8), 0x42)
+		rc.EncryptFastPathInPlace(pkt)
+	}
+	pkt := append(make([]byte, 8), 0x99)
+	rc.EncryptFastPathInPlace(pkt)
+	if rc.encryptCount != 1 {
+		t.Errorf("encryptCount after key update = %d, want 1", rc.encryptCount)
+	}
+	if bytes.Equal(rc.encryptKey, rc.initialEncKey) {
+		t.Error("encrypt key did not change at keyUpdateThreshold")
+	}
+}

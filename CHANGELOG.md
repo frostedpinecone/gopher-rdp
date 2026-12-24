@@ -956,6 +956,13 @@
   TLS/CredSSP version probes, TLS fallback and automatic reconnects once
   NLA has sent credentials so a server that drops the socket cannot
   trigger repeated failed logons and lock out an account.
+- Client input events (keyboard scancodes, Unicode characters, Pause, lock
+  keys, mouse moves and buttons, extended mouse buttons and wheel clicks)
+  now advertise `INPUT_FLAG_FASTPATH_INPUT`, `INPUT_FLAG_FASTPATH_INPUT2`
+  and `INPUT_FLAG_UNICODE` and travel as compact Fast-Path Input Event PDUs
+  (MS-RDPBCGR 2.2.8.1.2, including Standard RDP Security RC4 encryption
+  when active) whenever the server advertises fast-path input support,
+  falling back to slow-path Share Data Input PDUs otherwise.
 
 ## Inherited upstream history
 

@@ -137,6 +137,25 @@ func (rc *RDPCrypto) EncryptInPlace(buf []byte, flags uint16) {
 	rc.log.LogAttrs(context.Background(), slog.LevelDebug, "sec encrypt", slog.Int("plainLen", len(plaintext)), slog.Int("count", int(rc.encryptCount)))
 }
 
+// EncryptFastPathInPlace encrypts a fast-path input payload in-place
+// within buf and writes its 8-byte MAC before it. buf layout:
+// [MAC(8) + plaintext...]. Caller must ensure len(buf) >= 8.
+func (rc *RDPCrypto) EncryptFastPathInPlace(buf []byte) {
+	rc.encMu.Lock()
+	defer rc.encMu.Unlock()
+
+	if rc.encryptCount == keyUpdateThreshold {
+		rc.updateEncryptKey()
+	}
+
+	plaintext := buf[8:]
+	rc.generateMAC(buf[:8], plaintext)
+
+	rc.encryptCipher.XORKeyStream(plaintext, plaintext)
+	rc.encryptCount++
+	rc.log.LogAttrs(context.Background(), slog.LevelDebug, "sec fast-path encrypt", slog.Int("plainLen", len(plaintext)), slog.Int("count", int(rc.encryptCount)))
+}
+
 // Decrypt strips the MAC (8 bytes) and decrypts the ciphertext in-place.
 // data should start at the MAC (security header already stripped).
 // Returns a sub-slice of data containing the decrypted plaintext.

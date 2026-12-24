@@ -332,8 +332,8 @@
     "file": "protocol/caps/caps.go",
     "package": "./protocol/caps",
     "run": "^TestEncodeInputFlags$",
-    "old": "InputFlagScancodes|InputFlagMouseX|",
-    "new": "InputFlagScancodes|"
+    "old": "InputFlagScancodes | InputFlagMouseX |",
+    "new": "InputFlagScancodes |"
   },
   {
     "name": "Turn sideways on a server without the horizontal wheel",
@@ -356,8 +356,8 @@
     "file": "protocol/caps/caps.go",
     "package": "./protocol/caps",
     "run": "^TestEncodeInputFlags$",
-    "old": "InputFlagMouseX|InputFlagMouseHWheel)",
-    "new": "InputFlagMouseX)"
+    "old": "InputFlagFastPathInput2 | InputFlagMouseHWheel",
+    "new": "InputFlagFastPathInput2"
   },
   {
     "name": "Queue layouts without a valid primary",

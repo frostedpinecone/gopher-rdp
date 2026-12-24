@@ -5,12 +5,20 @@ import (
 	"time"
 
 	"github.com/frostedpinecone/gopher-rdp/protocol/caps"
+	"github.com/frostedpinecone/gopher-rdp/protocol/fastpath"
 	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 )
 
-// sendInput sends an Input PDU and counts in [Stats.Input] how long it
-// took, most of all how long it waited for a message that was being
-// written.
+// useFastPathInput reports whether the server's Input Capability Set
+// announced fast-path input support (MS-RDPBCGR 2.2.7.1.6).
+func (c *Client) useFastPathInput() bool {
+	const fastPathFlags = uint32(caps.InputFlagFastPathInput | caps.InputFlagFastPathInput2)
+	return c.serverInputFlags.Load()&fastPathFlags != 0
+}
+
+// sendInput sends a slow-path Input PDU and counts in [Stats.Input] how
+// long it took, most of all how long it waited for a message that was
+// being written.
 func (c *Client) sendInput(payload []byte) error {
 	start := time.Now()
 	err := c.sendDataPDU(pdu.PDUType2Input, payload)
@@ -20,8 +28,36 @@ func (c *Client) sendInput(payload []byte) error {
 	return err
 }
 
-// sendSync sends a Synchronize input event with the toggle keys in
-// keys on.
+// sendFastPathInput frames events as a TS_FP_INPUT_PDU and counts the
+// write duration in [Stats.Input].
+func (c *Client) sendFastPathInput(numEvents int, events []byte) error {
+	start := time.Now()
+	if err := c.writeFastPathInput(numEvents, events); err != nil {
+		return err
+	}
+	c.stats.input.add(start)
+	return nil
+}
+
+// writeFastPathInput holds writeMu while assembling, encrypting when
+// Standard RDP Security is active, and writing one TS_FP_INPUT_PDU.
+func (c *Client) writeFastPathInput(numEvents int, events []byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+
+	buf, sigOff, err := fastpath.AppendInputPDU(c.sendBuf[:0], numEvents, events, c.crypto != nil)
+	if err != nil {
+		return err
+	}
+	c.sendBuf = buf
+	if c.crypto != nil {
+		c.crypto.EncryptFastPathInPlace(buf[sigOff:])
+	}
+	return c.tpktConn.WriteDirect(buf)
+}
+
+// sendSync sends a slow-path Synchronize input event with the toggle
+// keys in keys on. Finalization always uses slow-path framing.
 func (c *Client) sendSync(keys LockKeys) error {
 	var buf [pdu.InputPDUHeaderSize + pdu.SyncEventSize]byte
 	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
@@ -40,6 +76,17 @@ func (c *Client) SendKeyboard(scancode uint16, pressed bool) error {
 func (c *Client) SendKeyboardExtended(scancode uint16, pressed, extended bool) error {
 	if c.State() != StateConnected {
 		return ErrNotConnected
+	}
+	if c.useFastPathInput() && scancode <= math.MaxUint8 {
+		var flags byte
+		if extended {
+			flags |= fastpath.InputKbdExtended
+		}
+		if !pressed {
+			flags |= fastpath.InputKbdRelease
+		}
+		var buf [fastpath.ScancodeEventSize]byte
+		return c.sendFastPathInput(1, fastpath.AppendScancodeEvent(buf[:0], byte(scancode), flags))
 	}
 	flags := uint16(0)
 	if extended {
@@ -64,6 +111,14 @@ func (c *Client) SendUnicode(codepoint uint16, pressed bool) error {
 	if c.State() != StateConnected {
 		return ErrNotConnected
 	}
+	if c.useFastPathInput() {
+		var flags byte
+		if !pressed {
+			flags |= fastpath.InputKbdRelease
+		}
+		var buf [fastpath.UnicodeEventSize]byte
+		return c.sendFastPathInput(1, fastpath.AppendUnicodeEvent(buf[:0], codepoint, flags))
+	}
 	flags := uint16(0)
 	if !pressed {
 		flags |= pdu.KbdFlagsRelease
@@ -83,6 +138,14 @@ func (c *Client) SendPause() error {
 		return ErrNotConnected
 	}
 	const ctrl, numLock = 0x1D, 0x45
+	if c.useFastPathInput() {
+		var buf [4 * fastpath.ScancodeEventSize]byte
+		events := fastpath.AppendScancodeEvent(buf[:0], ctrl, fastpath.InputKbdExtended1)
+		events = fastpath.AppendScancodeEvent(events, numLock, 0)
+		events = fastpath.AppendScancodeEvent(events, ctrl, fastpath.InputKbdExtended1|fastpath.InputKbdRelease)
+		events = fastpath.AppendScancodeEvent(events, numLock, fastpath.InputKbdRelease)
+		return c.sendFastPathInput(4, events)
+	}
 	var buf [pdu.InputPDUHeaderSize + 4*pdu.ScancodeEventSize]byte
 	payload := pdu.AppendInputPDUHeader(buf[:0], 4)
 	payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsExtended1)
@@ -114,6 +177,10 @@ func (c *Client) SendLockKeys(keys LockKeys) error {
 	if c.State() != StateConnected {
 		return ErrNotConnected
 	}
+	if c.useFastPathInput() {
+		var buf [fastpath.SyncEventSize]byte
+		return c.sendFastPathInput(1, fastpath.AppendSyncEvent(buf[:0], byte(keys)))
+	}
 	return c.sendSync(keys)
 }
 
@@ -122,6 +189,10 @@ func (c *Client) SendLockKeys(keys LockKeys) error {
 func (c *Client) SendMouse(x, y int, buttons uint16) error {
 	if c.State() != StateConnected {
 		return ErrNotConnected
+	}
+	if c.useFastPathInput() {
+		var buf [fastpath.MouseEventSize]byte
+		return c.sendFastPathInput(1, fastpath.AppendMouseEvent(buf[:0], buttons, clampUint16(x), clampUint16(y)))
 	}
 	// Stack-allocated: input header (4) + mouse event (12) = 16 bytes
 	var buf [pdu.InputPDUHeaderSize + pdu.MouseEventSize]byte
@@ -142,6 +213,10 @@ func (c *Client) SendMouseX(x, y int, flags uint16) error {
 	}
 	if c.serverInputFlags.Load()&uint32(caps.InputFlagMouseX) == 0 {
 		return ErrNotSupported
+	}
+	if c.useFastPathInput() {
+		var buf [fastpath.MouseXEventSize]byte
+		return c.sendFastPathInput(1, fastpath.AppendMouseXEvent(buf[:0], flags, clampUint16(x), clampUint16(y)))
 	}
 	var buf [pdu.InputPDUHeaderSize + pdu.MouseXEventSize]byte
 	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
@@ -165,6 +240,16 @@ const wheelDelta = 0x78
 
 // maxWheelClicks bounds the clicks one SendMouseWheel call sends.
 const maxWheelClicks = 64
+
+// sendFastPathWheel encodes clicks wheel events into one TS_FP_INPUT_PDU.
+func (c *Client) sendFastPathWheel(clicks int, flags, px, py uint16) error {
+	var stack [maxWheelClicks * fastpath.MouseEventSize]byte
+	events := stack[:0]
+	for range clicks {
+		events = fastpath.AppendMouseEvent(events, flags, px, py)
+	}
+	return c.sendFastPathInput(clicks, events)
+}
 
 // SendMouseWheel sends delta clicks of the mouse wheel: positive delta
 // scrolls up or right, negative down or left; set horizontal for
@@ -202,6 +287,9 @@ func (c *Client) SendMouseWheel(x, y int, delta int, horizontal bool) error {
 		flags |= wheelDelta
 	}
 	px, py := clampUint16(x), clampUint16(y)
+	if c.useFastPathInput() {
+		return c.sendFastPathWheel(clicks, flags, px, py)
+	}
 	payload := pdu.AppendInputPDUHeader(make([]byte, 0, pdu.InputPDUHeaderSize+clicks*pdu.MouseEventSize), clampUint16(clicks))
 	for range clicks {
 		payload = pdu.AppendMouseEvent(payload, flags, px, py)
