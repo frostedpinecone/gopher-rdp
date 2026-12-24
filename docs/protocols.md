@@ -37,6 +37,17 @@ also has a [legacy RDP security path](../protocol/sec/). Review
 [server identity](security.md#server-identity) when deciding whether
 the negotiated behavior fits your application.
 
+The client advertises `INPUT_FLAG_FASTPATH_INPUT`,
+`INPUT_FLAG_FASTPATH_INPUT2` and `INPUT_FLAG_UNICODE` in its
+[input capabilities](../protocol/caps/caps.go). When the server advertises
+either fast-path input flag, [client input](../input.go) sends keyboard,
+Unicode, Pause, lock-key, mouse, extended mouse and wheel events as
+[Fast-Path Input Event PDUs](../protocol/fastpath/input.go) (encrypted
+in-place with [EncryptFastPathInPlace](../protocol/sec/crypto.go) under
+Standard RDP Security). Otherwise it falls back to slow-path Share Data
+Input PDUs; connection finalization's initial Synchronize always stays
+slow-path.
+
 ## Graphics paths
 
 The [graphics pipeline](../protocol/egfx/) handles surfaces, frame
@@ -99,6 +110,11 @@ pass-through independently.
   shows the bitmap's top-left part, as FreeRDP's client does. The
   [framebuffer](../framebuffer.go) keeps each pixel in place when a
   rectangle extends past the screen's edge.
+- [Surface commands](../surface.go) (`Set Surface Bits` and
+  `Stream Surface Bits`) skip the optional 24-byte extended bitmap header
+  when `EX_COMPRESSED_BITMAP_HEADER_PRESENT` is set, convert uncompressed
+  rows according to their declared color depth (converting 32-bit wire
+  BGRX to opaque RGBA), and deliver opaque RGBA for NSCodec payloads.
 - [Drawing orders](../protocol/orders/) include DstBlt, PatBlt, ScrBlt,
   MemBlt, Mem3Blt, SaveBitmap, OpaqueRect, LineTo, Polyline, PolygonSC,
   PolygonCB, EllipseSC, EllipseCB, GlyphIndex, FastIndex and FastGlyph.

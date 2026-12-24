@@ -47,8 +47,13 @@ callbacks and translates local input into client calls.
    [goroutine of its own](../protocol/rdpdr/queue.go), in order, so a slow
    disk or network mount does not keep the loop from the next packet.
    The application's [callbacks](../callbacks.go) determine how to present
-   or forward them. [Input](../input.go) and [display requests](../resize.go)
-   travel back through the same client.
+   or forward them. [Input](../input.go) (using Fast-Path Input PDUs when
+   the server advertises them, with slow-path fallback) and
+   [display requests](../resize.go) travel back through the same client.
+   The single-window desktop viewer sends input and resize calls through a
+   bounded [background queue](../display/gui/input_queue.go) that coalesces
+   adjacent pointer moves and resizes so stalled writes do not freeze
+   Ebitengine's UI loop.
 
 ## Graphics ownership
 
