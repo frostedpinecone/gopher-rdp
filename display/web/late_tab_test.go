@@ -165,13 +165,19 @@ func (g *graphicsServer) draw(x byte, codec uint16, unit byte) {
 	g.send(egfx.CmdStartFrame, make([]byte, 8)...)
 	g.send(egfx.CmdCreateSurface, 1, 0, 0x40, 1, 240, 0, egfx.PixelFormatXRGB8888)
 	g.send(egfx.CmdMapSurfaceToOutput, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+	g.update(x, codec, unit)
+	g.send(egfx.CmdEndFrame, make([]byte, 4)...)
+}
+
+// update sends the update of a frame that draw describes.
+func (g *graphicsServer) update(x byte, codec uint16, unit byte) {
+	g.t.Helper()
 	data := bytes.Repeat([]byte{0, 0xe3, 0x7b, 0}, 4) // blue, green, red
 	if codec == egfx.CodecAVC420 {
 		data = []byte{1, 0, 0, 0, x, 0, 7, 0, x + 2, 0, 9, 0, 22, 100, 0, 0, 1, unit}
 	}
 	g.send(egfx.CmdWireToSurface1, append([]byte{1, 0, byte(codec), 0, egfx.PixelFormatXRGB8888,
 		x, 0, 7, 0, x + 2, 0, 9, 0, byte(len(data)), 0, 0, 0}, data...)...)
-	g.send(egfx.CmdEndFrame, make([]byte, 4)...)
 }
 
 // expect reads what the client sends until it has seen the wanted steps:

@@ -858,13 +858,24 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
 
   // startH264 returns a decoder for a new stream. After an error it is
   // closed, and the next key picture starts another one.
+  // answerFrame sends a request of the server's back when the browser next
+  // puts the page on the screen.
+  function answerFrame(request) {
+    requestAnimationFrame(function() {
+      if (ws.readyState === WebSocket.OPEN) ws.send(request);
+    });
+  }
+
   function startH264() {
-    var stream = {decoder: null, regions: {}, description: ""};
+    var stream = {decoder: null, regions: {}, description: "", last: -1, drawn: -1, requests: {}};
     stream.decoder = new VideoDecoder({
       output: function(frame) {
         var regions = stream.regions[frame.timestamp];
         delete stream.regions[frame.timestamp];
         if (regions) paintH264(frame, regions);
+        stream.drawn = frame.timestamp;
+        if (stream.requests[stream.drawn]) answerFrame(stream.requests[stream.drawn]);
+        delete stream.requests[stream.drawn];
         frame.close();
       },
       error: function(e) { console.error("H.264 decoder error:", e); }
@@ -1218,6 +1229,15 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
       } else if (camSubtype === 0x02) {
         stopCamera();
       }
+    } else if (msgType === 0x13) {
+      // The server measures the frame before this: [0x13][0 = bitmaps,
+      // 1 = H.264][8 bytes]. It gets the same back once the frame shows.
+      if (buf[1] === 0) {
+        answerFrame(buf);
+      } else if (h264 && h264.decoder.state !== "closed") {
+        if (h264.drawn === h264.last) answerFrame(buf);
+        else h264.requests[h264.last] = buf;
+      }
     } else if (msgType === 0x0A) {
       // H.264 frame: [0x0A][surfId:u16][mode:u8][left:u16][top:u16][right:u16][bottom:u16]
       //   [numRegions:u16][N × {left:u16,top:u16,right:u16,bottom:u16,qp:u8,quality:u8}][nalData...]
@@ -1275,6 +1295,7 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
           timestamp: ts,
           data: picture.data
         }));
+        h264.last = ts;
       } catch (e) {
         console.error("H.264 decode error (mode=" + mode + "):", e);
         delete h264.regions[ts];

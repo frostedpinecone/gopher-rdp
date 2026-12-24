@@ -22,6 +22,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"time"
 
 	"github.com/frostedpinecone/gopher-rdp/util"
 )
@@ -51,6 +52,8 @@ type Conn struct {
 	conn    net.Conn
 	header  [HeaderSize]byte // reusable header buffer for reads
 	readBuf []byte           // reusable payload buffer for ReadPacket (grows as needed)
+	arrived time.Time        // when the last ReadPacket had the first byte
+	size    int              // bytes the last ReadPacket read
 	log     *slog.Logger
 }
 
@@ -96,6 +99,7 @@ func (c *Conn) ReadPacket() (PacketType, byte, []byte, error) {
 	if _, err := io.ReadFull(c.conn, c.header[:1]); err != nil {
 		return 0, 0, nil, fmt.Errorf("failed to read packet header: %w", err)
 	}
+	c.arrived = time.Now()
 
 	action := c.header[0]
 	kind, name := PacketFastPath, "fast-path"
@@ -107,6 +111,7 @@ func (c *Conn) ReadPacket() (PacketType, byte, []byte, error) {
 			return 0, 0, nil, fmt.Errorf("failed to read TPKT header: %w", err)
 		}
 		size, err = c.tpktPayloadSize()
+		c.size = HeaderSize
 	} else {
 		size, err = c.readFastPathSize()
 	}
@@ -118,9 +123,16 @@ func (c *Conn) ReadPacket() (PacketType, byte, []byte, error) {
 	if _, err := io.ReadFull(c.conn, payload); err != nil {
 		return 0, 0, nil, fmt.Errorf("failed to read %s payload: %w", name, err)
 	}
+	c.size += size
 	c.log.LogAttrs(context.Background(), slog.LevelDebug, "packet read", slog.String("framing", name),
 		util.Hex2("action", action), slog.Int("len", size))
 	return kind, action, payload, nil
+}
+
+// LastPacket returns when the first byte of the packet that ReadPacket
+// returned last arrived, and the packet's size with its header.
+func (c *Conn) LastPacket() (arrived time.Time, size int) {
+	return c.arrived, c.size
 }
 
 // tpktPayloadSize excludes the fixed header from the 16-bit wire length.
@@ -145,6 +157,7 @@ func (c *Conn) readFastPathSize() (int, error) {
 		length = (length&0x7f)<<8 | int(c.header[2])
 		header++
 	}
+	c.size = header
 	if length < header {
 		return 0, fmt.Errorf("invalid fast-path length: %d (consumed %d)", length, header)
 	}

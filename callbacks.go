@@ -101,6 +101,7 @@ func (c *Client) beginPaint() {
 	if c.paintDepth > 1 {
 		return
 	}
+	c.stats.beginFrame()
 	c.cbMu.RLock()
 	begin, end := c.onBeginPaint, c.onEndPaint
 	c.cbMu.RUnlock()
@@ -122,6 +123,7 @@ func (c *Client) endPaint() {
 	if end != nil {
 		end()
 	}
+	c.stats.endFrame()
 }
 
 // OnPointer sets the callback for pointer (cursor) updates. Shapes use

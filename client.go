@@ -278,6 +278,8 @@ type Client struct {
 	silenceMu   sync.Mutex
 	silenceStop chan struct{}
 
+	stats sessionStats // counted for Stats
+
 	// Heartbeat: last time we received any data from server (unix nanos)
 	lastReceived atomic.Int64
 

@@ -228,8 +228,8 @@
     "file": "display/web/bitmap.go",
     "package": "./display/web",
     "run": "^TestBitmapBatch$",
-    "old": "_, err := w.Write(binaryFrame(buf))\n\treturn err",
-    "new": "_, _ = w.Write(binaryFrame(buf))\n\treturn nil"
+    "old": "\tif _, err := w.Write(binaryFrame(buf)); err != nil {\n\t\treturn err\n\t}\n",
+    "new": "\t_, _ = w.Write(binaryFrame(buf))\n"
   },
   {
     "name": "Take xclip's no-owner message for an error",

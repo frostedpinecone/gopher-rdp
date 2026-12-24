@@ -92,7 +92,7 @@ func (c *Client) setupChannels() {
 			return
 		}
 		c.log.LogAttrs(context.Background(), slog.LevelDebug, "drdynvc static channel data", slog.Int("len", len(data)), util.Hex2("hdr", data[0]), util.Hex2("cmd", (data[0]>>4)&0x0F))
-		c.dvc.ProcessPDU(data)
+		c.countDynamic(c.dvc.ProcessPDU(data))
 	})
 	if c.opts.Clipboard {
 		c.setupClipboard()
@@ -230,7 +230,9 @@ func (c *Client) openGraphicsChannel(ch *dvc.DynChannel) {
 		c.log.LogAttrs(context.Background(), slog.LevelDebug, "RDPGFX DVC data received", slog.Int("len", len(data)))
 		c.drawMu.Lock()
 		defer c.drawMu.Unlock()
+		c.stats.clock = &c.stats.pipeline
 		gfx.ProcessPDU(data)
+		c.stats.clock = nil
 	})
 	ch.OnOpen(func() {
 		c.log.LogAttrs(context.Background(), slog.LevelDebug, "RDPGFX channel sending CAPS_ADVERTISE")
@@ -260,6 +262,7 @@ func (c *Client) h264Output() (pass func(*egfx.H264Frame), create func() (egfx.H
 		return nil, nil
 	case loadCallback(c, &c.onH264Frame) != nil:
 		return func(f *egfx.H264Frame) {
+			c.stats.drew = true
 			if fn := loadCallback(c, &c.onH264Frame); fn != nil {
 				fn(f)
 			}
@@ -299,6 +302,7 @@ func (c *Client) connectGraphicsOutput(gfx *egfx.Handler) {
 	gfx.OnH264Frame(pass)
 	gfx.SetH264Decoder(create)
 	gfx.OnStridedBitmap(func(_ uint16, x, y, w, h int, data []byte, stride int) {
+		c.stats.drew = true
 		if c.framebuf != nil {
 			c.framebuf.WriteRectStridedTopDown(x, y, w, h, data, stride)
 		}

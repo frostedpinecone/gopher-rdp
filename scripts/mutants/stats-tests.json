@@ -1,0 +1,298 @@
+[
+  {
+    "name": "Count a graphics packet as other",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestStatsReceived$",
+    "old": "\ts.count(&s.graphics)\n",
+    "new": ""
+  },
+  {
+    "name": "Count sound as other",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestStatsReceived$",
+    "old": "\t\ts.count(&s.audio)\n",
+    "new": ""
+  },
+  {
+    "name": "Count every channel as slow path",
+    "file": "vchannel.go",
+    "package": ".",
+    "run": "^TestStatsReceived$",
+    "old": "\tdefer c.stats.count(&c.stats.other)\n",
+    "new": ""
+  },
+  {
+    "name": "Count a fast-path packet as slow path",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestStatsReceived$",
+    "old": "\tif kind == tpkt.PacketFastPath {\n",
+    "new": "\tif false && kind == tpkt.PacketFastPath {\n"
+  },
+  {
+    "name": "Count a packet twice",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestStatsReceived$",
+    "old": "\tto.Add(uint64(max(s.size, 0)))\n\ts.size = 0\n",
+    "new": "\tto.Add(uint64(max(s.size, 0)))\n"
+  },
+  {
+    "name": "Leave out what no handler counted",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestStatsReceived$",
+    "old": "\ts.count(&s.slowPath)\n\tkind,",
+    "new": "\tkind,"
+  },
+  {
+    "name": "Leave out the packet header",
+    "file": "protocol/tpkt/tpkt.go",
+    "package": ".",
+    "run": "^TestStatsReceived$",
+    "old": "\t\tc.size = HeaderSize\n",
+    "new": "\t\tc.size = 0\n"
+  },
+  {
+    "name": "Leave out the fast-path header",
+    "file": "protocol/tpkt/tpkt.go",
+    "package": ".",
+    "run": "^TestStatsReceived$",
+    "old": "\tc.size = header\n",
+    "new": "\tc.size = 0\n"
+  },
+  {
+    "name": "Round frame times down",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestFrameTimes$",
+    "old": "time.Duration(low)*time.Microsecond + time.Microsecond<<shift/2",
+    "new": "time.Duration(low)*time.Microsecond"
+  },
+  {
+    "name": "Overflow the longest bucket",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestFrameTimes$",
+    "old": "return min(shift*timeSteps+int(us>>shift), timeBuckets-1)",
+    "new": "return shift*timeSteps + int(us>>shift)"
+  },
+  {
+    "name": "Start a split message at its last packet",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestFrameClock$",
+    "old": "\t\tclock.message = began\n",
+    "new": ""
+  },
+  {
+    "name": "Keep a message's clock after it",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestFrameClock$",
+    "old": "\tclock.message = time.Time{}\n",
+    "new": ""
+  },
+  {
+    "name": "Start a frame at its last message",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestFrameClock$",
+    "old": "\t\tclock.frame = began\n",
+    "new": ""
+  },
+  {
+    "name": "Restart a frame with each message",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestFrameClock$",
+    "old": "\t} else if clock.frame.IsZero() {\n\t\tclock.frame = began",
+    "new": "\t} else {\n\t\tclock.frame = began"
+  },
+  {
+    "name": "Keep the clock of a frame that ended",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestFrameClock$",
+    "old": "\tif s.clock != nil && (s.drew || s.clock != &s.updates) {\n",
+    "new": "\tif false && s.clock != nil {\n"
+  },
+  {
+    "name": "Restart a fragment at a pointer change",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestFrameClock$",
+    "old": "(s.drew || s.clock != &s.updates)",
+    "new": "(s.drew || s.clock != nil)"
+  },
+  {
+    "name": "Start fragments at the last one",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestFrameClock$",
+    "old": "\t\ts.updates.frame = s.arrived\n",
+    "new": ""
+  },
+  {
+    "name": "Restart the clock with each fragment",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestFrameClock$",
+    "old": "\t} else if s.updates.frame.IsZero() {\n",
+    "new": "\t} else {\n"
+  },
+  {
+    "name": "Count a pointer change as a frame",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestFrameClock$",
+    "old": "\tif s.drew && !s.start.IsZero() {\n",
+    "new": "\tif !s.start.IsZero() {\n"
+  },
+  {
+    "name": "Time a slow-path update from a pending fragment",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestFrameClock$",
+    "old": "\t\ts.updates.frame = s.arrived\n\t}\n\ts.clock = nil\n",
+    "new": "\t\ts.updates.frame = s.arrived\n\t}\n"
+  },
+  {
+    "name": "Time other drawing from a pending frame",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestFrameClock$",
+    "old": "\t\tc.stats.clock = nil\n",
+    "new": ""
+  },
+  {
+    "name": "Time a frame without its callbacks",
+    "file": "callbacks.go",
+    "package": ".",
+    "run": "^TestFrameClock$",
+    "old": "\tif end != nil {\n\t\tend()\n\t}\n\tc.stats.endFrame()\n",
+    "new": "\tc.stats.endFrame()\n\tif end != nil {\n\t\tend()\n\t}\n"
+  },
+  {
+    "name": "Report shown frames unasked",
+    "file": "stats.go",
+    "package": ".",
+    "run": "^TestFrameClock$",
+    "old": "!s.start.IsZero() && s.timeShown.Load()",
+    "new": "!s.start.IsZero()"
+  },
+  {
+    "name": "Keep the clocks through a reconnect",
+    "file": "reconnect.go",
+    "package": ".",
+    "run": "^TestFrameClockReconnect$",
+    "old": "\tc.stats.pipeline, c.stats.updates = frameClock{}, frameClock{}\n",
+    "new": ""
+  },
+  {
+    "name": "Accept any -stats interval",
+    "file": "client/stats.go",
+    "package": "./client",
+    "run": "^TestCheckStats$",
+    "old": "\tif every != 0 && every < time.Second {",
+    "new": "\tif false && every < time.Second {"
+  },
+  {
+    "name": "Refuse to run without -stats",
+    "file": "client/stats.go",
+    "package": "./client",
+    "run": "^TestCheckStats$",
+    "old": "\tif every != 0 && every < time.Second {",
+    "new": "\tif every < time.Second {"
+  },
+  {
+    "name": "Print intervals without a connection",
+    "file": "client/stats.go",
+    "package": "./client",
+    "run": "^TestSessionStats$",
+    "old": "\t\tif client.State() == rdp.StateConnected {",
+    "new": "\t\tif true {"
+  },
+  {
+    "name": "Print everything so far in each interval",
+    "file": "client/stats.go",
+    "package": "./client",
+    "run": "^TestSessionStats$",
+    "old": "\t\tlast, began = now, at\n",
+    "new": "\t\tbegan = at\n"
+  },
+  {
+    "name": "Print no total",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestSessionStats$",
+    "old": "s.stats > 0 && client != nil {",
+    "new": "false && client != nil {"
+  },
+  {
+    "name": "Ask no viewer for its frames",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestSessionStats$",
+    "old": "\t\tclient.TimeShownFrames(true)\n",
+    "new": ""
+  },
+  {
+    "name": "Ask no tab after bitmaps",
+    "file": "display/web/paint.go",
+    "package": "./display/web",
+    "run": "^TestShownFrames$",
+    "old": "\t\t\tq.batch[i].Frame = start\n",
+    "new": "\t\t\t_ = i\n"
+  },
+  {
+    "name": "Ask no tab after H.264",
+    "file": "display/web/paint.go",
+    "package": "./display/web",
+    "run": "^TestShownFrames$",
+    "old": "\tif timed && len(q.frames) > 0 {\n",
+    "new": "\tif false && timed && len(q.frames) > 0 {\n"
+  },
+  {
+    "name": "Count an answer of another length",
+    "file": "display/web/shown.go",
+    "package": "./display/web",
+    "run": "^TestShownFrames$",
+    "old": "\tif len(payload) != frameRequestSize {\n",
+    "new": "\tif len(payload) < frameRequestSize {\n"
+  },
+  {
+    "name": "Ignore the answers of a tab",
+    "file": "display/web/session.go",
+    "package": "./display/web",
+    "run": "^TestShownFrames$",
+    "old": "\t\t\tclient.FrameShown(start)\n",
+    "new": "\t\t\t_ = start\n"
+  },
+  {
+    "name": "Lose the start in a monitor's part",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestClippedFrame$",
+    "old": "\t\tFrame:        msg.Frame,\n",
+    "new": ""
+  },
+  {
+    "name": "Ignore the -stats interval's error",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestRun$",
+    "old": "errors.Join(checkModes(f, webAddr), checkStats(f.stats))",
+    "new": "errors.Join(checkModes(f, webAddr))"
+  },
+  {
+    "name": "Ask about bitmaps before H.264 is drawn",
+    "file": "display/web/paint.go",
+    "package": "./display/web",
+    "run": "^TestShownFrames$",
+    "old": "\tif timed && len(q.frames) == 0 {\n",
+    "new": "\tif timed {\n"
+  }
+]

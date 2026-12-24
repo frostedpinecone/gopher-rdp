@@ -244,6 +244,7 @@ func (c *Client) drawTile(pixels []byte, x, y, w, h int, text bool) {
 
 // emitPixels sends a bottom-up RGBA rectangle to the display.
 func (c *Client) emitPixels(x, y, w, h int, pixels []byte) {
+	c.stats.drew = true
 	if fn := loadCallback(c, &c.onBitmap); fn != nil {
 		fn(&BitmapUpdate{X: x, Y: y, Width: w, Height: h, BitsPerPixel: 32, Data: pixels})
 	}

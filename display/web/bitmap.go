@@ -5,6 +5,7 @@ import (
 	"io"
 	"math"
 	"slices"
+	"time"
 
 	"github.com/frostedpinecone/gopher-rdp/display"
 )
@@ -16,6 +17,7 @@ type bitmapMsg struct {
 	BitsPerPixel  int
 	TopDown       bool
 	Data          []byte
+	Frame         time.Time // when the first packet of its frame arrived, if measured
 }
 
 // bitmapBuffer holds one monitor's reusable WebSocket frame.
@@ -32,8 +34,14 @@ func (b *bitmapBuffer) writeBatch(w io.Writer, batch []bitmapMsg) error {
 	if len(buf) == 10 {
 		return nil
 	}
-	_, err := w.Write(binaryFrame(buf))
-	return err
+	if _, err := w.Write(binaryFrame(buf)); err != nil {
+		return err
+	}
+	if start := batch[len(batch)-1].Frame; !start.IsZero() {
+		_, err := w.Write(frameRequest(frameBitmaps, start))
+		return err
+	}
+	return nil
 }
 
 // pixelBytes returns the storage per pixel, or zero for unsupported

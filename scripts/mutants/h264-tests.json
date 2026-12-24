@@ -220,8 +220,8 @@
     "file": "channels.go",
     "package": ".",
     "run": "^TestReadFramebuffer$",
-    "old": "\t\tc.drawMu.Lock()\n\t\tdefer c.drawMu.Unlock()\n\t\tgfx.ProcessPDU(data)\n",
-    "new": "\t\tgfx.ProcessPDU(data)\n"
+    "old": "\t\tc.drawMu.Lock()\n\t\tdefer c.drawMu.Unlock()\n\t\tc.stats.clock = &c.stats.pipeline\n\t\tgfx.ProcessPDU(data)\n",
+    "new": "\t\tc.stats.clock = &c.stats.pipeline\n\t\tgfx.ProcessPDU(data)\n"
   },
   {
     "name": "Open a tab without the client's picture",

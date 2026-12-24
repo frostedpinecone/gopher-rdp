@@ -177,6 +177,17 @@ to the test binary.
 just test-krdp
 ```
 
+To compare speed and bandwidth before and after a change, the next recipe
+runs `gopher-rdp -stats` with the web and the desktop viewer against the same
+private KRDP server. It plays an idle screen, typing, a scrolling document
+and a video, resizes the web viewer's window, and prints one line for each.
+Run it alone, since other work on the computer changes the times. The desktop
+viewer draws in software there, because Xvfb has no graphics card.
+
+```bash
+just stats-krdp
+```
+
 The xrdp tests sign the library's client in to a real RDP server: xrdp
 and xorgxrdp in a Docker image built from
 [internal/xrdptest/docker](../internal/xrdptest/docker). Its test session

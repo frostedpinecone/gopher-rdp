@@ -29,6 +29,8 @@ func (c *Client) registerChannelHandler(name string, handler func(uint16, []byte
 // total length and the chunk's flags. decryptSlowPath has already
 // decrypted the data.
 func (c *Client) handleVirtualChannelData(channelID uint16, data []byte) {
+	// Unless a dynamic channel's handler counts it first.
+	defer c.stats.count(&c.stats.other)
 	name := c.channelMap[channelID]
 	if name == "" {
 		c.log.LogAttrs(context.Background(), slog.LevelWarn, "VC data on unmapped channel", slog.Int("channelID", int(channelID)), slog.Int("bytes", len(data)))

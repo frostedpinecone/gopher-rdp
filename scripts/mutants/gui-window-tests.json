@@ -830,5 +830,29 @@
     "run": "^TestConnectFormWindow$",
     "old": "\tif inpututil.IsKeyJustPressed(key) {\n\t\treturn true",
     "new": "\tif inpututil.KeyPressDuration(key) == 1 {\n\t\treturn true"
+  },
+  {
+    "name": "Report a frame in every Draw",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionGraphicsWindow$",
+    "old": "\tg.unshown = g.unshown[:0]\n",
+    "new": ""
+  },
+  {
+    "name": "Report no frame to the client",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionGraphicsWindow$",
+    "old": "\t\tg.client.FrameShown(start)\n",
+    "new": "\t\t_ = start\n"
+  },
+  {
+    "name": "Keep every frame of a window that does not draw",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionGraphicsWindow$",
+    "old": "ok && len(g.unshown) < maxUnshown {",
+    "new": "ok {"
   }
 ]

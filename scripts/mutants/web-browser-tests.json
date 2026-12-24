@@ -560,12 +560,20 @@
     "new": "ctx.drawImage(frame, r.left"
   },
   {
-    "name": "Leave the picture off the screen",
+    "name": "Leave a copied picture off the screen",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^webgl2_without_frames$",
+    "old": "    glFlush();\n  }\n\n  // startH264",
+    "new": "  }\n\n  // startH264"
+  },
+  {
+    "name": "Leave an uploaded picture off the screen",
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageH264$/^webgl2$",
-    "old": "    glFlush();\n  }\n\n  // startH264",
-    "new": "  }\n\n  // startH264"
+    "old": "    if (gl && glPutFrame(frame, rects)) {\n      glFlush();\n",
+    "new": "    if (gl && glPutFrame(frame, rects)) {\n"
   },
   {
     "name": "Ask for H.264 without decoding any",
@@ -798,5 +806,45 @@
     "run": "^TestPageH264$/^webgl2_without_frames$",
     "old": ".filter(function(r) { return r.right > r.left && r.bottom > r.top; })",
     "new": ""
+  },
+  {
+    "name": "Answer for H.264 before it is painted",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^webgl2$",
+    "old": "        if (h264.drawn === h264.last) answerFrame(buf);\n        else h264.requests[h264.last] = buf;\n",
+    "new": "        answerFrame(buf);\n"
+  },
+  {
+    "name": "Answer for H.264 without a decoder",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^webgl2$",
+    "old": "      } else if (h264 && h264.decoder.state !== \"closed\") {\n        if (h264.drawn",
+    "new": "      } else {\n        if (!h264) { answerFrame(buf); return; }\n        if (h264.drawn"
+  },
+  {
+    "name": "Never answer a request after the picture",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^webgl2$",
+    "old": "        if (h264.drawn === h264.last) answerFrame(buf);\n        else ",
+    "new": "        "
+  },
+  {
+    "name": "Never answer for H.264",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^webgl2$",
+    "old": "        if (stream.requests[stream.drawn]) answerFrame(stream.requests[stream.drawn]);\n",
+    "new": ""
+  },
+  {
+    "name": "Never answer for bitmaps",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageH264$/^webgl2$",
+    "old": "      if (buf[1] === 0) {\n        answerFrame(buf);\n",
+    "new": "      if (buf[1] === 0) {\n"
   }
 ]

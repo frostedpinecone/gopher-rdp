@@ -146,6 +146,11 @@ func (s *monitorSession) handleMessage(payload []byte) {
 		return
 	case client == nil:
 		return
+	case payload[0] == wsMsgFrame:
+		if start, ok := answeredFrame(payload); ok {
+			client.FrameShown(start)
+		}
+		return
 	case payload[0] == inputCancel:
 		s.cancelReconnect(client)
 		return

@@ -18,6 +18,7 @@ type sessionLog struct {
 	once   sync.Once                  // closes done
 	done   chan struct{}              // closed at the first shutdown
 	client atomic.Pointer[rdp.Client] // the client watched last
+	stats  time.Duration              // the -stats interval, 0 without
 
 	mu       sync.Mutex
 	reported bool  // the end of the last client's session is
@@ -43,6 +44,10 @@ func (s *sessionLog) watch(client *rdp.Client) {
 	client.OnReconnecting(func() { cliLogf("Connection lost, reconnecting...") })
 	client.OnReconnectAttempt(func(a rdp.ReconnectAttempt) { cliLogf("%s", attemptMessage(a)) })
 	client.OnReconnected(func() { cliLogf("Reconnected") })
+	if s.stats > 0 {
+		client.TimeShownFrames(true)
+		go logStats(client, s.stats)
+	}
 }
 
 // attemptMessage reports when a reconnect attempt dials and the error
@@ -92,6 +97,10 @@ func (s *sessionLog) end(cause error, fallback string) {
 	}
 	s.reported = true
 	cliLogf("%s", endMessage(cause, fallback))
+	if client := s.client.Load(); s.stats > 0 && client != nil {
+		total := client.Stats()
+		cliLogf("Stats of the session: %s", statsLine(&total, 0))
+	}
 	s.once.Do(func() { close(s.done) })
 }
 

@@ -95,21 +95,28 @@ func (ch *DynChannel) Reject() {
 	ch.rejected = true
 }
 
+// Partial reports whether the rest of a message is still to come. Call it
+// from the reader that calls ProcessPDU.
+func (ch *DynChannel) Partial() bool {
+	return ch.reassemTotal > 0
+}
+
 // ProcessPDU handles a complete PDU received on the drdynvc static channel.
-// Call it in wire order from one reader. Sends may run concurrently.
-func (h *Handler) ProcessPDU(data []byte) {
+// Call it in wire order from one reader. Sends may run concurrently. It
+// returns the open channel that the PDU's data was for, if any.
+func (h *Handler) ProcessPDU(data []byte) *DynChannel {
 	if len(data) < 1 {
-		return
+		return nil
 	}
 	cmd := data[0] >> 4
 	if cmd == CmdCaps {
 		h.handleCaps(data)
-		return
+		return nil
 	}
 	cbID := data[0] & 3
 	id, n := getChannelID(data[1:], cbID)
 	if n == 0 {
-		return
+		return nil
 	}
 	payload := data[1+n:]
 	switch cmd {
@@ -121,9 +128,10 @@ func (h *Handler) ProcessPDU(data []byte) {
 		h.mu.Unlock()
 		if ch == nil {
 			h.log.LogAttrs(context.Background(), slog.LevelWarn, "data for unknown channel", slog.Uint64("id", uint64(id)))
-			return
+			return nil
 		}
 		ch.receive(payload, cmd == CmdDataFirst, (data[0]>>2)&3)
+		return ch
 	case CmdClose:
 		ch := h.removeChannel(id)
 		if ch != nil && ch.onClose != nil {
@@ -132,6 +140,7 @@ func (h *Handler) ProcessPDU(data []byte) {
 	default:
 		h.log.LogAttrs(context.Background(), slog.LevelWarn, "unknown command", util.Hex2("cmd", cmd))
 	}
+	return nil
 }
 
 // ErrChannelClosed reports a send on a channel the server has closed, or

@@ -868,6 +868,10 @@
   `NewWebHandler` could show a black or incomplete picture until something
   changed, and never got H.264. This also applies to a second tab and to
   the tabs of several monitors.
+- `-stats 10s` prints how many bytes the session received, by what they
+  carried, and how long frames took to be drawn and shown. In the library,
+  `Client.Stats` returns the same figures, and a viewer reports its frames
+  with `TimeShownFrames`, `FrameStart` and `FrameShown`.
 - The web viewer draws H.264 with less processor time where the browser has
   WebGL: decoded pictures go to the graphics card once and are no longer read
   back. With a moving desktop of 1280×1024, WebKitGTK took 33% of a core in

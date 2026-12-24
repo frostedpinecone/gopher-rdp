@@ -294,6 +294,35 @@ func TestSessionScreenWindow(t *testing.T) {
 	samples.check(t)
 }
 
+// checkShown checks that Draw reports each frame that draw sends once, while
+// the times are wanted, and that a window that does not draw keeps few.
+func checkShown(t *testing.T, c *rdp.Client, g *game, draw func()) {
+	t.Helper()
+	screen := ebiten.NewImage(windowW, windowH)
+	shown := func(when string, want int) {
+		t.Helper()
+		if stats := c.Stats(); stats.Shown.Count() != want {
+			t.Errorf("%s: %d frames shown, want %d", when, stats.Shown.Count(), want)
+		}
+	}
+	draw()
+	g.Draw(screen)
+	shown("times not wanted", 0)
+	c.TimeShownFrames(true)
+	draw()
+	shown("before Draw", 0)
+	g.Draw(screen)
+	shown("after Draw", 1)
+	g.Draw(screen)
+	shown("after another Draw", 1)
+	g.mu.Lock()
+	g.unshown = make([]time.Time, maxUnshown)
+	g.mu.Unlock()
+	draw()
+	g.Draw(screen)
+	shown("a window that did not draw", 1+maxUnshown)
+}
+
 // TestSessionGraphicsWindow mixes the graphics channel's strided
 // rectangles with ordinary bitmap updates on the top row's first three
 // pixels: ordinary updates while the channel is open and after it
@@ -329,5 +358,6 @@ func TestSessionGraphicsWindow(t *testing.T) {
 	samples.expect("a paint with only a pointer change", g, green, red, green)
 	screenSend(t, c, peer, gfxClose(), screenBitmaps(255, 255, 1))
 	samples.expect("an ordinary update after the channel closed", g, green, white, green)
+	checkShown(t, c, g, func() { screenSend(t, c, peer, screenBitmaps(255, 255, 1)) })
 	samples.check(t)
 }

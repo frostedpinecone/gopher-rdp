@@ -175,6 +175,13 @@ test-shadow *flags:
 test-krdp *flags:
     scripts/krdp-test.sh "$@"
 
+# Measure received bytes and frame times of both viewers during a fixed set of actions against KRDP in a private KWin session, in about a minute; needs what test-krdp needs and Xvfb.
+[group('verification')]
+[linux]
+[positional-arguments]
+stats-krdp *flags:
+    scripts/krdp-test.sh --stats "$@"
+
 # Build the xrdp test server's image and run the client, the browser page (Chromium from GOPHER_RDP_BROWSER or PATH) and the desktop viewer (on Xvfb, with xclip) against it in Docker; GOPHER_RDP_DOCKER_BUILD replaces the build command, and flags such as -v go to go test.
 [group('verification')]
 [linux]

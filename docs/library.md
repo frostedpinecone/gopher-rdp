@@ -273,6 +273,25 @@ func WritePNG(dst io.Writer, client *rdp.Client) error {
 }
 ```
 
+### Measure a session
+
+[Client.Stats](../stats.go) counts the received bytes by what they carried and
+times each frame. The counters are always on. Subtract an earlier `Stats` for
+the time between two calls:
+
+```go
+before := client.Stats()
+time.Sleep(10 * time.Second)
+now := client.Stats()
+last := now.Since(&before)
+fmt.Println(last.Received.Total(), last.Drawn.Count(), last.Drawn.Quantile(0.95))
+```
+
+`Drawn` ends when your drawing callbacks return. For the time until a frame is
+on the screen, turn on `TimeShownFrames`. A viewer of your own then takes
+`FrameStart` in its `OnEndPaint` callback and passes it to `FrameShown` once
+it shows the frame. The web and the desktop viewer do this already.
+
 ### Exchange clipboard data
 
 Enable clipboard sharing only with consent. `OnClipboardUpdate` reports

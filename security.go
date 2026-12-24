@@ -155,7 +155,7 @@ func (c *Client) readDecryptedPDU() (channelID uint16, payload []byte, err error
 	// Fast-path updates are dispatched inline; the loop continues until a
 	// slow-path PDU arrives (MS-RDPBCGR 3.2.5.1).
 	for {
-		pktType, actionByte, data, err := c.tpktConn.ReadPacket()
+		pktType, actionByte, data, err := c.readPacket()
 		if err != nil {
 			return 0, nil, fmt.Errorf("reading packet: %w", err)
 		}

@@ -103,6 +103,7 @@ func (c *Client) handleSurfaceBits(destLeft, destTop int, codecID byte, width, h
 		return
 	}
 
+	c.stats.drew = true
 	if c.framebuf != nil {
 		c.framebuf.WriteRect(destLeft, destTop, width, height, data)
 	}

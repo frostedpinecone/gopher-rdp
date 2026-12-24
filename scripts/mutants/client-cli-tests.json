@@ -317,8 +317,8 @@
     "name": "Ignore mode errors",
     "file": "client/main.go",
     "package": "./client",
-    "old": "\tif err := checkModes(f, webAddr); err != nil {",
-    "new": "\tif err := checkModes(f, webAddr); err != nil && false {"
+    "old": "errors.Join(checkModes(f, webAddr), checkStats(f.stats))",
+    "new": "errors.Join(checkStats(f.stats))"
   },
   {
     "name": "Ignore -keyboard",

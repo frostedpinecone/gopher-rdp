@@ -17,7 +17,10 @@
 #   KWin can render with. GOPHER_RDP_BROWSER can name the Chromium binary and
 #   GOPHER_RDP_WEBKIT the MiniBrowser. Without WebKitGTK that test is skipped.
 #
-# Usage:         scripts/krdp-test.sh [go test flags for a test binary, such as -test.v]
+#   With --stats it instead runs gopher-rdp -stats with the web and the desktop viewer through a
+#   fixed set of actions and prints the received bytes and frame times of each (TestKRDPStats).
+#
+# Usage:         scripts/krdp-test.sh [--stats] [go test flags for a test binary, such as -test.v]
 
 set -euo pipefail
 
@@ -32,8 +35,14 @@ if [[ ${1:-} == --session ]]; then # runs on the private session bus, in the wor
 		--socket "$WAYLAND_DISPLAY" >kwin.log 2>&1 &
 	for _ in {1..100}; do [[ -S $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY ]] && break; sleep 0.1; done
 	dbus-update-activation-environment WAYLAND_DISPLAY QT_QPA_PLATFORM XDG_CURRENT_DESKTOP DBUS_SYSTEM_BUS_ADDRESS
-	SDL_VIDEODRIVER=wayland SDL_AUDIODRIVER=dummy ffplay -loglevel error -fs -f lavfi \
-		-i testsrc2=size=1280x1024:rate=20 >ffplay.log 2>&1 &
+	tests='^TestKRDPPage'
+	if [[ -n $GOPHER_RDP_KRDP_BINARY ]]; then
+		tests='^TestKRDPStats$' # which plays its own pictures
+		sleep 1000 &
+	else
+		SDL_VIDEODRIVER=wayland SDL_AUDIODRIVER=dummy ffplay -loglevel error -fs -f lavfi \
+			-i testsrc2=size=1280x1024:rate=20 >ffplay.log 2>&1 &
+	fi
 	export GOPHER_RDP_KRDP_PATTERN=$!
 	krdpserver --plasma --address 127.0.0.1 --port "$GOPHER_RDP_KRDP_PORT" --username test \
 		--password "$GOPHER_RDP_KRDP_PASSWORD" --certificate cert.pem --certificate-key key.pem >krdp.log 2>&1 &
@@ -43,17 +52,23 @@ if [[ ${1:-} == --session ]]; then # runs on the private session bus, in the wor
 		sleep 0.1
 	done
 	status=0
-	(cd "$GOPHER_RDP_KRDP_PACKAGE" && "$GOPHER_RDP_KRDP_DIR/web.test" -test.run '^TestKRDPPage' -test.timeout 80s "$@") || status=$?
+	(cd "$GOPHER_RDP_KRDP_PACKAGE" && "$GOPHER_RDP_KRDP_DIR/web.test" -test.run "$tests" -test.timeout 110s "$@") || status=$?
 	kill -CONT "$GOPHER_RDP_KRDP_PATTERN" 2>/dev/null || true
 	exit "$status"
 fi
 
 case ${1:-} in
 -h | --help)
-	sed -n 's/^# \{0,1\}//; 6,20p' "$0"
+	sed -n 's/^# \{0,1\}//; 6,23p' "$0"
 	exit 0
 	;;
 esac
+stats=
+if [[ ${1:-} == --stats ]]; then
+	shift
+	stats=1
+	set -- -test.v "$@"
+fi
 browser=${GOPHER_RDP_BROWSER:-$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)}
 [[ -n $browser ]] || { echo "krdp-test.sh: set GOPHER_RDP_BROWSER or put chromium on PATH" >&2; exit 1; }
 webkit=${GOPHER_RDP_WEBKIT:-/usr/lib/webkit2gtk-4.1/MiniBrowser}
@@ -70,6 +85,12 @@ cd "$(dirname "$script")/.."
 package=$PWD/display/web
 work=$(mktemp -d "${TMPDIR:-/tmp}/krdp-test.XXXXXX")
 go test -c -o "$work/web.test" ./display/web
+binary=
+if [[ -n $stats ]]; then
+	binary=$work/gopher-rdp
+	go build -tags gui -o "$binary" ./client
+	fold -s -w 120 docs/*.md | sed -n 1,400p >"$work/text" # to scroll
+fi
 config=$work/home/.config
 mkdir -p "$config/wireplumber/wireplumber.conf.d"
 mkdir -m 700 "$work/run"
@@ -106,7 +127,7 @@ env -i PATH="$PATH" LANG=C.UTF-8 HOME="$work/home" XDG_CONFIG_HOME="$config" XDG
 	XDG_DATA_HOME="$work/home/.local/share" XDG_STATE_HOME="$work/home/.local/state" XDG_RUNTIME_DIR="$work/run" \
 	XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE DBUS_SYSTEM_BUS_ADDRESS=unix:path=/dev/null \
 	GOPHER_RDP_BROWSER="$browser" GOPHER_RDP_WEBKIT="$webkit" GOPHER_RDP_SHADOW_OUT="${GOPHER_RDP_SHADOW_OUT:-}" GOPHER_RDP_KRDP_DIR="$work" \
-	GOPHER_RDP_KRDP_PACKAGE="$package" GOPHER_RDP_KRDP_PORT="$port" GOPHER_RDP_KRDP_PASSWORD="$password" \
+	GOPHER_RDP_KRDP_BINARY="$binary" GOPHER_RDP_KRDP_PACKAGE="$package" GOPHER_RDP_KRDP_PORT="$port" GOPHER_RDP_KRDP_PASSWORD="$password" \
 	setsid dbus-run-session bash "$script" --session "$@" 2>session.log &
 session=$!
 status=0

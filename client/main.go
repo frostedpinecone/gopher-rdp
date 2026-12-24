@@ -638,6 +638,7 @@ type cliFlags struct {
 
 	log, logFile                     optionalString
 	logLevel, cpuProfile, memProfile string
+	stats                            time.Duration
 
 	// logOut is the -log-file newLogger opened, nil without one. The
 	// windows of the multi-monitor viewer log to it too.
@@ -715,13 +716,14 @@ func (f *cliFlags) defineRedirects(fs *flag.FlagSet) {
 	fs.BoolVar(&f.camera, "camera", false, "Enable webcam redirection via RDPECAM (web viewer only)")
 }
 
-// defineSession registers the logging and profiling flags.
+// defineSession registers the logging, profiling and statistics flags.
 func (f *cliFlags) defineSession(fs *flag.FlagSet) {
 	fs.Var(&f.log, "log", "Enable logging (optional: comma-separated components, e.g. RDP,EGFX)")
 	fs.StringVar(&f.logLevel, "log-level", "info", "Minimum log level: all, trace, debug, info, warn, error")
 	fs.Var(&f.logFile, "log-file", "Write logs to file (default gopher-rdp.log)")
 	fs.StringVar(&f.cpuProfile, "cpu-profile", "", "Write CPU profile to file (e.g. cpu.prof)")
 	fs.StringVar(&f.memProfile, "mem-profile", "", "Write memory profile to file on exit (e.g. mem.prof)")
+	fs.DurationVar(&f.stats, "stats", 0, "Print received bytes and frame times at this interval (e.g. 10s, at least 1s)")
 }
 
 // printUsage writes the -help text to standard error.
@@ -1038,12 +1040,12 @@ func runClient(f *cliFlags, logger *slog.Logger) int {
 	if f.web.set && (webAddr == "" || webAddr == "true") {
 		webAddr = "8080"
 	}
-	if err := checkModes(f, webAddr); err != nil {
+	if err := errors.Join(checkModes(f, webAddr), checkStats(f.stats)); err != nil {
 		cliLogf("Error: %v", err)
 		return 1
 	}
 	if webAddr != "" {
-		return serveWeb(webAddr, opts, monitors, logger, f.exitOnDisconnect)
+		return serveWeb(webAddr, opts, monitors, logger, f)
 	}
 	if f.gui.set {
 		if err := applyGUISize(f, opts, monitors); err != nil {
@@ -1205,11 +1207,11 @@ func checkModes(f *cliFlags, webAddr string) error {
 // several monitors the dispatcher connects when the first browser tab
 // does; with one, the connection waits for the browser's resolution. It
 // returns 1 if the last session could not start or was lost.
-func serveWeb(addr string, opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Logger, exitOnDisconnect bool) int {
+func serveWeb(addr string, opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Logger, f *cliFlags) int {
 	addr = web.ListenAddr(addr)
 	token := rand.Text()
-	session := &sessionLog{done: make(chan struct{})}
-	handler, done := webViewer(opts, monitors, logger, session, exitOnDisconnect)
+	session := &sessionLog{done: make(chan struct{}), stats: f.stats}
+	handler, done := webViewer(opts, monitors, logger, session, f.exitOnDisconnect)
 	if len(monitors) > 1 {
 		cliLogf("Web viewer at http://%s/?token=%s (%d displays)", addr, token, len(monitors))
 	} else {
@@ -1331,7 +1333,7 @@ func shiftToPrimary(monitors []rdp.MonitorConfig) []rdp.MonitorConfig {
 // or, without -gui, a terminal session that ends on an interrupt or a
 // disconnect.
 func runSession(f *cliFlags, opts *rdp.Options, monitors []rdp.MonitorConfig, logger *slog.Logger, useForm bool) int {
-	session := &sessionLog{done: make(chan struct{})}
+	session := &sessionLog{done: make(chan struct{}), stats: f.stats}
 	if f.gui.set {
 		setH264Decoder(opts, logger)
 	}

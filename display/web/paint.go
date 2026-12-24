@@ -10,60 +10,95 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/protocol/egfx"
 )
 
-// registerPaint collects a whole paint before queuing it. Updates outside
-// a paint are delivered immediately. Only standalone viewers use WebCodecs,
-// and only with a page that decodes H.264: video is nil without.
-func registerPaint(client *rdp.Client, send func([]bitmapMsg), video chan<- []byte, log *slog.Logger) {
-	var inPaint bool
-	var batch []bitmapMsg
-	var frames [][]byte
-	queueVideo := func(frame []byte) {
-		select {
-		case video <- frame:
-		default:
-			log.Debug("H.264 frame dropped, channel full")
-		}
-	}
-	client.OnPaint(func() {
-		inPaint = true
-		batch = nil
-		frames = frames[:0]
-	}, func() {
-		inPaint = false
-		if len(batch) > 0 {
-			send(batch)
-			batch = nil
-		}
-		for _, frame := range frames {
-			queueVideo(frame)
-		}
-		clear(frames)
-		frames = frames[:0]
-	})
+// paintQueue collects a whole paint before queuing it. Updates outside a
+// paint are delivered immediately. The client's receive goroutine, which
+// runs every drawing callback, is its only user.
+type paintQueue struct {
+	client *rdp.Client
+	send   func([]bitmapMsg)
+	video  chan<- []byte
+	log    *slog.Logger
 
-	registerBitmaps(client, func(msg bitmapMsg) {
-		if inPaint {
-			batch = append(batch, msg)
-		} else {
-			send([]bitmapMsg{msg})
-		}
-	})
+	inPaint bool
+	batch   []bitmapMsg
+	frames  [][]byte
+}
+
+// registerPaint sends what the client draws to a viewer. Only standalone
+// viewers use WebCodecs, and only with a page that decodes H.264: video is
+// nil without.
+func registerPaint(client *rdp.Client, send func([]bitmapMsg), video chan<- []byte, log *slog.Logger) {
+	q := &paintQueue{client: client, send: send, video: video, log: log}
+	client.OnPaint(q.begin, q.end)
+	registerBitmaps(client, q.bitmap)
 	if video == nil {
 		client.OnH264Frame(nil) // an earlier tab may have taken it
 		return
 	}
-	client.OnH264Frame(func(f *egfx.H264Frame) {
-		frame := h264Frame(f)
-		if frame == nil {
-			log.Warn("H.264 frame metadata out of range")
-			return
+	client.OnH264Frame(q.h264)
+}
+
+// begin starts a paint.
+func (q *paintQueue) begin() {
+	q.inPaint = true
+	q.batch = nil
+	q.frames = q.frames[:0]
+}
+
+// end queues a paint's bitmaps and H.264, and asks the page when it has
+// shown them if someone wants the times.
+func (q *paintQueue) end() {
+	q.inPaint = false
+	start, timed := q.client.FrameStart()
+	if timed && len(q.frames) == 0 {
+		for i := range q.batch {
+			q.batch[i].Frame = start
 		}
-		if inPaint {
-			frames = append(frames, frame)
-		} else {
-			queueVideo(frame)
-		}
-	})
+	}
+	if len(q.batch) > 0 {
+		q.send(q.batch)
+		q.batch = nil
+	}
+	if timed && len(q.frames) > 0 {
+		q.frames = append(q.frames, frameRequest(frameH264, start))
+	}
+	for _, frame := range q.frames {
+		q.queueVideo(frame)
+	}
+	clear(q.frames)
+	q.frames = q.frames[:0]
+}
+
+// bitmap adds a rectangle to the paint.
+func (q *paintQueue) bitmap(msg bitmapMsg) {
+	if q.inPaint {
+		q.batch = append(q.batch, msg)
+	} else {
+		q.send([]bitmapMsg{msg})
+	}
+}
+
+// h264 adds an H.264 picture to the paint.
+func (q *paintQueue) h264(f *egfx.H264Frame) {
+	frame := h264Frame(f)
+	if frame == nil {
+		q.log.Warn("H.264 frame metadata out of range")
+		return
+	}
+	if q.inPaint {
+		q.frames = append(q.frames, frame)
+	} else {
+		q.queueVideo(frame)
+	}
+}
+
+// queueVideo queues a WebSocket frame unless the viewer has fallen behind.
+func (q *paintQueue) queueVideo(frame []byte) {
+	select {
+	case q.video <- frame:
+	default:
+		q.log.Debug("H.264 frame dropped, channel full")
+	}
 }
 
 // registerBitmaps copies decoder-owned pixels before the next update.

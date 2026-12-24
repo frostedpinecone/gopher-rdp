@@ -173,7 +173,7 @@
     "package": ".",
     "run": "^TestHeartbeatDuringReactivation$",
     "old": "\t\t// for the heartbeat too.\n\t\tc.lastReceived.Store(time.Now().UnixNano())\n",
-    "new": "\t\t// for the heartbeat too.\n"
+    "new": "\t\t// for the heartbeat too.\n\t\t_ = time.Now()\n"
   },
   {
     "name": "Leave the lost connection open until the retry",

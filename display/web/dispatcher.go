@@ -674,6 +674,7 @@ func clipBitmapToMonitor(msg bitmapMsg, mon MonitorRect) (bitmapMsg, bool) {
 		Height:       ih,
 		BitsPerPixel: msg.BitsPerPixel,
 		TopDown:      msg.TopDown,
+		Frame:        msg.Frame,
 		Data:         dataCopy,
 	}, true
 }

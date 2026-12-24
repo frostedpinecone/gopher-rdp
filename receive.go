@@ -16,7 +16,7 @@ import (
 )
 
 // receiveLoop reads server PDUs in a background goroutine and dispatches them.
-// It uses ReadPacket to handle both TPKT (slow-path) and fast-path framing.
+// It uses readPacket to handle both TPKT (slow-path) and fast-path framing.
 func (c *Client) receiveLoop() {
 	defer func() {
 		if c.receiveLoopDone != nil {
@@ -25,7 +25,7 @@ func (c *Client) receiveLoop() {
 	}()
 	done := c.readerDone
 	for {
-		pktType, actionByte, data, err := c.tpktConn.ReadPacket()
+		pktType, actionByte, data, err := c.readPacket()
 		if err != nil {
 			c.handleDisconnect(err)
 			return
@@ -241,6 +241,8 @@ func (c *Client) handleFastPathPDU(actionByte byte, data []byte) {
 
 	// Wrap the entire PDU in a single paint so all updates are atomic.
 	// Nested beginPaint/endPaint calls inside individual handlers are no-ops.
+	c.stats.clock = &c.stats.updates
+	defer c.countFragments()
 	c.beginPaint()
 	defer c.endPaint()
 

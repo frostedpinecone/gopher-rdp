@@ -635,6 +635,12 @@ func (h *Handler) handleStartFrame(data []byte) {
 	h.frameH264 = h.frameH264[:0]
 }
 
+// InFrame reports whether a frame has begun that has not ended. Call it
+// from the goroutine that calls ProcessPDU.
+func (h *Handler) InFrame() bool {
+	return h.inFrame
+}
+
 // handleEndFrame acknowledges the frame and flushes its updates.
 func (h *Handler) handleEndFrame(data []byte) {
 	if len(data) < 4 {

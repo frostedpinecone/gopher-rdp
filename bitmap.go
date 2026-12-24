@@ -52,6 +52,7 @@ func (c *Client) processBitmapRects(rects []pdu.BitmapData) {
 	var update BitmapUpdate
 	for i := range rects {
 		c.drawBitmap(i, &rects[i], &update, onBitmapFn, &trace)
+		c.stats.drew = true
 	}
 	if trace.on {
 		c.logFp.LogAttrs(ctx, LevelTrace, "bitmap batch",

@@ -207,6 +207,9 @@ type game struct {
 	// which runs every drawing callback, reads them.
 	inPaint        bool
 	bitmapsInFrame bool
+	// unshown holds when each frame that Draw has yet to show began, while
+	// someone asks for the times. mu guards it.
+	unshown []time.Time
 
 	polled        inputState
 	cursor        cursor
@@ -314,6 +317,9 @@ func (g *game) lockPaint() func() {
 	return g.mu.Unlock
 }
 
+// maxUnshown bounds the frames that wait for Draw to report them.
+const maxUnshown = 256
+
 // registerPaint registers the callbacks that draw the session. During
 // a batch, the begin callback holds mu until the end callback, so that
 // Draw never shows a partly drawn frame.
@@ -330,6 +336,10 @@ func (g *game) registerPaint() {
 		if g.bitmapsInFrame {
 			g.blitFramebuffer()
 			g.bitmapsInFrame = false
+		}
+		// Draw does not run while the window is minimized.
+		if start, ok := g.client.FrameStart(); ok && len(g.unshown) < maxUnshown {
+			g.unshown = append(g.unshown, start)
 		}
 		g.inPaint = false
 		g.mu.Unlock()
@@ -712,6 +722,10 @@ func (g *game) Draw(screen *ebiten.Image) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	screen.DrawImage(g.screen, nil)
+	for _, start := range g.unshown {
+		g.client.FrameShown(start)
+	}
+	g.unshown = g.unshown[:0]
 	if g.dialog.active() {
 		g.view.cover(screen, &g.dialog, g.viewScale, true, time.Now())
 		return

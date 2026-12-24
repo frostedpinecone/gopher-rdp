@@ -120,6 +120,8 @@ Profiling:
   -cpu-profile file        Write CPU profile to file
   -mem-profile file        Write heap profile to file on exit
                            pprof server always on http://localhost:6060
+  -stats interval          Print received bytes and frame times to stderr at this
+                           interval (e.g. 10s, at least 1s) and in total at the end
 
 Config file format:
   key value per line (space/tab separated), keys = flag names without -

@@ -152,6 +152,34 @@ occupied the viewer can still run. Treat profiles and logs as sensitive
 diagnostics. The CLI writes both profiles when it exits, also after an
 error, but a forced stop leaves them incomplete.
 
+## Statistics
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `-stats interval` | none | Print received bytes and frame times at this interval, such as `10s` and at least `1s`, and in total when the session ends |
+
+The lines go to standard error, also without `-log`:
+
+```text
+Stats: received 2.9 MB in 3.0 s, 966.8 kB/s (graphics 2.9 MB, fast path 0 B, slow path 0 B, audio 0 B, other 900 B); 83 frames, 27.7/s; drawn after 8.96 ms, 95% within 19.97 ms; shown after 10.50 ms, 95% within 37.89 ms
+```
+
+- **Received** counts the server's packets after the sign-in, without TLS.
+  *Graphics* is the graphics pipeline. *Fast path* and *slow path* carry
+  drawing without it, the pointer and session control. *Other* is the
+  clipboard, devices and other channels.
+- **Drawn** is the median and 95th percentile of the time from the arrival of
+  a frame's first packet until the program has decoded it and handed it to
+  the viewer. The web viewer's page decodes H.264 itself, so for H.264 this
+  leaves the decoding out.
+- **Shown** ends when the viewer draws its window with the frame. The page
+  reports that to the program, which adds the way back. A page in a hidden
+  tab reports nothing. The desktop viewer with several displays does not
+  report it either.
+
+Network delay is not included, since the client does not know when the server
+sent a frame.
+
 ## Resources
 
 - [Flag definitions and command dispatch](../client/main.go)

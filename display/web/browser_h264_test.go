@@ -80,6 +80,7 @@ func TestPageH264(t *testing.T) {
 			}
 			p.confirm(320, 240)
 			p.unused(modeAVC420, next, "red", "the end of the stream")
+			p.answers(key, next)
 			p.regions(key, next)
 			p.larger(key, readClip(t, "page.h264"))
 			var copies int
@@ -107,7 +108,12 @@ const countH264 = `
 	VideoDecoder.isConfigSupported({codec: "avc1.42c00a"}).then(r => { window.supportsH264 = r.supported; });
 	window.decoders = window.configurations = window.conversions = window.copies = window.refused = 0;
 	window.VideoDecoder = class extends window.VideoDecoder {
-		constructor(init) { super(init); window.decoders++; window.lastDecoder = this; }
+		constructor(init) {
+			const output = (frame) => window.slowDecoder ? setTimeout(() => init.output(frame), window.slowDecoder) : init.output(frame);
+			super({...init, output});
+			window.decoders++;
+			window.lastDecoder = this;
+		}
 		configure(config) { super.configure(config); window.configurations++; }
 	};
 	const draw = CanvasRenderingContext2D.prototype.drawImage;
@@ -369,6 +375,42 @@ func (p h264Page) regions(key, next []byte) {
 	if p.eval("conversions", &now); now != before+1 {
 		p.t.Errorf("the page converted one picture %d times", now-before)
 	}
+}
+
+// answers asks the page when it shows a frame: at once for bitmaps, and for
+// H.264 only after the decoder has given the picture and it is painted.
+func (p h264Page) answers(key, next []byte) {
+	p.t.Helper()
+	const decoding = 300 // milliseconds
+	ask := func(stream, id byte) []byte { return []byte{wsMsgFrame, stream, id, 0, 0, 0, 0, 0, 0, 0} }
+	answer := func(name string, want []byte) {
+		p.t.Helper()
+		if got := p.socket.next(p.t, wsMsgFrame); !slices.Equal(got, want) {
+			p.t.Errorf("%s: the page answered % x, want % x", name, got, want)
+		}
+	}
+	p.socket.out <- ask(frameH264, 1) // no decoder: not answered
+	p.paint(8, 8, color.RGBA{R: 128, G: 128, B: 128, A: 255})
+	p.socket.out <- ask(frameBitmaps, 2)
+	answer("bitmaps", ask(frameBitmaps, 2))
+
+	p.eval(fmt.Sprintf("window.slowDecoder = %d", decoding), nil)
+	began := time.Now()
+	p.picture(modeAVC420, key)
+	p.socket.out <- ask(frameH264, 3)
+	p.picture(modeAVC420, next)
+	p.socket.out <- ask(frameH264, 4)
+	answer("a key picture", ask(frameH264, 3))
+	if took := time.Since(began); took < decoding*time.Millisecond {
+		p.t.Errorf("the page answered after %v, before it had the picture", took)
+	}
+	answer("the next picture", ask(frameH264, 4))
+	if got := p.corner(); got != "green" {
+		p.t.Errorf("the page answered while it showed %s, want green", got)
+	}
+	p.eval("window.slowDecoder = 0", nil)
+	p.socket.out <- ask(frameH264, 5) // after the picture was painted
+	answer("a late request", ask(frameH264, 5))
 }
 
 // lostContext takes the page's WebGL context away and gives it back, as a

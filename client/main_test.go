@@ -64,6 +64,7 @@ func TestRun(t *testing.T) {
 		{[]string{"-cpu-profile", cpuProfile, "-user", "alice"}, 1, "CPU profile written to " + cpuProfile},
 		{[]string{"-mem-profile", memProfile, "-user", "alice"}, 1, "Memory profile written to " + memProfile},
 		{[]string{"-cpu-profile", "missing/cpu.prof", "-host", "h"}, 1, "could not create CPU profile"},
+		{[]string{"-stats", "10ms", "-host", "h"}, 1, "-stats 10ms: the interval must be at least 1s"},
 	}
 	if !guiAvailable {
 		// With the viewer, -gui alone would open the connection form.

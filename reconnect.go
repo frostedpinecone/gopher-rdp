@@ -90,6 +90,7 @@ func (c *Client) clearConnection() {
 	c.channelHandlers = nil
 	c.vcReassembly = nil
 	c.vcReassemblyTotal = 0
+	c.stats.pipeline, c.stats.updates = frameClock{}, frameClock{}
 	c.serverCore = nil
 	c.serverSec = nil
 	c.shareID.Store(0)
