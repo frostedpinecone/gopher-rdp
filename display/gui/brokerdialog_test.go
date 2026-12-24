@@ -120,8 +120,10 @@ func TestBrokerReconnectDialog(t *testing.T) {
 			t.Fatalf("dialog %+v, want the reconnect in the primary window", second)
 		}
 	}
-	if second.Limit != 3 || second.DelayMS < 500 || second.DelayMS > 2000 || !strings.Contains(second.Error, "EOF") {
-		t.Errorf("second attempt %+v, want 2 of 3 in up to 2 s after an EOF", second)
+	// The proxy closes without reading, which can reach the client as a reset.
+	refused := strings.Contains(second.Error, "EOF") || strings.Contains(second.Error, "connection reset")
+	if second.Limit != 3 || second.DelayMS < 500 || second.DelayMS > 2000 || !refused {
+		t.Errorf("second attempt %+v, want 2 of 3 in up to 2 s after a refused one", second)
 	}
 	if other := nextDialog(t, s, 1); other.Kind != dialogReconnecting || other.Here {
 		t.Errorf("the other window has dialog %+v, want the reconnect without its dialog", other)
