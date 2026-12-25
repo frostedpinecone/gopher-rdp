@@ -155,6 +155,11 @@ On Linux, opening or resetting a serial port requests raw mode at
 If your device needs a different line format, set it again after
 opening or resetting the port.
 
+On Linux, `SET_XOFF` pauses local serial output and `SET_XON` resumes
+it. Neither request sends a character to the device. Reads continue
+during the pause, and write timeouts still apply. Closing the port
+cancels a paused write and releases the pause for the next open.
+
 On Linux and macOS, the smartcard backend uses pcsc-lite. The default
 socket is `/var/run/pcscd/pcscd.comm`. Supply another socket with
 `smartcard /custom/path/pcscd.comm`. On Windows the backend uses WinSCard.

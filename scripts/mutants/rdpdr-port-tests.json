@@ -846,5 +846,29 @@
     "run": "^TestSerialRawMode$",
     "old": "setLineControl(t, 0, 0, 8)",
     "new": "t.Cflag = t.Cflag&^(syscall.CSIZE|syscall.PARENB) | syscall.CS8"
+  },
+  {
+    "name": "Send a stop character instead of suspending output",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialOutputFlow$",
+    "old": "sysIoctl(fd, tcXonC, tcooff)",
+    "new": "sysIoctl(fd, tcXonC, 2)"
+  },
+  {
+    "name": "Send a start character instead of resuming output",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialOutputFlow$",
+    "old": "sysIoctl(fd, tcXonC, tcoon)",
+    "new": "sysIoctl(fd, tcXonC, 3)"
+  },
+  {
+    "name": "Leave output suspended across a serial port close",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialOutputClose$",
+    "old": "s.resumeOutput = s.resumeOnClose",
+    "new": "s.resumeOutput = nil"
   }
 ]

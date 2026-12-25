@@ -74,8 +74,8 @@ const (
 
 // tcflow actions and tcflush queues.
 const (
-	tcioff   = 2 // TCIOFF: send the stop character
-	tcion    = 3 // TCION: send the start character
+	tcooff   = 0 // TCOOFF: suspend local output
+	tcoon    = 1 // TCOON: resume local output
 	tciflush = 0 // TCIFLUSH: discard received data
 	tcoflush = 1 // TCOFLUSH: discard data not yet sent
 )
@@ -391,10 +391,8 @@ func (s *SerialDevice) signalIOCTL(h *Handler, req *IORequest, ioctl uint32, inp
 		replyResult(h, req, sysIoctl(fd, tiocSBrk, 0))
 	case ioctlSerialSetBreakOff:
 		replyResult(h, req, sysIoctl(fd, tiocCBrk, 0))
-	case ioctlSerialSetXoff:
-		replyResult(h, req, sysIoctl(fd, tcXonC, tcioff))
-	case ioctlSerialSetXon:
-		replyResult(h, req, sysIoctl(fd, tcXonC, tcion))
+	case ioctlSerialSetXoff, ioctlSerialSetXon:
+		replyResult(h, req, s.setOutputFlow(fd, ioctl == ioctlSerialSetXoff))
 	case ioctlSerialPurge:
 		s.ioctlPurge(h, req, input, fd)
 	case ioctlSerialGetModemStatus:
@@ -407,6 +405,35 @@ func (s *SerialDevice) signalIOCTL(h *Handler, req *IORequest, ioctl uint32, inp
 		return false
 	}
 	return true
+}
+
+// setOutputFlow simulates receiving XOFF or XON. TCIOFF and TCION would
+// transmit the characters to the device. Caller holds s.life.
+func (s *SerialDevice) setOutputFlow(fd int, pause bool) error {
+	if pause {
+		if err := sysIoctl(fd, tcXonC, tcooff); err != nil {
+			return err
+		}
+		s.resumeOutput = s.resumeOnClose
+		return nil
+	}
+	if err := sysIoctl(fd, tcXonC, tcoon); err != nil {
+		return err
+	}
+	s.resumeOutput = nil
+	return nil
+}
+
+// resumeOnClose releases a pause that can survive the last close of the
+// terminal. Close has retired queued writes. Wake the active write and
+// wait for it to leave the file before allowing output again.
+func (s *SerialDevice) resumeOnClose(fd uintptr, file *os.File) error {
+	if err := file.SetWriteDeadline(aborted); err != nil {
+		return err
+	}
+	s.sending.Lock()
+	defer s.sending.Unlock()
+	return sysIoctl(int(fd), tcXonC, tcoon)
 }
 
 // baudToSpeed maps Windows baud rates to termios speed constants.

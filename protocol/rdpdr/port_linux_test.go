@@ -347,27 +347,87 @@ func TestSerialIOCTLs(t *testing.T) {
 			t.Errorf("%s: status %#x, output %x; want %#x, %x", tt.name, status, out, tt.status, tt.want)
 		}
 	}
-	// XOFF and XON send the stop and start characters set above.
 	ph.drain()
-	for _, tt := range []struct {
-		name  string
-		code  uint32
-		input []byte
-		sent  string
-	}{
-		{"XOFF", ioctlSerialSetXoff, nil, "\x13"},
-		{"XON", ioctlSerialSetXon, nil, "\x11"},
-		{"immediate char", ioctlSerialImmediateChar, []byte{'A'}, "A"},
-	} {
-		if status, out := ph.request(IrpDeviceControl, ioctlReq(tt.code, tt.input)); status != StatusSuccess || !bytes.Equal(out, le32(0)) {
-			t.Errorf("%s: status %#x, output %x", tt.name, status, out)
-		}
-		if got := ph.farEnd(len(tt.sent)); string(got) != tt.sent {
-			t.Errorf("%s: far end got %q, want %q", tt.name, got, tt.sent)
-		}
+	if status, out := ph.request(IrpDeviceControl, ioctlReq(ioctlSerialImmediateChar, []byte{'A'})); status != StatusSuccess || !bytes.Equal(out, le32(0)) {
+		t.Errorf("immediate char: status %#x, output %x", status, out)
+	}
+	if got := ph.farEnd(1); string(got) != "A" {
+		t.Errorf("immediate char: far end got %q, want A", got)
 	}
 	ph.request(IrpClose, nil)
 	if status, out := ph.request(IrpDeviceControl, ioctlReq(ioctlSerialGetBaudRate, nil)); status != StatusInvalidDeviceRequest || !bytes.Equal(out, le32(0)) {
 		t.Errorf("closed port: status %#x, output %x", status, out)
+	}
+}
+
+// TestSerialOutputFlow pauses output with XOFF. A short write times out
+// without sending anything. The next write can wait for XON while the
+// handler continues to process input and control requests.
+func TestSerialOutputFlow(t *testing.T) {
+	qh := newQueueHarness(t, true, "")
+	qh.open()
+	chars := []byte{0, 0, 0, 0, 0x11, 0x13}
+	qh.expect("set chars", qh.dispatch(IrpDeviceControl, ioctlReq(ioctlSerialSetChars, chars)), StatusSuccess, le32(0))
+	qh.setTimeouts(0, 0, 0, 0, 30)
+	qh.expect("XOFF", qh.dispatch(IrpDeviceControl, ioctlReq(ioctlSerialSetXoff, nil)), StatusSuccess, le32(0))
+	qh.expect("paused write", qh.dispatch(IrpWrite, writeReq(0, []byte("x"))), StatusTimeout, written(0))
+
+	qh.setTimeouts(0, 0, 0, 0, 1000)
+	pending := qh.dispatch(IrpWrite, writeReq(0, []byte("!")))
+	if _, err := qh.master.WriteString("a"); err != nil {
+		t.Fatal(err)
+	}
+	qh.expect("read during XOFF", qh.dispatch(IrpRead, readReq(1, 0)), StatusSuccess, readBytes("a"))
+	if msg, ok := qh.completion(pending); ok {
+		t.Errorf("write completed before XON: %x", msg)
+	}
+	qh.expect("XON", qh.dispatch(IrpDeviceControl, ioctlReq(ioctlSerialSetXon, nil)), StatusSuccess, le32(0))
+	if status, out := qh.await(pending); status != StatusSuccess || !bytes.Equal(out, written(1)) {
+		t.Fatalf("write after XON: status %#x, output %x", status, out)
+	}
+	qh.expect("marker", qh.dispatch(IrpWrite, writeReq(0, []byte("?"))), StatusSuccess, written(1))
+	if got := qh.farEndUntil("?"); string(got) != "!?" {
+		t.Errorf("far end got %x, want 213f", got)
+	}
+}
+
+// TestSerialOutputClose checks the terminal through a second handler.
+// Closing during XOFF must cancel the pending write before releasing
+// the pause, even when the session shuts down without an explicit XON.
+func TestSerialOutputClose(t *testing.T) {
+	for _, how := range []string{"close", "shutdown"} {
+		t.Run(how, func(t *testing.T) {
+			qh := newSerialQueue(t)
+			dev, ok := qh.h.devices[qh.devID].(*SerialDevice)
+			if !ok {
+				t.Fatal("expected a serial port")
+			}
+			qh.expect("XOFF", qh.dispatch(IrpDeviceControl, ioctlReq(ioctlSerialSetXoff, nil)), StatusSuccess, le32(0))
+			old := qh.dispatch(IrpWrite, writeReq(0, []byte("old")))
+			deadline := time.Now().Add(2 * time.Second)
+			for dev.sending.TryLock() {
+				dev.sending.Unlock()
+				if _, done := qh.completion(old); done || time.Now().After(deadline) {
+					t.Fatal("write did not wait for XON")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if how == "shutdown" {
+				qh.h.Close()
+			} else {
+				qh.expect("close", qh.dispatch(IrpClose, nil), StatusSuccess, make([]byte, 5))
+			}
+			qh.expect("paused write on close", old, StatusCancelled, written(0))
+			next := newQueueHarness(t, true, dev.path)
+			next.open()
+			next.setTimeouts(0, 0, 0, 0, 250)
+			id := next.dispatch(IrpWrite, writeReq(0, []byte("new")))
+			if status, out := next.await(id); status != StatusSuccess || !bytes.Equal(out, written(3)) {
+				t.Fatalf("write after reopen: status %#x, output %x", status, out)
+			}
+			if got := qh.farEndUntil("new"); string(got) != "new" {
+				t.Fatalf("far end got %q after reopen", got)
+			}
+		})
 	}
 }

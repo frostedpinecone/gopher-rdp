@@ -42,6 +42,9 @@ type port struct {
 	fd     uintptr  // platform handle, invalidPortHandle when closed
 	file   *os.File // owns fd when set, so that reads and writes can wait with deadlines
 
+	// Set while a Unix serial port has suspended output. Protected by life.
+	resumeOutput func(uintptr, *os.File) error
+
 	// The write queue, which one goroutine at a time runs in order.
 	writeCancels uint64        // how often the port closed or its writes were aborted, which retires the writes queued before
 	writes       []queuedWrite // writes waiting for the port, oldest first
@@ -267,6 +270,12 @@ func (p *port) closePort(shutdown bool) {
 		return
 	}
 	cancelPortIO(fd, file, done)
+	if p.resumeOutput != nil {
+		if err := p.resumeOutput(fd, file); err != nil {
+			p.log.LogAttrs(context.Background(), slog.LevelWarn, "resuming port output on close failed", slog.Any("err", err))
+		}
+		p.resumeOutput = nil
+	}
 	var err error
 	if file != nil {
 		err = file.Close()

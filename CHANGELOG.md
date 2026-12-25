@@ -991,6 +991,9 @@
   or close a reopened port.
 - On Linux, resetting or reopening a serial port now restores one stop
   bit even if the previous configuration used two.
+- On Linux, serial XOFF and XON requests now pause and resume output
+  without inserting control bytes into device commands. Closing a
+  paused port releases the pause for the next open.
 
 ## Inherited upstream history
 
