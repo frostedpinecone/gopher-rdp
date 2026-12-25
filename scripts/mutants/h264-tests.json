@@ -212,8 +212,8 @@
     "file": "receive.go",
     "package": ".",
     "run": "^TestReadFramebuffer$",
-    "old": "func (c *Client) handleFastPathPDU(actionByte byte, data []byte) {\n\tc.drawMu.Lock()\n\tdefer c.drawMu.Unlock()\n",
-    "new": "func (c *Client) handleFastPathPDU(actionByte byte, data []byte) {\n"
+    "old": "func (c *Client) handleFastPathPDU(actionByte byte, data []byte) error {\n\tc.drawMu.Lock()\n\tdefer c.drawMu.Unlock()\n",
+    "new": "func (c *Client) handleFastPathPDU(actionByte byte, data []byte) error {\n"
   },
   {
     "name": "Draw graphics during a read",

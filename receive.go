@@ -40,12 +40,13 @@ func (c *Client) receiveLoop() {
 
 		switch pktType {
 		case tpkt.PacketTPKT:
-			if err := c.handleSlowPathPacket(data); err != nil {
-				c.handleDisconnect(err)
-				return
-			}
+			err = c.handleSlowPathPacket(data)
 		case tpkt.PacketFastPath:
-			c.handleFastPathPDU(actionByte, data)
+			err = c.handleFastPathPDU(actionByte, data)
+		}
+		if err != nil {
+			c.handleDisconnect(err)
+			return
 		}
 	}
 }
@@ -217,7 +218,7 @@ func (c *Client) handleUpdatePDU(data []byte) {
 // reassembling fragmented updates (FragFirst → FragNext* → FragLast).
 // actionByte is the first byte of the fast-path PDU containing security flags
 // in bits 6-7 (used for Standard RDP Security decryption).
-func (c *Client) handleFastPathPDU(actionByte byte, data []byte) {
+func (c *Client) handleFastPathPDU(actionByte byte, data []byte) error {
 	c.drawMu.Lock()
 	defer c.drawMu.Unlock()
 	// Fast-path encryption: secFlags in bits 6-7 of the action byte
@@ -228,7 +229,7 @@ func (c *Client) handleFastPathPDU(actionByte byte, data []byte) {
 		if err != nil {
 			c.discardFastPathPDU()
 			c.logSec.LogAttrs(context.Background(), slog.LevelError, "fast-path decrypt error", slog.Any("err", err))
-			return
+			return nil
 		}
 	}
 
@@ -236,7 +237,7 @@ func (c *Client) handleFastPathPDU(actionByte byte, data []byte) {
 	if err != nil {
 		c.discardFastPathPDU()
 		c.logFp.LogAttrs(context.Background(), slog.LevelError, "fast-path decode error", slog.Any("err", err))
-		return
+		return nil
 	}
 
 	// Wrap the entire PDU in a single paint so all updates are atomic.
@@ -250,11 +251,14 @@ func (c *Client) handleFastPathPDU(actionByte byte, data []byte) {
 		u := &updates[i]
 		// MPPC bulk decompression (MS-RDPBCGR 3.1.8.4.1)
 		if data, ok := c.bulkDecompress(c.logFp, u.Data, u.CompressionFlags); ok {
-			c.reassembleFastPath(u.Code, u.Frag, data)
+			if err := c.reassembleFastPath(u.Code, u.Frag, data); err != nil {
+				return err
+			}
 		} else {
 			c.fragBuf = c.fragBuf[:0]
 		}
 	}
+	return nil
 }
 
 // discardFastPathPDU drops a pending update when the lost packet could
@@ -290,35 +294,36 @@ func (c *Client) bulkDecompress(log *slog.Logger, data []byte, flags uint8) ([]b
 
 // reassembleFastPath dispatches a complete fast-path update or collects
 // its fragments, dropping an update that grows past maxFragReassembly.
-func (c *Client) reassembleFastPath(code, frag byte, data []byte) {
+func (c *Client) reassembleFastPath(code, frag byte, data []byte) error {
 	switch frag {
 	case fastpath.FragSingle:
-		c.dispatchFastPathUpdate(code, data)
-		return
+		return c.dispatchFastPathUpdate(code, data)
 	case fastpath.FragFirst:
 		c.fragCode = code
 		c.fragBuf = append(c.fragBuf[:0], data...)
-		return
+		return nil
 	}
 	if len(c.fragBuf) == 0 {
-		return // no FragFirst seen
+		return nil // no FragFirst seen
 	}
 	if len(c.fragBuf)+len(data) > maxFragReassembly {
 		c.logFp.LogAttrs(context.Background(), slog.LevelWarn, "fast-path fragment reassembly exceeds limit, dropping",
 			slog.Int("len", len(c.fragBuf)+len(data)))
 		c.fragBuf = c.fragBuf[:0]
-		return
+		return nil
 	}
 	c.fragBuf = append(c.fragBuf, data...)
 	if frag == fastpath.FragLast {
-		c.dispatchFastPathUpdate(c.fragCode, c.fragBuf)
+		err := c.dispatchFastPathUpdate(c.fragCode, c.fragBuf)
 		c.fragBuf = c.fragBuf[:0]
+		return err
 	}
+	return nil
 }
 
 // dispatchFastPathUpdate routes a complete (or reassembled) fast-path update
 // to the appropriate handler by update code.
-func (c *Client) dispatchFastPathUpdate(code byte, data []byte) {
+func (c *Client) dispatchFastPathUpdate(code byte, data []byte) error {
 	c.logFp.LogAttrs(context.Background(), slog.LevelDebug, "fast-path update", util.Hex2("code", code), slog.Int("len", len(data)))
 	switch code {
 	case fastpath.UpdateBitmap:
@@ -338,7 +343,7 @@ func (c *Client) dispatchFastPathUpdate(code byte, data []byte) {
 	case fastpath.UpdatePtrCached:
 		c.handlePointerCached(data)
 	case fastpath.UpdateSurfCmds:
-		c.handleSurfaceCommands(data)
+		return c.handleSurfaceCommands(data)
 	case fastpath.UpdatePalette:
 		// Fast-path palette: skip 2 padding bytes, then palette data
 		if len(data) > 2 {
@@ -349,4 +354,5 @@ func (c *Client) dispatchFastPathUpdate(code byte, data []byte) {
 	case fastpath.UpdateSynchronize:
 		// Synchronize — no action needed
 	}
+	return nil
 }

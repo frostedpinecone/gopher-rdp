@@ -20,8 +20,24 @@
     "file": "surface.go",
     "package": ".",
     "run": "^TestSurfaceBitsExtendedHeader$",
-    "old": "\t\t\tif frameAction == surfFrameEnd {\n\t\t\t\tc.sendFrameAcknowledge(frameID)\n\t\t\t}",
-    "new": "\t\t\tif false && frameAction == surfFrameEnd {\n\t\t\t\tc.sendFrameAcknowledge(frameID)\n\t\t\t}"
+    "old": "if frameAction != surfFrameEnd {",
+    "new": "if true || frameAction != surfFrameEnd {"
+  },
+  {
+    "name": "Acknowledge surface frames without agreement",
+    "file": "surface.go",
+    "package": ".",
+    "run": "^TestSurfaceAckNegotiation$",
+    "old": "if c.serverCaps&required != required || !c.opts.GFX {",
+    "new": "if false && (c.serverCaps&required != required || !c.opts.GFX) {"
+  },
+  {
+    "name": "Lose the surface acknowledgement error",
+    "file": "surface.go",
+    "package": ".",
+    "run": "^TestSurfaceAckFailure$",
+    "old": "return c.sendDataPDU(pdu.PDUType2FrameAcknowledge, buf[:])",
+    "new": "_ = c.sendDataPDU(pdu.PDUType2FrameAcknowledge, buf[:])\n\treturn nil"
   },
   {
     "name": "Copy uncompressed surface bits without BGRX conversion or opacity",

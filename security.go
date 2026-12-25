@@ -165,7 +165,9 @@ func (c *Client) readDecryptedPDU() (channelID uint16, payload []byte, err error
 
 		if pktType == tpkt.PacketFastPath {
 			// Dispatch fast-path update inline (same as receiveLoop)
-			c.handleFastPathPDU(actionByte, data)
+			if err := c.handleFastPathPDU(actionByte, data); err != nil {
+				return 0, nil, err
+			}
 			continue
 		}
 

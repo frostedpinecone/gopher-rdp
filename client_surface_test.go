@@ -3,9 +3,13 @@ package rdp
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"io"
 	"slices"
 	"testing"
 
+	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
+	"github.com/frostedpinecone/gopher-rdp/protocol/caps"
 	"github.com/frostedpinecone/gopher-rdp/protocol/tpkt"
 )
 
@@ -38,6 +42,86 @@ func buildFrameMarker(action uint16, frameID uint32) []byte {
 	return binary.LittleEndian.AppendUint32(buf, frameID)
 }
 
+// TestSurfaceAckNegotiation changes the server's offer on each activation.
+// Each frame reply must match the client's current Confirm Active.
+func TestSurfaceAckNegotiation(t *testing.T) {
+	c, conn := connectedClient(t)
+	c.logFp, c.logX224 = discardLogger, discardLogger
+	for i, offer := range []bool{true, false, true, true} {
+		c.opts.GFX = i != 3
+		sets := []byte{28, 0, 12, 0, 0x52, 0, 0, 0, 0, 0, 0, 0}
+		count := byte(1)
+		if offer {
+			sets = append(sets, 30, 0, 8, 0, 32, 0, 0, 0)
+			count++
+		}
+		hdr := []byte{byte(22 + len(sets)), 0, 0x11, 0, 0xea, 3, 1, 2, 3, 4, 0, 0, byte(4 + len(sets)), 0, count, 0, 0, 0}
+		demand := rdptest.SendData(1003, slices.Concat(hdr, sets, []byte{5, 6, 7, 8}))
+		conn.input.Reset(slices.Concat(demand, rdptest.Synchronize(), rdptest.Cooperate(), rdptest.FontMap()))
+		conn.packets = nil
+		if err := c.handleReactivation(); err != nil {
+			t.Fatal(err)
+		}
+		confirm := conn.packets[0][15:]
+		reply, err := caps.DecodeCapabilitySets(discardLogger, confirm[26:], binary.LittleEndian.Uint16(confirm[22:]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		negotiated := slices.ContainsFunc(reply, func(set caps.CapabilitySet) bool { return set.Type == 30 })
+		if negotiated != (offer && c.opts.GFX) {
+			t.Fatalf("exchange %d: unexpected capability %t", i, negotiated)
+		}
+		conn.packets = nil
+		id := byte(42 + i)
+		c.handleSurfaceCommands([]byte{4, 0, 0, 0, id, 0, 0, 0, 4, 0, 1, 0, id, 0, 0, 0})
+		if negotiated {
+			if len(conn.packets) != 1 || clientPDUName(conn.packets[0]) != "type 56" ||
+				!bytes.HasSuffix(conn.packets[0], []byte{id, 0, 0, 0}) {
+				t.Errorf("frame %d: replies %x", id, conn.packets)
+			}
+		} else if len(conn.packets) != 0 {
+			t.Errorf("frame %d: unnegotiated acknowledgement %x", id, conn.packets)
+		}
+	}
+}
+
+// TestSurfaceAckFailure fails a frame reply both while activating and
+// on an active connection. The next packet must remain unread.
+func TestSurfaceAckFailure(t *testing.T) {
+	for _, name := range []string{"active", "finalization"} {
+		t.Run(name, func(t *testing.T) {
+			c, err := NewClient(&Options{Host: "example.invalid", GFX: true, Logger: discardLogger})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			c.userChannelID, c.ioChannelID = 1006, 1003
+			c.serverCaps = 1<<caps.TypeSurfaceCommands | 1<<caps.TypeFrameAcknowledge
+			packet := []byte{0, 13, 4, 8, 0, 4, 0, 1, 0, 42, 0, 0, 0}
+			if name == "finalization" {
+				// Split the command across two fast-path fragments.
+				packet = []byte{0, 16, 0x24, 4, 0, 4, 0, 1, 0, 0x14, 4, 0, 42, 0, 0, 0}
+			}
+			conn := &finalizationConn{failWrite: "> type 56", packets: []serverPacket{{"frame", packet}, syncPDU}}
+			c.tpktConn = tpkt.NewConn(conn, discardLogger)
+			if name == "active" {
+				c.setState(StateConnected)
+				var causes []error
+				c.OnDisconnect(func(err error) { causes = append(causes, err) })
+				c.receiveLoop()
+				if len(causes) != 1 || !errors.Is(causes[0], io.ErrShortWrite) || !errors.Is(c.DisconnectCause(), io.ErrShortWrite) {
+					t.Errorf("disconnects %v, cause %v, want the short write", causes, c.DisconnectCause())
+				}
+			} else if err := c.handleFinalization(); !errors.Is(err, io.ErrShortWrite) || !errors.Is(err, ErrFinalizationFailed) {
+				t.Errorf("finalization returned %v, want the short write", err)
+			}
+			if i := slices.Index(conn.events, "< frame"); i < 0 || !slices.Equal(conn.events[i:], []string{"< frame", "> type 56"}) {
+				t.Errorf("expected exactly one acknowledgement and no further reads, got %v", conn.events)
+			}
+		})
+	}
+}
+
 // TestSurfaceBitsExtendedHeader verifies that Set and Stream Surface Bits
 // skip the optional 24-byte extended bitmap header, decode the pixels
 // identically to the plain form, and continue to a following surface
@@ -58,6 +142,8 @@ func TestSurfaceBitsExtendedHeader(t *testing.T) {
 			f := newBitmapFixture(t)
 			capConn := &packetCapture{}
 			f.c.tpktConn = tpkt.NewConn(capConn, discardLogger)
+			f.c.opts = &Options{GFX: true}
+			f.c.serverCaps = 1<<caps.TypeSurfaceCommands | 1<<caps.TypeFrameAcknowledge
 			f.c.userChannelID = 1006
 			f.c.ioChannelID = 1003
 			f.c.shareID.Store(0x12345678)

@@ -3,8 +3,10 @@ package rdp
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"log/slog"
 
+	"github.com/frostedpinecone/gopher-rdp/protocol/caps"
 	"github.com/frostedpinecone/gopher-rdp/protocol/nscodec"
 	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 	"github.com/frostedpinecone/gopher-rdp/util"
@@ -40,7 +42,7 @@ const (
 // surface bits) and sends frame acknowledge responses. The server uses
 // frame markers to track rendering progress; the client must acknowledge
 // them when advertising CAPSTYPE_FRAME_ACKNOWLEDGE.
-func (c *Client) handleSurfaceCommands(data []byte) {
+func (c *Client) handleSurfaceCommands(data []byte) error {
 	off := 0
 	for off+2 <= len(data) {
 		cmdType := binary.LittleEndian.Uint16(data[off : off+2])
@@ -49,25 +51,29 @@ func (c *Client) handleSurfaceCommands(data []byte) {
 		switch cmdType {
 		case surfCmdFrameMark:
 			if off+6 > len(data) {
-				return
+				return nil
 			}
 			frameAction := binary.LittleEndian.Uint16(data[off : off+2])
 			frameID := binary.LittleEndian.Uint32(data[off+2 : off+6])
 			off += 6
-			if frameAction == surfFrameEnd {
-				c.sendFrameAcknowledge(frameID)
+			if frameAction != surfFrameEnd {
+				continue
+			}
+			if err := c.sendFrameAcknowledge(frameID); err != nil {
+				return fmt.Errorf("acknowledging surface frame %d: %w", frameID, err)
 			}
 		case surfCmdSetBits, surfCmdStreamBits:
 			nextOff, ok := c.dispatchSurfaceBits(data, off)
 			if !ok {
-				return
+				return nil
 			}
 			off = nextOff
 		default:
 			// Unknown surface command — can't determine length, stop parsing.
-			return
+			return nil
 		}
 	}
+	return nil
 }
 
 // dispatchSurfaceBits parses one Set Surface Bits or Stream Surface Bits
@@ -165,9 +171,14 @@ func (c *Client) handleSurfaceBits(destLeft, destTop, bpp int, codecID byte, wid
 	}
 }
 
-// sendFrameAcknowledge sends a TS_FRAME_ACKNOWLEDGE_PDU for a completed frame.
-func (c *Client) sendFrameAcknowledge(frameID uint32) {
+// sendFrameAcknowledge replies only when this activation negotiated
+// both surface commands and frame acknowledgements in Confirm Active.
+func (c *Client) sendFrameAcknowledge(frameID uint32) error {
+	const required = 1<<caps.TypeSurfaceCommands | 1<<caps.TypeFrameAcknowledge
+	if c.serverCaps&required != required || !c.opts.GFX {
+		return nil
+	}
 	var buf [4]byte
 	binary.LittleEndian.PutUint32(buf[:], frameID)
-	_ = c.sendDataPDU(pdu.PDUType2FrameAcknowledge, buf[:])
+	return c.sendDataPDU(pdu.PDUType2FrameAcknowledge, buf[:])
 }

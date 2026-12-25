@@ -1036,6 +1036,9 @@
 - Offscreen graphics stay hidden until copied or mapped to the desktop.
   Queued bitmap and video updates follow the current mapping and are
   discarded when the server deletes their surface.
+- The client now acknowledges legacy surface frames only when negotiated
+  for the active desktop. A failed reply reports the original write error
+  during setup and during an active session.
 
 ## Inherited upstream history
 

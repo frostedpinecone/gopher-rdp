@@ -124,8 +124,8 @@
     "file": "receive.go",
     "package": ".",
     "run": "^TestFastPathInterruptedBitmap$",
-    "old": "c.reassembleFastPath(u.Code, u.Frag, data)\n\t\t} else {\n\t\t\tc.fragBuf = c.fragBuf[:0]",
-    "new": "c.reassembleFastPath(u.Code, u.Frag, data)"
+    "old": "\t\t} else {\n\t\t\tc.fragBuf = c.fragBuf[:0]\n\t\t}",
+    "new": "\t\t}"
   },
   {
     "name": "Keep history after a truncated fast-path packet",
@@ -180,8 +180,8 @@
     "file": "receive.go",
     "package": ".",
     "run": "^(TestFastPathFragmentsAfterDispatch|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_OrphanFragments)$",
-    "old": "\tif len(c.fragBuf) == 0 {\n\t\treturn // no FragFirst seen\n\t}",
-    "new": "\tif false && len(c.fragBuf) == 0 {\n\t\treturn // no FragFirst seen\n\t}"
+    "old": "\tif len(c.fragBuf) == 0 {\n\t\treturn nil // no FragFirst seen\n\t}",
+    "new": "\tif false && len(c.fragBuf) == 0 {\n\t\treturn nil // no FragFirst seen\n\t}"
   },
   {
     "name": "Refuse an update of exactly 64 MiB",
@@ -204,16 +204,16 @@
     "file": "receive.go",
     "package": ".",
     "run": "^TestFastPathReassemblyLimit$",
-    "old": "\t\tc.fragBuf = c.fragBuf[:0]\n\t\treturn\n\t}\n\tc.fragBuf = append(c.fragBuf, data...)",
-    "new": "\t\treturn\n\t}\n\tc.fragBuf = append(c.fragBuf, data...)"
+    "old": "\t\tc.fragBuf = c.fragBuf[:0]\n\t\treturn nil\n\t}\n\tc.fragBuf = append(c.fragBuf, data...)",
+    "new": "\t\treturn nil\n\t}\n\tc.fragBuf = append(c.fragBuf, data...)"
   },
   {
     "name": "Keep a dispatched reassembly",
     "file": "receive.go",
     "package": ".",
     "run": "^(TestFastPathFragmentsAfterDispatch|TestHandleFastPathPDU_FragFirstLast|TestHandleFastPathPDU_OrphanFragments)$",
-    "old": "\t\tc.dispatchFastPathUpdate(c.fragCode, c.fragBuf)\n\t\tc.fragBuf = c.fragBuf[:0]",
-    "new": "\t\tc.dispatchFastPathUpdate(c.fragCode, c.fragBuf)"
+    "old": "\t\terr := c.dispatchFastPathUpdate(c.fragCode, c.fragBuf)\n\t\tc.fragBuf = c.fragBuf[:0]",
+    "new": "\t\terr := c.dispatchFastPathUpdate(c.fragCode, c.fragBuf)"
   },
   {
     "name": "Read on after a Disconnect Provider Ultimatum",
@@ -236,8 +236,8 @@
     "file": "receive.go",
     "package": ".",
     "run": "^TestReceiveLoopDispatch$",
-    "old": "\t\t\tif err := c.handleSlowPathPacket(data); err != nil {\n\t\t\t\tc.handleDisconnect(err)\n\t\t\t\treturn",
-    "new": "\t\t\tif err := c.handleSlowPathPacket(data); err != nil {\n\t\t\t\treturn"
+    "old": "\t\t\terr = c.handleFastPathPDU(actionByte, data)\n\t\t}\n\t\tif err != nil {\n\t\t\tc.handleDisconnect(err)",
+    "new": "\t\t\terr = c.handleFastPathPDU(actionByte, data)\n\t\t}\n\t\tif err != nil {"
   },
   {
     "name": "Pass pointers past the advertised cache on to the viewers",
