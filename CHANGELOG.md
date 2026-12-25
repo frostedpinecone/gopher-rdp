@@ -1033,6 +1033,9 @@
   framebuffer size when the window is still showing the old one.
 - A rejected graphics channel or a failed response to its creation now
   leaves the existing display running.
+- Offscreen graphics stay hidden until copied or mapped to the desktop.
+  Queued bitmap and video updates follow the current mapping and are
+  discarded when the server deletes their surface.
 
 ## Inherited upstream history
 

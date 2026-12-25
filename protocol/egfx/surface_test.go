@@ -9,11 +9,66 @@ import (
 	"testing"
 )
 
+// TestOffscreenSurface distinguishes a mapping at zero from no mapping.
+// Stored pixels must still be available as the source of a later copy.
+func TestOffscreenSurface(t *testing.T) {
+	h := drawingHandler(t, 1, 1)
+	h.handleCreateSurface([]byte{2, 0, 1, 0, 1, 0, 32})
+	var packed, strided []byte
+	h.OnBitmap(func(_ uint16, _, _, _, _ int, data []byte) { packed = append(packed, data[0]) })
+	h.OnStridedBitmap(func(_ uint16, _, _, _, _ int, data []byte, _ int) { strided = append(strided, data[0]) })
+	fill := func(id, red byte) {
+		h.handleSolidFill([]byte{id, 0, 0, 0, red, 255, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0})
+	}
+	fill(1, 11)
+	fill(2, 22)
+	if !bytes.Equal(packed, []byte{11}) || !bytes.Equal(strided, packed) {
+		t.Errorf("before copy: packed %v, strided %v", packed, strided)
+	}
+	h.handleSurfaceToSurface([]byte{2, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0})
+	if !bytes.Equal(packed, []byte{11, 22}) || !bytes.Equal(strided, packed) {
+		t.Errorf("after copy: packed %v, strided %v", packed, strided)
+	}
+}
+
+// TestDeferredOutput follows the mapping at presentation and discards
+// pending output when the surface is deleted and its ID reused.
+func TestDeferredOutput(t *testing.T) {
+	h := drawingHandler(t, 1, 1)
+	var bitmaps, video []int
+	h.OnBitmap(func(_ uint16, x, _, _, _ int, _ []byte) { bitmaps = append(bitmaps, x) })
+	h.OnH264Frame(func(f *H264Frame) { video = append(video, f.OutputOriginX) })
+	mapTo := func(x byte) { h.handleMapSurfaceToOutput([]byte{1, 0, 0, 0, x, 0, 0, 0, 0, 0, 0, 0}) }
+	draw := func() {
+		h.handleSolidFill([]byte{1, 0, 0, 0, 22, 255, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0})
+		h.handleAVC(1, CodecAVC420, image.Rect(0, 0, 1, 1), []byte{0, 0, 0, 0, 0x65})
+	}
+	h.handleDeleteSurface([]byte{1, 0})
+	h.handleCreateSurface([]byte{1, 0, 1, 0, 1, 0, 32})
+	draw()
+	mapTo(0)
+	draw()
+	mapTo(3)
+	h.handleStartFrame([]byte{0, 0, 0, 0, 1, 0, 0, 0})
+	draw()
+	mapTo(5)
+	h.handleEndFrame([]byte{1, 0, 0, 0})
+	h.handleStartFrame([]byte{0, 0, 0, 0, 2, 0, 0, 0})
+	draw()
+	h.handleDeleteSurface([]byte{1, 0})
+	h.handleCreateSurface([]byte{1, 0, 1, 0, 1, 0, 32})
+	mapTo(7)
+	h.handleEndFrame([]byte{2, 0, 0, 0})
+	draw()
+	if !slices.Equal(bitmaps, []int{0, 5, 7}) || !slices.Equal(video, bitmaps) {
+		t.Fatalf("bitmap origins %v, video origins %v, want [0 5 7]", bitmaps, video)
+	}
+}
+
 // TestSurfaceSnapshot checks pixel and map changes against concurrent
 // dumps. A paint callback may itself inspect the updated surface.
 func TestSurfaceSnapshot(t *testing.T) {
 	h := drawingHandler(t, 2, 1)
-	h.handleMapSurfaceToOutput([]byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
 	want := bytes.Repeat([]byte{1, 2, 3, 255}, 2)
 	white := bytes.Repeat([]byte{255}, 8)
 	var painted []byte
@@ -42,12 +97,13 @@ func TestSurfaceSnapshot(t *testing.T) {
 	}
 }
 
-// drawingHandler creates a white surface in slot 1 and stops ACKs on exit.
+// drawingHandler maps a white surface in slot 1 and stops ACKs on exit.
 func drawingHandler(t *testing.T, width, height byte) *Handler {
 	t.Helper()
 	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
 	t.Cleanup(h.Close)
 	h.handleCreateSurface([]byte{1, 0, width, 0, height, 0, PixelFormatXRGB8888})
+	h.handleMapSurfaceToOutput([]byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
 	if h.surfaces[1] == nil {
 		t.Fatal("missing drawing surface")
 	}

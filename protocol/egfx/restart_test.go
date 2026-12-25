@@ -64,6 +64,7 @@ func (l *offerLog) expect(when string, want ...bool) {
 // refers to an earlier one.
 func (l *offerLog) video(key bool) {
 	l.handleCreateSurface([]byte{1, 0, 16, 0, 16, 0, PixelFormatXRGB8888})
+	l.handleMapSurfaceToOutput([]byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
 	unit := byte(0x61)
 	if key {
 		unit = 0x65

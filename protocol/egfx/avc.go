@@ -91,11 +91,9 @@ func (h *Handler) handleAVC(surfID, codecID uint16, rect image.Rectangle, data [
 		h.log.Warn("AVC data but no H.264 callback set", "codecId", codecID)
 		return
 	}
-	origin := h.outputMap[surfID]
 	base := H264Frame{
 		SurfaceID: surfID, AVC444v2: codecID == CodecAVC444v2,
 		Left: rect.Min.X, Top: rect.Min.Y, Right: rect.Max.X, Bottom: rect.Max.Y,
-		OutputOriginX: origin[0], OutputOriginY: origin[1],
 	}
 	var frames []*H264Frame
 	if codecID == CodecAVC420 {
@@ -121,13 +119,24 @@ func (h *Handler) handleAVC(surfID, codecID uint16, rect image.Rectangle, data [
 		h.decodeH264(rect, frames)
 		return
 	}
-	h.passed.Store(true)
-	h.checkKey(frames)
 	if h.inFrame {
-		h.frameH264 = append(h.frameH264, frames...)
+		h.frameH264 = append(h.frameH264, frames)
 		return
 	}
+	h.emitAVC(frames)
+}
+
+// emitAVC resolves the output at presentation, like emitBitmapRect.
+// A hidden surface must not consume the receiver's first key picture.
+func (h *Handler) emitAVC(frames []*H264Frame) {
+	origin, mapped := h.outputMap[frames[0].SurfaceID]
+	if !mapped || h.onH264Frame == nil {
+		return
+	}
+	h.passed.Store(true)
+	h.checkKey(frames)
 	for _, frame := range frames {
+		frame.OutputOriginX, frame.OutputOriginY = origin[0], origin[1]
 		h.onH264Frame(frame)
 	}
 }

@@ -160,6 +160,7 @@ func TestReadFramebuffer(t *testing.T) {
 	s.c.OnStridedBitmap(func(int, int, int, int, []byte, int) { delivered <- struct{}{} })
 	s.create(7, "Microsoft::Windows::RDS::Graphics")
 	s.send(graphicsPDU(egfx.CmdCreateSurface, []byte{1, 0, 4, 0, 4, 0, egfx.PixelFormatXRGB8888}))
+	s.send(graphicsPDU(egfx.CmdMapSurfaceToOutput, []byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}))
 	bitmap := rdptest.BitmapPayload(0, 0, []byte{0xff, 0x7f})
 	for name, update := range map[string]func(){
 		"slow path": func() { s.c.dispatchShareData(pdu.PDUType2Update, bitmap) },

@@ -152,6 +152,30 @@
     "new": "\t\tcase buf := <-h.ackCh:\n\t\t\tselect {\n\t\t\tcase <-h.done:\n\t\t\t\t_ = 0\n"
   },
   {
+    "name": "Show an offscreen bitmap at the zero origin",
+    "file": "protocol/egfx/egfx.go",
+    "package": "./protocol/egfx",
+    "run": "^TestOffscreenSurface$",
+    "old": "if !mapped {",
+    "new": "if false && !mapped {"
+  },
+  {
+    "name": "Forward unmapped video",
+    "file": "protocol/egfx/avc.go",
+    "package": "./protocol/egfx",
+    "run": "^TestDeferredOutput$",
+    "old": "if !mapped || h.onH264Frame == nil {",
+    "new": "if false && !mapped || h.onH264Frame == nil {"
+  },
+  {
+    "name": "Keep queued updates on a deleted surface",
+    "file": "protocol/egfx/egfx.go",
+    "package": "./protocol/egfx",
+    "run": "^TestDeferredOutput$",
+    "old": "\th.discardOutput(surfID)\n\th.dropH264(surfID)",
+    "new": "\tdelete(h.outputMap, surfID)\n\th.dropH264(surfID)"
+  },
+  {
     "name": "Acknowledge before the output copy",
     "file": "protocol/egfx/egfx.go",
     "package": "./protocol/egfx",

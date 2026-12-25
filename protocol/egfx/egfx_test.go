@@ -550,6 +550,7 @@ func TestWireToSurface1AVC420(t *testing.T) {
 	binary.LittleEndian.PutUint16(createData[4:6], 100)
 	createData[6] = PixelFormatXRGB8888
 	h.handleCreateSurface(createData)
+	h.handleMapSurfaceToOutput([]byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
 
 	// Build AVC420 metablock: 1 region + fake NAL
 	numRegions := uint32(1)
@@ -626,6 +627,7 @@ func TestAVC420FrameBatching(t *testing.T) {
 	binary.LittleEndian.PutUint16(createData[4:6], 100)
 	createData[6] = PixelFormatXRGB8888
 	h.handleCreateSurface(createData)
+	h.handleMapSurfaceToOutput([]byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
 
 	// Start frame
 	startData := make([]byte, 8)

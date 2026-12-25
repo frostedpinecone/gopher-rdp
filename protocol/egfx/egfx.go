@@ -11,6 +11,7 @@ import (
 	"image"
 	"log/slog"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -187,7 +188,7 @@ type Handler struct {
 	// unrelated regions are updated in the same frame.
 	inFrame         bool
 	frameDirtyRects []dirtyRect
-	frameH264       []*H264Frame // H.264 frames batched during StartFrame..EndFrame
+	frameH264       [][]*H264Frame // keep the streams of each AVC command together
 
 	// One writer preserves order across both kinds of acknowledgement.
 	processMu  sync.Mutex // joins the last ProcessPDU before cleanup
@@ -358,7 +359,10 @@ func (h *Handler) emitBitmapRect(surfID uint16, rect image.Rectangle) {
 	if rect.Empty() {
 		return
 	}
-	origin := h.outputMap[surfID]
+	origin, mapped := h.outputMap[surfID]
+	if !mapped {
+		return // an offscreen source is visible only through a copy
+	}
 	x, y := origin[0]+rect.Min.X, origin[1]+rect.Min.Y
 	w, height := rect.Dx(), rect.Dy()
 	pixels := surf.pixelsAt(rect.Min)
@@ -597,6 +601,9 @@ func (h *Handler) handleCreateSurface(data []byte) {
 	for i := range pixBuf {
 		pixBuf[i] = 0xFF
 	}
+	if h.surfaces[surfID] != nil {
+		h.discardOutput(surfID)
+	}
 	h.dropH264(surfID)
 	h.surfaceMu.Lock()
 	h.surfaces[surfID] = &Surface{
@@ -621,10 +628,18 @@ func (h *Handler) handleDeleteSurface(data []byte) {
 	h.surfaceMu.Lock()
 	delete(h.surfaces, surfID)
 	h.surfaceMu.Unlock()
-	delete(h.outputMap, surfID)
+	h.discardOutput(surfID)
 	h.dropH264(surfID)
 	h.progressive.ClearContext(uint32(surfID))
 	h.log.LogAttrs(context.Background(), slog.LevelInfo, "surface deleted", slog.Int("surfaceId", int(surfID)))
+}
+
+// discardOutput prevents a reused ID from inheriting its predecessor's
+// mapping or any updates awaiting EndFrame.
+func (h *Handler) discardOutput(id uint16) {
+	delete(h.outputMap, id)
+	h.frameDirtyRects = slices.DeleteFunc(h.frameDirtyRects, func(d dirtyRect) bool { return d.surfID == id })
+	h.frameH264 = slices.DeleteFunc(h.frameH264, func(streams []*H264Frame) bool { return streams[0].SurfaceID == id })
 }
 
 // outputCoordinate sign-extends a 32-bit origin on both word sizes.
@@ -736,10 +751,8 @@ func (h *Handler) flushFrame() int64 {
 	for _, dr := range h.frameDirtyRects {
 		h.emitBitmapRect(dr.surfID, dr.rect)
 	}
-	for _, f := range h.frameH264 {
-		if h.onH264Frame != nil {
-			h.onH264Frame(f)
-		}
+	for _, streams := range h.frameH264 {
+		h.emitAVC(streams)
 	}
 	if h.onEndPaint != nil {
 		h.onEndPaint()

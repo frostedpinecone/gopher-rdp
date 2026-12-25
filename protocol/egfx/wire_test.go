@@ -16,6 +16,7 @@ func FuzzWireBitmap(f *testing.F) {
 	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
 	f.Cleanup(h.Close)
 	h.handleCreateSurface([]byte{1, 0, 3, 0, 2, 0, PixelFormatXRGB8888})
+	h.handleMapSurfaceToOutput([]byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
 	pixels := h.surfaces[1].Data
 	var calls int
 	h.OnBitmap(func(uint16, int, int, int, int, []byte) { calls++ })
