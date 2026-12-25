@@ -5,6 +5,14 @@ package rdpdr
 import (
 	"math"
 	"syscall"
+
+	"golang.org/x/sys/unix"
+)
+
+// Terminal settings requests used by the port's flow control.
+const (
+	getFlowTermios = unix.TIOCGETA
+	setFlowTermios = unix.TIOCSETA
 )
 
 // tiocInQ is FIONREAD, _IOR('f', 127, int) in Darwin's sys/filio.h.

@@ -6,6 +6,8 @@ import (
 	"math"
 	"syscall"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // lineBits are the c_cflag bits a line control sets.
@@ -40,26 +42,67 @@ func TestLineControlTermios(t *testing.T) {
 	}
 }
 
-// TestHandflowTermios checks that a SERIAL_HANDFLOW's flow control sets
-// RTS/CTS, hang-up on close and XON/XOFF, reads back with RTS
-// handshaking added for RTS/CTS, and clears what it does not ask for.
+// TestHandflowTermios checks the paired RTS/CTS bits and software
+// flow control. HUPCL is independent of the current DTR line level.
 func TestHandflowTermios(t *testing.T) {
-	var tio syscall.Termios
-	tio.Cflag = syscall.CREAD
-	tio.Iflag = syscall.ICRNL
-	setHandflow(&tio, serialCTSHandshake|serialDTRControl, serialAutoTransmit|serialAutoReceive)
-	if tio.Cflag != crtscts|syscall.HUPCL|syscall.CREAD || tio.Iflag != syscall.IXON|syscall.IXOFF|syscall.ICRNL {
-		t.Errorf("c_cflag %#x, c_iflag %#x", tio.Cflag, tio.Iflag)
+	for _, keep := range []uint32{syscall.CREAD, syscall.CREAD | syscall.HUPCL} {
+		tio := unix.Termios{Cflag: keep, Iflag: syscall.ICRNL}
+		setHandflow(&tio, 0x08, 0x83)
+		if tio.Cflag != keep|unix.CRTSCTS || tio.Iflag != syscall.IXON|syscall.IXOFF|syscall.ICRNL {
+			t.Errorf("c_cflag %#x, c_iflag %#x, original c_cflag %#x", tio.Cflag, tio.Iflag, keep)
+		}
+		if control, replace := handflow(&tio, 0); control != 0x08 || replace != 0x83 {
+			t.Errorf("RTS/CTS read back as %#x, %#x, want 0x08, 0x83", control, replace)
+		}
+		setHandflow(&tio, 0, 0)
+		if tio.Cflag != keep || tio.Iflag != syscall.ICRNL {
+			t.Errorf("after clearing: c_cflag %#x, c_iflag %#x, original c_cflag %#x", tio.Cflag, tio.Iflag, keep)
+		}
+		if control, replace := handflow(&tio, 0); control != 0 || replace != 0 {
+			t.Errorf("after clearing: read back %#x, %#x", control, replace)
+		}
 	}
-	if controlHS, flowReplace := handflow(&tio); controlHS != 0x09 || flowReplace != 0x43 {
-		t.Errorf("read back %#x, %#x", controlHS, flowReplace)
+}
+
+// TestHandflowModem checks the ioctl and its argument for a terminal
+// with modem lines. Use literal Linux TIOCM and SERIAL_HANDFLOW bits
+// so the forward and reverse conversions cannot hide each other's errors.
+func TestHandflowModem(t *testing.T) {
+	for _, tc := range []struct {
+		control, replace uint32
+		lines            int
+		op               uint
+		bits             int
+	}{
+		{0, 0, 0x26, unix.TIOCMSET, 0x20},
+		{1, 0, 0x24, unix.TIOCMSET, 0x22},
+		{0, 0x40, 0x22, unix.TIOCMSET, 0x24},
+		{1, 0x40, 0x20, unix.TIOCMSET, 0x26},
+		{8, 0x80, 0x26, unix.TIOCMBIC, 2},
+		{9, 0x80, 0x24, unix.TIOCMBIS, 2},
+		{9, 0x80, 0x22, 0, 0},
+	} {
+		op, bits := modemChange(tc.lines, tc.control, tc.replace)
+		if op != tc.op || bits != tc.bits {
+			t.Errorf("control %#x replace %#x: ioctl %#x bits %#x, want %#x, %#x", tc.control, tc.replace, op, bits, tc.op, tc.bits)
+		}
 	}
-	setHandflow(&tio, 0, 0)
-	if tio.Cflag != syscall.CREAD || tio.Iflag != syscall.ICRNL {
-		t.Errorf("after clearing: c_cflag %#x, c_iflag %#x", tio.Cflag, tio.Iflag)
-	}
-	if controlHS, flowReplace := handflow(&tio); controlHS != 0 || flowReplace != 0 {
-		t.Errorf("after clearing: read back %#x, %#x", controlHS, flowReplace)
+	for _, tc := range []struct {
+		cflag            uint32
+		lines            int
+		control, replace uint32
+	}{
+		{syscall.HUPCL, 0x20, 0, 0},
+		{0, 0x22, 1, 0},
+		{0, 0x24, 0, 0x40},
+		{0, 0x26, 1, 0x40},
+		{unix.CRTSCTS, 0x24, 8, 0x80},
+		{unix.CRTSCTS, 0x22, 9, 0x80},
+	} {
+		control, replace := handflow(&unix.Termios{Cflag: tc.cflag}, tc.lines)
+		if control != tc.control || replace != tc.replace {
+			t.Errorf("flags %#x lines %#x: got %#x, %#x, want %#x, %#x", tc.cflag, tc.lines, control, replace, tc.control, tc.replace)
+		}
 	}
 }
 

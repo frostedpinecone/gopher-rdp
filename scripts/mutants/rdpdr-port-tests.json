@@ -144,20 +144,20 @@
     "new": "\tcase false && t.Cflag&cmspar != 0 && t.Cflag&syscall.PARODD != 0:"
   },
   {
-    "name": "Ignore DTR control in the handflow",
-    "file": "protocol/rdpdr/serial_unix.go",
+    "name": "Report hang-up on close as DTR enable",
+    "file": "protocol/rdpdr/serial_handflow_unix.go",
     "package": "./protocol/rdpdr",
     "run": "^TestHandflowTermios$",
-    "old": "\tif controlHS&serialDTRControl != 0 {\n\t\tt.Cflag |= syscall.HUPCL",
-    "new": "\tif false && controlHS&serialDTRControl != 0 {\n\t\tt.Cflag |= syscall.HUPCL"
+    "old": "if lines&unix.TIOCM_DTR != 0 {",
+    "new": "if t.Cflag&unix.HUPCL != 0 {"
   },
   {
-    "name": "Leave RTS handshaking out of the handflow",
-    "file": "protocol/rdpdr/serial_unix.go",
+    "name": "Report RTS enable instead of RTS handshake",
+    "file": "protocol/rdpdr/serial_handflow_unix.go",
     "package": "./protocol/rdpdr",
     "run": "^TestHandflowTermios$",
-    "old": "\t\tflowReplace |= serialRTSHandshake\n\t}\n\tif t.Cflag&syscall.HUPCL != 0 {",
-    "new": "\t\tflowReplace |= 0\n\t}\n\tif t.Cflag&syscall.HUPCL != 0 {"
+    "old": "replace |= serialRTSHandshake",
+    "new": "replace |= serialRTSControl"
   },
   {
     "name": "Purge the wrong queue",
@@ -212,16 +212,16 @@
     "file": "protocol/rdpdr/serial_dcb.go",
     "package": "./protocol/rdpdr",
     "run": "^TestDCBHandflow$",
-    "old": "\tif controlHS&serialDSRHandshake != 0 {",
-    "new": "\tif false && controlHS&serialDSRHandshake != 0 {"
+    "old": "{dcbOutxDsrFlow, serialDSRHandshake, 0}",
+    "new": "{dcbOutxDsrFlow, 0, 0}"
   },
   {
     "name": "Read DTR handshaking from the RTS bits",
     "file": "protocol/rdpdr/serial_dcb.go",
     "package": "./protocol/rdpdr",
     "run": "^TestDCBHandflow$",
-    "old": "\tif (d.Flags&dcbDtrControlMask)>>dcbDtrControlShift == dtrControlHandshake {",
-    "new": "\tif (d.Flags&dcbRtsControlMask)>>dcbRtsControlShift == dtrControlHandshake {"
+    "old": "controlHS := (d.Flags & dcbDtrControlMask) >> dcbDtrControlShift",
+    "new": "controlHS := (d.Flags & dcbRtsControlMask) >> dcbRtsControlShift"
   },
   {
     "name": "Take the XON limit from the XOFF limit",
@@ -998,5 +998,173 @@
     "run": "^TestSerialEventJoin$",
     "old": "e.workers.Wait()",
     "new": "if e.wait != nil { e.workers.Wait() }"
+  },
+  {
+    "name": "Keep the previous DCB modem modes",
+    "file": "protocol/rdpdr/serial_dcb.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDCBHandflow$",
+    "old": "d.Flags &^= dcbDtrControlMask | dcbRtsControlMask",
+    "new": "d.Flags &^= 0"
+  },
+  {
+    "name": "Lose the RTS toggle mode in the DCB",
+    "file": "protocol/rdpdr/serial_dcb.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestDCBHandflow$",
+    "old": "(flowReplace & serialRTSMask) >> serialRTSShift",
+    "new": "(flowReplace & serialRTSHandshake) >> serialRTSShift"
+  },
+  {
+    "name": "Clear hang-up on close with the flow settings",
+    "file": "protocol/rdpdr/serial_handflow_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestHandflowTermios$",
+    "old": "t.Cflag &^= unix.CRTSCTS",
+    "new": "t.Cflag &^= unix.CRTSCTS | unix.HUPCL"
+  },
+  {
+    "name": "Lower the wrong line during automatic RTS",
+    "file": "protocol/rdpdr/serial_handflow_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestHandflowModem$",
+    "old": "return unix.TIOCMBIC, unix.TIOCM_DTR",
+    "new": "return unix.TIOCMBIC, unix.TIOCM_RTS"
+  },
+  {
+    "name": "Drive RTS when DTR alone is enabled",
+    "file": "protocol/rdpdr/serial_handflow_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestHandflowModem$",
+    "old": "lines |= unix.TIOCM_DTR",
+    "new": "lines |= unix.TIOCM_RTS"
+  },
+  {
+    "name": "Drop fixed RTS from the reported mode",
+    "file": "protocol/rdpdr/serial_handflow_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestHandflowModem$",
+    "old": "replace |= serialRTSControl",
+    "new": "replace |= 0"
+  },
+  {
+    "name": "Report fixed RTS while it is under driver control",
+    "file": "protocol/rdpdr/serial_handflow_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestHandflowModem$",
+    "old": "if t.Cflag&unix.CRTSCTS != 0 {",
+    "new": "if t.Cflag&unix.CRTSCTS != 0 && lines&unix.TIOCM_RTS == 0 {"
+  },
+  {
+    "name": "Treat a reserved DTR mode as an unsupported feature",
+    "file": "protocol/rdpdr/serial.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialHandflowRefused$",
+    "old": " || control&serialDTRMask == serialDTRMask",
+    "new": ""
+  },
+  {
+    "name": "Treat a partial RTS or CTS request as paired",
+    "file": "protocol/rdpdr/serial_handflow_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialHandflowRefused$",
+    "old": " || (control&serialCTSHandshake != 0) != (rts == serialRTSHandshake)",
+    "new": ""
+  },
+  {
+    "name": "Treat RTS toggle as manual flow control",
+    "file": "protocol/rdpdr/serial_handflow_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialHandflowRefused$",
+    "old": "rts == serialRTSMask || ",
+    "new": ""
+  },
+  {
+    "name": "Claim a pseudo-terminal asserted DTR",
+    "file": "protocol/rdpdr/serial_handflow_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialHandflowRefused$",
+    "old": "if control&serialDTRControl != 0 || rts == serialRTSControl {",
+    "new": "if rts == serialRTSControl {"
+  },
+  {
+    "name": "Allow manual RTS changes during handshaking",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialHandflowRefused$",
+    "old": "case t.Cflag&unix.CRTSCTS != 0:",
+    "new": "case false && t.Cflag&unix.CRTSCTS != 0:"
+  },
+  {
+    "name": "Accept extra flow control input",
+    "file": "protocol/rdpdr/serial.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialHandflowRefused$",
+    "old": "if len(input) != 16 {",
+    "new": "if len(input) < 16 {"
+  },
+  {
+    "name": "Return flow settings beyond the requested length",
+    "file": "protocol/rdpdr/serial.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialHandflowRefused$",
+    "old": "binary.LittleEndian.Uint32(req.Payload) < size",
+    "new": "binary.LittleEndian.Uint32(req.Payload) < size-1"
+  },
+  {
+    "name": "Report flow settings after a terminal hangup",
+    "file": "protocol/rdpdr/serial_handflow_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialSettingsHangup$",
+    "old": "return nil, err\n\t}\n\tlines, err :=",
+    "new": "return make([]byte, 16), nil\n\t}\n\tlines, err :="
+  },
+  {
+    "name": "Cache serial characters after a failed setter",
+    "file": "protocol/rdpdr/serial.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialDeviceErrors$",
+    "old": "if err := setPortChars(fd, chars); err != nil {",
+    "new": "if err := setPortChars(fd, chars); err != nil {\n\t\ts.chars = chars"
+  },
+  {
+    "name": "Hide a failed character query behind the cached setting",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialSettingsHangup$",
+    "old": "if err := tcgetattr(int(fd), &t); err != nil {\n\t\treturn nil, err",
+    "new": "if err := tcgetattr(int(fd), &t); err != nil {\n\t\treturn chars[:], nil"
+  },
+  {
+    "name": "Report idle queues when the input query fails",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialSettingsHangup$",
+    "old": "inQueue, err := unix.IoctlGetInt(int(fd), tiocInQ)\n\tif err != nil {\n\t\treturn nil, err",
+    "new": "inQueue, err := unix.IoctlGetInt(int(fd), tiocInQ)\n\tif err != nil {\n\t\treturn make([]byte, 18), nil"
+  },
+  {
+    "name": "Ignore a failed output queue query",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialOutputQueueError$",
+    "old": "outQueue, err := unix.IoctlGetInt(int(fd), unix.TIOCOUTQ)\n\tif err != nil {\n\t\treturn nil, err",
+    "new": "outQueue, err := unix.IoctlGetInt(int(fd), unix.TIOCOUTQ)\n\tif err != nil {\n\t\toutQueue = 0"
+  },
+  {
+    "name": "Clear the port state on a rejected reset",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialSettingsHangup$",
+    "old": "if err := resetTermios(fd); err != nil {",
+    "new": "if err := resetTermios(fd); err != nil {\n\t\t\ts.resetState()"
+  },
+  {
+    "name": "Return an oversized serial status reply",
+    "file": "protocol/rdpdr/serial.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialSettingSizes$",
+    "old": "replySetting(h, req, fd, 18, s.readCommStatus)",
+    "new": "replySetting(h, req, fd, 17, s.readCommStatus)"
   }
 ]

@@ -96,6 +96,43 @@ func TestSerialInvalidWaitMask(t *testing.T) {
 	}
 }
 
+// TestSerialDeviceErrors reaches the native calls with a valid RDP
+// file ID but an invalid host handle, including on Windows. The failed
+// settings and reset must leave the last accepted characters intact.
+func TestSerialDeviceErrors(t *testing.T) {
+	log := slog.New(slog.DiscardHandler)
+	dev := NewSerialDevice(1, "COM1", "", log)
+	dev.fileID = 7
+	accepted := [6]byte{1, 2, 3, 4, 17, 19}
+	dev.chars = accepted
+	var sent [][]byte
+	h := NewHandler(func(data []byte) error {
+		sent = append(sent, slices.Clone(data[12:]))
+		return nil
+	}, log, "PC")
+	for _, tc := range []struct {
+		code  uint32
+		input []byte
+	}{
+		{ioctlSerialSetChars, []byte{2, 3, 4, 5, 6, 7}},
+		{ioctlSerialGetChars, nil},
+		{ioctlSerialSetHandflow, make([]byte, 16)},
+		{ioctlSerialGetHandflow, nil},
+		{ioctlSerialGetCommStatus, nil},
+		{ioctlSerialResetDevice, nil},
+	} {
+		sent = nil
+		payload := slices.Concat(le32(18), le32(uint32(len(tc.input))), le32(tc.code), make([]byte, 20), tc.input)
+		dev.HandleIRP(h, &IORequest{DeviceID: 1, FileID: 7, CompletionID: 1, MajorFn: IrpDeviceControl, Payload: payload})
+		if len(sent) != 1 || !slices.Equal(sent[0], slices.Concat(le32(StatusUnsuccessful), le32(0))) {
+			t.Errorf("IOCTL %#x sent %x, want a device error with no data", tc.code, sent)
+		}
+		if dev.chars != accepted {
+			t.Errorf("IOCTL %#x changed characters to %x", tc.code, dev.chars)
+		}
+	}
+}
+
 // TestSerialGetProperties checks the SERIAL_COMMPROP a port reports.
 func TestSerialGetProperties(t *testing.T) {
 	var sent [][]byte

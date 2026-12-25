@@ -33,18 +33,21 @@ const (
 	dcbOutxDsrFlow     = 1 << 3
 	dcbDtrControlShift = 4 // bits 4-5
 	dcbDtrControlMask  = 0x3 << dcbDtrControlShift
+	dcbDsrSensitivity  = 1 << 6
+	dcbContinueOnXoff  = 1 << 7
 	dcbOutX            = 1 << 8
 	dcbInX             = 1 << 9
+	dcbErrorChar       = 1 << 10
+	dcbNull            = 1 << 11
 	dcbRtsControlShift = 12 // bits 12-13
 	dcbRtsControlMask  = 0x3 << dcbRtsControlShift
+	dcbAbortOnError    = 1 << 14
 )
 
 // DTR and RTS control values of a DCB.
 const (
-	dtrControlEnable    = 0x01
-	dtrControlHandshake = 0x02
-	rtsControlEnable    = 0x01
-	rtsControlHandshake = 0x02
+	dtrControlEnable = 0x01
+	rtsControlEnable = 0x01
 )
 
 // reset sets 9600 8N1 in binary mode with DTR and RTS on.
@@ -85,32 +88,34 @@ func (d *dcb) chars(breakChar byte) []byte {
 	return []byte{d.EOFChar, d.ErrorChar, breakChar, d.EvtChar, d.XonChar, d.XoffChar}
 }
 
+// dcbFlowBits maps the single-bit options in both directions. DTR
+// and RTS are two-bit fields with the same mode numbers in both APIs.
+var dcbFlowBits = [...]struct{ flag, control, replace uint32 }{
+	{dcbOutxCtsFlow, serialCTSHandshake, 0},
+	{dcbOutxDsrFlow, serialDSRHandshake, 0},
+	{dcbDsrSensitivity, serialDSRSensitive, 0},
+	{dcbAbortOnError, serialErrorAbort, 0},
+	{dcbOutX, 0, serialAutoTransmit},
+	{dcbInX, 0, serialAutoReceive},
+	{dcbErrorChar, 0, serialErrorChar},
+	{dcbNull, 0, serialStripNull},
+	{dcbContinueOnXoff, 0, serialXoffContinue},
+}
+
 // applyHandflow sets the DCB's flow control from a SERIAL_HANDFLOW:
 // ControlHandShake, FlowReplace, XonLimit and XoffLimit, each 32 bits.
 // The DCB keeps the low 16 bits of each limit.
 func (d *dcb) applyHandflow(hf []byte) {
 	controlHS := binary.LittleEndian.Uint32(hf[0:4])
 	flowReplace := binary.LittleEndian.Uint32(hf[4:8])
-	d.Flags &^= dcbOutxCtsFlow | dcbOutxDsrFlow | dcbDtrControlMask | dcbRtsControlMask | dcbOutX | dcbInX
-	if controlHS&serialCTSHandshake != 0 {
-		d.Flags |= dcbOutxCtsFlow
-	}
-	if controlHS&serialDSRHandshake != 0 {
-		d.Flags |= dcbOutxDsrFlow
-	}
-	dtrControl, rtsControl := uint32(dtrControlEnable), uint32(rtsControlEnable)
-	if controlHS&serialDTRControl != 0 {
-		dtrControl = dtrControlHandshake
-	}
-	if flowReplace&serialRTSHandshake != 0 {
-		rtsControl = rtsControlHandshake
-	}
-	d.Flags |= dtrControl<<dcbDtrControlShift | rtsControl<<dcbRtsControlShift
-	if flowReplace&serialAutoTransmit != 0 {
-		d.Flags |= dcbOutX
-	}
-	if flowReplace&serialAutoReceive != 0 {
-		d.Flags |= dcbInX
+	d.Flags &^= dcbDtrControlMask | dcbRtsControlMask
+	d.Flags |= (controlHS & serialDTRMask) << dcbDtrControlShift
+	d.Flags |= (flowReplace & serialRTSMask) >> serialRTSShift << dcbRtsControlShift
+	for _, bit := range dcbFlowBits {
+		d.Flags &^= bit.flag
+		if controlHS&bit.control != 0 || flowReplace&bit.replace != 0 {
+			d.Flags |= bit.flag
+		}
 	}
 	d.XonLim = binary.LittleEndian.Uint16(hf[8:10])
 	d.XoffLim = binary.LittleEndian.Uint16(hf[12:14])
@@ -119,23 +124,13 @@ func (d *dcb) applyHandflow(hf []byte) {
 // handflow returns the DCB's flow control as a SERIAL_HANDFLOW, as
 // applyHandflow takes it.
 func (d *dcb) handflow() []byte {
-	var controlHS, flowReplace uint32
-	for _, bit := range []struct{ flag, controlHS, flowReplace uint32 }{
-		{dcbOutxCtsFlow, serialCTSHandshake, 0},
-		{dcbOutxDsrFlow, serialDSRHandshake, 0},
-		{dcbOutX, 0, serialAutoTransmit},
-		{dcbInX, 0, serialAutoReceive},
-	} {
+	controlHS := (d.Flags & dcbDtrControlMask) >> dcbDtrControlShift
+	flowReplace := (d.Flags & dcbRtsControlMask) >> dcbRtsControlShift << serialRTSShift
+	for _, bit := range dcbFlowBits {
 		if d.Flags&bit.flag != 0 {
-			controlHS |= bit.controlHS
-			flowReplace |= bit.flowReplace
+			controlHS |= bit.control
+			flowReplace |= bit.replace
 		}
-	}
-	if (d.Flags&dcbDtrControlMask)>>dcbDtrControlShift == dtrControlHandshake {
-		controlHS |= serialDTRControl
-	}
-	if (d.Flags&dcbRtsControlMask)>>dcbRtsControlShift == rtsControlHandshake {
-		flowReplace |= serialRTSHandshake
 	}
 	le := binary.LittleEndian
 	hf := le.AppendUint32(le.AppendUint32(nil, controlHS), flowReplace)

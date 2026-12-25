@@ -42,32 +42,40 @@ func TestDCBLineControl(t *testing.T) {
 	}
 }
 
-// TestDCBHandflow checks a SERIAL_HANDFLOW with every bit the DCB maps,
-// then with none: the flags it sets, what reads back, and the 16-bit
-// limits the DCB keeps.
+// TestDCBHandflow uses the literal SERIAL_HANDFLOW and Win32 DCB
+// values independently in both directions. Start with the mode fields
+// set to check that disabling a line also clears its previous mode.
 func TestDCBHandflow(t *testing.T) {
-	var d dcb
-	d.applyHandflow(slices.Concat(le32(0x19), le32(0x43), le32(0x12345), le32(0x10)))
-	want := uint32(dcbOutxCtsFlow | dcbOutxDsrFlow | dtrControlHandshake<<dcbDtrControlShift | rtsControlHandshake<<dcbRtsControlShift | dcbOutX | dcbInX)
-	if d.Flags != want || d.XonLim != 0x2345 || d.XoffLim != 0x10 {
-		t.Errorf("flags %#x, limits %#x and %#x", d.Flags, d.XonLim, d.XoffLim)
-	}
-	if got := d.handflow(); !bytes.Equal(got, slices.Concat(le32(0x19), le32(0x43), le32(0x2345), le32(0x10))) {
-		t.Errorf("read back %x", got)
-	}
-	// DTR handshaking alone, then RTS handshaking alone.
-	for _, hf := range [][]byte{slices.Concat(le32(0x01), le32(0), make([]byte, 8)), slices.Concat(le32(0), le32(0x40), make([]byte, 8))} {
+	for _, tc := range []struct {
+		control, replace, flags uint32
+	}{
+		{0, 0, 0},
+		{1, 0, 0x10},
+		{2, 0, 0x20},
+		{0, 0x40, 0x1000},
+		{0, 0x80, 0x2000},
+		{0, 0xc0, 0x3000},
+		{1, 0x80, 0x2010},
+		{2, 0x40, 0x1020},
+		{0x19, 0x43, 0x131c},
+		{0x1a, 0x83, 0x232c},
+		{0x40, 0, 0x40},
+		{0x80000000, 0, 0x4000},
+		{0, 0x80000000, 0x80},
+		{0, 0x04, 0x400},
+		{0, 0x08, 0x800},
+	} {
+		hf := slices.Concat(le32(tc.control), le32(tc.replace), le32(0x12345), le32(0x10))
+		d := dcb{Flags: 0x7fff}
 		d.applyHandflow(hf)
-		if got := d.handflow(); !bytes.Equal(got, hf) {
-			t.Errorf("handflow %x read back as %x", hf, got)
+		if d.Flags != tc.flags|3 || d.XonLim != 0x2345 || d.XoffLim != 0x10 {
+			t.Errorf("%x set flags %#x and limits %#x, %#x, want %#x, 0x2345, 0x10", hf, d.Flags, d.XonLim, d.XoffLim, tc.flags|3)
 		}
-	}
-	d.applyHandflow(make([]byte, 16))
-	if d.Flags != dtrControlEnable<<dcbDtrControlShift|rtsControlEnable<<dcbRtsControlShift {
-		t.Errorf("without flow control: flags %#x", d.Flags)
-	}
-	if got := d.handflow(); !bytes.Equal(got, make([]byte, 16)) {
-		t.Errorf("without flow control: read back %x", got)
+		d = dcb{Flags: tc.flags | 3, XonLim: 0x1234, XoffLim: 0x5678}
+		want := slices.Concat(le32(tc.control), le32(tc.replace), le32(0x1234), le32(0x5678))
+		if got := d.handflow(); !bytes.Equal(got, want) {
+			t.Errorf("flags %#x read back as %x, want %x", d.Flags, got, want)
+		}
 	}
 }
 

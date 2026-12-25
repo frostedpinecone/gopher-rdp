@@ -998,6 +998,13 @@
   for `RXCHAR`. An idle wait stays pending until input arrives, the
   mask changes or the port resets or closes. Unsupported event masks
   return `STATUS_INVALID_PARAMETER`.
+- Serial flow control now distinguishes disabled, enabled and automatic
+  DTR and RTS modes. Windows also supports RTS toggle. On Linux, request
+  RTS and CTS handshaking together. Unsupported combinations fail
+  instead of silently selecting a different mode.
+- A disconnected serial port now returns errors for unavailable
+  character settings, flow control, queue status and reset. Rejected
+  settings no longer replace the last accepted values.
 
 ## Inherited upstream history
 

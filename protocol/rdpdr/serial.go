@@ -51,18 +51,23 @@ const (
 
 // SERIAL_HANDFLOW bits the client maps to the port's flow control (ntddser.h).
 const (
-	serialDTRControl   = 0x01 // ControlHandShake: SERIAL_DTR_CONTROL
+	serialDTRMask      = 0x03 // ControlHandShake: disabled, enabled or handshake
+	serialDTRControl   = 0x01
 	serialCTSHandshake = 0x08 // ControlHandShake: SERIAL_CTS_HANDSHAKE
 	serialDSRHandshake = 0x10 // ControlHandShake: SERIAL_DSR_HANDSHAKE
+	serialDCDHandshake = 0x20
+	serialDSRSensitive = 0x40
+	serialErrorAbort   = 0x80000000
 	serialAutoTransmit = 0x01 // FlowReplace: SERIAL_AUTO_TRANSMIT
 	serialAutoReceive  = 0x02 // FlowReplace: SERIAL_AUTO_RECEIVE
-	serialRTSHandshake = 0x40 // FlowReplace: SERIAL_RTS_HANDSHAKE
-)
-
-// GET_DTRRTS bits (ntddser.h).
-const (
-	serialDTRState = 0x01 // SERIAL_DTR_STATE
-	serialRTSState = 0x02 // SERIAL_RTS_STATE
+	serialErrorChar    = 0x04
+	serialStripNull    = 0x08
+	serialBreakChar    = 0x10
+	serialRTSShift     = 6
+	serialRTSMask      = 0xc0 // FlowReplace: disabled, enabled, handshake or toggle
+	serialRTSControl   = 0x40
+	serialRTSHandshake = 0x80
+	serialXoffContinue = 0x80000000
 )
 
 // SERIAL_PURGE flags (ntddser.h): an abort ends the requests in one
@@ -80,7 +85,6 @@ type serialState struct {
 	timeouts    [20]byte // SERIAL_TIMEOUTS (5 x uint32)
 	timeoutsSet bool     // the server set timeouts, which reads and writes then follow
 	chars       [6]byte  // SERIAL_CHARS
-	handflow    [16]byte // SERIAL_HANDFLOW
 }
 
 // serialTimeouts holds SERIAL_TIMEOUTS (ntddser.h): each field is in
@@ -179,15 +183,25 @@ func (s *SerialDevice) handleDeviceControl(h *Handler, req *IORequest) {
 	}
 }
 
-// stateIOCTL answers the IOCTLs that only store or return the device's
-// own state, and the timeouts, which the platform also applies to fd. It
-// returns false for any other.
+// stateIOCTL answers the controls shared by both platforms.
 func (s *SerialDevice) stateIOCTL(h *Handler, req *IORequest, ioctl uint32, input []byte, fd uintptr) bool {
 	switch ioctl {
 	case ioctlSerialSetTimeouts:
 		s.ioctlSetTimeouts(h, req, input, fd)
 	case ioctlSerialGetTimeouts:
 		s.ioctlGetTimeouts(h, req)
+	case ioctlSerialSetChars:
+		replyZeroed(h, req, s.setChars(fd, input), lengthField)
+	case ioctlSerialSetHandflow:
+		replyZeroed(h, req, s.setHandflow(fd, input), lengthField)
+	case ioctlSerialGetChars:
+		replySetting(h, req, fd, 6, s.readChars)
+	case ioctlSerialGetHandflow:
+		replySetting(h, req, fd, 16, s.readHandflow)
+	case ioctlSerialGetCommStatus:
+		replySetting(h, req, fd, 18, s.readCommStatus)
+	case ioctlSerialGetDTRRTS:
+		replySetting(h, req, fd, 4, readModemLines)
 	case ioctlSerialGetWaitMask:
 		s.ioctlMask(h, req, false)
 	case ioctlSerialSetWaitMask:
@@ -204,6 +218,21 @@ func (s *SerialDevice) stateIOCTL(h *Handler, req *IORequest, ioctl uint32, inpu
 	return true
 }
 
+// replySetting checks the caller's capacity before querying the port.
+// Some queries, such as ClearCommError, change the state they report.
+func replySetting(h *Handler, req *IORequest, fd uintptr, size uint32, read func(uintptr) ([]byte, error)) {
+	if binary.LittleEndian.Uint32(req.Payload) < size {
+		replyZeroed(h, req, StatusInvalidParameter, lengthField)
+		return
+	}
+	out, err := read(fd)
+	if err != nil {
+		replyZeroed(h, req, StatusUnsuccessful, lengthField)
+		return
+	}
+	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, withLength(out))
+}
+
 // replyResult answers an IOCTL with no output: success, or
 // STATUS_UNSUCCESSFUL when err is not nil.
 func replyResult(h *Handler, req *IORequest, err error) {
@@ -216,16 +245,60 @@ func replyResult(h *Handler, req *IORequest, err error) {
 
 // resetState clears the state the GET IOCTLs return.
 func (s *SerialDevice) resetState() uint32 {
+	if status := s.setReceiveMask(false); status != StatusSuccess {
+		return status
+	}
 	s.mu.Lock()
 	s.timeouts = [20]byte{}
 	s.timeoutsSet = false
 	s.chars = [6]byte{}
-	s.handflow = [16]byte{}
 	s.mu.Unlock()
-	return s.setReceiveMask(false)
+	return StatusSuccess
 }
 
 // Shared IOCTL handlers — no platform-specific code.
+
+// setChars remembers the fields the host cannot store only after the
+// driver has accepted the characters it does support.
+func (s *SerialDevice) setChars(fd uintptr, input []byte) uint32 {
+	if len(input) != 6 {
+		return StatusInvalidParameter
+	}
+	chars := [6]byte(input)
+	if err := setPortChars(fd, chars); err != nil {
+		return StatusUnsuccessful
+	}
+	s.mu.Lock()
+	s.chars = chars
+	s.mu.Unlock()
+	return StatusSuccess
+}
+
+// readChars combines locally stored characters with the live settings.
+func (s *SerialDevice) readChars(fd uintptr) ([]byte, error) {
+	s.mu.Lock()
+	chars := s.chars
+	s.mu.Unlock()
+	return readPortChars(fd, chars)
+}
+
+// setHandflow validates SERIAL_HANDFLOW before changing either the
+// terminal or its modem lines. Neither backend supports DCD flow control
+// or break substitution. Caller holds s.life.
+func (s *SerialDevice) setHandflow(fd uintptr, input []byte) uint32 {
+	if len(input) != 16 {
+		return StatusInvalidParameter
+	}
+	control, replace := binary.LittleEndian.Uint32(input), binary.LittleEndian.Uint32(input[4:])
+	// SERIAL_CONTROL_INVALID and SERIAL_FLOW_INVALID in ntddser.h.
+	if control&0x7fffff84 != 0 || replace&0x7fffff20 != 0 || control&serialDTRMask == serialDTRMask {
+		return StatusInvalidParameter
+	}
+	if control&serialDCDHandshake != 0 || replace&serialBreakChar != 0 {
+		return StatusNotSupported
+	}
+	return s.applyHandflow(fd, input)
+}
 
 // ioctlSetTimeouts applies the serial timeouts to the port and stores
 // them for reads, writes and GET_TIMEOUTS. Like the Windows serial

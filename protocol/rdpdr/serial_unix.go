@@ -13,16 +13,12 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"golang.org/x/sys/unix"
 )
 
-// termios values the syscall package lacks. The values in this file are
-// Linux's; macOS uses other ioctl numbers and flags.
-const (
-	// cmspar is CMSPAR: mark or space parity.
-	cmspar = 0x40000000
-	// crtscts is CRTSCTS: RTS/CTS flow control.
-	crtscts = 0x80000000
-)
+// cmspar is Linux's CMSPAR for mark or space parity.
+const cmspar = 0x40000000
 
 // Termios speeds, the CBAUD values of c_cflag.
 const (
@@ -47,24 +43,16 @@ const (
 	b460800 = 0x1004
 )
 
-// Modem line bits (TIOCM_*).
+// GET_DTRRTS bits (ntddser.h).
 const (
-	tiocmDTR = 0x002
-	tiocmRTS = 0x004
-	tiocmCTS = 0x020
-	tiocmDSR = 0x100
-	tiocmRNG = 0x080
-	tiocmDCD = 0x040
+	serialDTRState = 0x01
+	serialRTSState = 0x02
 )
 
 // ioctl requests, named after their C macros.
 const (
-	tiocmGet = 0x5415 // TIOCMGET
-	tiocmBis = 0x5416 // TIOCMBIS
-	tiocmBic = 0x5417 // TIOCMBIC
 	tiocSBrk = 0x5427 // TIOCSBRK
 	tiocCBrk = 0x5428 // TIOCCBRK
-	tiocOutQ = 0x5411 // TIOCOUTQ
 	tcGetS   = 0x5401 // TCGETS
 	tcSetS   = 0x5402 // TCSETS
 	tcFlsh   = 0x540B // TCFLSH
@@ -93,8 +81,9 @@ type SerialDevice struct {
 	port
 	serialState
 
-	reading sync.Mutex // held by the read that is using the port; taken before mu
-	sending sync.Mutex // held by the write that is using the port; taken before mu
+	flowLimits [8]byte    // XonLimit and XoffLimit, protected by life
+	reading    sync.Mutex // held by the read that is using the port; taken before mu
+	sending    sync.Mutex // held by the write that is using the port; taken before mu
 }
 
 // sysIoctl runs an ioctl request on fd with arg.
@@ -113,11 +102,6 @@ func tcgetattr(fd int, t *syscall.Termios) error {
 // tcsetattr changes fd's terminal settings at once.
 func tcsetattr(fd int, t *syscall.Termios) error {
 	return sysIoctl(fd, tcSetS, uintptr(unsafe.Pointer(t)))
-}
-
-// ioctlInt runs an ioctl request whose argument points to an int.
-func ioctlInt(fd int, req uintptr, val int) error {
-	return sysIoctl(fd, req, uintptr(unsafe.Pointer(&val)))
 }
 
 // ioctlGetInt runs an ioctl request that returns an int.
@@ -147,7 +131,8 @@ func (s *SerialDevice) openPort() (uintptr, error) {
 	if err != nil {
 		return invalidPortHandle, err
 	}
-	resetTermios(fd)
+	_ = resetTermios(fd) // preserve best-effort initialization on open
+	s.flowLimits = [8]byte{}
 	s.file = os.NewFile(uintptr(fd), s.path)
 	return uintptr(fd), nil
 }
@@ -316,9 +301,9 @@ func (s *SerialDevice) startWrite(ph portHandle, data []byte) uint32 {
 }
 
 // resetTermios sets the terminal to 9600/8N1 raw mode, reading at least
-// one byte. It is best effort: a port that refuses keeps its settings.
-func resetTermios(fd int) {
-	_ = updateTermios(fd, func(t *syscall.Termios) {
+// one byte. An explicit reset must surface a device error to the caller.
+func resetTermios(fd int) error {
+	return updateTermios(fd, func(t *syscall.Termios) {
 		t.Iflag &^= syscall.IGNBRK | syscall.BRKINT | syscall.PARMRK | syscall.ISTRIP |
 			syscall.INLCR | syscall.IGNCR | syscall.ICRNL | syscall.IXON
 		t.Oflag &^= syscall.OPOST
@@ -339,8 +324,7 @@ func (s *SerialDevice) portIOCTL(h *Handler, req *IORequest, ioctl uint32, input
 }
 
 // lineIOCTL answers the IOCTLs for the line's settings: baud rate, line
-// control, special characters, flow control, queue sizes, status and
-// reset. It returns false for any other.
+// control, queue sizes and reset. It returns false for any other.
 func (s *SerialDevice) lineIOCTL(h *Handler, req *IORequest, ioctl uint32, input []byte, fd int) bool {
 	switch ioctl {
 	case ioctlSerialSetBaudRate:
@@ -351,20 +335,14 @@ func (s *SerialDevice) lineIOCTL(h *Handler, req *IORequest, ioctl uint32, input
 		s.ioctlSetLineControl(h, req, input, fd)
 	case ioctlSerialGetLineControl:
 		s.ioctlGetLineControl(h, req, fd)
-	case ioctlSerialSetChars:
-		s.ioctlSetChars(h, req, input, fd)
-	case ioctlSerialGetChars:
-		s.ioctlGetChars(h, req, fd)
-	case ioctlSerialSetHandflow:
-		s.ioctlSetHandflow(h, req, input, fd)
-	case ioctlSerialGetHandflow:
-		s.ioctlGetHandflow(h, req, fd)
 	case ioctlSerialSetQueueSize:
 		replyZeroed(h, req, StatusSuccess, lengthField) // the kernel sizes its own buffers
-	case ioctlSerialGetCommStatus:
-		s.ioctlGetCommStatus(h, req, fd)
 	case ioctlSerialResetDevice:
-		resetTermios(fd)
+		if err := resetTermios(fd); err != nil {
+			replyZeroed(h, req, StatusUnsuccessful, lengthField)
+			break
+		}
+		s.flowLimits = [8]byte{}
 		replyZeroed(h, req, s.resetState(), lengthField)
 	default:
 		return false
@@ -378,13 +356,21 @@ func (s *SerialDevice) lineIOCTL(h *Handler, req *IORequest, ioctl uint32, input
 func (s *SerialDevice) signalIOCTL(h *Handler, req *IORequest, ioctl uint32, input []byte, fd int) bool {
 	switch ioctl {
 	case ioctlSerialSetDTR:
-		replyResult(h, req, ioctlInt(fd, tiocmBis, tiocmDTR))
+		replyResult(h, req, unix.IoctlSetPointerInt(fd, unix.TIOCMBIS, unix.TIOCM_DTR))
 	case ioctlSerialClrDTR:
-		replyResult(h, req, ioctlInt(fd, tiocmBic, tiocmDTR))
-	case ioctlSerialSetRTS:
-		replyResult(h, req, ioctlInt(fd, tiocmBis, tiocmRTS))
-	case ioctlSerialClrRTS:
-		replyResult(h, req, ioctlInt(fd, tiocmBic, tiocmRTS))
+		replyResult(h, req, unix.IoctlSetPointerInt(fd, unix.TIOCMBIC, unix.TIOCM_DTR))
+	case ioctlSerialSetRTS, ioctlSerialClrRTS:
+		t, err := unix.IoctlGetTermios(fd, getFlowTermios)
+		switch {
+		case err != nil:
+			replyZeroed(h, req, StatusUnsuccessful, lengthField)
+		case t.Cflag&unix.CRTSCTS != 0:
+			replyZeroed(h, req, StatusInvalidParameter, lengthField)
+		case ioctl == ioctlSerialSetRTS:
+			replyResult(h, req, unix.IoctlSetPointerInt(fd, unix.TIOCMBIS, unix.TIOCM_RTS))
+		default:
+			replyResult(h, req, unix.IoctlSetPointerInt(fd, unix.TIOCMBIC, unix.TIOCM_RTS))
+		}
 	case ioctlSerialSetBreakOn:
 		replyResult(h, req, sysIoctl(fd, tiocSBrk, 0))
 	case ioctlSerialSetBreakOff:
@@ -395,8 +381,6 @@ func (s *SerialDevice) signalIOCTL(h *Handler, req *IORequest, ioctl uint32, inp
 		s.ioctlPurge(h, req, input, fd)
 	case ioctlSerialGetModemStatus:
 		s.ioctlGetModemStatus(h, req, fd)
-	case ioctlSerialGetDTRRTS:
-		s.ioctlGetDTRRTS(h, req, fd)
 	case ioctlSerialImmediateChar:
 		s.ioctlImmediateChar(h, req, input)
 	default:
@@ -629,105 +613,23 @@ func lineControl(t *syscall.Termios) (stopBits, parity, wordLen byte) {
 	return stopBits, parity, wordLen
 }
 
-// ioctlSetChars stores a SERIAL_CHARS and sets the port's XON and XOFF
-// characters from it.
-func (s *SerialDevice) ioctlSetChars(h *Handler, req *IORequest, input []byte, fd int) {
-	if len(input) < 6 {
-		replyZeroed(h, req, StatusInvalidParameter, lengthField)
-		return
-	}
-	s.mu.Lock()
-	copy(s.chars[:], input[:6])
-	s.mu.Unlock()
-	replyResult(h, req, updateTermios(fd, func(t *syscall.Termios) {
-		t.Cc[syscall.VSTART] = input[4] // XonChar
-		t.Cc[syscall.VSTOP] = input[5]  // XoffChar
-	}))
+// setPortChars sets XON and XOFF, the two characters termios controls.
+func setPortChars(fd uintptr, chars [6]byte) error {
+	return updateTermios(int(fd), func(t *syscall.Termios) {
+		t.Cc[syscall.VSTART] = chars[4]
+		t.Cc[syscall.VSTOP] = chars[5]
+	})
 }
 
-// ioctlGetChars returns the stored SERIAL_CHARS with the port's XON and
-// XOFF characters.
-func (s *SerialDevice) ioctlGetChars(h *Handler, req *IORequest, fd int) {
-	s.mu.Lock()
-	c := s.chars
-	s.mu.Unlock()
+// readPortChars combines the stored characters with the live XON and XOFF.
+func readPortChars(fd uintptr, chars [6]byte) ([]byte, error) {
 	var t syscall.Termios
-	if err := tcgetattr(fd, &t); err == nil {
-		c[4] = t.Cc[syscall.VSTART]
-		c[5] = t.Cc[syscall.VSTOP]
+	if err := tcgetattr(int(fd), &t); err != nil {
+		return nil, err
 	}
-	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, withLength(c[:]))
-}
-
-// ioctlSetHandflow stores a SERIAL_HANDFLOW and applies its flow control
-// to the port.
-func (s *SerialDevice) ioctlSetHandflow(h *Handler, req *IORequest, input []byte, fd int) {
-	if len(input) < 16 {
-		replyZeroed(h, req, StatusInvalidParameter, lengthField)
-		return
-	}
-	s.mu.Lock()
-	copy(s.handflow[:], input[:16])
-	s.mu.Unlock()
-	controlHS := binary.LittleEndian.Uint32(input[0:4])
-	flowReplace := binary.LittleEndian.Uint32(input[4:8])
-	replyResult(h, req, updateTermios(fd, func(t *syscall.Termios) { setHandflow(t, controlHS, flowReplace) }))
-}
-
-// ioctlGetHandflow returns the port's flow control as a SERIAL_HANDFLOW
-// with the stored XonLimit and XoffLimit, or the stored SERIAL_HANDFLOW
-// when the port's settings cannot be read.
-func (s *SerialDevice) ioctlGetHandflow(h *Handler, req *IORequest, fd int) {
-	s.mu.Lock()
-	hf := s.handflow
-	s.mu.Unlock()
-	var t syscall.Termios
-	if err := tcgetattr(fd, &t); err == nil {
-		controlHS, flowReplace := handflow(&t)
-		binary.LittleEndian.PutUint32(hf[0:4], controlHS)
-		binary.LittleEndian.PutUint32(hf[4:8], flowReplace)
-	}
-	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, withLength(hf[:]))
-}
-
-// setHandflow applies a SERIAL_HANDFLOW's ControlHandShake and
-// FlowReplace to t: CTS handshaking as RTS/CTS flow control, DTR control
-// as a hang-up on close, and automatic transmit and receive as XON/XOFF
-// control of output and input.
-func setHandflow(t *syscall.Termios, controlHS, flowReplace uint32) {
-	t.Cflag &^= crtscts | syscall.HUPCL
-	t.Iflag &^= syscall.IXON | syscall.IXOFF
-	if controlHS&serialCTSHandshake != 0 {
-		t.Cflag |= crtscts
-	}
-	if controlHS&serialDTRControl != 0 {
-		t.Cflag |= syscall.HUPCL
-	}
-	if flowReplace&serialAutoTransmit != 0 {
-		t.Iflag |= syscall.IXON
-	}
-	if flowReplace&serialAutoReceive != 0 {
-		t.Iflag |= syscall.IXOFF
-	}
-}
-
-// handflow returns ControlHandShake and FlowReplace for t's flow control, as
-// setHandflow takes them; RTS/CTS flow control also sets RTS handshaking.
-func handflow(t *syscall.Termios) (controlHS, flowReplace uint32) {
-	if t.Cflag&crtscts != 0 {
-		controlHS |= serialCTSHandshake
-		flowReplace |= serialRTSHandshake
-	}
-	if t.Cflag&syscall.HUPCL != 0 {
-		controlHS |= serialDTRControl
-	}
-	if t.Iflag&syscall.IXON != 0 {
-		flowReplace |= serialAutoTransmit
-	}
-	if t.Iflag&syscall.IXOFF != 0 {
-		flowReplace |= serialAutoReceive
-	}
-	return controlHS, flowReplace
+	chars[4] = t.Cc[syscall.VSTART]
+	chars[5] = t.Cc[syscall.VSTOP]
+	return chars[:], nil
 }
 
 // ioctlPurge ends the reads or writes in progress and waiting, discards
@@ -808,7 +710,7 @@ func (s *SerialDevice) purgeWrites(fd int, abort, clearData bool) error {
 // ioctlGetModemStatus returns the CTS, DSR, ring and carrier lines as
 // Windows modem status register bits.
 func (s *SerialDevice) ioctlGetModemStatus(h *Handler, req *IORequest, fd int) {
-	modem, err := ioctlGetInt(fd, tiocmGet)
+	modem, err := unix.IoctlGetInt(fd, unix.TIOCMGET)
 	if err != nil {
 		replyZeroed(h, req, StatusUnsuccessful, lengthField)
 		return
@@ -817,7 +719,7 @@ func (s *SerialDevice) ioctlGetModemStatus(h *Handler, req *IORequest, fd int) {
 	for _, line := range []struct {
 		bit int
 		msr uint32
-	}{{tiocmCTS, msrCTSOn}, {tiocmDSR, msrDSROn}, {tiocmRNG, msrRingOn}, {tiocmDCD, msrDCDOn}} {
+	}{{unix.TIOCM_CTS, msrCTSOn}, {unix.TIOCM_DSR, msrDSROn}, {unix.TIOCM_RNG, msrRingOn}, {unix.TIOCM_CD, msrDCDOn}} {
 		if modem&line.bit != 0 {
 			msr |= line.msr
 		}
@@ -825,40 +727,42 @@ func (s *SerialDevice) ioctlGetModemStatus(h *Handler, req *IORequest, fd int) {
 	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, withLength(binary.LittleEndian.AppendUint32(nil, msr)))
 }
 
-// ioctlGetDTRRTS returns the DTR and RTS lines as the SERIAL_DTR_STATE and
+// readModemLines returns the DTR and RTS lines as the SERIAL_DTR_STATE and
 // SERIAL_RTS_STATE bits.
-func (s *SerialDevice) ioctlGetDTRRTS(h *Handler, req *IORequest, fd int) {
-	modem, err := ioctlGetInt(fd, tiocmGet)
+func readModemLines(fd uintptr) ([]byte, error) {
+	modem, err := unix.IoctlGetInt(int(fd), unix.TIOCMGET)
 	if err != nil {
-		replyZeroed(h, req, StatusUnsuccessful, lengthField)
-		return
+		return nil, err
 	}
 	var flags uint32
-	if modem&tiocmDTR != 0 {
+	if modem&unix.TIOCM_DTR != 0 {
 		flags |= serialDTRState
 	}
-	if modem&tiocmRTS != 0 {
+	if modem&unix.TIOCM_RTS != 0 {
 		flags |= serialRTSState
 	}
-	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, withLength(binary.LittleEndian.AppendUint32(nil, flags)))
+	return binary.LittleEndian.AppendUint32(nil, flags), nil
 }
 
-// ioctlGetCommStatus returns a SERIAL_STATUS: Errors, HoldReasons,
+// readCommStatus returns a SERIAL_STATUS: Errors, HoldReasons,
 // AmountInInQueue, AmountInOutQueue, EofReceived and WaitForImmediate,
 // 18 bytes, with the queue sizes the kernel reports and the bytes an
 // aborted read left behind.
-func (s *SerialDevice) ioctlGetCommStatus(h *Handler, req *IORequest, fd int) {
-	inQueue, errIn := ioctlGetInt(fd, tiocInQ)
-	outQueue, errOut := ioctlGetInt(fd, tiocOutQ)
-	if errIn != nil || errOut != nil {
-		inQueue, outQueue = 0, 0
+func (s *SerialDevice) readCommStatus(fd uintptr) ([]byte, error) {
+	inQueue, err := unix.IoctlGetInt(int(fd), tiocInQ)
+	if err != nil {
+		return nil, err
+	}
+	outQueue, err := unix.IoctlGetInt(int(fd), unix.TIOCOUTQ)
+	if err != nil {
+		return nil, err
 	}
 	s.mu.Lock()
 	inQueue += len(s.unread)
 	s.mu.Unlock()
 	status := binary.LittleEndian.AppendUint32(make([]byte, 8), queueBytes(inQueue))
 	status = append(binary.LittleEndian.AppendUint32(status, queueBytes(outQueue)), 0, 0)
-	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, withLength(status))
+	return status, nil
 }
 
 // queueBytes converts a queue size the kernel reports to a 32-bit count.

@@ -314,7 +314,7 @@ func TestSerialIOCTLs(t *testing.T) {
 	ph := newPortHarness(t, true)
 	ph.open()
 	chars := []byte{0x1A, 0, 0, 0, 0x11, 0x13}
-	handflow := slices.Concat(le32(0x08), le32(0x01), le32(10), le32(20))
+	handflow := slices.Concat(le32(0x08), le32(0x81), le32(10), le32(20))
 	tests := []struct {
 		name   string
 		code   uint32
@@ -331,7 +331,7 @@ func TestSerialIOCTLs(t *testing.T) {
 		{"set chars", ioctlSerialSetChars, chars, StatusSuccess, le32(0)},
 		{"get chars", ioctlSerialGetChars, nil, StatusSuccess, append(le32(6), chars...)},
 		{"set handflow", ioctlSerialSetHandflow, handflow, StatusSuccess, le32(0)},
-		{"get handflow", ioctlSerialGetHandflow, nil, StatusSuccess, slices.Concat(le32(16), le32(0x08), le32(0x41), le32(10), le32(20))},
+		{"get handflow", ioctlSerialGetHandflow, nil, StatusSuccess, slices.Concat(le32(16), handflow)},
 		{"purge", ioctlSerialPurge, le32(0x0F), StatusSuccess, le32(0)},
 		{"break on", ioctlSerialSetBreakOn, nil, StatusSuccess, le32(0)},
 		{"break off", ioctlSerialSetBreakOff, nil, StatusSuccess, le32(0)},

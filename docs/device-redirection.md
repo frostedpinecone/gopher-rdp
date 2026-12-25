@@ -165,6 +165,21 @@ On Linux, opening or resetting a serial port requests raw mode at
 If your device needs a different line format, set it again after
 opening or resetting the port.
 
+For hardware flow control on Linux, enable both RTS handshaking and
+CTS output flow control. The driver owns RTS until you disable the pair.
+Requests to raise or lower RTS manually during handshaking fail.
+Fixed DTR and RTS levels require a device with those modem lines.
+Changing DTR leaves the terminal's hang-up-on-close setting alone.
+
+Windows also supports independent DTR and RTS handshaking and RTS
+toggle on drivers that provide them. The Unix backend rejects DTR
+handshaking, RTS toggle and one-sided RTS/CTS requests with
+`STATUS_NOT_SUPPORTED`.
+
+If a serial device disconnects, a query for its characters, flow mode
+or queue sizes can fail. A failed reset keeps the client's previous
+timeouts and wait mask.
+
 On Linux, `SET_XOFF` pauses local serial output and `SET_XON` resumes
 it. Neither request sends a character to the device. Reads continue
 during the pause, and write timeouts still apply. Closing the port
@@ -212,4 +227,6 @@ unless you specifically need device-level forwarding.
 - [Browser video encoder support](https://developer.mozilla.org/en-US/docs/Web/API/VideoEncoder/isConfigSupported_static)
 - [Device channel implementations](../protocol/rdpdr/)
 - [Windows serial wait semantics](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddser/ni-ntddser-ioctl_serial_wait_on_mask)
+- [Windows serial flow control modes](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-dcb)
+- [Linux modem line controls](https://man7.org/linux/man-pages/man2/TIOCMSET.2const.html)
 - [Linux USB backend](../protocol/urbdrc/usbdevfs_linux.go)

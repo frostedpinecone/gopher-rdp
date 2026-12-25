@@ -740,12 +740,16 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   before and during a wait, XOFF and XON during writes, closing a
   paused port, short writes and surplus data, the
   fields of failed replies, the baud rate in the kernel's speed bits, raw mode,
-  [aborted reads and writes](../protocol/rdpdr/serial_purge_linux_test.go), the line
-  and flow control conversions, [exclusive opens and stale file IDs](../protocol/rdpdr/port_id_linux_test.go),
+  [aborted reads and writes](../protocol/rdpdr/serial_purge_linux_test.go),
+  [flow control and device hang-up](../protocol/rdpdr/serial_settings_linux_test.go),
+  [exclusive opens and stale file IDs](../protocol/rdpdr/port_id_linux_test.go),
   closing ports with the handler, the
   order, limits and cancellation of [queued writes](../protocol/rdpdr/port_queue_linux_test.go)
   and [pending reads](../protocol/rdpdr/port_reads_linux_test.go),
-  and the Windows settings conversions, which run on every system.
+  and the [Windows settings conversions](../protocol/rdpdr/serial_dcb_test.go),
+  which run on every system. The modem tests check the numeric mode
+  values in both directions. A pseudo-terminal cannot verify physical
+  DTR and RTS transitions.
   [FuzzSerialIRP](../protocol/rdpdr/port_fuzz_linux_test.go) checks the
   reply to any request to an open serial port.
 - [Printer cases](../scripts/mutants/rdpdr-printer-tests.json) check the

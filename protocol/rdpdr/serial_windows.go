@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
+	"runtime"
 	"syscall"
 	"unsafe"
 
@@ -144,10 +145,6 @@ func transmitCommChar(h syscall.Handle, ch byte) error {
 type SerialDevice struct {
 	port
 	serialState
-
-	// dtrRts holds the DTR and RTS states that GET_DTRRTS returns, which
-	// Windows cannot read back; guarded by the port's mu.
-	dtrRts uint32
 }
 
 // readDCB reads the port's DCB.
@@ -181,7 +178,6 @@ func (s *SerialDevice) openPort() (uintptr, error) {
 	} else {
 		_ = setCommTimeoutsWin(handle, &openTimeouts)
 	}
-	s.dtrRts = serialDTRState | serialRTSState
 	return uintptr(handle), nil
 }
 
@@ -260,8 +256,7 @@ func (s *SerialDevice) portIOCTL(h *Handler, req *IORequest, ioctl uint32, input
 }
 
 // lineIOCTL answers the IOCTLs for the line's settings: baud rate, line
-// control, special characters, flow control, queue sizes, status and
-// reset. It returns false for any other.
+// control, queue sizes and reset. It returns false for any other.
 func (s *SerialDevice) lineIOCTL(h *Handler, req *IORequest, ioctl uint32, input []byte, handle syscall.Handle) bool {
 	switch ioctl {
 	case ioctlSerialSetBaudRate:
@@ -281,18 +276,8 @@ func (s *SerialDevice) lineIOCTL(h *Handler, req *IORequest, ioctl uint32, input
 		replyResult(h, req, updateDCB(handle, func(d *dcb) { d.applyLineControl(input[0], input[1], input[2]) }))
 	case ioctlSerialGetLineControl:
 		s.replyDCB(h, req, handle, (*dcb).lineControl)
-	case ioctlSerialSetChars:
-		s.ioctlSetChars(h, req, input, handle)
-	case ioctlSerialGetChars:
-		s.ioctlGetChars(h, req, handle)
-	case ioctlSerialSetHandflow:
-		s.ioctlSetHandflow(h, req, input, handle)
-	case ioctlSerialGetHandflow:
-		s.ioctlGetHandflow(h, req, handle)
 	case ioctlSerialSetQueueSize:
 		s.ioctlSetQueueSize(h, req, input, handle)
-	case ioctlSerialGetCommStatus:
-		s.ioctlGetCommStatus(h, req, handle)
 	case ioctlSerialResetDevice:
 		s.ioctlResetDevice(h, req, handle)
 	default:
@@ -307,13 +292,13 @@ func (s *SerialDevice) lineIOCTL(h *Handler, req *IORequest, ioctl uint32, input
 func (s *SerialDevice) signalIOCTL(h *Handler, req *IORequest, ioctl uint32, input []byte, handle syscall.Handle) bool {
 	switch ioctl {
 	case ioctlSerialSetDTR:
-		s.setModemLine(h, req, handle, escSetDtr, serialDTRState, true)
+		replyResult(h, req, escapeCommFunction(handle, escSetDtr))
 	case ioctlSerialClrDTR:
-		s.setModemLine(h, req, handle, escClrDtr, serialDTRState, false)
+		replyResult(h, req, escapeCommFunction(handle, escClrDtr))
 	case ioctlSerialSetRTS:
-		s.setModemLine(h, req, handle, escSetRts, serialRTSState, true)
+		replyResult(h, req, escapeCommFunction(handle, escSetRts))
 	case ioctlSerialClrRTS:
-		s.setModemLine(h, req, handle, escClrRts, serialRTSState, false)
+		replyResult(h, req, escapeCommFunction(handle, escClrRts))
 	case ioctlSerialSetBreakOn:
 		replyResult(h, req, escapeCommFunction(handle, escSetBreak))
 	case ioctlSerialSetBreakOff:
@@ -345,11 +330,6 @@ func (s *SerialDevice) signalIOCTL(h *Handler, req *IORequest, ioctl uint32, inp
 			break
 		}
 		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, withLength(binary.LittleEndian.AppendUint32(nil, msr)))
-	case ioctlSerialGetDTRRTS:
-		s.mu.Lock()
-		flags := s.dtrRts
-		s.mu.Unlock()
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, withLength(binary.LittleEndian.AppendUint32(nil, flags)))
 	case ioctlSerialImmediateChar:
 		if len(input) == 0 {
 			replyZeroed(h, req, StatusSuccess, lengthField)
@@ -373,71 +353,66 @@ func (s *SerialDevice) replyDCB(h *Handler, req *IORequest, handle syscall.Handl
 	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, withLength(value(&d)))
 }
 
-// setModemLine raises or lowers DTR or RTS with EscapeCommFunction and
-// remembers the line's state for GET_DTRRTS once it has changed.
-func (s *SerialDevice) setModemLine(h *Handler, req *IORequest, handle syscall.Handle, fn, state uint32, on bool) {
-	err := escapeCommFunction(handle, fn)
-	if err == nil {
-		s.mu.Lock()
-		if on {
-			s.dtrRts |= state
-		} else {
-			s.dtrRts &^= state
-		}
-		s.mu.Unlock()
+// readModemLines queries the current DTR and RTS levels. In handshake
+// and toggle modes, the driver controls the lines between requests.
+// Caller holds s.life to keep the handle open until the query completes.
+func readModemLines(fd uintptr) ([]byte, error) {
+	handle := windows.Handle(fd)
+	event, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		return nil, err
 	}
-	replyResult(h, req, err)
+	defer func() { _ = windows.CloseHandle(event) }()
+	ov := windows.Overlapped{HEvent: event}
+	var levels [4]byte
+	var pins runtime.Pinner
+	pins.Pin(&ov)
+	pins.Pin(&levels)
+	defer pins.Unpin()
+	var n uint32
+	err = windows.DeviceIoControl(handle, ioctlSerialGetDTRRTS, nil, 0, &levels[0], 4, &n, &ov)
+	if err == nil || errors.Is(err, windows.ERROR_IO_PENDING) {
+		err = windows.GetOverlappedResult(handle, &ov, &n, true)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if n != 4 {
+		return nil, windows.ERROR_INVALID_DATA
+	}
+	return levels[:], nil
 }
 
-// ioctlSetChars stores a SERIAL_CHARS and sets the DCB's characters from it.
-func (s *SerialDevice) ioctlSetChars(h *Handler, req *IORequest, input []byte, handle syscall.Handle) {
-	if len(input) < 6 {
-		replyZeroed(h, req, StatusInvalidParameter, lengthField)
-		return
-	}
-	s.mu.Lock()
-	copy(s.chars[:], input[:6])
-	s.mu.Unlock()
-	replyResult(h, req, updateDCB(handle, func(d *dcb) { d.applyChars(input[:6]) }))
+// setPortChars applies the SERIAL_CHARS fields the DCB supports.
+func setPortChars(fd uintptr, chars [6]byte) error {
+	return updateDCB(syscall.Handle(fd), func(d *dcb) { d.applyChars(chars[:]) })
 }
 
-// ioctlGetChars returns the DCB's characters as a SERIAL_CHARS, with the
-// stored break character, or the stored SERIAL_CHARS when the DCB cannot
-// be read.
-func (s *SerialDevice) ioctlGetChars(h *Handler, req *IORequest, handle syscall.Handle) {
-	s.mu.Lock()
-	c := s.chars
-	s.mu.Unlock()
-	out := c[:]
-	if d, err := readDCB(handle); err == nil {
-		out = d.chars(c[2])
+// readPortChars adds the stored break character to the driver's settings.
+func readPortChars(fd uintptr, chars [6]byte) ([]byte, error) {
+	d, err := readDCB(syscall.Handle(fd))
+	if err != nil {
+		return nil, err
 	}
-	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, withLength(out))
+	return d.chars(chars[2]), nil
 }
 
-// ioctlSetHandflow stores a SERIAL_HANDFLOW and applies it to the DCB.
-func (s *SerialDevice) ioctlSetHandflow(h *Handler, req *IORequest, input []byte, handle syscall.Handle) {
-	if len(input) < 16 {
-		replyZeroed(h, req, StatusInvalidParameter, lengthField)
-		return
+// applyHandflow updates the port only after the common mode checks.
+func (s *SerialDevice) applyHandflow(fd uintptr, input []byte) uint32 {
+	err := updateDCB(syscall.Handle(fd), func(d *dcb) { d.applyHandflow(input) })
+	if err != nil {
+		return StatusUnsuccessful
 	}
-	s.mu.Lock()
-	copy(s.handflow[:], input[:16])
-	s.mu.Unlock()
-	replyResult(h, req, updateDCB(handle, func(d *dcb) { d.applyHandflow(input[:16]) }))
+	return StatusSuccess
 }
 
-// ioctlGetHandflow returns the DCB's flow control as a SERIAL_HANDFLOW,
-// or the stored SERIAL_HANDFLOW when the DCB cannot be read.
-func (s *SerialDevice) ioctlGetHandflow(h *Handler, req *IORequest, handle syscall.Handle) {
-	s.mu.Lock()
-	hf := s.handflow
-	s.mu.Unlock()
-	out := hf[:]
-	if d, err := readDCB(handle); err == nil {
-		out = d.handflow()
+// readHandflow reports the accepted driver settings.
+func (s *SerialDevice) readHandflow(fd uintptr) ([]byte, error) {
+	d, err := readDCB(syscall.Handle(fd))
+	if err != nil {
+		return nil, err
 	}
-	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, withLength(out))
+	return d.handflow(), nil
 }
 
 // ioctlSetQueueSize sets the driver's queue sizes from a
@@ -450,25 +425,44 @@ func (s *SerialDevice) ioctlSetQueueSize(h *Handler, req *IORequest, input []byt
 	replyResult(h, req, setupComm(handle, binary.LittleEndian.Uint32(input[0:4]), binary.LittleEndian.Uint32(input[4:8])))
 }
 
-// ioctlGetCommStatus returns a SERIAL_STATUS: Errors, HoldReasons,
+// readCommStatus returns a SERIAL_STATUS: Errors, HoldReasons,
 // AmountInInQueue, AmountInOutQueue, EofReceived and WaitForImmediate,
 // 18 bytes, from ClearCommError.
-func (s *SerialDevice) ioctlGetCommStatus(h *Handler, req *IORequest, handle syscall.Handle) {
-	errs, cs, err := clearCommError(handle)
+func (s *SerialDevice) readCommStatus(fd uintptr) ([]byte, error) {
+	errs, cs, err := clearCommError(syscall.Handle(fd))
 	if err != nil {
-		errs, cs = 0, comstat{}
+		return nil, err
 	}
 	le := binary.LittleEndian
 	status := le.AppendUint32(le.AppendUint32(le.AppendUint32(le.AppendUint32(nil, errs), 0), cs.CbInQue), cs.CbOutQue)
-	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, withLength(append(status, 0, 0)))
+	return append(status, 0, 0), nil
 }
 
-// ioctlResetDevice sets the port back to 9600 8N1 and clears the stored state.
+// ioctlResetDevice restores 9600 8N1 and immediate reads. Keep the
+// previous settings to undo a partial reset if the driver is still
+// reachable. resetState changes the wait mask before clearing the cache.
 func (s *SerialDevice) ioctlResetDevice(h *Handler, req *IORequest, handle syscall.Handle) {
-	_ = updateDCB(handle, (*dcb).reset) // best effort, as when the port opens
-	_ = setCommTimeoutsWin(handle, &openTimeouts)
-	s.mu.Lock()
-	s.dtrRts = serialDTRState | serialRTSState
-	s.mu.Unlock()
-	replyZeroed(h, req, s.resetState(), lengthField)
+	before, err := readDCB(handle)
+	var timeouts windows.CommTimeouts
+	if err != nil || windows.GetCommTimeouts(windows.Handle(handle), &timeouts) != nil {
+		replyZeroed(h, req, StatusUnsuccessful, lengthField)
+		return
+	}
+	next := before
+	next.reset()
+	if err := setCommState(handle, &next); err != nil {
+		replyZeroed(h, req, StatusUnsuccessful, lengthField)
+		return
+	}
+	if err := setCommTimeoutsWin(handle, &openTimeouts); err != nil {
+		_ = setCommState(handle, &before)
+		replyZeroed(h, req, StatusUnsuccessful, lengthField)
+		return
+	}
+	status := s.resetState()
+	if status != StatusSuccess {
+		_ = windows.SetCommTimeouts(windows.Handle(handle), &timeouts)
+		_ = setCommState(handle, &before)
+	}
+	replyZeroed(h, req, status, lengthField)
 }

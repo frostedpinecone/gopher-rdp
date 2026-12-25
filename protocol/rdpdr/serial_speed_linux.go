@@ -2,7 +2,17 @@
 
 package rdpdr
 
-import "syscall"
+import (
+	"syscall"
+
+	"golang.org/x/sys/unix"
+)
+
+// Terminal settings requests used by the port's flow control.
+const (
+	getFlowTermios = unix.TCGETS
+	setFlowTermios = unix.TCSETS
+)
 
 // tiocInQ reports the number of bytes waiting for a read.
 const tiocInQ = syscall.TIOCINQ

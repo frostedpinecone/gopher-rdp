@@ -29,11 +29,14 @@ the client retries non-blocking transfers that would otherwise wait.
 
 On Linux the client applies serial timeouts, handles receive and
 transmit aborts and supports `RXCHAR` waits for new input. The same
-code builds for macOS but has not been tested there. The serial settings
-use Linux system calls, so changing speed, line control or flow control
-is expected to fail on macOS. Windows uses overlapped serial I/O and
-the driver's timeouts, aborts and `WaitCommEvent` for `RXCHAR`. These
-Windows paths have only been compiled and linted.
+code builds for macOS but has not been tested there. Flow control and
+modem lines use platform-specific requests. Speed and line format still
+use Linux settings and are expected to fail on macOS.
+
+Windows uses overlapped serial I/O and the driver's timeouts, aborts
+and `WaitCommEvent` for `RXCHAR`. Tests check the Windows flow control
+values on Linux. Native Windows calls and physical modem line changes
+remain unverified.
 
 ## Viewer capabilities
 
