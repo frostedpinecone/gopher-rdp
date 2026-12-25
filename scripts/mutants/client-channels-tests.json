@@ -136,6 +136,14 @@
     "new": "\tcase name == egfx.ChannelName:"
   },
   {
+    "name": "Replace the display before the channel opens",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestGraphicsOpen$",
+    "old": "\tvar gfx *egfx.Handler\n\tch.OnOpen(func() {\n\t\tgfx = c.startGraphics(ch)",
+    "new": "\tgfx := c.startGraphics(ch)\n\tch.OnOpen(func() {"
+  },
+  {
     "name": "Open the microphone channel without a handler",
     "file": "channels.go",
     "package": ".",
@@ -348,8 +356,8 @@
     "file": "channels.go",
     "package": ".",
     "run": "^TestGraphicsChannelWorker$",
-    "old": "\tch.OnClose(func() {\n\t\tgfx.Close()\n",
-    "new": "\tch.OnClose(func() {\n"
+    "old": "\t\tgfx.Close()\n\t\tc.handlerMu.Lock()",
+    "new": "\t\tc.handlerMu.Lock()"
   },
   {
     "name": "Keep a closed channel's graphics handler",

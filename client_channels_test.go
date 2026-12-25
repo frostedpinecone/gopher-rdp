@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net"
@@ -958,6 +959,84 @@ func TestGraphicsAckReconnect(t *testing.T) {
 			t.Fatalf("replacement read failed, reconnect causes %v", attempts)
 		}
 	})
+}
+
+// writeFailure keeps the packet the transport could not send.
+type writeFailure struct {
+	net.Conn
+	packet []byte
+	err    error
+}
+
+// Write records the attempted write and returns its original error.
+func (w *writeFailure) Write(data []byte) (int, error) {
+	w.packet = bytes.Clone(data)
+	return 0, w.err
+}
+
+// TestGraphicsOpen checks that a failed replacement leaves the first
+// channel drawing, and that only a successful replacement takes over.
+func TestGraphicsOpen(t *testing.T) {
+	for _, name := range []string{"refusal", "failed response"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := newDynamicSession(t, nil)
+				defer s.c.closeHandlers()
+				base := graphicsWorkers(t)
+				s.c.framebuf = NewFramebuffer(1, 1)
+				open := func(id byte) {
+					if code, n := s.create(id, egfx.ChannelName); code != 0 || n != 1 {
+						t.Fatalf("opening %d: status %#x, extra packets %d", id, code, n)
+					}
+					s.send([]byte{0x30, id, 0xe0, 4, 9, 0, 0, 0, 15, 0, 0, 0, 1, 0, 1, 0, 1, 0, 32,
+						15, 0, 0, 0, 20, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
+				}
+				draw := func(id, red byte) {
+					s.send([]byte{0x30, id, 0xe0, 4, 4, 0, 0, 0, 24, 0, 0, 0, 1, 0, 0, 0, red, 255, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0})
+				}
+				open(7)
+				draw(7, 11)
+				current := s.c.egfxHandler
+				if s.c.framebuf.Pixels[0] != 11 || graphicsWorkers(t)-base != 1 {
+					t.Fatal("first channel failed to draw or start its worker")
+				}
+				s.failGraphicsOpen(name)
+				draw(7, 22)
+				if s.c.egfxHandler != current || s.c.framebuf.Pixels[0] != 22 || graphicsWorkers(t)-base != 1 {
+					t.Fatal("failed replacement took over the display or its worker")
+				}
+				open(9)
+				draw(9, 33)
+				draw(7, 44)
+				s.send([]byte{0x30, 7, 0xe0, 4, 14, 0, 0, 0, 20, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0})
+				s.send([]byte{0x40, 7})
+				if s.c.framebuf.Width != 1 || s.c.framebuf.Pixels[0] != 33 || graphicsWorkers(t)-base != 1 {
+					t.Fatal("retired channel changed the replacement's screen or worker")
+				}
+			})
+		})
+	}
+}
+
+// failGraphicsOpen refuses channel 8 or fails its successful Create Response.
+func (s *dynamicSession) failGraphicsOpen(name string) {
+	s.t.Helper()
+	if name == "refusal" {
+		s.c.OnDynChannel(func(_ string, ch *dvc.DynChannel) { ch.Reject() })
+		defer s.c.OnDynChannel(nil)
+		if code, n := s.create(8, egfx.ChannelName); code != 0xc0000001 || n != 0 {
+			s.t.Fatalf("refusal: status %#x, extra packets %d", code, n)
+		}
+		return
+	}
+	w := &writeFailure{Conn: s.conn, err: io.ErrClosedPipe}
+	old := s.c.tpktConn
+	s.c.tpktConn = tpkt.NewConn(w, discardLogger)
+	s.send(slices.Concat([]byte{0x10, 8}, []byte(egfx.ChannelName), []byte{0}))
+	s.c.tpktConn = old
+	if !bytes.HasSuffix(w.packet, []byte{0x10, 8, 0, 0, 0, 0}) {
+		s.t.Fatalf("failed the wrong packet %x", w.packet)
+	}
 }
 
 // TestGraphicsChannelWorker counts the graphics pipeline's ACK workers

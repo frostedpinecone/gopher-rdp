@@ -1031,6 +1031,8 @@
 - Screen refreshes and diagnostic snapshots now copy pixels safely while
   the desktop is drawing or resizing. A refresh also picks up the new
   framebuffer size when the window is still showing the old one.
+- A rejected graphics channel or a failed response to its creation now
+  leaves the existing display running.
 
 ## Inherited upstream history
 

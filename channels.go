@@ -215,10 +215,44 @@ func (c *Client) flushPendingResize(control *disp.Handler) {
 	}
 }
 
-// openGraphicsChannel handles the RDPGFX graphics pipeline
-// (MS-RDPEGFX). The client advertises its capabilities once the server
-// has the Create Response.
+// openGraphicsChannel prepares the callbacks before the application
+// sees the channel. A refusal or a failed Create Response must leave
+// the current display and its acknowledgement worker running.
 func (c *Client) openGraphicsChannel(ch *dvc.DynChannel) {
+	var gfx *egfx.Handler
+	ch.OnOpen(func() {
+		gfx = c.startGraphics(ch)
+		if err := gfx.SendCapsAdvertise(); err != nil {
+			c.log.LogAttrs(context.Background(), slog.LevelError, "failed to send EGFX caps advertise", slog.Any("err", err))
+		}
+	})
+	ch.SetHandler(func(data []byte) {
+		if gfx == nil {
+			return
+		}
+		c.log.LogAttrs(context.Background(), slog.LevelDebug, "RDPGFX DVC data received", slog.Int("len", len(data)))
+		c.drawMu.Lock()
+		defer c.drawMu.Unlock()
+		c.stats.clock = &c.stats.pipeline
+		gfx.ProcessPDU(data)
+		c.stats.clock = nil
+	})
+	ch.OnClose(func() {
+		if gfx == nil {
+			return
+		}
+		gfx.Close()
+		c.handlerMu.Lock()
+		if c.egfxHandler == gfx {
+			c.egfxHandler = nil
+		}
+		c.handlerMu.Unlock()
+	})
+}
+
+// startGraphics installs the accepted graphics channel and retires its
+// predecessor before advertising the new channel's capabilities.
+func (c *Client) startGraphics(ch *dvc.DynChannel) *egfx.Handler {
 	gfx := egfx.NewHandler(func(data []byte) error {
 		return c.dvc.SendData(ch.ID, data)
 	}, c.opts.Logger.With("component", "EGFX"))
@@ -245,31 +279,8 @@ func (c *Client) openGraphicsChannel(ch *dvc.DynChannel) {
 	if old != nil {
 		old.Close() // a second graphics channel replaces the first
 	}
-	ch.SetHandler(func(data []byte) {
-		c.log.LogAttrs(context.Background(), slog.LevelDebug, "RDPGFX DVC data received", slog.Int("len", len(data)))
-		c.drawMu.Lock()
-		defer c.drawMu.Unlock()
-		c.stats.clock = &c.stats.pipeline
-		gfx.ProcessPDU(data)
-		c.stats.clock = nil
-	})
-	ch.OnOpen(func() {
-		c.log.LogAttrs(context.Background(), slog.LevelDebug, "RDPGFX channel sending CAPS_ADVERTISE")
-		if err := gfx.SendCapsAdvertise(); err != nil {
-			c.log.LogAttrs(context.Background(), slog.LevelError, "failed to send EGFX caps advertise", slog.Any("err", err))
-		} else {
-			c.log.LogAttrs(context.Background(), slog.LevelDebug, "RDPGFX CAPS_ADVERTISE sent successfully")
-		}
-	})
-	ch.OnClose(func() {
-		gfx.Close()
-		c.handlerMu.Lock()
-		if c.egfxHandler == gfx {
-			c.egfxHandler = nil
-		}
-		c.handlerMu.Unlock()
-	})
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "RDPGFX channel opened", slog.Int("id", int(ch.ID)))
+	return gfx
 }
 
 // h264Output says where the graphics pipeline's H.264 goes: to the
