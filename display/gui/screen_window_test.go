@@ -483,6 +483,46 @@ func checkShown(t *testing.T, c *rdp.Client, g *game, draw func()) {
 	shown("a window that did not draw", 1+maxUnshown)
 }
 
+// TestPackedGraphicsWindow checks that a packed opaque source can go
+// straight to the screen, even if the decoder reuses it at once. Zero
+// alpha still needs repair without changing the source or partial alpha.
+func TestPackedGraphicsWindow(t *testing.T) {
+	if !inScreenProcess(t) {
+		return
+	}
+	const width = 9
+	g := &game{width: width, height: 2, screen: ebiten.NewImage(width, 2)}
+	var samples screenSamples
+	color := [4]byte{11, 22, 33, 255}
+	row := bytes.Repeat(color[:], width)
+	want := make([][4]byte, width)
+	for i := range want {
+		want[i] = color
+	}
+	data := bytes.Repeat(row, 2)
+	g.drawStrided(0, 0, width, 2, data, len(row))
+	clear(data)
+	samples.expect("packed", g, want...)
+	if len(g.fbBuf) != 0 {
+		t.Errorf("packed opaque upload used %d bytes of scratch space", len(g.fbBuf))
+	}
+	for i := range width {
+		data = bytes.Clone(row)
+		data[i*4+3] = 0
+		g.drawStrided(0, 0, width, 1, data, len(row)+4)
+		if data[i*4+3] != 0 {
+			t.Errorf("changed source pixel %d", i)
+		}
+		samples.expect("zero alpha", g, want...)
+	}
+	padded := slices.Concat(row, []byte{127, 127, 127, 127}, row)
+	padded[3] = 77
+	want[0][3] = 77
+	g.drawStrided(0, 0, width+1, 2, padded, len(row)+4)
+	samples.expect("clipped and padded", g, want...)
+	samples.check(t)
+}
+
 // TestSessionGraphicsWindow mixes the graphics channel's strided
 // rectangles with ordinary bitmap updates on the top row's first three
 // pixels: ordinary updates while the channel is open and after it

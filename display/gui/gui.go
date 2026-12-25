@@ -4,6 +4,7 @@ package gui
 
 import (
 	"context"
+	"encoding/binary"
 	"image"
 	"image/color"
 	"log/slog"
@@ -200,8 +201,7 @@ type game struct {
 	screen       *ebiten.Image
 	width        int
 	height       int
-	rgbaBuf      []byte
-	fbBuf        []byte // reusable buffer for framebuffer→screen blit (top-down RGBA)
+	fbBuf        []byte // top-down RGBA scratch shared by uploads under mu
 	mu           sync.Mutex
 	// inPaint is true while a batch holds mu, from OnBeginPaint to
 	// OnEndPaint, and dirty is the area of the framebuffer that the
@@ -295,7 +295,6 @@ func newGame(client *rdp.Client, opts *rdp.Options, width, height int) *game {
 		screen:       screen,
 		width:        width,
 		height:       height,
-		rgbaBuf:      make([]byte, width*height*4),
 		viewScale:    1,
 		noDPR:        opts.NoDPR,
 		interpolate:  opts.Interpolate,
@@ -427,30 +426,58 @@ func (g *game) showFramebuffer() {
 	g.blitFramebuffer()
 }
 
-// drawStrided writes a w×h rectangle of strided RGBA to the screen at
-// (x, y), clipped on the right and bottom, with every pixel opaque. mu
-// is held.
+// opaqueRGBA checks eight pixels at a time. Both alpha bytes in every
+// pair must be all ones for them to survive the bitwise AND.
+func opaqueRGBA(p []byte) bool {
+	const alpha = 0xff000000ff000000
+	for len(p) >= 32 {
+		pairs := binary.LittleEndian.Uint64(p) & binary.LittleEndian.Uint64(p[8:]) &
+			binary.LittleEndian.Uint64(p[16:]) & binary.LittleEndian.Uint64(p[24:])
+		if pairs&alpha != alpha {
+			return false
+		}
+		p = p[32:]
+	}
+	for i := 3; i < len(p); i += 4 {
+		if p[i] != 0xff {
+			return false
+		}
+	}
+	return true
+}
+
+// drawStrided uploads a rectangle clipped on the right and bottom. Only
+// a zero alpha byte needs replacing. mu is held.
 func (g *game) drawStrided(x, y, w, h int, data []byte, stride int) {
 	w = min(w, g.width-x)
 	h = min(h, g.height-y)
 	if w <= 0 || h <= 0 {
 		return
 	}
-	needed := w * h * 4
-	if len(g.rgbaBuf) < needed {
-		g.rgbaBuf = make([]byte, needed)
+	r := image.Rect(x, y, x+w, y+h)
+	rowBytes := w * 4
+	needed := rowBytes * h
+	packed := stride == rowBytes || h == 1
+	if packed && opaqueRGBA(data[:needed]) {
+		// WritePixels takes its own copy before the decoder reuses data.
+		writeRect(g.screen, r, data[:needed])
+		return
 	}
-	rgba := g.rgbaBuf[:needed]
-	dstStride := w * 4
+	if len(g.fbBuf) < needed {
+		g.fbBuf = make([]byte, needed)
+	}
+	rgba := g.fbBuf[:needed]
 	for row := range h {
-		copy(rgba[row*dstStride:row*dstStride+dstStride], data[row*stride:row*stride+dstStride])
+		copy(rgba[row*rowBytes:], data[row*stride:row*stride+rowBytes])
 	}
-	for i := 3; i < needed; i += 4 {
-		if rgba[i] == 0 {
-			rgba[i] = 0xFF
+	if packed || !opaqueRGBA(rgba) {
+		for i := 3; i < needed; i += 4 {
+			if rgba[i] == 0 {
+				rgba[i] = 0xff
+			}
 		}
 	}
-	writeRect(g.screen, image.Rect(x, y, x+w, y+h), rgba)
+	writeRect(g.screen, r, rgba)
 }
 
 // resized replaces the screen with one of the session's new size that

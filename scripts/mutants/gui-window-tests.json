@@ -856,6 +856,22 @@
     "new": "ok {"
   },
   {
+    "name": "Copy packed opaque pixels into the viewer scratch buffer",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestPackedGraphicsWindow$",
+    "old": "if packed && opaqueRGBA(data[:needed]) {",
+    "new": "if false && packed && opaqueRGBA(data[:needed]) {"
+  },
+  {
+    "name": "Upload packed pixels without checking alpha",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestPackedGraphicsWindow$",
+    "old": "if packed && opaqueRGBA(data[:needed]) {",
+    "new": "if packed {"
+  },
+  {
     "name": "Copy the whole frame for every batch",
     "file": "display/gui/gui.go",
     "package": "./display/gui",

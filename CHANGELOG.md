@@ -1043,6 +1043,9 @@
   picture after its queue overflows. Browser video asks for a new key
   frame. Desktop windows retain the latest resize and keyboard lock
   request while catching up.
+- The desktop viewer uploads packed opaque EGFX rectangles directly and
+  reuses its framebuffer scratch space for padded rows. This saves one
+  full-screen RGBA buffer and reduces the work per frame.
 
 ## Inherited upstream history
 
