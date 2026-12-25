@@ -1039,6 +1039,10 @@
 - The client now acknowledges legacy surface frames only when negotiated
   for the active desktop. A failed reply reports the original write error
   during setup and during an active session.
+- A browser tab or desktop monitor that falls behind now gets a fresh
+  picture after its queue overflows. Browser video asks for a new key
+  frame. Desktop windows retain the latest resize and keyboard lock
+  request while catching up.
 
 ## Inherited upstream history
 

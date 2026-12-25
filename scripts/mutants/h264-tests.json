@@ -276,8 +276,8 @@
     "file": "display/web/session.go",
     "package": "./display/web",
     "run": "^TestLateTab",
-    "old": "\t\ts.host.redraw(s)\n",
-    "new": ""
+    "old": "\tcase payload[0] == inputRedraw:\n\t\ts.host.redraw(s)\n",
+    "new": "\tcase payload[0] == inputRedraw:\n"
   },
   {
     "name": "Leave a monitor's tab black that lost its picture",

@@ -34,9 +34,18 @@ type childProc struct {
 	stdin   io.WriteCloser
 	stdout  io.ReadCloser
 	writeCh chan []byte // buffered channel for async writes
+	queueMu sync.Mutex
+	pending *windowBacklog // under queueMu, never held over a pipe write
 	dialog  dialogMail
 	done    chan struct{}
 	exited  bool // guarded by the broker's mu
+}
+
+// windowBacklog holds just the latest control messages and one request
+// for the monitor's pixels until the older pipe messages have drained.
+type windowBacklog struct {
+	locks, resize, cursor, clipboard []byte
+	repaint                          bool
 }
 
 // brokerState holds shared mutable state for the broker.
@@ -253,23 +262,87 @@ func (s *brokerState) runChildWriter(idx int) {
 		case <-child.done:
 			return
 		}
-		if _, err := child.stdin.Write(data); err != nil {
+		_, err := child.stdin.Write(data)
+		if err == nil {
+			err = s.flushWindow(idx)
+		}
+		if err != nil {
 			s.log.Debug("child write error", "monitor", idx, "error", err)
 			return
 		}
 	}
 }
 
-// sendToChild queues a message for a child. It is dropped when the
-// child's queue is full, so that a slow child cannot stall the session.
+// flushWindow takes the backlog once the last older message has gone
+// out. Only the writer touches the pipe or asks for a fresh picture.
+func (s *brokerState) flushWindow(idx int) error {
+	child := s.children[idx]
+	child.queueMu.Lock()
+	if len(child.writeCh) != 0 || child.pending == nil {
+		child.queueMu.Unlock()
+		return nil
+	}
+	pending := child.pending
+	child.pending = nil
+	child.queueMu.Unlock()
+
+	for _, data := range [][]byte{pending.locks, pending.resize, pending.cursor, pending.clipboard} {
+		if data != nil {
+			if _, err := child.stdin.Write(data); err != nil {
+				return err
+			}
+		}
+	}
+	if client := s.current(); pending.repaint && client != nil {
+		client.ReadFramebuffer(func(pixels []byte, w, h int) {
+			s.mu.Lock()
+			mon := s.monitors[idx]
+			active := !child.exited && s.current() == client
+			s.mu.Unlock()
+			if active {
+				// Queue the snapshot before the next update. Writing the
+				// pipe here would stall drawing on every monitor.
+				sendBitmap(child, mon, bitmapRect{Width: w, Height: h, Data: pixels})
+			}
+		})
+	}
+	return nil
+}
+
+// sendToChild keeps slow windows out of the receive loop. Once a queue
+// fills, coalesce subsequent messages until its writer catches up. Audio
+// missed during this interval is no longer useful.
 func sendToChild(child *childProc, msgType byte, payload []byte) {
+	select {
+	case <-child.done:
+		return
+	default:
+	}
 	buf, err := frame(msgType, payload)
 	if err != nil {
 		return
 	}
-	select {
-	case child.writeCh <- buf:
-	default:
+	child.queueMu.Lock()
+	defer child.queueMu.Unlock()
+	if child.pending == nil {
+		select {
+		case child.writeCh <- buf:
+			return
+		default:
+			child.pending = &windowBacklog{}
+		}
+	}
+	switch msgType {
+	case MsgBitmap:
+		child.pending.repaint = true
+	case MsgResendLocks:
+		child.pending.locks = buf
+	case MsgResize:
+		child.pending.resize = buf
+	case MsgCursor:
+		child.pending.cursor = buf
+	case MsgClipboard:
+		child.pending.clipboard = buf
 	}
 }
 
@@ -751,16 +824,21 @@ func (s *brokerState) routeBitmaps(rects []bitmapRect) {
 
 	for i, mon := range monitors {
 		for _, rect := range rects {
-			clipped, ok := clipBitmapToMonitor(rect, mon)
-			if !ok {
-				continue
-			}
-			payload := make([]byte, 8+len(clipped.Data))
-			EncodeBitmapInto(payload, clampU16(clipped.X), clampU16(clipped.Y),
-				clampU16(clipped.Width), clampU16(clipped.Height), clipped.Data)
-			sendToChild(children[i], MsgBitmap, payload)
+			sendBitmap(children[i], mon, rect)
 		}
 	}
+}
+
+// sendBitmap queues the part of rect visible in one window.
+func sendBitmap(child *childProc, mon MonitorInfo, rect bitmapRect) {
+	clipped, ok := clipBitmapToMonitor(rect, mon)
+	if !ok {
+		return
+	}
+	payload := make([]byte, 8+len(clipped.Data))
+	EncodeBitmapInto(payload, clampU16(clipped.X), clampU16(clipped.Y),
+		clampU16(clipped.Width), clampU16(clipped.Height), clipped.Data)
+	sendToChild(child, MsgBitmap, payload)
 }
 
 // clipBitmapToMonitor clips a bitmap rect to a monitor's area and translates

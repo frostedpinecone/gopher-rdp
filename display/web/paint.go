@@ -16,7 +16,7 @@ import (
 type paintQueue struct {
 	client *rdp.Client
 	send   func([]bitmapMsg)
-	video  chan<- []byte
+	video  chan []byte
 	log    *slog.Logger
 
 	inPaint bool
@@ -27,7 +27,7 @@ type paintQueue struct {
 // registerPaint sends what the client draws to a viewer. Only standalone
 // viewers use WebCodecs, and only with a page that decodes H.264: video is
 // nil without.
-func registerPaint(client *rdp.Client, send func([]bitmapMsg), video chan<- []byte, log *slog.Logger) {
+func registerPaint(client *rdp.Client, send func([]bitmapMsg), video chan []byte, log *slog.Logger) {
 	q := &paintQueue{client: client, send: send, video: video, log: log}
 	client.OnPaint(q.begin, q.end)
 	registerBitmaps(client, q.bitmap)
@@ -94,9 +94,7 @@ func (q *paintQueue) h264(f *egfx.H264Frame) {
 
 // queueVideo queues a WebSocket frame unless the viewer has fallen behind.
 func (q *paintQueue) queueVideo(frame []byte) {
-	select {
-	case q.video <- frame:
-	default:
+	if queuePaint(q.video, frame) > 0 {
 		q.log.Debug("H.264 frame dropped, channel full")
 	}
 }

@@ -63,13 +63,43 @@ func registerMedia(client *rdp.Client, log *slog.Logger, broadcast func(func(*mo
 	})
 }
 
-// queueBitmaps drops a whole paint batch when this viewer falls behind.
-func (s *monitorSession) queueBitmaps(batch []bitmapMsg) {
+// queuePaint returns the number of dropped updates. On overflow replace
+// the backlog with one nil marker. Only the sender can take a snapshot or
+// restart video: the drawing callback holds the client's drawing lock.
+// Each stream has one producer, including snapshots ordered by ReadFramebuffer.
+func queuePaint[T any](ch chan []T, batch []T) int {
 	select {
-	case s.bitmapCh <- batch:
+	case ch <- batch:
+		return 0
 	default:
-		s.dropped += len(batch)
-		if s.dropped%100 < len(batch) {
+	}
+	dropped := len(batch) + discardPaint(ch)
+	select {
+	case ch <- nil: // discardPaint made room in the buffered queue
+	default:
+	}
+	return dropped
+}
+
+// discardPaint skips at most one backlog even if more updates arrive.
+func discardPaint[T any](ch <-chan []T) int {
+	dropped := 0
+	for range len(ch) {
+		select {
+		case stale := <-ch:
+			dropped += len(stale)
+		default:
+			return dropped
+		}
+	}
+	return dropped
+}
+
+// queueBitmaps counts lost rectangles on this tab.
+func (s *monitorSession) queueBitmaps(batch []bitmapMsg) {
+	if lost := queuePaint(s.bitmapCh, batch); lost > 0 {
+		s.dropped += lost
+		if s.dropped%100 < lost {
 			s.log.Warn("dropped bitmap updates", "count", s.dropped)
 		}
 	}
@@ -178,12 +208,29 @@ func (s *monitorSession) cancelReconnect(client *rdp.Client) {
 	}
 }
 
+// recoverPicture discards updates behind a gap, including video that
+// may refer to a missing picture. The host checks tab ownership and
+// restarts graphics when H.264 was forwarded to the browser.
+func recoverPicture[T any](s *monitorSession, ch <-chan []T) {
+	discardPaint(ch)
+	select {
+	case <-s.conn.done:
+		return
+	default:
+		s.host.redraw(s)
+	}
+}
+
 // sendFrames writes complete WebSocket frames from one media stream.
 func (s *monitorSession) sendFrames(ch <-chan []byte, stream string) {
 	defer s.conn.shutdown(s.log, nil)
 	for {
 		select {
 		case frame := <-ch:
+			if frame == nil {
+				recoverPicture(s, ch)
+				continue
+			}
 			if _, err := s.conn.Write(frame); err != nil {
 				s.log.Error("WebSocket media write failed", "stream", stream, "error", err)
 				return
@@ -203,6 +250,10 @@ func (s *monitorSession) sendUpdates() {
 		var operation string
 		select {
 		case batch := <-s.bitmapCh:
+			if batch == nil {
+				recoverPicture(s, s.bitmapCh)
+				continue
+			}
 			operation = "bitmap"
 			err = frames.writeBatch(s.conn, batch)
 		case cursor := <-s.cursorCh:
