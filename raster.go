@@ -175,6 +175,7 @@ func (c *Client) blit(r *bltRect, rop byte, p *pattern, src *rasterImage) {
 	frame := c.framebuf.image()
 	stride := r.w * 4
 	c.glyphRenderBuf = slices.Grow(c.glyphRenderBuf[:0], stride*r.h)[:stride*r.h]
+	c.framebufMu.Lock()
 	for i := range r.h {
 		y := r.dstY + i
 		dst := frame.row(r.dstX, y, r.w)
@@ -185,6 +186,7 @@ func (c *Client) blit(r *bltRect, rop byte, p *pattern, src *rasterImage) {
 		ropRow(rop, dst, s, &p.rows[(y-p.orgY)&7], r.dstX-p.orgX)
 		copy(c.glyphRenderBuf[(r.h-1-i)*stride:], dst)
 	}
+	c.framebufMu.Unlock()
 	c.emitPixels(r.dstX, r.dstY, r.w, r.h, c.glyphRenderBuf)
 }
 
@@ -222,6 +224,7 @@ func (c *Client) drawTile(pixels []byte, x, y, w, h int, text bool) {
 		return
 	}
 	tile, frame := rasterImage{pixels, w, h}, c.framebuf.image()
+	c.framebufMu.Lock()
 	for i := range r.h {
 		src := tile.row(r.srcX, r.srcY+i, r.w)
 		dst := frame.row(r.dstX, r.dstY+i, r.w)
@@ -235,6 +238,7 @@ func (c *Client) drawTile(pixels []byte, x, y, w, h int, text bool) {
 			}
 		}
 	}
+	c.framebufMu.Unlock()
 	if text || r.w != w || r.h != h {
 		c.emitDirtyRect(r.dstX, r.dstY, r.w, r.h)
 		return

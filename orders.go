@@ -135,6 +135,7 @@ func (c *Client) executeText(state *orders.DecoderState, typ byte) {
 	var pixels []byte
 	var x, y, w, h int
 	fb, cache, depth, pal := c.framebuf, &c.glyphCache, c.serverBpp, c.palette()
+	c.framebufMu.Lock()
 	switch typ {
 	case orders.OrderGlyphIndex:
 		pixels, x, y, w, h, c.glyphRenderBuf = orders.RenderGlyphIndex(c.glyphRenderBuf, &state.GlyphIndex, cache, depth, pal)
@@ -152,6 +153,7 @@ func (c *Client) executeText(state *orders.DecoderState, typ byte) {
 			x, y, w, h = orders.RenderFastGlyphFB(fb.Pixels, fb.Width, fb.Height, &state.FastGlyph, cache, depth, pal)
 		}
 	}
+	c.framebufMu.Unlock()
 	if pixels == nil {
 		c.emitDirtyRect(x, y, w, h)
 		return
@@ -219,7 +221,9 @@ func (c *Client) executeScrBlt(s *orders.ScrBltState) {
 	c.scrBltBuf = slices.Grow(c.scrBltBuf[:0], need)[:need]
 	c.framebuf.ReadRect(c.scrBltBuf, r.srcX, r.srcY, r.w, r.h)
 	if s.Rop == ropSrcCopy {
+		c.framebufMu.Lock()
 		c.framebuf.WriteRect(r.dstX, r.dstY, r.w, r.h, c.scrBltBuf)
+		c.framebufMu.Unlock()
 		c.emitPixels(r.dstX, r.dstY, r.w, r.h, c.scrBltBuf)
 		return
 	}
@@ -272,21 +276,27 @@ func (c *Client) executeMem3Blt(s *orders.Mem3BltState) {
 
 // executeLineTo draws a line directly into the framebuffer.
 func (c *Client) executeLineTo(s *orders.LineToState) {
+	c.framebufMu.Lock()
 	x, y, w, h := orders.DrawLineTo(c.framebuf.Pixels, c.framebuf.Width, c.framebuf.Height, s, c.serverBpp, c.palette())
+	c.framebufMu.Unlock()
 	c.emitDirtyRect(x, y, w, h)
 }
 
 // executePolyline draws connected line segments directly into the framebuffer.
 func (c *Client) executePolyline(s *orders.PolylineState) {
 	var x, y, w, h int
+	c.framebufMu.Lock()
 	x, y, w, h, c.polyDeltaBuf = orders.DrawPolyline(
 		c.framebuf.Pixels, c.framebuf.Width, c.framebuf.Height, s, c.polyDeltaBuf, c.serverBpp, c.palette())
+	c.framebufMu.Unlock()
 	c.emitDirtyRect(x, y, w, h)
 }
 
 // executeEllipseSC draws a solid-color ellipse directly into the framebuffer.
 func (c *Client) executeEllipseSC(s *orders.EllipseSCState) {
+	c.framebufMu.Lock()
 	x, y, w, h := orders.DrawEllipseSC(c.framebuf.Pixels, c.framebuf.Width, c.framebuf.Height, s, c.serverBpp, c.palette())
+	c.framebufMu.Unlock()
 	c.emitDirtyRect(x, y, w, h)
 }
 
@@ -294,8 +304,10 @@ func (c *Client) executeEllipseSC(s *orders.EllipseSCState) {
 // framebuffer.
 func (c *Client) executePolygonSC(s *orders.PolygonSCState) {
 	var x, y, w, h int
+	c.framebufMu.Lock()
 	x, y, w, h, c.polyDeltaBuf = orders.DrawPolygonSC(
 		c.framebuf.Pixels, c.framebuf.Width, c.framebuf.Height, s, c.polyDeltaBuf, c.serverBpp, c.palette())
+	c.framebufMu.Unlock()
 	c.emitDirtyRect(x, y, w, h)
 }
 
@@ -307,11 +319,13 @@ func (c *Client) executePolygonCB(s *orders.PolygonCBState) {
 	fg, bg := c.color(s.ForeColor), c.color(s.BackColor)
 	b := c.resolveBrush(s.BrushStyle, s.BrushHatch, &s.BrushExtra)
 	var x, y, w, h int
+	c.framebufMu.Lock()
 	x, y, w, h, c.polyDeltaBuf = orders.DrawPolygonCB(
 		c.framebuf.Pixels, c.framebuf.Width, c.framebuf.Height, s, c.polyDeltaBuf, c.serverBpp,
 		b.mono, b.color, b.isColor,
 		fg[0], fg[1], fg[2], bg[0], bg[1], bg[2],
 		int(s.BrushOrgX), int(s.BrushOrgY), s.Rop2)
+	c.framebufMu.Unlock()
 	c.emitDirtyRect(x, y, w, h)
 }
 
@@ -322,11 +336,13 @@ func (c *Client) executeEllipseCB(s *orders.EllipseCBState) {
 	}
 	fg, bg := c.color(s.ForeColor), c.color(s.BackColor)
 	b := c.resolveBrush(s.BrushStyle, s.BrushHatch, &s.BrushExtra)
+	c.framebufMu.Lock()
 	x, y, w, h := orders.DrawEllipseCB(
 		c.framebuf.Pixels, c.framebuf.Width, c.framebuf.Height, s, c.serverBpp,
 		b.mono, b.color, b.isColor,
 		fg[0], fg[1], fg[2], bg[0], bg[1], bg[2],
 		int(s.BrushOrgX), int(s.BrushOrgY), s.Rop2)
+	c.framebufMu.Unlock()
 	c.emitDirtyRect(x, y, w, h)
 }
 
@@ -353,8 +369,10 @@ func (c *Client) executeSaveBitmap(s *orders.SaveBitmapState) {
 			c.framebuf.Pixels, c.framebuf.Width, c.framebuf.Height)
 	} else {
 		// Restore: copy desktop cache back into framebuffer
+		c.framebufMu.Lock()
 		x, y, w, h := c.desktopSaveBuf.Restore(s.Offset, left, top, right, bottom,
 			c.framebuf.Pixels, c.framebuf.Width, c.framebuf.Height)
+		c.framebufMu.Unlock()
 		if w > 0 && h > 0 {
 			c.emitDirtyRect(x, y, w, h)
 		}

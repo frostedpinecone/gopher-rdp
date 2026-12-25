@@ -323,7 +323,9 @@ func (c *Client) connectGraphicsOutput(gfx *egfx.Handler) {
 	gfx.OnStridedBitmap(func(_ uint16, x, y, w, h int, data []byte, stride int) {
 		c.stats.drew = true
 		if c.framebuf != nil {
+			c.framebufMu.Lock()
 			c.framebuf.WriteRectStridedTopDown(x, y, w, h, data, stride)
+			c.framebufMu.Unlock()
 		}
 		if fn := loadCallback(c, &c.onStridedBitmap); fn != nil {
 			fn(x, y, w, h, data, stride)

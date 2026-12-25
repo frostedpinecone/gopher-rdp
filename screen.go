@@ -159,23 +159,10 @@ func (c *Client) FramebufferWriteRectTopDown(dst []byte, r image.Rectangle) imag
 // DumpFramebuffer writes a PPM snapshot in the working directory and
 // returns its filename. Another dump at the same size replaces that file.
 func (c *Client) DumpFramebuffer() (string, error) {
-	c.framebufMu.RLock()
-	if c.framebuf == nil {
-		c.framebufMu.RUnlock()
+	pix, w, h := c.FramebufferTopDown()
+	if pix == nil {
 		return "", fmt.Errorf("no framebuffer")
 	}
-	w, h := c.framebuf.Width, c.framebuf.Height
-
-	// Convert bottom-up RGBA to top-down RGBA
-	pix := make([]byte, w*h*4)
-	stride := c.framebuf.Stride
-	dstStride := w * 4
-	for y := range h {
-		srcOff := (h - 1 - y) * stride
-		dstOff := y * dstStride
-		copy(pix[dstOff:dstOff+dstStride], c.framebuf.Pixels[srcOff:srcOff+dstStride])
-	}
-	c.framebufMu.RUnlock()
 
 	fname := "framebuf_" + strconv.Itoa(w) + "x" + strconv.Itoa(h) + ".ppm"
 	if err := util.WritePPM(fname, pix, w, h); err != nil {

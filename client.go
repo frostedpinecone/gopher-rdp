@@ -234,7 +234,7 @@ type Client struct {
 
 	// Framebuffer and bitmap cache
 	drawMu         sync.Mutex               // held while a packet's updates are drawn and delivered
-	framebufMu     sync.RWMutex             // protects framebuf during resize vs external reads
+	framebufMu     sync.RWMutex             // excludes snapshots during resize or pixel writes, released before callbacks
 	framebuf       *Framebuffer             // client-side screen buffer (bottom-up BGRX)
 	scrBltBuf      []byte                   // reusable scratch: ScrBlt source, read-back updates
 	bitmapCache    orders.BitmapCache       // bitmap cache (3 caches, value type)

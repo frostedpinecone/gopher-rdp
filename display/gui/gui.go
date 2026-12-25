@@ -909,12 +909,15 @@ func writeRect(img *ebiten.Image, r image.Rectangle, pix []byte) {
 
 // dumpScreen saves the ebiten screen image as a PPM file for debugging.
 func (g *game) dumpScreen() {
+	g.mu.Lock()
 	if g.screen == nil {
+		g.mu.Unlock()
 		return
 	}
 	w, h := g.screen.Bounds().Dx(), g.screen.Bounds().Dy()
 	pix := make([]byte, w*h*4)
 	g.screen.ReadPixels(pix)
+	g.mu.Unlock()
 	fname := "screen_" + strconv.Itoa(w) + "x" + strconv.Itoa(h) + ".ppm"
 	if err := util.WritePPM(fname, pix, w, h); err != nil {
 		g.logError("screen dump failed", err)
@@ -923,24 +926,12 @@ func (g *game) dumpScreen() {
 	g.log.LogAttrs(context.Background(), slog.LevelInfo, "screen dumped", slog.String("file", fname))
 }
 
-// refreshScreenFromFramebuffer redraws the screen from the client's
-// framebuffer when their sizes match.
+// refreshScreenFromFramebuffer copies the current framebuffer, including
+// a resize whose callback has not arrived yet.
 func (g *game) refreshScreenFromFramebuffer() {
-	if g.screen == nil {
-		return
-	}
-	pix, w, h := g.client.FramebufferTopDown()
-	if pix == nil {
-		return
-	}
-	sw, sh := g.screen.Bounds().Dx(), g.screen.Bounds().Dy()
-	if w != sw || h != sh {
-		g.log.LogAttrs(context.Background(), slog.LevelError, "refresh: size mismatch",
-			slog.Int("fbW", w), slog.Int("fbH", h), slog.Int("scrW", sw), slog.Int("scrH", sh))
-		return
-	}
 	g.mu.Lock()
-	g.screen.WritePixels(pix)
+	g.blitFramebuffer()
+	w, h := g.width, g.height
 	g.mu.Unlock()
 	g.log.LogAttrs(context.Background(), slog.LevelInfo, "screen refreshed from framebuffer",
 		slog.Int("w", w), slog.Int("h", h))

@@ -1028,6 +1028,9 @@
 - The graphics pipeline now acknowledges frames in order after copying
   their updates. If an acknowledgement write fails, the client reports
   the error and follows the session's reconnect policy.
+- Screen refreshes and diagnostic snapshots now copy pixels safely while
+  the desktop is drawing or resizing. A refresh also picks up the new
+  framebuffer size when the window is still showing the old one.
 
 ## Inherited upstream history
 

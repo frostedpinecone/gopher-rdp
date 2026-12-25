@@ -146,6 +146,7 @@ type Handler struct {
 	sendFn          func([]byte) error
 	zgfx            zgfx.Decompressor
 	clearcodec      ClearCodecDecoder
+	surfaceMu       sync.Mutex // excludes snapshots during map and pixel writes, never held in callbacks
 	surfaces        map[uint16]*Surface
 	outputMap       map[uint16][2]int      // surfaceID → (screenX, screenY)
 	cache           map[uint16]*cacheEntry // slot → cached bitmap
@@ -597,12 +598,14 @@ func (h *Handler) handleCreateSurface(data []byte) {
 		pixBuf[i] = 0xFF
 	}
 	h.dropH264(surfID)
+	h.surfaceMu.Lock()
 	h.surfaces[surfID] = &Surface{
 		ID:     surfID,
 		Width:  w,
 		Height: hh,
 		Data:   pixBuf,
 	}
+	h.surfaceMu.Unlock()
 	h.log.LogAttrs(context.Background(), slog.LevelInfo, "surface created", slog.Int("surfaceId", int(surfID)), slog.Int("width", int(w)), slog.Int("height", int(hh)))
 }
 
@@ -615,7 +618,9 @@ func (h *Handler) handleDeleteSurface(data []byte) {
 	if surf := h.surfaces[surfID]; surf != nil {
 		h.pixelBytes -= len(surf.Data)
 	}
+	h.surfaceMu.Lock()
 	delete(h.surfaces, surfID)
+	h.surfaceMu.Unlock()
 	delete(h.outputMap, surfID)
 	h.dropH264(surfID)
 	h.progressive.ClearContext(uint32(surfID))
@@ -796,7 +801,9 @@ func (h *Handler) handleResetGraphics(data []byte) {
 	for _, surf := range h.surfaces {
 		h.pixelBytes -= len(surf.Data)
 	}
+	h.surfaceMu.Lock()
 	clear(h.surfaces)
+	h.surfaceMu.Unlock()
 	clear(h.outputMap)
 	h.closeH264()
 	h.progressive = rfx.NewDecoder(h.log)
@@ -857,6 +864,8 @@ func (h *Handler) DumpSurfaces() map[uint16]struct {
 	Width, Height int
 	Data          []byte
 } {
+	h.surfaceMu.Lock()
+	defer h.surfaceMu.Unlock()
 	result := make(map[uint16]struct {
 		Width, Height int
 		Data          []byte

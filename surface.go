@@ -150,7 +150,9 @@ func (c *Client) handleSurfaceBits(destLeft, destTop, bpp int, codecID byte, wid
 
 	c.stats.drew = true
 	if c.framebuf != nil {
+		c.framebufMu.Lock()
 		c.framebuf.WriteRectBpp(destLeft, destTop, width, height, outBpp, width, data)
+		c.framebufMu.Unlock()
 	}
 	if outBpp == 8 && c.framebuf != nil {
 		c.emitDirtyRect(destLeft, destTop, width, height)

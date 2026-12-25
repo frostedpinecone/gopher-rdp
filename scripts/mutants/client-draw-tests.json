@@ -436,16 +436,16 @@
     "file": "orders.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
-    "old": "b.mono, b.color, b.isColor,\n\t\tfg[0], fg[1], fg[2], bg[0], bg[1], bg[2],\n\t\tint(s.BrushOrgX), int(s.BrushOrgY), s.Rop2)\n\tc.emitDirtyRect(x, y, w, h)\n}\n\n// executeSaveBitmap",
-    "new": "b.mono, b.color, b.isColor,\n\t\tbg[0], bg[1], bg[2], fg[0], fg[1], fg[2],\n\t\tint(s.BrushOrgX), int(s.BrushOrgY), s.Rop2)\n\tc.emitDirtyRect(x, y, w, h)\n}\n\n// executeSaveBitmap"
+    "old": "b.mono, b.color, b.isColor,\n\t\tfg[0], fg[1], fg[2], bg[0], bg[1], bg[2],\n\t\tint(s.BrushOrgX), int(s.BrushOrgY), s.Rop2)\n\tc.framebufMu.Unlock()\n\tc.emitDirtyRect(x, y, w, h)\n}\n\n// executeSaveBitmap",
+    "new": "b.mono, b.color, b.isColor,\n\t\tbg[0], bg[1], bg[2], fg[0], fg[1], fg[2],\n\t\tint(s.BrushOrgX), int(s.BrushOrgY), s.Rop2)\n\tc.framebufMu.Unlock()\n\tc.emitDirtyRect(x, y, w, h)\n}\n\n// executeSaveBitmap"
   },
   {
     "name": "Swap the ellipse brush origin",
     "file": "orders.go",
     "package": ".",
     "run": "^(TestDstBlt|TestPatBlt|TestPatBltPatternBrushWire|TestScrBlt|TestMemBlt|TestMem3Blt|TestDrawTile|TestPalettedBitmapEdge|TestDrawWithoutFramebuffer|TestEllipseBrush|TestCacheOrders|FuzzBlit)$",
-    "old": "int(s.BrushOrgX), int(s.BrushOrgY), s.Rop2)\n\tc.emitDirtyRect(x, y, w, h)\n}\n\n// executeSaveBitmap",
-    "new": "int(s.BrushOrgY), int(s.BrushOrgX), s.Rop2)\n\tc.emitDirtyRect(x, y, w, h)\n}\n\n// executeSaveBitmap"
+    "old": "int(s.BrushOrgX), int(s.BrushOrgY), s.Rop2)\n\tc.framebufMu.Unlock()\n\tc.emitDirtyRect(x, y, w, h)\n}\n\n// executeSaveBitmap",
+    "new": "int(s.BrushOrgY), int(s.BrushOrgX), s.Rop2)\n\tc.framebufMu.Unlock()\n\tc.emitDirtyRect(x, y, w, h)\n}\n\n// executeSaveBitmap"
   },
   {
     "name": "Report the old paletted bitmap rectangle",

@@ -5,8 +5,42 @@ import (
 	"image"
 	"log/slog"
 	"slices"
+	"sync"
 	"testing"
 )
+
+// TestSurfaceSnapshot checks pixel and map changes against concurrent
+// dumps. A paint callback may itself inspect the updated surface.
+func TestSurfaceSnapshot(t *testing.T) {
+	h := drawingHandler(t, 2, 1)
+	h.handleMapSurfaceToOutput([]byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
+	want := bytes.Repeat([]byte{1, 2, 3, 255}, 2)
+	white := bytes.Repeat([]byte{255}, 8)
+	var painted []byte
+	h.OnBitmap(func(_ uint16, _, _, _, _ int, _ []byte) { painted = h.DumpSurfaces()[1].Data })
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		h.handleSolidFill([]byte{1, 0, 3, 2, 1, 255, 1, 0, 0, 0, 0, 0, 2, 0, 1, 0})
+	})
+	got := h.DumpSurfaces()[1].Data
+	wg.Wait()
+	if !bytes.Equal(painted, want) || !bytes.Equal(got, white) && !bytes.Equal(got, want) {
+		t.Fatalf("snapshot %x, callback %x", got, painted)
+	}
+	wg.Go(func() {
+		h.handleDeleteSurface([]byte{1, 0})
+		h.handleCreateSurface([]byte{1, 0, 1, 0, 1, 0, 32})
+		h.handleResetGraphics([]byte{4, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0})
+	})
+	s, ok := h.DumpSurfaces()[1]
+	wg.Wait()
+	if ok && !bytes.Equal(s.Data, want) && !bytes.Equal(s.Data, white[:4]) {
+		t.Fatalf("unexpected replacement %x", s.Data)
+	}
+	if len(h.DumpSurfaces()) != 0 || !bytes.Equal(painted, want) {
+		t.Fatalf("reset left surfaces or changed saved pixels %x", painted)
+	}
+}
 
 // drawingHandler creates a white surface in slot 1 and stops ACKs on exit.
 func drawingHandler(t *testing.T, width, height byte) *Handler {

@@ -63,7 +63,9 @@ func (h *Handler) handleSolidFill(data []byte) {
 		}
 		h.log.Debug("SolidFill rect", "left", rect.Min.X, "top", rect.Min.Y,
 			"right", rect.Max.X, "bottom", rect.Max.Y)
+		h.surfaceMu.Lock()
 		surf.fill(rect, color)
+		h.surfaceMu.Unlock()
 		h.notifyBitmap(surf.ID, rect)
 	}
 }
@@ -100,7 +102,9 @@ func (h *Handler) copyToPoints(dst *Surface, points, pixels []byte, stride int, 
 		}
 		h.log.Debug("copy destination", "surfaceId", dst.ID, "dstX", p.X, "dstY", p.Y,
 			"dstRight", rect.Max.X, "dstBottom", rect.Max.Y)
+		h.surfaceMu.Lock()
 		copyRows(dst.pixelsAt(p), int(dst.Width)*4, pixels, stride, size)
+		h.surfaceMu.Unlock()
 		h.notifyBitmap(dst.ID, rect)
 	}
 }

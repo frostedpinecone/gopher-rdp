@@ -54,12 +54,16 @@ func (h *Handler) handleWireToSurface1(data []byte) {
 		if len(payload) < rect.Dx()*rect.Dy()*4 {
 			return
 		}
+		h.surfaceMu.Lock()
 		surf.writeBGRX(rect, payload)
+		h.surfaceMu.Unlock()
 	case CodecPlanar, CodecClearCodec:
 		if !h.decodeBitmap(codecID, rect.Size(), payload) {
 			return
 		}
+		h.surfaceMu.Lock()
 		copyRows(surf.pixelsAt(rect.Min), int(surf.Width)*4, h.codecBuf, rect.Dx()*4, rect.Size())
+		h.surfaceMu.Unlock()
 	default:
 		h.log.Warn("unsupported codec", sloghex.Hex4("codecId", codecID))
 		return
@@ -196,7 +200,9 @@ func (h *Handler) paintTile(surf *Surface, tile rfx.DecodedTile, rects [][4]uint
 		}
 		offset := rect.Min.Sub(start)
 		pixels := tile.Data[(offset.Y*side+offset.X)*4:]
+		h.surfaceMu.Lock()
 		copyRows(surf.pixelsAt(rect.Min), int(surf.Width)*4, pixels, side*4, rect.Size())
+		h.surfaceMu.Unlock()
 		h.notifyBitmap(surf.ID, rect)
 	}
 }

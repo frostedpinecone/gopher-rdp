@@ -106,7 +106,9 @@ func (h *Handler) paintH264(rect image.Rectangle, frame *H264Frame, pic *H264Pic
 		if region.Empty() {
 			continue
 		}
+		h.surfaceMu.Lock()
 		h.surfaces[frame.SurfaceID].writeYUV(region, pic)
+		h.surfaceMu.Unlock()
 		h.notifyBitmap(frame.SurfaceID, region)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -56,6 +57,59 @@ func (s *screenSamples) Layout(_, _ int) (int, int) { return windowW, windowH }
 
 // Draw draws nothing.
 func (s *screenSamples) Draw(*ebiten.Image) {}
+
+// snapshotWindow exercises both diagnostic shortcuts inside the game
+// loop, where Ebitengine permits reading screen pixels.
+type snapshotWindow struct {
+	screenSamples
+	viewer *game
+	size   image.Point
+}
+
+// Update overlaps the two reads with replacement of the screen.
+func (s *snapshotWindow) Update() error {
+	g := s.viewer
+	g.refreshScreenFromFramebuffer()
+	s.size = g.screen.Bounds().Size()
+	for _, read := range []func(){g.refreshScreenFromFramebuffer, g.dumpScreen} {
+		var wg sync.WaitGroup
+		wg.Go(func() { g.resized(400, 300) })
+		read()
+		wg.Wait()
+	}
+	return ebiten.Termination
+}
+
+// TestSnapshotWindow verifies a saved pixel and the new screen after
+// resizing while the viewer reads its screen on the game thread.
+func TestSnapshotWindow(t *testing.T) {
+	if !inScreenProcess(t) {
+		return
+	}
+	t.Chdir(t.TempDir())
+	opts := &rdp.Options{GFX: true}
+	c, _, peer := screenSession(t, opts)
+	g := newGame(c, opts, windowW, windowH)
+	// Deliver the new framebuffer before its resize notification.
+	c.OnResize(nil)
+	screenSend(t, c, peer, gfxOpen(), gfxMessage(gfxCommand(14, le16(400, 0, 300, 0, 0, 0))))
+	if w, h := c.FramebufferDims(); w != 400 || h != 300 || g.screen.Bounds().Dx() != windowW {
+		t.Fatalf("resize setup: framebuffer %dx%d, viewer %v", w, h, g.screen.Bounds())
+	}
+	screenSend(t, c, peer, gfxSurface(1), gfxFill(0, 1, 1, 2, 3))
+	view := &snapshotWindow{viewer: g}
+	if err := runWindow(view, windowW, windowH, true, "snapshot"); err != nil {
+		t.Fatal(err)
+	}
+	if view.size != image.Pt(400, 300) {
+		t.Errorf("refresh kept %v, want the new framebuffer size", view.size)
+	}
+	got, err := os.ReadFile("screen_400x300.ppm")
+	const header = "P6\n400 300\n255\n"
+	if err != nil || len(got) != len(header)+400*300*3 || !bytes.HasPrefix(got, []byte(header+"\x01\x02\x03")) {
+		t.Fatalf("snapshot prefix %x, length %d, error %v", got[:min(20, len(got))], len(got), err)
+	}
+}
 
 // Update reads every captured image and ends the game.
 func (s *screenSamples) Update() error {

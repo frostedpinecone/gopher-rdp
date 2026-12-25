@@ -119,7 +119,9 @@ func (c *Client) drawBitmap(i int, r *pdu.BitmapData, update *BitmapUpdate, onBi
 	x, y := int(r.DestLeft), int(r.DestTop)
 	if c.framebuf != nil {
 		t = trace.now()
+		c.framebufMu.Lock()
 		c.framebuf.WriteRectBpp(x, y, cx, cy, bpp, cx, data)
+		c.framebufMu.Unlock()
 		trace.add(&trace.framebuf, t)
 	}
 
