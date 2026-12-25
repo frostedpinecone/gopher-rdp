@@ -192,6 +192,18 @@ socket is `/var/run/pcscd/pcscd.comm`. Supply another socket with
 The client speaks pcsc-lite's protocol 4.4, which pcscd 2.5.5 accepts.
 If pcscd refuses it, the server sees no smart card service.
 
+If another application holds a smart card transaction, the session
+can still process Cancel and EndTransaction. Other commands on the
+same card handle wait in order. Connect, GetStatusChange, BeginTransaction
+and commands queued behind a transaction share a limit of 32 pending
+calls per device. Additional waits return `SCARD_E_SERVER_TOO_BUSY`.
+
+A successful Cancel completes pending waits on that context with
+`SCARD_E_CANCELLED`. If a local reader call takes longer to stop,
+it keeps its slot until it returns. The client releases any card or
+transaction acquired after cancellation. Closing the session drops
+unsent replies and waits for sends already in progress.
+
 ## Raw USB on Linux
 
 Raw USB shares the whole device. The client tries to claim every interface

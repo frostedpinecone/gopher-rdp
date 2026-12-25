@@ -65,11 +65,11 @@
   },
   {
     "name": "Keep a blocking call's slot",
-    "file": "protocol/rdpdr/scard.go",
+    "file": "protocol/rdpdr/scard_wait.go",
     "package": "./protocol/rdpdr",
     "run": "^TestScardBlockingCallLimit$",
-    "old": "\t\t<-s.waits\n",
-    "new": "\t\t_ = s.waits\n"
+    "old": "s.pending = slices.Delete(s.pending, i, i+1)",
+    "new": "s.pending = slices.Delete(s.pending, i, i)"
   },
   {
     "name": "Send a failure without its zeroed fields",
@@ -462,5 +462,93 @@
     "run": "^TestPCSCLiteReaderStates$",
     "old": "\tif changed {\n\t\tevt |= ScardStateChanged\n\t}",
     "new": "\tif false && changed {\n\t\tevt |= ScardStateChanged\n\t}"
+  },
+  {
+    "name": "Block the receiver during BeginTransaction",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardTransactionCancel$",
+    "old": "card: true, ctx: ctx, wait: true",
+    "new": "card: true, ctx: ctx, wait: false"
+  },
+  {
+    "name": "Let a card command overtake BeginTransaction",
+    "file": "protocol/rdpdr/scard_wait.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardTransactionOrder$",
+    "old": "if !call.wait && !queued {",
+    "new": "if !call.wait {"
+  },
+  {
+    "name": "Start the next Begin during native cancellation",
+    "file": "protocol/rdpdr/scard_wait.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardTransactionCancelQueue$",
+    "old": "for !s.closed && j.cancelling != nil {",
+    "new": "for false && !s.closed && j.cancelling != nil {"
+  },
+  {
+    "name": "Keep cancelled followers in the wait budget",
+    "file": "protocol/rdpdr/scard_wait.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardTransactionLimit$",
+    "old": "return j.queued && j.cancelled",
+    "new": "return false && j.queued && j.cancelled"
+  },
+  {
+    "name": "Keep a transaction acquired after cancellation",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardTransactionLimit$",
+    "old": "undo: func() { s.backend.EndTransaction(handle, ScardLeaveCard) },",
+    "new": "undo: nil,"
+  },
+  {
+    "name": "Cancel waits on unrelated contexts",
+    "file": "protocol/rdpdr/scard_wait.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardCancelPending$",
+    "old": "j.wait && j.ctx == ctx && !j.cancelled",
+    "new": "j.wait && !j.cancelled"
+  },
+  {
+    "name": "Keep a card acquired after cancellation",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardCancelPending$",
+    "old": "undo: func() { s.backend.Disconnect(handle, ScardLeaveCard) },",
+    "new": "undo: nil,"
+  },
+  {
+    "name": "Retire waits on a failed native Cancel",
+    "file": "protocol/rdpdr/scard_wait.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardCancelFailure$",
+    "old": "if rc == ScardSuccess {",
+    "new": "if true {"
+  },
+  {
+    "name": "Admit requests after smart card shutdown",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardCloseRetiresReplies$",
+    "old": "if closed {\n\t\treturn\n\t}\n\tif req.MajorFn",
+    "new": "if false && closed {\n\t\treturn\n\t}\n\tif req.MajorFn"
+  },
+  {
+    "name": "Send a finished call after shutdown",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardCloseBeforeSend$",
+    "old": "if s.closed {\n\t\ts.mu.Unlock()\n\t\treturn\n\t}\n\ts.sends.Add(1)",
+    "new": "s.sends.Add(1)"
+  },
+  {
+    "name": "Return from smart card close during a send",
+    "file": "protocol/rdpdr/scard.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestScardCloseDrainsSend$",
+    "old": "\t\ts.sends.Wait()\n",
+    "new": ""
   }
 ]

@@ -18,8 +18,9 @@ systems. The [non-Linux USB backend](../protocol/urbdrc/usbdevfs_stub.go)
 reports unsupported device access. Smartcard support still requires a reader,
 local middleware and a server that accepts smartcard redirection.
 Smartcard redirection has been checked against pcscd 2.5.5 without a
-reader. It has not been tried with a card in a session, and the WinSCard
-backend has only been compiled.
+reader. [Simulated reader tests](../protocol/rdpdr/scard_wait_test.go)
+cover held transactions, cancellation and shutdown. A live session
+with a card remains untested. The WinSCard backend has only been compiled.
 
 Serial and parallel ports are tested on Linux. Each port has separate
 [read and write queues](device-redirection.md#ports-and-smartcards).

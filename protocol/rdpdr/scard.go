@@ -53,8 +53,7 @@ const (
 	scardMaxString       = 65536 // multi-strings and attributes
 )
 
-// maxScardWaits bounds the calls that can wait on a reader at the same
-// time: each holds a goroutine and, with pcsc-lite, a pcscd connection.
+// maxScardWaits bounds reader waits and calls queued behind them together.
 const maxScardWaits = 32
 
 // --- NDR type serialization (MS-RPCE 2.2.6) ---
@@ -175,11 +174,11 @@ func (r *ndr) readHandleDeferred(cbCtx, cbHdl uint32) (ctx, hdl uint32) {
 }
 
 // readHandleDisposition reads HCardAndDisposition_Call.
-func (r *ndr) readHandleDisposition() (handle, disposition uint32) {
+func (r *ndr) readHandleDisposition() (ctx, handle, disposition uint32) {
 	cbCtx, cbHdl := r.readHandleInline()
 	disposition = r.u32()
-	_, handle = r.readHandleDeferred(cbCtx, cbHdl)
-	return handle, disposition
+	ctx, handle = r.readHandleDeferred(cbCtx, cbHdl)
+	return ctx, handle, disposition
 }
 
 // readString reads a [string] char* or wchar_t* referent up to its
@@ -384,8 +383,10 @@ type SmartcardDevice struct {
 	backend   ScardBackend
 	log       *slog.Logger
 	mu        sync.Mutex
-	contexts  []uint32      // established contexts, cancelled on Close
-	waits     chan struct{} // a slot for each call that may block
+	contexts  []uint32    // established contexts, cancelled on Close
+	pending   []*scardJob // in arrival order, protected by mu
+	closed    bool
+	sends     sync.WaitGroup
 	closeOnce sync.Once
 }
 
@@ -395,16 +396,16 @@ func NewSmartcardDevice(id uint32, backend ScardBackend, log *slog.Logger) *Smar
 		id:      id,
 		backend: backend,
 		log:     log.With("device", "SCARD"),
-		waits:   make(chan struct{}, maxScardWaits),
 	}
 }
 
-// Close cancels the calls waiting on each established context, which
-// ends GetStatusChange and Connect calls when the session ends, then
-// closes the backend, releasing its contexts and card handles.
+// Close retires unsent replies, cancels established contexts and releases
+// the backend. A send already admitted must finish before Close returns.
 func (s *SmartcardDevice) Close() {
 	s.closeOnce.Do(func() {
 		s.mu.Lock()
+		s.closed = true
+		s.pending = nil
 		ctxs := slices.Clone(s.contexts)
 		s.mu.Unlock()
 		for _, ctx := range ctxs {
@@ -414,6 +415,7 @@ func (s *SmartcardDevice) Close() {
 			s.log.LogAttrs(context.Background(), slog.LevelWarn, "smart card backend close failed",
 				slog.Any("err", err))
 		}
+		s.sends.Wait()
 	})
 }
 
@@ -433,13 +435,13 @@ type scardOp struct {
 	// returns the writer of the return structure's fields after
 	// ReturnCode, nil for Long_Return.
 	call func(s *SmartcardDevice, r *ndr, wide bool) (func(*ndrW), uint32)
+	// prepare replaces call for operations that can wait on a reader
+	// or an earlier transaction. Decode before the PDU is reused.
+	prepare func(s *SmartcardDevice, r *ndr, wide bool) scardCall
 	// zero is the length of those fields, all zero, as a failed call
 	// sends them (MS-RDPESC 2.2.3).
 	zero int
 	wide bool
-	// blocks marks calls that can wait on a reader; they run in their
-	// own goroutine.
-	blocks bool
 }
 
 // scardOps maps the IOCTLs the device implements to their handlers.
@@ -450,36 +452,41 @@ var scardOps = map[uint32]scardOp{
 	scardIOCTLCancel:           {name: "Cancel", call: (*SmartcardDevice).cancel},
 	scardIOCTLListReadersA:     {name: "ListReadersA", call: (*SmartcardDevice).listReaders, zero: 8},
 	scardIOCTLListReadersW:     {name: "ListReadersW", call: (*SmartcardDevice).listReaders, zero: 8, wide: true},
-	scardIOCTLGetStatusChangeA: {name: "GetStatusChangeA", call: (*SmartcardDevice).getStatusChange, zero: 8, blocks: true},
+	scardIOCTLGetStatusChangeA: {name: "GetStatusChangeA", prepare: (*SmartcardDevice).getStatusChange, zero: 8},
 	scardIOCTLGetStatusChangeW: {
-		name: "GetStatusChangeW", call: (*SmartcardDevice).getStatusChange, zero: 8, wide: true, blocks: true,
+		name: "GetStatusChangeW", prepare: (*SmartcardDevice).getStatusChange, zero: 8, wide: true,
 	},
-	scardIOCTLConnectA:         {name: "ConnectA", call: (*SmartcardDevice).connect, zero: 20, blocks: true},
-	scardIOCTLConnectW:         {name: "ConnectW", call: (*SmartcardDevice).connect, zero: 20, wide: true, blocks: true},
-	scardIOCTLReconnect:        {name: "Reconnect", call: (*SmartcardDevice).reconnect, zero: 4},
-	scardIOCTLDisconnect:       {name: "Disconnect", call: (*SmartcardDevice).disconnect},
-	scardIOCTLBeginTransaction: {name: "BeginTransaction", call: (*SmartcardDevice).beginTransaction},
+	scardIOCTLConnectA:         {name: "ConnectA", prepare: (*SmartcardDevice).connect, zero: 20},
+	scardIOCTLConnectW:         {name: "ConnectW", prepare: (*SmartcardDevice).connect, zero: 20, wide: true},
+	scardIOCTLReconnect:        {name: "Reconnect", prepare: (*SmartcardDevice).reconnect, zero: 4},
+	scardIOCTLDisconnect:       {name: "Disconnect", prepare: (*SmartcardDevice).disconnect},
+	scardIOCTLBeginTransaction: {name: "BeginTransaction", prepare: (*SmartcardDevice).beginTransaction},
 	scardIOCTLEndTransaction:   {name: "EndTransaction", call: (*SmartcardDevice).endTransaction},
-	scardIOCTLStatusA:          {name: "StatusA", call: (*SmartcardDevice).status, zero: 52},
-	scardIOCTLStatusW:          {name: "StatusW", call: (*SmartcardDevice).status, zero: 52, wide: true},
-	scardIOCTLTransmit:         {name: "Transmit", call: (*SmartcardDevice).transmit, zero: 12},
-	scardIOCTLControl:          {name: "Control", call: (*SmartcardDevice).control, zero: 8},
-	scardIOCTLGetAttrib:        {name: "GetAttrib", call: (*SmartcardDevice).getAttrib, zero: 8},
+	scardIOCTLStatusA:          {name: "StatusA", prepare: (*SmartcardDevice).status, zero: 52},
+	scardIOCTLStatusW:          {name: "StatusW", prepare: (*SmartcardDevice).status, zero: 52, wide: true},
+	scardIOCTLTransmit:         {name: "Transmit", prepare: (*SmartcardDevice).transmit, zero: 12},
+	scardIOCTLControl:          {name: "Control", prepare: (*SmartcardDevice).control, zero: 8},
+	scardIOCTLGetAttrib:        {name: "GetAttrib", prepare: (*SmartcardDevice).getAttrib, zero: 8},
 	scardIOCTLAccessStarted:    {name: "AccessStartedEvent", call: (*SmartcardDevice).accessStarted},
 }
 
-// HandleIRP answers a smart card IOCTL. Calls that can wait on a reader
-// run in their own goroutine, up to maxScardWaits at a time; past that
-// they fail with SCARD_E_SERVER_TOO_BUSY.
+// HandleIRP decodes one request on the receiver. Only calls that can
+// wait or follow a blocked transaction need a worker.
 func (s *SmartcardDevice) HandleIRP(h *Handler, req *IORequest) {
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		return
+	}
 	if req.MajorFn != IrpDeviceControl {
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusNotSupported, nil)
+		s.send(h, req, StatusNotSupported, nil)
 		return
 	}
 	// DR_CONTROL_REQ: OutputBufferLength, InputBufferLength,
 	// IoControlCode, 20 bytes of padding, then the call.
 	if len(req.Payload) < 32 {
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusInvalidParameter, nil)
+		s.send(h, req, StatusInvalidParameter, nil)
 		return
 	}
 	code := binary.LittleEndian.Uint32(req.Payload[8:12])
@@ -490,36 +497,34 @@ func (s *SmartcardDevice) HandleIRP(h *Handler, req *IORequest) {
 		s.reply(h, req, ScardFInternalError, nil, 0)
 		return
 	}
-	if !op.blocks {
-		fill, rc := s.answer(op, req.Payload[32:])
-		s.reply(h, req, rc, fill, op.zero)
+	r := ndrRead(req.Payload[32:])
+	if op.prepare != nil {
+		s.dispatch(h, req, op, op.prepare(s, &r, op.wide))
 		return
 	}
-	select {
-	case s.waits <- struct{}{}:
-	default:
-		s.reply(h, req, ScardEServerTooBusy, nil, op.zero)
-		return
-	}
-	// The call outlives the PDU it came in, whose buffer may be reused.
-	irp := *req
-	data := bytes.Clone(req.Payload[32:])
-	go func() {
-		fill, rc := s.answer(op, data)
-		// The slot is free before the reply, so that the server's next
-		// call finds it.
-		<-s.waits
-		s.reply(h, &irp, rc, fill, op.zero)
-	}()
+	fill, rc := op.call(s, &r, op.wide)
+	s.answer(h, req, op, fill, rc)
 }
 
-// answer parses one call and calls the backend.
-func (s *SmartcardDevice) answer(op scardOp, data []byte) (func(*ndrW), uint32) {
-	r := ndrRead(data)
-	fill, rc := op.call(s, &r, op.wide)
+// answer logs a completed call and hands off its return structure.
+func (s *SmartcardDevice) answer(h *Handler, req *IORequest, op scardOp, fill func(*ndrW), rc uint32) {
 	s.log.LogAttrs(context.Background(), slog.LevelDebug, "SCARD IOCTL",
 		slog.String("call", op.name), slog.String("rc", fmt.Sprintf("0x%08X", rc)))
-	return fill, rc
+	s.reply(h, req, rc, fill, op.zero)
+}
+
+// send admits a send under the same lock that retires the device. Never
+// hold that lock during channel I/O.
+func (s *SmartcardDevice) send(h *Handler, req *IORequest, status uint32, data []byte) {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.sends.Add(1)
+	s.mu.Unlock()
+	defer s.sends.Done()
+	h.sendIOCompletion(req.DeviceID, req.CompletionID, status, data)
 }
 
 // reply sends a return structure: ReturnCode, then fill's fields, or
@@ -536,7 +541,7 @@ func (s *SmartcardDevice) reply(h *Handler, req *IORequest, rc uint32, fill func
 	// DR_DEVICE_IOCOMPLETION for a device control: OutputBufferLength,
 	// then the output.
 	out := binary.LittleEndian.AppendUint32(make([]byte, 0, 4+len(ndrData)), length32(ndrData))
-	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, append(out, ndrData...))
+	s.send(h, req, StatusSuccess, append(out, ndrData...))
 }
 
 // asciiMultiStringToWide widens an ASCII multi-string to UTF-16LE.
@@ -597,7 +602,7 @@ func (s *SmartcardDevice) cancel(r *ndr, _ bool) (func(*ndrW), uint32) {
 	if !r.ok() {
 		return nil, ScardEInvalidParameter
 	}
-	return nil, s.backend.Cancel(ctx)
+	return nil, s.cancelWaits(ctx)
 }
 
 // accessStarted answers the server's notice that it starts using smart
@@ -637,30 +642,34 @@ func (s *SmartcardDevice) listReaders(r *ndr, wide bool) (func(*ndrW), uint32) {
 // getStatusChange answers GetStatusChange_Call { Context, dwTimeOut,
 // cReaders, rgReaderStates } with GetStatusChange_Return { ReturnCode,
 // cReaders, rgReaderStates }.
-func (s *SmartcardDevice) getStatusChange(r *ndr, wide bool) (func(*ndrW), uint32) {
+func (s *SmartcardDevice) getStatusChange(r *ndr, wide bool) scardCall {
 	cbCtx := r.readContextInline()
 	timeout := r.u32()
 	count := r.u32()
 	statesRef := r.u32()
 	ctx := r.readContextDeferred(cbCtx)
 	if !r.ok() || count > scardMaxReaderStates || count > 0 && statesRef == 0 {
-		return nil, ScardEInvalidParameter
+		return scardCall{}
 	}
 	states := r.readReaderStates(count, wide)
 	if !r.ok() {
-		return nil, ScardEInvalidParameter
+		return scardCall{}
 	}
-	result, rc := s.backend.GetStatusChange(ctx, timeout, states)
-	if rc != ScardSuccess {
-		return nil, rc
+	return scardCall{ctx: ctx, wait: true,
+		run: func() (func(*ndrW), uint32) {
+			result, rc := s.backend.GetStatusChange(ctx, timeout, states)
+			if rc != ScardSuccess {
+				return nil, rc
+			}
+			return func(w *ndrW) { w.writeReaderStates(result) }, rc
+		},
 	}
-	return func(w *ndrW) { w.writeReaderStates(result) }, rc
 }
 
 // connect answers Connect_Call { szReader, { Context, dwShareMode,
 // dwPreferredProtocols } } with Connect_Return { ReturnCode, hCard,
 // dwActiveProtocol }.
-func (s *SmartcardDevice) connect(r *ndr, wide bool) (func(*ndrW), uint32) {
+func (s *SmartcardDevice) connect(r *ndr, wide bool) scardCall {
 	readerRef := r.u32()
 	cbCtx := r.readContextInline()
 	shareMode := r.u32()
@@ -671,60 +680,80 @@ func (s *SmartcardDevice) connect(r *ndr, wide bool) (func(*ndrW), uint32) {
 	}
 	ctx := r.readContextDeferred(cbCtx)
 	if !r.ok() {
-		return nil, ScardEInvalidParameter
+		return scardCall{}
 	}
-	handle, active, rc := s.backend.Connect(ctx, reader, shareMode, protocols)
-	if rc != ScardSuccess {
-		return nil, rc
+	var handle uint32
+	return scardCall{ctx: ctx, wait: true,
+		run: func() (func(*ndrW), uint32) {
+			var active, rc uint32
+			handle, active, rc = s.backend.Connect(ctx, reader, shareMode, protocols)
+			if rc != ScardSuccess {
+				return nil, rc
+			}
+			return func(w *ndrW) {
+				w.writeHandle(ctx, handle)
+				w.u32(active)
+			}, rc
+		},
+		undo: func() { s.backend.Disconnect(handle, ScardLeaveCard) },
 	}
-	return func(w *ndrW) {
-		w.writeHandle(ctx, handle)
-		w.u32(active)
-	}, rc
 }
 
 // reconnect answers Reconnect_Call { hCard, dwShareMode,
 // dwPreferredProtocols, dwInitialization } with Reconnect_Return {
 // ReturnCode, dwActiveProtocol }.
-func (s *SmartcardDevice) reconnect(r *ndr, _ bool) (func(*ndrW), uint32) {
+func (s *SmartcardDevice) reconnect(r *ndr, _ bool) scardCall {
 	cbCtx, cbHdl := r.readHandleInline()
 	shareMode := r.u32()
 	protocols := r.u32()
 	initialization := r.u32()
 	_, handle := r.readHandleDeferred(cbCtx, cbHdl)
 	if !r.ok() {
-		return nil, ScardEInvalidParameter
+		return scardCall{}
 	}
-	active, rc := s.backend.Reconnect(handle, shareMode, protocols, initialization)
-	if rc != ScardSuccess {
-		return nil, rc
+	return scardCall{handle: handle, card: true,
+		run: func() (func(*ndrW), uint32) {
+			active, rc := s.backend.Reconnect(handle, shareMode, protocols, initialization)
+			if rc != ScardSuccess {
+				return nil, rc
+			}
+			return func(w *ndrW) { w.u32(active) }, rc
+		},
 	}
-	return func(w *ndrW) { w.u32(active) }, rc
 }
 
 // disconnect answers an HCardAndDisposition_Call to disconnect.
-func (s *SmartcardDevice) disconnect(r *ndr, _ bool) (func(*ndrW), uint32) {
-	handle, disposition := r.readHandleDisposition()
+func (s *SmartcardDevice) disconnect(r *ndr, _ bool) scardCall {
+	_, handle, disposition := r.readHandleDisposition()
 	if !r.ok() {
-		return nil, ScardEInvalidParameter
+		return scardCall{}
 	}
-	return nil, s.backend.Disconnect(handle, disposition)
+	return scardCall{handle: handle, card: true,
+		run: func() (func(*ndrW), uint32) {
+			return nil, s.backend.Disconnect(handle, disposition)
+		},
+	}
 }
 
 // beginTransaction answers an HCardAndDisposition_Call, whose
 // disposition it ignores (MS-RDPESC 3.1.4.30).
-func (s *SmartcardDevice) beginTransaction(r *ndr, _ bool) (func(*ndrW), uint32) {
-	handle, _ := r.readHandleDisposition()
+func (s *SmartcardDevice) beginTransaction(r *ndr, _ bool) scardCall {
+	ctx, handle, _ := r.readHandleDisposition()
 	if !r.ok() {
-		return nil, ScardEInvalidParameter
+		return scardCall{}
 	}
-	return nil, s.backend.BeginTransaction(handle)
+	return scardCall{handle: handle, card: true, ctx: ctx, wait: true,
+		run: func() (func(*ndrW), uint32) {
+			return nil, s.backend.BeginTransaction(handle)
+		},
+		undo: func() { s.backend.EndTransaction(handle, ScardLeaveCard) },
+	}
 }
 
 // endTransaction answers an HCardAndDisposition_Call to end a
 // transaction.
 func (s *SmartcardDevice) endTransaction(r *ndr, _ bool) (func(*ndrW), uint32) {
-	handle, disposition := r.readHandleDisposition()
+	_, handle, disposition := r.readHandleDisposition()
 	if !r.ok() {
 		return nil, ScardEInvalidParameter
 	}
@@ -735,42 +764,46 @@ func (s *SmartcardDevice) endTransaction(r *ndr, _ bool) (func(*ndrW), uint32) {
 // cchReaderLen, cbAtrLen } with Status_Return { ReturnCode, cBytes,
 // mszReaderNames, dwState, dwProtocol, pbAtr[32], cbAtrLen }. The
 // call's cbAtrLen is unused (MS-RDPESC 2.2.2.18).
-func (s *SmartcardDevice) status(r *ndr, wide bool) (func(*ndrW), uint32) {
+func (s *SmartcardDevice) status(r *ndr, wide bool) scardCall {
 	cbCtx, cbHdl := r.readHandleInline()
 	out := scardOut{lengthOnly: r.u32() != 0, size: r.u32(), unit: charSize(wide), zeroIsLength: true, limit: scardMaxString}
 	r.u32()
 	_, handle := r.readHandleDeferred(cbCtx, cbHdl)
 	if !r.ok() {
-		return nil, ScardEInvalidParameter
+		return scardCall{}
 	}
-	reader, state, protocol, atr, rc := s.backend.Status(handle)
-	if rc != ScardSuccess {
-		return nil, rc
+	return scardCall{handle: handle, card: true,
+		run: func() (func(*ndrW), uint32) {
+			reader, state, protocol, atr, rc := s.backend.Status(handle)
+			if rc != ScardSuccess {
+				return nil, rc
+			}
+			names := append([]byte(reader), 0, 0)
+			if wide {
+				names = append(encodeUTF16LE(reader), 0, 0, 0, 0)
+			}
+			n, msz, rc := out.fit(names)
+			if rc != ScardSuccess {
+				return nil, rc
+			}
+			return func(w *ndrW) {
+				var pbAtr [32]byte
+				cb := copy(pbAtr[:], atr)
+				w.writeCounted(n, msz)
+				w.u32(state)
+				w.u32(protocol)
+				w.inline = append(w.inline, pbAtr[:]...)
+				w.u32(length32(pbAtr[:cb]))
+			}, rc
+		},
 	}
-	names := append([]byte(reader), 0, 0)
-	if wide {
-		names = append(encodeUTF16LE(reader), 0, 0, 0, 0)
-	}
-	n, msz, rc := out.fit(names)
-	if rc != ScardSuccess {
-		return nil, rc
-	}
-	return func(w *ndrW) {
-		var pbAtr [32]byte
-		cb := copy(pbAtr[:], atr)
-		w.writeCounted(n, msz)
-		w.u32(state)
-		w.u32(protocol)
-		w.inline = append(w.inline, pbAtr[:]...)
-		w.u32(length32(pbAtr[:cb]))
-	}, rc
 }
 
 // transmit answers Transmit_Call { hCard, ioSendPci, cbSendLength,
 // pbSendBuffer, pioRecvPci, fpbRecvBufferIsNULL, cbRecvLength } with
 // Transmit_Return { ReturnCode, pioRecvPci, cbRecvLength, pbRecvBuffer }.
 // The PCIs' extra bytes are dropped: the backends send the protocol only.
-func (s *SmartcardDevice) transmit(r *ndr, _ bool) (func(*ndrW), uint32) {
+func (s *SmartcardDevice) transmit(r *ndr, _ bool) scardCall {
 	cbCtx, cbHdl := r.readHandleInline()
 	protocol := r.u32()
 	extraLen := r.u32()
@@ -797,34 +830,38 @@ func (s *SmartcardDevice) transmit(r *ndr, _ bool) (func(*ndrW), uint32) {
 		}
 	}
 	if !r.ok() || extraLen > scardMaxPCIExtra || sendLen > scardMaxAPDU || len(apdu) == 0 {
-		return nil, ScardEInvalidParameter
+		return scardCall{}
 	}
-	sendPCI := binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint32(nil, protocol), 8)
-	recvPCI, recv, rc := s.backend.Transmit(handle, sendPCI, apdu)
-	if rc != ScardSuccess {
-		return nil, rc
+	return scardCall{handle: handle, card: true,
+		run: func() (func(*ndrW), uint32) {
+			sendPCI := binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint32(nil, protocol), 8)
+			recvPCI, recv, rc := s.backend.Transmit(handle, sendPCI, apdu)
+			if rc != ScardSuccess {
+				return nil, rc
+			}
+			n, buf, rc := out.fit(recv)
+			if rc != ScardSuccess {
+				return nil, rc
+			}
+			return func(w *ndrW) {
+				if len(recvPCI) >= 8 {
+					w.u32(w.nextRef())
+					w.deferU32(binary.LittleEndian.Uint32(recvPCI))
+					w.deferU32(0) // cbExtraBytes
+					w.deferU32(0) // pbExtraBytes
+				} else {
+					w.u32(0)
+				}
+				w.writeCounted(n, buf)
+			}, rc
+		},
 	}
-	n, buf, rc := out.fit(recv)
-	if rc != ScardSuccess {
-		return nil, rc
-	}
-	return func(w *ndrW) {
-		if len(recvPCI) >= 8 {
-			w.u32(w.nextRef())
-			w.deferU32(binary.LittleEndian.Uint32(recvPCI))
-			w.deferU32(0) // cbExtraBytes
-			w.deferU32(0) // pbExtraBytes
-		} else {
-			w.u32(0)
-		}
-		w.writeCounted(n, buf)
-	}, rc
 }
 
 // control answers Control_Call { hCard, dwControlCode, cbInBufferSize,
 // pvInBuffer, fpvOutBufferIsNULL, cbOutBufferSize } with Control_Return
 // { ReturnCode, cbOutBufferSize, pvOutBuffer }.
-func (s *SmartcardDevice) control(r *ndr, _ bool) (func(*ndrW), uint32) {
+func (s *SmartcardDevice) control(r *ndr, _ bool) scardCall {
 	cbCtx, cbHdl := r.readHandleInline()
 	code := r.u32()
 	inLen := r.u32()
@@ -838,28 +875,36 @@ func (s *SmartcardDevice) control(r *ndr, _ bool) (func(*ndrW), uint32) {
 		r.align4()
 	}
 	if !r.ok() || inLen > scardMaxAPDU {
-		return nil, ScardEInvalidParameter
+		return scardCall{}
 	}
-	data, rc := s.backend.Control(handle, code, in)
-	if rc != ScardSuccess {
-		return nil, rc
+	return scardCall{handle: handle, card: true,
+		run: func() (func(*ndrW), uint32) {
+			data, rc := s.backend.Control(handle, code, in)
+			if rc != ScardSuccess {
+				return nil, rc
+			}
+			return out.fill(data)
+		},
 	}
-	return out.fill(data)
 }
 
 // getAttrib answers GetAttrib_Call { hCard, dwAttrId, fpbAttrIsNULL,
 // cbAttrLen } with GetAttrib_Return { ReturnCode, cbAttrLen, pbAttr }.
-func (s *SmartcardDevice) getAttrib(r *ndr, _ bool) (func(*ndrW), uint32) {
+func (s *SmartcardDevice) getAttrib(r *ndr, _ bool) scardCall {
 	cbCtx, cbHdl := r.readHandleInline()
 	attr := r.u32()
 	out := scardOut{lengthOnly: r.u32() != 0, size: r.u32(), unit: 1, zeroIsLength: true, limit: scardMaxString}
 	_, handle := r.readHandleDeferred(cbCtx, cbHdl)
 	if !r.ok() {
-		return nil, ScardEInvalidParameter
+		return scardCall{}
 	}
-	data, rc := s.backend.GetAttrib(handle, attr)
-	if rc != ScardSuccess {
-		return nil, rc
+	return scardCall{handle: handle, card: true,
+		run: func() (func(*ndrW), uint32) {
+			data, rc := s.backend.GetAttrib(handle, attr)
+			if rc != ScardSuccess {
+				return nil, rc
+			}
+			return out.fill(data)
+		},
 	}
-	return out.fill(data)
 }

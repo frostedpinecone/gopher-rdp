@@ -1005,6 +1005,12 @@
 - A disconnected serial port now returns errors for unavailable
   character settings, flow control, queue status and reset. Rejected
   settings no longer replace the last accepted values.
+- Waiting for a smart card transaction no longer stalls the session.
+  Cancel and EndTransaction can get through while the card is busy.
+  Other commands on the same handle keep their order. A successful
+  Cancel also completes reader waits that missed the native wakeup.
+  Session shutdown discards unsent smart card replies and waits for
+  sends already in progress.
 
 ## Inherited upstream history
 

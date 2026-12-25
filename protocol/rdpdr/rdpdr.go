@@ -745,7 +745,7 @@ func (h *Handler) sendIOCompletion(deviceID, completionID, ioStatus uint32, outp
 	const hdr = 16 // shared header(4) + deviceID(4) + completionID(4) + ioStatus(4)
 	need := hdr + len(outputData)
 	// Allocate per-call — this function is called from multiple goroutines
-	// (drive queues, serial read, smartcard GetStatusChange/Connect) so a
+	// (drive queues, serial read, smart card waits) so a
 	// shared buffer races.
 	pdu := make([]byte, need)
 	binary.LittleEndian.PutUint16(pdu[0:2], ComponentRDPDR)

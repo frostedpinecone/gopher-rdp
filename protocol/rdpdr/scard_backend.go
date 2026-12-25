@@ -10,6 +10,11 @@ package rdpdr
 // ScardBackend is the interface that smartcard backends must implement.
 // Each method corresponds to a PC/SC function. Return codes use Windows
 // SCARD error codes (SCARD_S_SUCCESS = 0, SCARD_E_xxx, etc.).
+//
+// Methods may run concurrently. In particular, Cancel and Close must be
+// able to interrupt GetStatusChange, Connect and BeginTransaction. If a
+// cancelled call acquires a card or transaction late, the device calls
+// Disconnect or EndTransaction with ScardLeaveCard while still open.
 type ScardBackend interface {
 	// EstablishContext creates a new resource manager context.
 	EstablishContext(scope uint32) (ctx uint32, rc uint32)

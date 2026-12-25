@@ -783,8 +783,11 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   drive request and closes while one waits.
 - [Smart card cases](../scripts/mutants/rdpdr-scard-tests.json) check
   [the smart card device](../protocol/rdpdr/scard_fixes_test.go)'s
-  replies to failed calls, buffer sizes, wire lengths, reader names, its
-  limit on waiting calls and closing its backend, and
+  replies to failed calls, buffer sizes, wire lengths, reader names,
+  wait limit and backend shutdown. A [simulated reader](../protocol/rdpdr/scard_wait_test.go)
+  holds a transaction while other requests arrive. The tests check
+  ordering, context cancellation, cleanup of late acquisitions and
+  sends across shutdown. The cases also check
   [the pcsc-lite backend](../protocol/rdpdr/scard_pcsclite_test.go)'s
   protocol version, timeouts, cancellation, reader name and reply
   lengths and reader state rules against a stand-in for pcscd. Run the
