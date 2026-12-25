@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
@@ -212,6 +213,86 @@ func TestInputQueueBoundedDrop(t *testing.T) {
 	if got[len(got)-1] != lastWant {
 		t.Errorf("last event %q, want %q", got[len(got)-1], lastWant)
 	}
+}
+
+// TestInputQueueReleases keeps a press in flight while other inputs fill
+// the queue. Each release must precede input sent after the stall.
+func TestInputQueueReleases(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sink := newBlockingSink()
+		q := newInputQueue(sink, nil, nil)
+		defer q.close()
+		q.key(0x1d, true, false)
+		waitClosed(t, sink.started, "Ctrl press")
+		q.key(0x1d, true, true)
+		q.mouse(1, 2, pdu.PtrFlagsButton1|pdu.PtrFlagsDown)
+		q.mouseX(2, 3, pdu.PtrXFlagsButton2|pdu.PtrXFlagsDown)
+		q.unicode(0x1d, true)
+		for i := range inputQueueLimit - 4 {
+			q.wheel(i, 2, 1, false)
+		}
+		q.mouseX(5, 6, pdu.PtrXFlagsButton2)
+		q.key(0x1d, false, false)
+		q.mouse(7, 8, pdu.PtrFlagsButton1)
+		q.unicode(0x1d, false)
+		q.key(0x1d, false, true)
+		// Dropped presses must not buy more space for releases.
+		for range 2 * inputQueueLimit {
+			q.key(0x1d, true, false)
+			q.key(0x1d, false, false)
+		}
+		close(sink.release)
+		synctest.Wait()
+		q.pause()
+		synctest.Wait()
+		got := sink.recorded()
+		presses := []string{"key 1d down", "key 1d down extended", "mouse 1,2 9000", "mousex 2,3 8002", "unicode 001d down"}
+		if len(got) <= inputQueueLimit || !slices.Equal(got[:5], presses) ||
+			got[inputQueueLimit] != "wheel 251,2 1 horizontal=false" {
+			t.Fatalf("presses or full queue missing from %d events", len(got))
+		}
+		want := []string{"mousex 5,6 0002", "key 1d up", "mouse 7,8 1000", "unicode 001d up", "key 1d up extended", "pause"}
+		if tail := got[inputQueueLimit+1:]; !slices.Equal(tail, want) {
+			t.Fatalf("after draining full queue got %q, want %q", tail, want)
+		}
+	})
+}
+
+// TestInputQueueReconnectReleases fills two consecutive connections
+// behind one blocked write. Neither a pending release nor a reservation
+// from the first connection may reach the second.
+func TestInputQueueReconnectReleases(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sink := newBlockingSink()
+		done := make(chan struct{})
+		q := newInputQueue(sink, func() <-chan struct{} { return done }, nil)
+		defer q.close()
+		q.key(0x1d, true, false)
+		waitClosed(t, sink.started, "Ctrl press")
+		q.mouse(1, 2, pdu.PtrFlagsButton1|pdu.PtrFlagsDown)
+		for range inputQueueLimit - 1 {
+			q.pause()
+		}
+		q.key(0x1d, false, false)
+		close(done)
+		q.clear()
+		done = make(chan struct{})
+		q.key(0x1e, true, false)
+		for range inputQueueLimit - 1 {
+			q.pause()
+		}
+		q.mouse(1, 2, pdu.PtrFlagsButton1)
+		q.key(0x1e, false, false)
+		close(sink.release)
+		synctest.Wait()
+		got := sink.recorded()
+		if len(got) <= inputQueueLimit || got[0] != "key 1d down" || got[1] != "key 1e down" || got[inputQueueLimit] != "pause" {
+			t.Fatalf("missing connection handoff in %d events", len(got))
+		}
+		if tail := got[inputQueueLimit+1:]; !slices.Equal(tail, []string{"key 1e up"}) {
+			t.Fatalf("releases after reconnect %q, want only new key up", tail)
+		}
+	})
 }
 
 // TestInputQueueClearAndStaleConnection checks that clear discards queued

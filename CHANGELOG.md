@@ -1022,6 +1022,9 @@
   shortcut once the server accepts the files. Switching windows alone
   keeps file selections local. With `-no-clipboard`, the single-window
   viewer skips clipboard reads during a session.
+- The single-window viewer now keeps room for key and mouse button
+  releases during network stalls. A full input queue could previously
+  leave a modifier held or a drag active in the remote session.
 
 ## Inherited upstream history
 

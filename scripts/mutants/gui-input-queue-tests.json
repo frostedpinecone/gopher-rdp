@@ -36,8 +36,24 @@
     "file": "display/gui/input_queue.go",
     "package": "./display/gui",
     "run": "^TestInputQueueBoundedDrop$",
-    "old": "\t} else if n < inputQueueLimit {",
-    "new": "\t} else if n >= 0 {"
+    "old": "q.accept(ev, n < inputQueueLimit)",
+    "new": "n >= 0"
+  },
+  {
+    "name": "Drop releases at the ordinary input limit",
+    "file": "display/gui/input_queue.go",
+    "package": "./display/gui",
+    "run": "^TestInputQueueReleases$",
+    "old": "return room || held",
+    "new": "return room || false && held"
+  },
+  {
+    "name": "Reuse release reservations after a reconnect",
+    "file": "display/gui/input_queue.go",
+    "package": "./display/gui",
+    "run": "^TestInputQueueReconnectReleases$",
+    "old": "q.events = q.events[:0]\n\tclear(q.held)",
+    "new": "q.events = q.events[:0]"
   },
   {
     "name": "Leave queued input intact on clear",
@@ -60,8 +76,8 @@
     "file": "display/gui/input_queue.go",
     "package": "./display/gui",
     "run": "^TestInputQueueCloseAndSessionDone$",
-    "old": "\tif q.closed {\n\t\tq.mu.Unlock()\n\t\treturn\n\t}",
-    "new": "\tif false && q.closed {\n\t\tq.mu.Unlock()\n\t\treturn\n\t}"
+    "old": "if q.closed || closedChan(ev.done) {",
+    "new": "if closedChan(ev.done) {"
   },
   {
     "name": "Keep the input worker running after sessionDone closes",

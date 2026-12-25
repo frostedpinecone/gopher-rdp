@@ -10,9 +10,20 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 )
 
-// inputQueueLimit caps pending desktop viewer input events while the
-// network write path is busy or stalled.
+// inputQueueLimit caps ordinary events while a network write is stalled.
 const inputQueueLimit = 256
+
+// maxHeldControls allows a blocked press and a full queue of distinct
+// presses. Each reserves at most one extra slot for its matching release.
+const maxHeldControls = inputQueueLimit + 1
+
+// inputControl identifies a key or button independently of its position
+// or press state. Left and right Ctrl share a scancode.
+type inputControl struct {
+	kind     inputKind
+	code     uint16
+	extended bool
+}
 
 // inputKind identifies which [inputSink] method a queued event calls.
 type inputKind uint8
@@ -82,6 +93,7 @@ type inputQueue struct {
 	mu     sync.Mutex
 	closed bool
 	events []inputEvent
+	held   map[inputControl]bool // projected state after all accepted events
 }
 
 // newInputQueue returns a running queue that delivers events to dst until
@@ -100,6 +112,7 @@ func newInputQueue(
 		wake:        make(chan struct{}, 1),
 		stop:        make(chan struct{}),
 		stopped:     make(chan struct{}),
+		held:        make(map[inputControl]bool),
 	}
 	go q.run()
 	return q
@@ -162,22 +175,21 @@ func (q *inputQueue) resize(width, height int) {
 }
 
 // enqueue appends ev without blocking. Adjacent pointer moves and resizes
-// coalesce in place, and events beyond [inputQueueLimit] are dropped.
+// coalesce in place. Releases stay in the same FIFO as ordinary events.
 func (q *inputQueue) enqueue(ev inputEvent) {
 	if q.connDone != nil {
 		ev.done = q.connDone()
-		if closedChan(ev.done) {
-			return
-		}
 	}
 	q.mu.Lock()
-	if q.closed {
+	// A reconnect may have cleared the queue after we read connDone.
+	// Check under the same lock before reserving space for a release.
+	if q.closed || closedChan(ev.done) {
 		q.mu.Unlock()
 		return
 	}
 	if n := len(q.events); n > 0 && ev.coalescesWith(q.events[n-1]) {
 		q.events[n-1] = ev
-	} else if n < inputQueueLimit {
+	} else if q.accept(ev, n < inputQueueLimit) {
 		q.events = append(q.events, ev)
 	}
 	q.mu.Unlock()
@@ -187,11 +199,47 @@ func (q *inputQueue) enqueue(ev inputEvent) {
 	}
 }
 
+// accept reserves a release for each accepted press, including the one
+// currently being written. Repeats share that reservation. The caller
+// holds mu, and len(events) + len(held) stays bounded even on overflow.
+func (q *inputQueue) accept(ev inputEvent, room bool) bool {
+	control := inputControl{kind: ev.kind}
+	down := ev.pressed
+	switch ev.kind {
+	case inputKindKey:
+		control.code, control.extended = ev.scancode, ev.extended
+	case inputKindUnicode:
+		control.code = ev.unit
+	case inputKindMouse:
+		if ev.isMouseMove() {
+			return room
+		}
+		control.code = ev.flags &^ pdu.PtrFlagsDown
+		down = ev.flags&pdu.PtrFlagsDown != 0
+	case inputKindMouseX:
+		control.code = ev.flags &^ pdu.PtrXFlagsDown
+		down = ev.flags&pdu.PtrXFlagsDown != 0
+	default:
+		return room
+	}
+	if !down {
+		held := q.held[control]
+		delete(q.held, control)
+		return room || held
+	}
+	if !room || len(q.held) >= maxHeldControls && !q.held[control] {
+		return false
+	}
+	q.held[control] = true
+	return true
+}
+
 // clear discards queued events that have not started writing yet.
 func (q *inputQueue) clear() {
 	q.mu.Lock()
 	clear(q.events)
 	q.events = q.events[:0]
+	clear(q.held)
 	q.mu.Unlock()
 }
 
@@ -203,6 +251,7 @@ func (q *inputQueue) close() {
 		q.closed = true
 		clear(q.events)
 		q.events = nil
+		clear(q.held)
 		q.mu.Unlock()
 		close(q.stop)
 	})
