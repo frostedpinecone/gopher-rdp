@@ -739,7 +739,8 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   on a pseudo-terminal, including short writes and surplus data, the
   fields of failed replies, the baud rate in the kernel's speed bits, raw mode,
   [aborted reads and writes](../protocol/rdpdr/serial_purge_linux_test.go), the line
-  and flow control conversions, closing ports with the handler, the
+  and flow control conversions, [exclusive opens and stale file IDs](../protocol/rdpdr/port_id_linux_test.go),
+  closing ports with the handler, the
   order, limits and cancellation of [queued writes](../protocol/rdpdr/port_queue_linux_test.go)
   and [pending reads](../protocol/rdpdr/port_reads_linux_test.go),
   and the Windows settings conversions, which run on every system.

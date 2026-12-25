@@ -133,6 +133,7 @@ const (
 	StatusObjectNameNotFound   uint32 = 0xC0000034
 	StatusObjectNameCollision  uint32 = 0xC0000035
 	StatusNoSuchFile           uint32 = 0xC000000F
+	StatusInvalidHandle        uint32 = 0xC0000008
 	StatusSharingViolation     uint32 = 0xC0000043
 	StatusLockNotGranted       uint32 = 0xC0000055
 	StatusRangeNotLocked       uint32 = 0xC000007E
@@ -246,6 +247,7 @@ type Handler struct {
 	mu              sync.Mutex
 	devices         map[uint32]Device
 	queues          map[uint32]*requestQueue // of the drives, by device ID
+	portIDs         atomic.Uint64            // file IDs for all port opens in this session
 	largestReply    atomic.Int64             // the most output bytes of one completion
 }
 

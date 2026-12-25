@@ -986,6 +986,9 @@
   16 MiB in total. Only the active read allocates a data buffer.
   On Unix, parallel devices outside Go's poller now use interruptible
   retries when a transfer would block.
+- Each redirected serial or parallel port now allows one open at a time.
+  Requests from an earlier open can no longer read, write, change settings
+  or close a reopened port.
 
 ## Inherited upstream history
 

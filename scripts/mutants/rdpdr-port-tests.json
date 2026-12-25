@@ -12,16 +12,16 @@
     "file": "protocol/rdpdr/port.go",
     "package": "./protocol/rdpdr",
     "run": "^TestPortErrorReplies$",
-    "old": "replyZeroed(h, req, status, lengthField)",
-    "new": "replyZeroed(h, req, status, 0)"
+    "old": "case IrpRead, IrpDeviceControl:\n\t\treplyZeroed(h, req, status, lengthField)",
+    "new": "case IrpRead, IrpDeviceControl:\n\t\treplyZeroed(h, req, status, 0)"
   },
   {
     "name": "Send a failed port write without its padding",
     "file": "protocol/rdpdr/port.go",
     "package": "./protocol/rdpdr",
     "run": "^TestPortErrorReplies$",
-    "old": "replyZeroed(h, req, status, lengthAndPadding)",
-    "new": "replyZeroed(h, req, status, lengthField)"
+    "old": "case IrpClose, IrpWrite:\n\t\treplyZeroed(h, req, status, lengthAndPadding)",
+    "new": "case IrpClose, IrpWrite:\n\t\treplyZeroed(h, req, status, lengthField)"
   },
   {
     "name": "Write all of a port write's data",
@@ -32,12 +32,12 @@
     "new": "\treturn data, true"
   },
   {
-    "name": "Open a port again while it is open",
+    "name": "Hand out the same file ID on a conflicting port open",
     "file": "protocol/rdpdr/port.go",
     "package": "./protocol/rdpdr",
-    "run": "^TestHandlerClosesPorts$",
-    "old": "\tif p.fd == invalidPortHandle {\n\t\tfd, err := open()",
-    "new": "\tif true {\n\t\tfd, err := open()"
+    "run": "^TestPortFileID$",
+    "old": "replyZeroed(h, req, StatusSharingViolation, lengthAndPadding)",
+    "new": "h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, append(binary.LittleEndian.AppendUint32(nil, p.fileID), 0))"
   },
   {
     "name": "Leave ports open when the handler closes",
@@ -57,11 +57,11 @@
   },
   {
     "name": "Answer IOCTLs on a closed serial port",
-    "file": "protocol/rdpdr/serial.go",
+    "file": "protocol/rdpdr/port.go",
     "package": "./protocol/rdpdr",
     "run": "^TestSerialIOCTLs$",
-    "old": "\tph, ok := s.handle()\n\tif !ok {",
-    "new": "\tph, ok := s.handle()\n\tif false && !ok {"
+    "old": "if p.fileID == 0 || p.fileID != req.FileID {",
+    "new": "if req.MajorFn != IrpDeviceControl && (p.fileID == 0 || p.fileID != req.FileID) {"
   },
   {
     "name": "Answer an unknown serial IOCTL with an error",
@@ -364,8 +364,8 @@
     "file": "protocol/rdpdr/port.go",
     "package": "./protocol/rdpdr",
     "run": "^TestPortWriteQueueFull$",
-    "old": "p.queued > 0 && p.queued+len(w.data) > maxQueuedBytes:",
-    "new": "false:"
+    "old": "p.queued > 0 && p.queued+len(w.data) > maxQueuedBytes {",
+    "new": "false {"
   },
   {
     "name": "Refuse a large write when nothing waits",
@@ -766,5 +766,77 @@
     "run": "^TestPortRetry$",
     "old": "case <-ph.stopRetry:\n\t\t\treturn 0, os.ErrClosed\n\t\tcase <-time.After",
     "new": "case <-time.After"
+  },
+  {
+    "name": "Use the device ID on every open of a port",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortFileID$",
+    "old": "p.fd, p.fileID = fd, uint32(id)",
+    "new": "p.fd, p.fileID = fd, p.id"
+  },
+  {
+    "name": "Set Information to FILE_OPENED on a port",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortFileID$",
+    "old": "append(binary.LittleEndian.AppendUint32(nil, p.fileID), 0)",
+    "new": "append(binary.LittleEndian.AppendUint32(nil, p.fileID), FileOpened)"
+  },
+  {
+    "name": "Give two ports the same first file ID",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortForeignID$",
+    "old": "id := h.portIDs.Add(1)",
+    "new": "id := uint64(1)"
+  },
+  {
+    "name": "Wrap the file ID counter back to zero",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortFileIDLimit$",
+    "old": "if id > math.MaxUint32 {",
+    "new": "if false && id > math.MaxUint32 {"
+  },
+  {
+    "name": "Allow a zero file ID on an open port",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortFileID$",
+    "old": "if p.fileID == 0 || p.fileID != req.FileID {",
+    "new": "if p.fileID == 0 || req.FileID != 0 && p.fileID != req.FileID {"
+  },
+  {
+    "name": "Accept a stale file ID on a port read",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortFileID$",
+    "old": "if p.fileID == 0 || p.fileID != req.FileID {",
+    "new": "if p.fileID == 0 || req.MajorFn != IrpRead && p.fileID != req.FileID {"
+  },
+  {
+    "name": "Accept a stale file ID on a port write",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortFileID$",
+    "old": "if p.fileID == 0 || p.fileID != req.FileID {",
+    "new": "if p.fileID == 0 || req.MajorFn != IrpWrite && p.fileID != req.FileID {"
+  },
+  {
+    "name": "Accept a stale file ID on a port control",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortFileID$",
+    "old": "if p.fileID == 0 || p.fileID != req.FileID {",
+    "new": "if p.fileID == 0 || req.MajorFn != IrpDeviceControl && p.fileID != req.FileID {"
+  },
+  {
+    "name": "Accept a stale file ID on a port close",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortFileID$",
+    "old": "if p.fileID == 0 || p.fileID != req.FileID {",
+    "new": "if p.fileID == 0 || req.MajorFn != IrpClose && p.fileID != req.FileID {"
   }
 ]

@@ -148,27 +148,14 @@ func (s *SerialDevice) Type() uint32 { return DeviceTypeSerial }
 
 // HandleIRP dispatches an I/O request to the appropriate handler.
 func (s *SerialDevice) HandleIRP(h *Handler, req *IORequest) {
-	switch req.MajorFn {
-	case IrpCreate:
-		s.create(h, req, s.openPort)
-	case IrpClose:
-		s.close(h, req)
-	case IrpRead:
-		s.read(h, req, s.timedRead)
-	case IrpWrite:
-		s.write(h, req, s.timedWrite)
-	case IrpDeviceControl:
-		s.handleDeviceControl(h, req)
-	default:
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusNotSupported, nil)
-	}
+	s.dispatch(h, req, portOps{open: s.openPort, read: s.timedRead, write: s.timedWrite, control: s.handleDeviceControl})
 }
 
 // handleDeviceControl answers IRP_MJ_DEVICE_CONTROL: DR_CONTROL_REQ's
 // OutputBufferLength, InputBufferLength, IoControlCode, 20 bytes of
 // padding and the input (MS-RDPEFS 2.2.1.4.5). An input length past the
-// message is refused, a closed port answers no IOCTL, and an unknown
-// IOCTL succeeds with no output.
+// message is refused and an unknown IOCTL succeeds with no output.
+// Caller holds s.life for the open port.
 func (s *SerialDevice) handleDeviceControl(h *Handler, req *IORequest) {
 	p := req.Payload
 	if len(p) < 32 {
@@ -186,12 +173,7 @@ func (s *SerialDevice) handleDeviceControl(h *Handler, req *IORequest) {
 		slog.String("ioctl", fmt.Sprintf("0x%08X", ioctl)),
 		slog.Int("inputLen", len(input)),
 		slog.Int("outputLen", int(binary.LittleEndian.Uint32(p[0:4]))))
-	ph, ok := s.handle()
-	if !ok {
-		replyZeroed(h, req, StatusInvalidDeviceRequest, lengthField)
-		return
-	}
-	if !s.stateIOCTL(h, req, ioctl, input, ph.fd) && !s.portIOCTL(h, req, ioctl, input, ph.fd) {
+	if !s.stateIOCTL(h, req, ioctl, input, s.fd) && !s.portIOCTL(h, req, ioctl, input, s.fd) {
 		s.log.LogAttrs(context.Background(), slog.LevelWarn, "unsupported serial IOCTL",
 			slog.String("ioctl", fmt.Sprintf("0x%08X", ioctl)))
 		replyZeroed(h, req, StatusSuccess, lengthField)

@@ -114,7 +114,7 @@ func TestPortReadJoin(t *testing.T) {
 				closed := make(chan struct{})
 				go func() {
 					if how == "close" {
-						dev.close(qh.h, &IORequest{DeviceID: qh.devID, CompletionID: 43})
+						dev.HandleIRP(qh.h, &IORequest{DeviceID: qh.devID, FileID: qh.fileID, CompletionID: 43, MajorFn: IrpClose})
 					} else {
 						qh.h.Close()
 					}

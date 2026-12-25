@@ -134,6 +134,11 @@ parallel LPT1:/dev/lp0
 smartcard
 ```
 
+Only one remote program can open a given serial or parallel port at a
+time. A second open returns `STATUS_SHARING_VIOLATION` and leaves the
+first open usable. Reopening the port gives it a new file ID. Requests
+with the old ID cannot read, write, change settings or close the port.
+
 Each serial or parallel port handles reads in order. Up to 64 reads
 can be outstanding, including the active read, requesting at most
 16 MiB in total. The client refuses requests beyond either limit

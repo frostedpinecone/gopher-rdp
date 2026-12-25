@@ -66,7 +66,8 @@ func TestParallelDeviceControl(t *testing.T) {
 	h := NewHandler(sendFn, slog.New(slog.DiscardHandler), "PC")
 	dev := NewParallelDevice(1, "LPT1", "/dev/null", slog.New(slog.DiscardHandler))
 
-	// Device control → always success with empty output
+	dev.fileID = 7 // fake open port for device control
+	// Device control → success with empty output
 	payload := make([]byte, 32)
 	binary.LittleEndian.PutUint32(payload[0:4], 0)           // output buf len
 	binary.LittleEndian.PutUint32(payload[4:8], 0)           // input buf len
@@ -74,6 +75,7 @@ func TestParallelDeviceControl(t *testing.T) {
 
 	dev.HandleIRP(h, &IORequest{
 		DeviceID:     1,
+		FileID:       7,
 		CompletionID: 1,
 		MajorFn:      IrpDeviceControl,
 		Payload:      payload,

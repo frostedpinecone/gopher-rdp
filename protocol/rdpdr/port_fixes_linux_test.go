@@ -70,7 +70,6 @@ func TestSerialIOCTLInputLength(t *testing.T) {
 // for writes, its padding (MS-RDPEFS 2.2.1.5.3 and 2.2.1.5.4).
 func TestPortErrorReplies(t *testing.T) {
 	for _, serial := range []bool{true, false} {
-		ph := newPortHarness(t, serial)
 		for _, tt := range []struct {
 			name    string
 			major   uint32
@@ -83,6 +82,10 @@ func TestPortErrorReplies(t *testing.T) {
 			{"short read", IrpRead, make([]byte, 8), StatusInvalidParameter, le32(0)},
 			{"short write", IrpWrite, make([]byte, 8), StatusInvalidParameter, make([]byte, 5)},
 		} {
+			ph := newPortHarness(t, serial)
+			if tt.status == StatusInvalidParameter {
+				ph.open()
+			}
 			if status, out := ph.request(tt.major, tt.payload); status != tt.status || !bytes.Equal(out, tt.want) {
 				t.Errorf("serial %v, %s: status %#x, output %x; want %#x, %x", serial, tt.name, status, out, tt.status, tt.want)
 			}
@@ -134,13 +137,14 @@ func TestSerialModemLineErrors(t *testing.T) {
 }
 
 // TestHandlerClosesPorts checks that closing the handler closes an open
-// serial or parallel port: the far end sees the port hang up. A second
-// open must not leave the first handle open.
+// serial or parallel port even after a conflicting open attempt.
 func TestHandlerClosesPorts(t *testing.T) {
 	for _, serial := range []bool{true, false} {
 		ph := newPortHarness(t, serial)
 		ph.open()
-		ph.open()
+		if status, out := ph.request(IrpCreate, make([]byte, 32)); status != StatusSharingViolation || !bytes.Equal(out, make([]byte, 5)) {
+			t.Errorf("serial %v: second open returned %#x, %x", serial, status, out)
+		}
 		ph.h.Close()
 		if err := ph.master.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
 			t.Fatal(err)

@@ -80,7 +80,7 @@ func TestSerialWaitMaskRoundTrip(t *testing.T) {
 
 	h := NewHandler(sendFn, slog.New(slog.DiscardHandler), "PC")
 	dev := NewSerialDevice(1, "COM1", "/dev/null", slog.New(slog.DiscardHandler))
-	dev.fd = 0 // fake open fd for IOCTL dispatch
+	dev.fileID = 7 // fake open port for in-memory IOCTLs
 
 	// Build IOCTL payload for SET_WAIT_MASK
 	payload := make([]byte, 36)                    // OutputBufLen(4)+InputBufLen(4)+IoCtl(4)+Padding(20)+Input(4)
@@ -92,6 +92,7 @@ func TestSerialWaitMaskRoundTrip(t *testing.T) {
 
 	dev.HandleIRP(h, &IORequest{
 		DeviceID:     1,
+		FileID:       7,
 		CompletionID: 1,
 		MajorFn:      IrpDeviceControl,
 		Payload:      payload,
@@ -110,6 +111,7 @@ func TestSerialWaitMaskRoundTrip(t *testing.T) {
 
 	dev.HandleIRP(h, &IORequest{
 		DeviceID:     1,
+		FileID:       7,
 		CompletionID: 2,
 		MajorFn:      IrpDeviceControl,
 		Payload:      payload2,

@@ -49,6 +49,13 @@ func openPTY(t *testing.T) (*os.File, string) {
 	return master, fmt.Sprintf("/dev/pts/%d", n)
 }
 
+// handle returns the open port's handle, and false when it is closed.
+func (p *port) handle() (portHandle, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.current(), p.fd != invalidPortHandle
+}
+
 // portHarness is a handler with one redirected serial or parallel port
 // on the slave side of a pseudo-terminal. The test plays the far end on
 // the master side.
@@ -58,6 +65,7 @@ type portHarness struct {
 	dev     Device
 	master  *os.File
 	replies chan []byte
+	fileID  uint32
 	nextID  uint32
 }
 
@@ -78,7 +86,7 @@ func newPortHarness(t *testing.T, serial bool) *portHarness {
 		ph.h.AddParallel(testParallelID, "LPT1", path)
 		ph.dev = ph.h.devices[testParallelID]
 	}
-	t.Cleanup(func() { ph.request(IrpClose, nil) })
+	t.Cleanup(ph.h.Close)
 	return ph
 }
 
@@ -90,13 +98,17 @@ func (ph *portHarness) request(major uint32, payload []byte) (status uint32, out
 	ph.t.Helper()
 	ph.nextID++
 	id := ph.nextID
+	fileID := ph.fileID
+	if major == IrpCreate {
+		fileID = 0
+	}
 	go func() {
 		defer func() {
 			if v := recover(); v != nil {
 				ph.t.Errorf("request %d panicked: %v", major, v)
 			}
 		}()
-		ph.dev.HandleIRP(ph.h, &IORequest{DeviceID: ph.dev.ID(), CompletionID: id, MajorFn: major, Payload: payload})
+		ph.dev.HandleIRP(ph.h, &IORequest{DeviceID: ph.dev.ID(), FileID: fileID, CompletionID: id, MajorFn: major, Payload: payload})
 	}()
 	header := slices.Concat([]byte{0x72, 0x44, 0x43, 0x49}, le32(ph.dev.ID()), le32(id))
 	select {
@@ -111,12 +123,24 @@ func (ph *portHarness) request(major uint32, payload []byte) (status uint32, out
 	}
 }
 
-// open sends IRP_MJ_CREATE and fails unless the port opens.
+// portFileID checks the DR_PORT_CREATE_RSP and returns the ID to use
+// in subsequent requests.
+func portFileID(t *testing.T, status uint32, out []byte) uint32 {
+	t.Helper()
+	if status != StatusSuccess || len(out) != 5 || le32Value(out) == 0 {
+		t.Fatalf("open: status %#x, output %x", status, out)
+	}
+	if out[4] != 0 {
+		t.Errorf("CREATE Information = %d, want zero", out[4])
+	}
+	return le32Value(out)
+}
+
+// open sends IRP_MJ_CREATE and remembers the returned file ID.
 func (ph *portHarness) open() {
 	ph.t.Helper()
-	if status, out := ph.request(IrpCreate, make([]byte, 32)); status != StatusSuccess || !bytes.Equal(out, append(le32(ph.dev.ID()), FileOpened)) {
-		ph.t.Fatalf("open: status %#x, output %x", status, out)
-	}
+	status, out := ph.request(IrpCreate, make([]byte, 32))
+	ph.fileID = portFileID(ph.t, status, out)
 }
 
 // farEnd reads n bytes from the master side, waiting up to 5 seconds.
@@ -162,7 +186,6 @@ func TestPortIO(t *testing.T) {
 	for _, serial := range []bool{true, false} {
 		ph := newPortHarness(t, serial)
 		ph.open()
-		ph.open() // an open port opens again
 		if status, out := ph.request(IrpWrite, writeReq(0, []byte("hello"))); status != StatusSuccess || !bytes.Equal(out, append(le32(5), 0)) {
 			t.Errorf("serial %v: write: status %#x, output %x", serial, status, out)
 		}

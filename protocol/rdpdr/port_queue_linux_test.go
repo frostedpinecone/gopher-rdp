@@ -26,6 +26,7 @@ type queueHarness struct {
 	h       *Handler
 	master  *os.File
 	devID   uint32
+	fileID  uint32
 	nextID  uint32
 	buf     []byte // the message every dispatch reuses, as a reader reuses its buffer
 	mu      sync.Mutex
@@ -116,7 +117,11 @@ func (qh *queueHarness) keep(msg []byte) error {
 func (qh *queueHarness) dispatch(major uint32, payload []byte) uint32 {
 	qh.t.Helper()
 	qh.nextID++
-	qh.buf = append(qh.buf[:0], pdu(ComponentRDPDR, PakIDDeviceIORequest, le32(qh.devID), le32(qh.devID),
+	fileID := qh.fileID
+	if major == IrpCreate {
+		fileID = 0
+	}
+	qh.buf = append(qh.buf[:0], pdu(ComponentRDPDR, PakIDDeviceIORequest, le32(qh.devID), le32(fileID),
 		le32(qh.nextID), le32(major), le32(0), payload)...)
 	msg := qh.buf
 	returned := make(chan struct{})
@@ -170,7 +175,8 @@ func (qh *queueHarness) expect(what string, id, status uint32, out []byte) {
 // open opens the port and fails unless it opens.
 func (qh *queueHarness) open() {
 	qh.t.Helper()
-	qh.expect("open", qh.dispatch(IrpCreate, make([]byte, 32)), StatusSuccess, append(le32(qh.devID), FileOpened))
+	status, out := qh.await(qh.dispatch(IrpCreate, make([]byte, 32)))
+	qh.fileID = portFileID(qh.t, status, out)
 }
 
 // stall sends a write the far end does not take and returns its ID once

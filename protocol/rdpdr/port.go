@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"log/slog"
+	"math"
 	"os"
 	"slices"
 	"sync"
@@ -31,14 +32,15 @@ const maxPortReads = 64
 // port is a redirected serial or parallel port: its handle and the
 // requests both kinds of port answer alike.
 type port struct {
-	id   uint32
-	name string // e.g. "COM3" or "LPT1"
-	path string // e.g. "/dev/ttyUSB0" or "COM3"
-	log  *slog.Logger
-	life sync.Mutex // serializes open and close, including the wait for reads
-	mu   sync.Mutex
-	fd   uintptr  // platform handle, invalidPortHandle when closed
-	file *os.File // owns fd when set, so that reads and writes can wait with deadlines
+	id     uint32
+	name   string // e.g. "COM3" or "LPT1"
+	path   string // e.g. "/dev/ttyUSB0" or "COM3"
+	log    *slog.Logger
+	life   sync.Mutex // holds the open stable from ID check through dispatch
+	fileID uint32     // protected by life, zero when closed
+	mu     sync.Mutex
+	fd     uintptr  // platform handle, invalidPortHandle when closed
+	file   *os.File // owns fd when set, so that reads and writes can wait with deadlines
 
 	// The write queue, which one goroutine at a time runs in order.
 	writeCancels uint64        // how often the port closed or its writes were aborted, which retires the writes queued before
@@ -147,52 +149,108 @@ func (p *port) ID() uint32 { return p.id }
 // Name returns the device display name.
 func (p *port) Name() string { return p.name }
 
-// handle returns the open port's handle, and false when it is closed.
-func (p *port) handle() (portHandle, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.current(), p.fd != invalidPortHandle
-}
-
 // current returns the port's handle as it is now. Caller holds p.mu.
 func (p *port) current() portHandle {
 	return portHandle{fd: p.fd, file: p.file, stopRetry: p.stopRetry, readAborts: p.readAborts, writeCancels: p.writeCancels}
 }
 
-// create answers IRP_MJ_CREATE: it opens the port with open unless it is
-// open already, and returns the device ID as the file ID.
-func (p *port) create(h *Handler, req *IORequest, open func() (uintptr, error)) {
+// portOps supplies the operations specific to each kind of port.
+type portOps struct {
+	open    func() (uintptr, error)
+	read    func(portHandle, []byte) (int, uint32)
+	write   func(portHandle, []byte) (int, uint32)
+	control func(*Handler, *IORequest) // nil for a parallel port
+}
+
+// dispatch checks the port instance before queuing I/O or changing the
+// device. Close and reopen cannot intervene between the check and use.
+func (p *port) dispatch(h *Handler, req *IORequest, ops portOps) {
 	p.life.Lock()
 	defer p.life.Unlock()
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.fd == invalidPortHandle {
-		fd, err := open()
-		if err != nil {
-			p.log.LogAttrs(context.Background(), slog.LevelError, "port open failed",
-				slog.String("path", p.path), slog.Any("err", err))
-			replyZeroed(h, req, StatusUnsuccessful, lengthAndPadding)
+	if req.MajorFn == IrpCreate {
+		p.create(h, req, ops.open)
+		return
+	}
+	if p.fileID == 0 || p.fileID != req.FileID {
+		p.rejectFile(h, req)
+		return
+	}
+	switch req.MajorFn {
+	case IrpClose:
+		p.closePort(false)
+		replyZeroed(h, req, StatusSuccess, lengthAndPadding)
+	case IrpRead:
+		p.read(h, req, ops.read)
+	case IrpWrite:
+		p.write(h, req, ops.write)
+	case IrpDeviceControl:
+		if ops.control == nil {
+			replyZeroed(h, req, StatusSuccess, lengthField)
 			return
 		}
-		p.fd = fd
-		p.dropReads = false
-		p.log.LogAttrs(context.Background(), slog.LevelInfo, "port opened", slog.String("path", p.path))
+		ops.control(h, req)
+	default:
+		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusNotSupported, nil)
 	}
+}
+
+// rejectFile preserves the fixed reply fields even for an invalid ID.
+func (p *port) rejectFile(h *Handler, req *IORequest) {
+	status := StatusInvalidHandle
+	if p.fileID == 0 {
+		status = StatusInvalidDeviceRequest
+	}
+	switch req.MajorFn {
+	case IrpClose, IrpWrite:
+		replyZeroed(h, req, status, lengthAndPadding)
+	case IrpRead, IrpDeviceControl:
+		replyZeroed(h, req, status, lengthField)
+	default:
+		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusNotSupported, nil)
+	}
+}
+
+// create opens a port exclusively. MS-RDPESP 3.2.5.1.7 requires a unique
+// FileId for the instance and zero in Information. Never wrap to an old ID.
+func (p *port) create(h *Handler, req *IORequest, open func() (uintptr, error)) {
+	if p.fileID != 0 {
+		replyZeroed(h, req, StatusSharingViolation, lengthAndPadding)
+		return
+	}
+	id := h.portIDs.Add(1)
+	if id > math.MaxUint32 {
+		replyZeroed(h, req, StatusTooManyOpenedFiles, lengthAndPadding)
+		return
+	}
+	p.mu.Lock()
+	fd, err := open()
+	if err != nil {
+		p.mu.Unlock()
+		p.log.LogAttrs(context.Background(), slog.LevelError, "port open failed",
+			slog.String("path", p.path), slog.Any("err", err))
+		replyZeroed(h, req, StatusUnsuccessful, lengthAndPadding)
+		return
+	}
+	p.fd, p.fileID = fd, uint32(id)
+	p.dropReads = false
+	p.mu.Unlock()
+	p.log.LogAttrs(context.Background(), slog.LevelInfo, "port opened", slog.String("path", p.path))
 	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess,
-		append(binary.LittleEndian.AppendUint32(nil, p.id), FileOpened))
+		append(binary.LittleEndian.AppendUint32(nil, p.fileID), 0))
 }
 
 // Close shuts down the device without publishing pending read replies.
 func (p *port) Close() {
+	p.life.Lock()
+	defer p.life.Unlock()
 	p.closePort(true)
 }
 
 // closePort retires the open handle before waking its reader. An explicit
 // close answers pending reads with STATUS_CANCELLED before DR_CLOSE_RSP.
-// No worker may still be reading when the device can be opened again.
+// No worker may still be reading on reopen. Caller holds p.life.
 func (p *port) closePort(shutdown bool) {
-	p.life.Lock()
-	defer p.life.Unlock()
+	p.fileID = 0
 	p.mu.Lock()
 	fd, file, done := p.fd, p.file, p.readDone
 	p.fd, p.file = invalidPortHandle, nil
@@ -220,12 +278,6 @@ func (p *port) closePort(shutdown bool) {
 		return
 	}
 	p.log.LogAttrs(context.Background(), slog.LevelInfo, "port closed")
-}
-
-// close answers IRP_MJ_CLOSE; DR_CLOSE_RSP carries 5 bytes of padding.
-func (p *port) close(h *Handler, req *IORequest) {
-	p.closePort(false)
-	replyZeroed(h, req, StatusSuccess, lengthAndPadding)
 }
 
 // read answers IRP_MJ_READ: DR_READ_REQ's Length, Offset and 20 bytes of
@@ -261,10 +313,7 @@ type queuedRead struct {
 func (p *port) queueRead(r queuedRead) uint32 {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	switch {
-	case p.fd == invalidPortHandle:
-		return StatusInvalidDeviceRequest
-	case len(p.reads) >= maxPortReads || p.readBytes+r.length > maxReadSize:
+	if len(p.reads) >= maxPortReads || p.readBytes+r.length > maxReadSize {
 		return StatusInsufficientResources
 	}
 	r.readAborts = p.readAborts
@@ -340,16 +389,12 @@ func (p *port) write(h *Handler, req *IORequest, writeFn func(ph portHandle, dat
 
 // queueWrite queues w for the port's open handle, ahead of the waiting
 // writes when first is set, and starts a goroutine to run the queue
-// unless one is running. It returns StatusSuccess once w is queued,
-// StatusInvalidDeviceRequest when the port is closed, and
+// unless one is running. It returns StatusSuccess once w is queued and
 // StatusInsufficientResources when the queue is full.
 func (p *port) queueWrite(w queuedWrite, first bool) uint32 {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	switch {
-	case p.fd == invalidPortHandle:
-		return StatusInvalidDeviceRequest
-	case len(p.writes) >= maxQueuedWrites || p.queued > 0 && p.queued+len(w.data) > maxQueuedBytes:
+	if len(p.writes) >= maxQueuedWrites || p.queued > 0 && p.queued+len(w.data) > maxQueuedBytes {
 		p.log.LogAttrs(context.Background(), slog.LevelWarn, "port write queue full",
 			slog.Int("writes", len(p.writes)), slog.Int("bytes", p.queued))
 		return StatusInsufficientResources

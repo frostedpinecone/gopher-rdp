@@ -19,19 +19,5 @@ func (p *ParallelDevice) Type() uint32 { return DeviceTypeParallel }
 
 // HandleIRP dispatches an I/O request to the appropriate handler.
 func (p *ParallelDevice) HandleIRP(h *Handler, req *IORequest) {
-	switch req.MajorFn {
-	case IrpCreate:
-		p.create(h, req, p.openPort)
-	case IrpClose:
-		p.close(h, req)
-	case IrpRead:
-		p.read(h, req, readOnce)
-	case IrpWrite:
-		p.write(h, req, writeAll)
-	case IrpDeviceControl:
-		// No IOCTLs: success with no output.
-		replyZeroed(h, req, StatusSuccess, lengthField)
-	default:
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusNotSupported, nil)
-	}
+	p.dispatch(h, req, portOps{open: p.openPort, read: readOnce, write: writeAll})
 }
