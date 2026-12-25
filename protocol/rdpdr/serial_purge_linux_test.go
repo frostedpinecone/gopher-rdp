@@ -173,8 +173,14 @@ func TestSerialAbortBeforeStart(t *testing.T) {
 	}
 	old, _ := dev.handle()
 	check("before an abort", old, StatusSuccess, StatusSuccess)
+	if _, ok := dev.takeUnread(old, make([]byte, 1)); !ok {
+		t.Fatal("the current read could not take saved input")
+	}
 	qh.purge(serialPurgeRxAbort)
 	check("after a receive abort", old, StatusCancelled, StatusSuccess)
+	if _, ok := dev.takeUnread(old, make([]byte, 1)); ok {
+		t.Error("a read retired before it started could take saved input")
+	}
 	qh.purge(serialPurgeTxAbort)
 	check("after both aborts", old, StatusCancelled, StatusCancelled)
 	fresh, _ := dev.handle()

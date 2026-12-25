@@ -96,7 +96,6 @@ type SerialDevice struct {
 
 	reading sync.Mutex // held by the read that is using the port; taken before mu
 	sending sync.Mutex // held by the write that is using the port; taken before mu
-	unread  []byte     // bytes an aborted read had taken, for the next one; guarded by mu
 }
 
 // sysIoctl runs an ioctl request on fd with arg.
@@ -150,7 +149,7 @@ func (s *SerialDevice) openPort() (uintptr, error) {
 		return invalidPortHandle, err
 	}
 	resetTermios(fd)
-	s.file, s.unread = os.NewFile(uintptr(fd), s.path), nil
+	s.file = os.NewFile(uintptr(fd), s.path)
 	return uintptr(fd), nil
 }
 
@@ -197,9 +196,6 @@ func (s *SerialDevice) takeUnread(ph portHandle, buf []byte) (int, bool) {
 	defer s.mu.Unlock()
 	if ph.readAborts != s.readAborts {
 		return 0, false
-	}
-	if ph.file != s.file {
-		return 0, true // the port closed; reading the old file fails
 	}
 	n := copy(buf, s.unread)
 	s.unread = s.unread[n:]

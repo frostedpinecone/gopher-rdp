@@ -428,29 +428,32 @@ func TestPortWriteReopen(t *testing.T) {
 	}
 }
 
-// TestParallelBlockingFallback opens a parallel port on a device Go's
-// poller cannot wait on. Its descriptor is switched to blocking mode, so
-// that reads and writes wait for the device instead of failing, and a
-// write succeeds.
-func TestParallelBlockingFallback(t *testing.T) {
-	qh := newQueueHarness(t, false, os.DevNull)
-	qh.open()
-	dev, ok := qh.h.devices[testParallelID].(*ParallelDevice)
-	if !ok {
-		t.Fatal("the device is not a ParallelDevice")
+// TestParallelNonblocking checks that both polling and retrying use
+// non-blocking descriptors, so close can always interrupt a wait.
+func TestParallelNonblocking(t *testing.T) {
+	for _, path := range []string{"", os.DevNull} {
+		qh := newQueueHarness(t, false, path)
+		qh.open()
+		dev, ok := qh.h.devices[testParallelID].(*ParallelDevice)
+		if !ok {
+			t.Fatal("the device is not a ParallelDevice")
+		}
+		handle, ok := dev.handle()
+		if !ok || handle.file == nil {
+			t.Fatalf("the port has no file after opening: %+v", handle)
+		}
+		flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, handle.fd, syscall.F_GETFL, 0)
+		if errno != 0 {
+			t.Fatal(errno)
+		}
+		if flags&syscall.O_NONBLOCK == 0 {
+			t.Errorf("a read on %s could block indefinitely", handle.file.Name())
+		}
+		if (handle.stopRetry != nil) != (path == os.DevNull) {
+			t.Errorf("unexpected retry mode on %s", handle.file.Name())
+		}
+		qh.expect("write", qh.dispatch(IrpWrite, writeReq(0, []byte("x"))), StatusSuccess, written(1))
 	}
-	handle, ok := dev.handle()
-	if !ok || handle.file == nil {
-		t.Fatalf("the port has no file after opening: %+v", handle)
-	}
-	flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, handle.fd, syscall.F_GETFL, 0)
-	if errno != 0 {
-		t.Fatal(errno)
-	}
-	if flags&syscall.O_NONBLOCK != 0 {
-		t.Error("the descriptor of a device the poller cannot wait on stayed non-blocking")
-	}
-	qh.expect("write", qh.dispatch(IrpWrite, writeReq(0, []byte("x"))), StatusSuccess, written(1))
 }
 
 // TestPortWriteAllPartial writes more than a pipe takes before its write

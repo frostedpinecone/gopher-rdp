@@ -980,6 +980,12 @@
   can still use zero for 3389. Other out-of-range ports return an error.
 - Numeric USB selectors with both components zero now fail at startup.
   Use `auto` or `*` for automatic selection.
+- Closing a redirected serial or parallel port cancels pending reads
+  before acknowledging the close. Session shutdown drops their replies.
+  Each port accepts up to 64 outstanding reads requesting at most
+  16 MiB in total. Only the active read allocates a data buffer.
+  On Unix, parallel devices outside Go's poller now use interruptible
+  retries when a transfer would block.
 
 ## Inherited upstream history
 

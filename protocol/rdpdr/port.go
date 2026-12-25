@@ -6,10 +6,13 @@ package rdpdr
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"log/slog"
 	"os"
 	"slices"
 	"sync"
+	"syscall"
+	"time"
 )
 
 // Limits on the writes waiting for a port, past the one it is writing.
@@ -21,6 +24,10 @@ const (
 	maxQueuedBytes = 1 << 20
 )
 
+// maxPortReads counts the active read and those waiting behind it.
+// Together they can ask for at most one maximum-size read.
+const maxPortReads = 64
+
 // port is a redirected serial or parallel port: its handle and the
 // requests both kinds of port answer alike.
 type port struct {
@@ -28,6 +35,7 @@ type port struct {
 	name string // e.g. "COM3" or "LPT1"
 	path string // e.g. "/dev/ttyUSB0" or "COM3"
 	log  *slog.Logger
+	life sync.Mutex // serializes open and close, including the wait for reads
 	mu   sync.Mutex
 	fd   uintptr  // platform handle, invalidPortHandle when closed
 	file *os.File // owns fd when set, so that reads and writes can wait with deadlines
@@ -38,7 +46,13 @@ type port struct {
 	queued       int           // bytes the waiting writes hold
 	writing      bool          // a goroutine is running the queue
 
-	readAborts uint64 // how often the port's reads were aborted, which retires the reads started before
+	reads      []queuedRead  // oldest first, including the active read
+	readBytes  int           // total requested by reads
+	readDone   chan struct{} // closed when the read worker exits, nil when idle
+	dropReads  bool          // shutdown has no server to answer
+	readAborts uint64        // incremented by receive abort and close
+	unread     []byte        // serial input saved by a receive abort
+	stopRetry  chan struct{} // interrupts waits on a non-pollable parallel port
 }
 
 // portHandle is an open port's handle as a request found it.
@@ -46,6 +60,7 @@ type portHandle struct {
 	fd   uintptr
 	file *os.File // owns fd when set
 
+	stopRetry    <-chan struct{}
 	readAborts   uint64 // the port's readAborts then
 	writeCancels uint64 // the port's writeCancels then
 }
@@ -53,7 +68,7 @@ type portHandle struct {
 // read reads from the port, through its file when it has one.
 func (ph portHandle) read(buf []byte) (int, error) {
 	if ph.file != nil {
-		return ph.file.Read(buf)
+		return ph.transfer(buf, ph.file.Read)
 	}
 	return portRead(ph.fd, buf)
 }
@@ -61,9 +76,38 @@ func (ph portHandle) read(buf []byte) (int, error) {
 // write writes to the port, through its file when it has one.
 func (ph portHandle) write(data []byte) (int, error) {
 	if ph.file != nil {
-		return ph.file.Write(data)
+		return ph.transfer(data, ph.file.Write)
 	}
 	return portWrite(ph.fd, data)
+}
+
+// transfer waits between attempts on a non-blocking parallel port that
+// Go cannot poll. Leave partial transfers to the caller. Closing the
+// port interrupts the wait even if the device never becomes ready.
+func (ph portHandle) transfer(buf []byte, attempt func([]byte) (int, error)) (int, error) {
+	if ph.stopRetry == nil {
+		return attempt(buf)
+	}
+	for {
+		// Close may already have won, even when the timer was ready.
+		select {
+		case <-ph.stopRetry:
+			return 0, os.ErrClosed
+		default:
+		}
+		n, err := attempt(buf)
+		if !errors.Is(err, syscall.EAGAIN) {
+			return n, err
+		}
+		if n > 0 {
+			return n, nil
+		}
+		select {
+		case <-ph.stopRetry:
+			return 0, os.ErrClosed
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }
 
 // queuedWrite is a write waiting in a port's queue.
@@ -112,12 +156,14 @@ func (p *port) handle() (portHandle, bool) {
 
 // current returns the port's handle as it is now. Caller holds p.mu.
 func (p *port) current() portHandle {
-	return portHandle{fd: p.fd, file: p.file, readAborts: p.readAborts, writeCancels: p.writeCancels}
+	return portHandle{fd: p.fd, file: p.file, stopRetry: p.stopRetry, readAborts: p.readAborts, writeCancels: p.writeCancels}
 }
 
 // create answers IRP_MJ_CREATE: it opens the port with open unless it is
 // open already, and returns the device ID as the file ID.
 func (p *port) create(h *Handler, req *IORequest, open func() (uintptr, error)) {
+	p.life.Lock()
+	defer p.life.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.fd == invalidPortHandle {
@@ -129,25 +175,40 @@ func (p *port) create(h *Handler, req *IORequest, open func() (uintptr, error)) 
 			return
 		}
 		p.fd = fd
+		p.dropReads = false
 		p.log.LogAttrs(context.Background(), slog.LevelInfo, "port opened", slog.String("path", p.path))
 	}
 	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess,
 		append(binary.LittleEndian.AppendUint32(nil, p.id), FileOpened))
 }
 
-// Close closes the port's handle if it is open, logging a failure. The
-// write in progress fails or stops short, and the waiting ones are
-// answered with STATUS_CANCELLED without reaching the port.
+// Close shuts down the device without publishing pending read replies.
 func (p *port) Close() {
+	p.closePort(true)
+}
+
+// closePort retires the open handle before waking its reader. An explicit
+// close answers pending reads with STATUS_CANCELLED before DR_CLOSE_RSP.
+// No worker may still be reading when the device can be opened again.
+func (p *port) closePort(shutdown bool) {
+	p.life.Lock()
+	defer p.life.Unlock()
 	p.mu.Lock()
-	fd, file := p.fd, p.file
+	fd, file, done := p.fd, p.file, p.readDone
 	p.fd, p.file = invalidPortHandle, nil
+	p.dropReads = shutdown
+	p.readAborts++
+	p.unread = nil
+	if p.stopRetry != nil {
+		close(p.stopRetry)
+		p.stopRetry = nil
+	}
 	p.writeCancels++
 	p.mu.Unlock()
 	if fd == invalidPortHandle {
 		return
 	}
-	cancelPortIO(fd)
+	cancelPortIO(fd, file, done)
 	var err error
 	if file != nil {
 		err = file.Close()
@@ -163,16 +224,13 @@ func (p *port) Close() {
 
 // close answers IRP_MJ_CLOSE; DR_CLOSE_RSP carries 5 bytes of padding.
 func (p *port) close(h *Handler, req *IORequest) {
-	p.Close()
+	p.closePort(false)
 	replyZeroed(h, req, StatusSuccess, lengthAndPadding)
 }
 
 // read answers IRP_MJ_READ: DR_READ_REQ's Length, Offset and 20 bytes of
-// padding (MS-RDPEFS 2.2.1.4.3); a port ignores the offset. Reads of more
-// than maxReadSize are refused before a buffer is reserved. readFn reads
-// into the buffer and returns the bytes read and the completion status;
-// the read runs in a goroutine, since a port can wait for data
-// indefinitely.
+// padding (MS-RDPEFS 2.2.1.4.3). Only the read at the front of the
+// queue allocates a buffer. No read keeps the request's borrowed payload.
 func (p *port) read(h *Handler, req *IORequest, readFn func(ph portHandle, buf []byte) (int, uint32)) {
 	if len(req.Payload) < 32 {
 		replyZeroed(h, req, StatusInvalidParameter, lengthField)
@@ -183,21 +241,82 @@ func (p *port) read(h *Handler, req *IORequest, readFn func(ph portHandle, buf [
 		replyZeroed(h, req, StatusInvalidParameter, lengthField)
 		return
 	}
-	ph, ok := p.handle()
-	if !ok {
-		replyZeroed(h, req, StatusInvalidDeviceRequest, lengthField)
-		return
+	r := queuedRead{h: h, deviceID: req.DeviceID, completion: req.CompletionID, length: int(length), read: readFn}
+	if status := p.queueRead(r); status != StatusSuccess {
+		replyZeroed(h, req, status, lengthField)
 	}
-	go func() {
-		buf := make([]byte, 4+int(length))
-		n, status := readFn(ph, buf[4:])
-		if status != StatusSuccess && status != StatusTimeout {
-			replyZeroed(h, req, status, lengthField)
+}
+
+// queuedRead reserves a place in the port's input stream.
+type queuedRead struct {
+	h          *Handler
+	deviceID   uint32
+	completion uint32
+	length     int
+	readAborts uint64
+	read       func(portHandle, []byte) (int, uint32)
+}
+
+// queueRead charges both limits before starting any work.
+func (p *port) queueRead(r queuedRead) uint32 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case p.fd == invalidPortHandle:
+		return StatusInvalidDeviceRequest
+	case len(p.reads) >= maxPortReads || p.readBytes+r.length > maxReadSize:
+		return StatusInsufficientResources
+	}
+	r.readAborts = p.readAborts
+	p.reads = append(p.reads, r)
+	p.readBytes += r.length
+	if p.readDone == nil {
+		p.readDone = make(chan struct{})
+		go p.runReads()
+	}
+	return StatusSuccess
+}
+
+// runReads takes reads in order. A receive abort or close retires the
+// waiting reads without touching the device or allocating their buffers.
+func (p *port) runReads() {
+	for {
+		p.mu.Lock()
+		if len(p.reads) == 0 {
+			close(p.readDone)
+			p.readDone = nil
+			p.mu.Unlock()
 			return
 		}
-		binary.LittleEndian.PutUint32(buf[0:4], length32(buf[4:4+n]))
-		h.sendIOCompletion(req.DeviceID, req.CompletionID, status, buf[:4+n])
-	}()
+		r, ph := p.reads[0], p.current()
+		p.mu.Unlock()
+
+		var buf []byte
+		n, status := 0, StatusCancelled
+		if r.readAborts == ph.readAborts {
+			buf = make([]byte, lengthField+r.length)
+			n, status = r.read(ph, buf[lengthField:])
+		}
+
+		p.mu.Lock()
+		p.reads[0] = queuedRead{}
+		p.reads = p.reads[1:]
+		p.readBytes -= r.length
+		drop := p.dropReads
+		if p.fd == invalidPortHandle {
+			status = StatusCancelled
+		}
+		p.mu.Unlock()
+		if drop {
+			continue
+		}
+		if status != StatusSuccess && status != StatusTimeout {
+			r.h.sendIOCompletion(r.deviceID, r.completion, status, make([]byte, lengthField))
+			continue
+		}
+		binary.LittleEndian.PutUint32(buf, length32(buf[lengthField:lengthField+n]))
+		r.h.sendIOCompletion(r.deviceID, r.completion, status, buf[:lengthField+n])
+	}
 }
 
 // write answers IRP_MJ_WRITE: DR_WRITE_REQ's Length, Offset, 20 bytes of

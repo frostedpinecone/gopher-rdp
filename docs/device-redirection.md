@@ -134,9 +134,16 @@ parallel LPT1:/dev/lp0
 smartcard
 ```
 
-A remote program can cancel its serial reads and writes without losing
-data: bytes that have arrived stay for its next read. They are discarded
-only when it asks for that.
+Each serial or parallel port handles reads in order. Up to 64 reads
+can be outstanding, including the active read, requesting at most
+16 MiB in total. The client refuses requests beyond either limit
+with `STATUS_INSUFFICIENT_RESOURCES`. The program can retry once
+a read completes.
+
+A remote program can abort its serial reads and writes while keeping
+the port open. Received bytes stay available unless it also asks to
+discard them. Closing a port cancels pending reads and discards any
+partial input the client held for that open port.
 
 On Linux and macOS, the smartcard backend uses pcsc-lite. The default
 socket is `/var/run/pcscd/pcscd.comm`. Supply another socket with

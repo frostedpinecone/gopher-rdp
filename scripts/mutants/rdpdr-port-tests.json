@@ -12,8 +12,8 @@
     "file": "protocol/rdpdr/port.go",
     "package": "./protocol/rdpdr",
     "run": "^TestPortErrorReplies$",
-    "old": "replyZeroed(h, req, StatusInvalidDeviceRequest, lengthField)",
-    "new": "replyZeroed(h, req, StatusInvalidDeviceRequest, 0)"
+    "old": "replyZeroed(h, req, status, lengthField)",
+    "new": "replyZeroed(h, req, status, 0)"
   },
   {
     "name": "Send a failed port write without its padding",
@@ -427,17 +427,17 @@
     "name": "Open every parallel port in blocking mode",
     "file": "protocol/rdpdr/parallel_unix.go",
     "package": "./protocol/rdpdr",
-    "run": "^TestPortWriteStall$",
+    "run": "^TestParallelNonblocking$",
     "old": "\tf := os.NewFile(uintptr(fd), p.path)\n",
     "new": "\t_ = syscall.SetNonblock(fd, false)\n\tf := os.NewFile(uintptr(fd), p.path)\n"
   },
   {
-    "name": "Leave a parallel port the poller refuses non-blocking",
+    "name": "Switch a non-pollable parallel port to blocking mode",
     "file": "protocol/rdpdr/parallel_unix.go",
     "package": "./protocol/rdpdr",
-    "run": "^TestParallelBlockingFallback$",
-    "old": "syscall.SetNonblock(fd, false)",
-    "new": "syscall.SetNonblock(fd, true)"
+    "run": "^TestParallelNonblocking$",
+    "old": "p.stopRetry = make(chan struct{})",
+    "new": "_ = syscall.SetNonblock(fd, false)"
   },
   {
     "name": "Discard received data on a receive abort",
@@ -483,7 +483,7 @@
     "name": "Leave a read's deadline alone on an abort",
     "file": "protocol/rdpdr/serial_unix.go",
     "package": "./protocol/rdpdr",
-    "run": "^TestSerialAbortEndsReads$",
+    "run": "^TestSerialAbortReturnsPartialInput$/^full_read$",
     "old": "\t\terr := s.file.SetReadDeadline(aborted)\n",
     "new": "\t\tvar err error\n"
   },
@@ -499,7 +499,7 @@
     "name": "Let a retired read take what an aborted one left",
     "file": "protocol/rdpdr/serial_unix.go",
     "package": "./protocol/rdpdr",
-    "run": "^TestSerialAbortReturnsPartialInput$/^short_read$",
+    "run": "^TestSerialAbortBeforeStart$",
     "old": "\tif ph.readAborts != s.readAborts {\n\t\treturn 0, false",
     "new": "\tif false && ph.readAborts != s.readAborts {\n\t\treturn 0, false"
   },
@@ -545,11 +545,11 @@
   },
   {
     "name": "Keep an aborted read's bytes for the next open",
-    "file": "protocol/rdpdr/serial_unix.go",
+    "file": "protocol/rdpdr/port.go",
     "package": "./protocol/rdpdr",
     "run": "^TestSerialAbortReopen$",
-    "old": "s.file, s.unread = os.NewFile(uintptr(fd), s.path), nil",
-    "new": "s.file = os.NewFile(uintptr(fd), s.path)"
+    "old": "\tp.unread = nil\n",
+    "new": ""
   },
   {
     "name": "Clear before the aborted read has stopped",
@@ -662,5 +662,109 @@
     "run": "^TestPortIO$",
     "old": "data: slices.Clone(data), write: writeFn}",
     "new": "data: slices.Clone(req.Payload[32:]), write: func(ph portHandle, b []byte) (int, uint32) {\n\t\tn, status := writeFn(ph, b)\n\t\treturn min(n, len(data)), status\n\t}}"
+  },
+  {
+    "name": "Accept a sixty-fifth outstanding read",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortReadLimits$/^serial$/^count$",
+    "old": "len(p.reads) >= maxPortReads",
+    "new": "len(p.reads) > maxPortReads"
+  },
+  {
+    "name": "Allow one byte beyond the total read budget",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortReadLimits$/^serial$/^bytes$",
+    "old": "p.readBytes+r.length > maxReadSize",
+    "new": "p.readBytes+r.length > maxReadSize+1"
+  },
+  {
+    "name": "Charge the last byte of the read budget twice",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortReadLimits$/^serial$/^bytes$",
+    "old": "p.readBytes+r.length > maxReadSize",
+    "new": "p.readBytes+r.length >= maxReadSize"
+  },
+  {
+    "name": "Keep charging bytes after a read completes",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortReadLimits$/^serial$/^bytes$",
+    "old": "p.readBytes -= r.length",
+    "new": "p.readBytes -= 0"
+  },
+  {
+    "name": "Allocate a read buffer before the request reaches the device",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortReadLimits$/^serial$/^bytes$",
+    "old": "p.reads = append(p.reads, r)",
+    "new": "_ = make([]byte, r.length)\n\tp.reads = append(p.reads, r)"
+  },
+  {
+    "name": "Let an active read succeed on port close",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortReadJoin$",
+    "old": "if p.fd == invalidPortHandle {\n\t\t\tstatus = StatusCancelled",
+    "new": "if false && p.fd == invalidPortHandle {\n\t\t\tstatus = StatusCancelled"
+  },
+  {
+    "name": "Publish pending read replies during handler shutdown",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortReadJoin$",
+    "old": "drop := p.dropReads",
+    "new": "drop := false"
+  },
+  {
+    "name": "Perform a read already retired by close",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortReadJoin$",
+    "old": "if r.readAborts == ph.readAborts {",
+    "new": "if true {"
+  },
+  {
+    "name": "Release the file before the active read returns",
+    "file": "protocol/rdpdr/port_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortReadJoin$",
+    "old": "\t\t<-done\n",
+    "new": ""
+  },
+  {
+    "name": "Fail a parallel transfer on the first would-block result",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortRetry$",
+    "old": "if !errors.Is(err, syscall.EAGAIN) {",
+    "new": "if true || !errors.Is(err, syscall.EAGAIN) {"
+  },
+  {
+    "name": "Retry a partial transfer from the beginning",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortRetry$",
+    "old": "if n > 0 {\n\t\t\treturn n, nil",
+    "new": "if false && n > 0 {\n\t\t\treturn n, nil"
+  },
+  {
+    "name": "Attempt I/O on a retired parallel port",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortRetry$",
+    "old": "case <-ph.stopRetry:\n\t\t\treturn 0, os.ErrClosed\n\t\tdefault:",
+    "new": "case <-ph.stopRetry:\n\t\tdefault:"
+  },
+  {
+    "name": "Sleep through close before checking the retry timer",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortRetry$",
+    "old": "case <-ph.stopRetry:\n\t\t\treturn 0, os.ErrClosed\n\t\tcase <-time.After",
+    "new": "case <-time.After"
   }
 ]

@@ -21,22 +21,18 @@ Smartcard redirection has been checked against pcscd 2.5.5 without a
 reader. It has not been tried with a card in a session, and the WinSCard
 backend has only been compiled.
 
-Serial and parallel ports are tested on Linux. On macOS a serial port's
-settings use Linux system calls, so changing its speed, line control or
-flow control is expected to fail there, while reading and writing work;
-this has not been tried on macOS. A serial port follows the read and
-write timeouts the server sets: on Linux the client times reads and
-writes itself, with the same code on macOS, not tried there; on Windows
-it hands them to the serial driver, which has only been compiled. A
-port's writes wait in a queue of their own, so a device that stops
-taking data holds up only that port, and closing the port ends the
-write in progress. When a remote program cancels its serial reads or
-writes, the client ends them and keeps the received data unless it is
-also told to discard it. On Windows, the serial driver does this, which
-has only been compiled. A parallel device that Go's poller cannot wait on
-keeps a write that has started until the device takes the data or fails
-it. On Windows, closing a port cancels its pending I/O first, which has
-only been compiled.
+Serial and parallel ports are tested on Linux. Each port has separate
+[read and write queues](device-redirection.md#ports-and-smartcards).
+Close interrupts pending reads and waits for the reader to stop before
+releasing the handle. On Unix, if Go cannot poll a parallel device,
+the client retries non-blocking transfers that would otherwise wait.
+
+On Linux the client applies serial timeouts and handles receive and
+transmit aborts. The same code builds for macOS but has not been tested
+there. The serial settings use Linux system calls, so changing speed,
+line control or flow control is expected to fail on macOS. Windows uses
+the serial driver for timeouts and aborts and requests cancellation of
+pending I/O on close. These Windows paths have only been compiled.
 
 ## Viewer capabilities
 

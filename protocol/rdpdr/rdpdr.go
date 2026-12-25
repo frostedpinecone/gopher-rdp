@@ -154,11 +154,11 @@ const (
 // NTSTATUS codes for requests that wait in the client.
 const (
 	// StatusCancelled answers a port's reads and writes that an abort
-	// ended, a write queued before its port closed, and a lock request
+	// ended, pending reads and queued writes on close, and a lock request
 	// whose file closed while it waited.
 	StatusCancelled uint32 = 0xC0000120
-	// StatusInsufficientResources answers a write its port's queue has
-	// no room for, and a lock request past a drive's limits.
+	// StatusInsufficientResources answers a read or write past a port's
+	// limits and a lock request past a drive's limits.
 	StatusInsufficientResources uint32 = 0xC000009A
 )
 

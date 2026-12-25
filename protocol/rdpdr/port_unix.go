@@ -2,7 +2,10 @@
 
 package rdpdr
 
-import "syscall"
+import (
+	"os"
+	"syscall"
+)
 
 // portClose closes a port's file descriptor.
 func portClose(fd uintptr) error { return syscall.Close(int(fd)) }
@@ -13,6 +16,11 @@ func portRead(fd uintptr, buf []byte) (int, error) { return syscall.Read(int(fd)
 // portWrite writes to a port's file descriptor.
 func portWrite(fd uintptr, data []byte) (int, error) { return syscall.Write(int(fd), data) }
 
-// cancelPortIO does nothing: closing a port's file stops the reads and
-// writes waiting in Go's poller.
-func cancelPortIO(uintptr) {}
+// cancelPortIO wakes a read in Go's poller before releasing the file.
+// A port without deadline support has already stopped its retry loop.
+func cancelPortIO(_ uintptr, file *os.File, done <-chan struct{}) {
+	if done != nil {
+		_ = file.SetReadDeadline(aborted)
+		<-done
+	}
+}

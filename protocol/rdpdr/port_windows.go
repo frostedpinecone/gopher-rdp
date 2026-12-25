@@ -3,8 +3,10 @@
 package rdpdr
 
 import (
+	"os"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // portClose closes a port's handle.
@@ -24,10 +26,22 @@ func portWrite(fd uintptr, data []byte) (int, error) {
 	return int(n), err
 }
 
-// cancelPortIO asks Windows to cancel the reads and writes pending on a
-// port's handle before it closes, so that a write the device no longer
-// accepts ends. It is best effort: there may be nothing to cancel.
-func cancelPortIO(fd uintptr) { _ = syscall.CancelIoEx(syscall.Handle(fd), nil) }
+// cancelPortIO cancels pending I/O and waits for the reader. A read
+// already taken off the queue can enter ReadFile just after CancelIoEx,
+// so repeat the cancellation until the worker has retired.
+func cancelPortIO(fd uintptr, _ *os.File, done <-chan struct{}) {
+	for {
+		_ = syscall.CancelIoEx(syscall.Handle(fd), nil)
+		if done == nil {
+			return
+		}
+		select {
+		case <-done:
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
 
 // openDevice opens a port device for reading and writing, as \\.\path
 // unless the path already has that prefix.
