@@ -838,5 +838,13 @@
     "run": "^TestPortFileID$",
     "old": "if p.fileID == 0 || p.fileID != req.FileID {",
     "new": "if p.fileID == 0 || req.MajorFn != IrpClose && p.fileID != req.FileID {"
+  },
+  {
+    "name": "Leave two stop bits set on serial reset and reopen",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialRawMode$",
+    "old": "setLineControl(t, 0, 0, 8)",
+    "new": "t.Cflag = t.Cflag&^(syscall.CSIZE|syscall.PARENB) | syscall.CS8"
   }
 ]

@@ -989,6 +989,8 @@
 - Each redirected serial or parallel port now allows one open at a time.
   Requests from an earlier open can no longer read, write, change settings
   or close a reopened port.
+- On Linux, resetting or reopening a serial port now restores one stop
+  bit even if the previous configuration used two.
 
 ## Inherited upstream history
 

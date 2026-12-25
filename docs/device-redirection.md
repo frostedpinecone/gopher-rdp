@@ -150,6 +150,11 @@ the port open. Received bytes stay available unless it also asks to
 discard them. Closing a port cancels pending reads and discards any
 partial input the client held for that open port.
 
+On Linux, opening or resetting a serial port requests raw mode at
+9600 baud with eight data bits, no parity and one stop bit (8N1).
+If your device needs a different line format, set it again after
+opening or resetting the port.
+
 On Linux and macOS, the smartcard backend uses pcsc-lite. The default
 socket is `/var/run/pcscd/pcscd.comm`. Supply another socket with
 `smartcard /custom/path/pcscd.comm`. On Windows the backend uses WinSCard.

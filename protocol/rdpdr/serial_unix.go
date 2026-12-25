@@ -324,8 +324,8 @@ func resetTermios(fd int) {
 			syscall.INLCR | syscall.IGNCR | syscall.ICRNL | syscall.IXON
 		t.Oflag &^= syscall.OPOST
 		t.Lflag &^= syscall.ECHO | syscall.ECHONL | syscall.ICANON | syscall.ISIG | syscall.IEXTEN
-		t.Cflag &^= syscall.CSIZE | syscall.PARENB
-		t.Cflag |= syscall.CS8 | syscall.CLOCAL | syscall.CREAD
+		setLineControl(t, 0, 0, 8)
+		t.Cflag |= syscall.CLOCAL | syscall.CREAD
 		setTermiosSpeed(t, b9600)
 		t.Cc[syscall.VMIN] = 1
 		t.Cc[syscall.VTIME] = 0

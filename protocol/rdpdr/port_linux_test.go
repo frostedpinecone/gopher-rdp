@@ -217,27 +217,59 @@ func TestPortIO(t *testing.T) {
 	}
 }
 
-// TestSerialRawMode checks that opening a serial port sets raw mode:
-// no echo, no line editing, no signals and no translation of input or
-// output, reading at least one byte.
-func TestSerialRawMode(t *testing.T) {
-	ph := newPortHarness(t, true)
-	ph.open()
+// termios reads the kernel settings on the currently open serial port.
+func (ph *portHarness) termios() syscall.Termios {
+	ph.t.Helper()
 	dev, ok := ph.dev.(*SerialDevice)
 	if !ok {
-		t.Fatal("the device is not a SerialDevice")
+		ph.t.Fatal("the device is not a SerialDevice")
 	}
 	handle, ok := dev.handle()
 	if !ok {
-		t.Fatal("the port is not open")
+		ph.t.Fatal("the port is not open")
 	}
 	var tio syscall.Termios
 	if err := tcgetattr(int(handle.fd), &tio); err != nil {
-		t.Fatal(err)
+		ph.t.Fatal(err)
 	}
-	if tio.Lflag&(syscall.ECHO|syscall.ICANON|syscall.ISIG|syscall.IEXTEN) != 0 || tio.Oflag&syscall.OPOST != 0 ||
-		tio.Iflag&(syscall.ICRNL|syscall.IXON) != 0 || tio.Cc[syscall.VMIN] != 1 || tio.Cc[syscall.VTIME] != 0 {
-		t.Errorf("termios after open: %+v", tio)
+	return tio
+}
+
+// TestSerialRawMode checks that reset and reopen both restore raw 9600
+// 8N1 even when a previous user of the terminal selected two stop bits.
+func TestSerialRawMode(t *testing.T) {
+	for _, action := range []string{"reset", "reopen"} {
+		t.Run(action, func(t *testing.T) {
+			ph := newPortHarness(t, true)
+			ph.open()
+			if status, _ := ph.request(IrpDeviceControl, ioctlReq(ioctlSerialSetBaudRate, le32(19200))); status != StatusSuccess {
+				t.Fatalf("set baud rate: %#x", status)
+			}
+			if status, _ := ph.request(IrpDeviceControl, ioctlReq(ioctlSerialSetLineControl, []byte{2, 0, 8})); status != StatusSuccess {
+				t.Fatalf("set line control: %#x", status)
+			}
+			if tio := ph.termios(); tio.Cflag&(cbaud|lineBits) != syscall.B19200|syscall.CS8|syscall.CSTOPB {
+				t.Fatalf("expected 19200 8N2 before %s, c_cflag = %#x", action, tio.Cflag)
+			}
+			if action == "reset" {
+				if status, _ := ph.request(IrpDeviceControl, ioctlReq(ioctlSerialResetDevice, nil)); status != StatusSuccess {
+					t.Fatalf("reset: %#x", status)
+				}
+			} else {
+				if status, _ := ph.request(IrpClose, nil); status != StatusSuccess {
+					t.Fatalf("close: %#x", status)
+				}
+				ph.open()
+			}
+			tio := ph.termios()
+			if tio.Cflag&(cbaud|lineBits) != syscall.B9600|syscall.CS8 {
+				t.Errorf("expected 9600 8N1 after %s, c_cflag = %#x", action, tio.Cflag)
+			}
+			if tio.Lflag&(syscall.ECHO|syscall.ICANON|syscall.ISIG|syscall.IEXTEN) != 0 || tio.Oflag&syscall.OPOST != 0 ||
+				tio.Iflag&(syscall.ICRNL|syscall.IXON) != 0 || tio.Cc[syscall.VMIN] != 1 || tio.Cc[syscall.VTIME] != 0 {
+				t.Errorf("termios after %s: %+v", action, tio)
+			}
+		})
 	}
 }
 
