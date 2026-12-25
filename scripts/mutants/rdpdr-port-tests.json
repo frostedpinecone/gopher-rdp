@@ -654,5 +654,13 @@
     "run": "^TestPortIncompleteWrites$",
     "old": "\tif int64(length) > int64(len(data)) {\n\t\treturn nil, false\n\t}",
     "new": "\tif int64(length) > int64(len(data)) {\n\t\treturn data, true\n\t}"
+  },
+  {
+    "name": "Write surplus port data but report only the requested count",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestPortIO$",
+    "old": "data: slices.Clone(data), write: writeFn}",
+    "new": "data: slices.Clone(req.Payload[32:]), write: func(ph portHandle, b []byte) (int, uint32) {\n\t\tn, status := writeFn(ph, b)\n\t\treturn min(n, len(data)), status\n\t}}"
   }
 ]

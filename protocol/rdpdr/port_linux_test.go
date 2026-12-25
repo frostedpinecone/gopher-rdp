@@ -174,8 +174,12 @@ func TestPortIO(t *testing.T) {
 		if status, out := ph.request(IrpWrite, short); status != StatusSuccess || !bytes.Equal(out, append(le32(2), 0)) {
 			t.Errorf("serial %v: short write: status %#x, output %x", serial, status, out)
 		}
-		if got := ph.farEnd(2); string(got) != "xy" {
-			t.Errorf("serial %v: far end got %q", serial, got)
+		// A marker exposes a surplus byte even if the count was right.
+		if status, out := ph.request(IrpWrite, writeReq(0, []byte("!"))); status != StatusSuccess || !bytes.Equal(out, written(1)) {
+			t.Fatalf("serial %v: marker: status %#x, output %x", serial, status, out)
+		}
+		if got := ph.farEnd(3); string(got) != "xy!" {
+			t.Errorf("serial %v: far end got %q, want xy!", serial, got)
 		}
 		// The newline ends the line for a port left in canonical mode.
 		if _, err := ph.master.Write([]byte("abc\n")); err != nil {
