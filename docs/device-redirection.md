@@ -7,12 +7,39 @@ client supports it.
 
 ## Clipboard and files
 
-Text and bitmap clipboard sharing is enabled by default. Keep
-`no-clipboard true` to disable it. Bitmaps travel only through the
-single-window desktop viewer; the browser and multi-monitor viewers share
-text. On Linux the desktop viewer uses `wl-copy` and `wl-paste` under
-Wayland, both from wl-clipboard, and otherwise `xclip` or `xsel`; it logs
-a warning when it finds none. For local files, share an existing
+Clipboard sharing is enabled by default. Set `no-clipboard true` to
+disable it, including file drops. All viewers share text. The single-window
+desktop viewer also shares bitmaps. On Linux the desktop viewer uses
+`wl-copy` and `wl-paste` under Wayland, both from wl-clipboard, and
+otherwise `xclip` or `xsel`. It logs a warning when it finds none.
+
+### Send selected files
+
+1. Drag up to 32 regular files from one local folder onto the single
+   desktop window. Leave folders and symbolic links out of the selection.
+2. Check the remote computer and file names. Choose **Next** to review
+   more names. **Cancel** or Escape leaves the clipboard alone.
+3. Choose **Share** only if you trust the remote computer. It can read
+   the files immediately, even before you paste. The offer contains
+   the names without their local paths.
+4. Open the destination folder on the remote desktop and press Ctrl+V.
+   The viewer lets you choose where to paste after the drop.
+
+The server must support clipboard file streaming. A new copy on the
+shared clipboard, disabling sharing or losing the connection ends the
+offer. Drop the files again after reconnecting. Keep them unchanged until
+the copy finishes. Copying files in a local file manager with Ctrl+C and
+transferring files back from the session are outside this workflow.
+
+Library callers can enable `Options.Clipboard` and `Options.ClipboardFiles`,
+pass explicitly selected absolute paths to [PrepareClipboardFiles](../clipboard.go),
+and show the destination and [FileOffer.Names](../protocol/cliprdr/files.go)
+before calling `Share`. Its success means the server accepted the offer.
+It may still decline a paste or lack a working file mount.
+
+### Share a folder
+
+For ongoing access or a server without file streaming, you can share a
 directory under a drive name. The remote desktop can read the contents
 of this example share.
 

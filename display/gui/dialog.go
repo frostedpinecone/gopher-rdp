@@ -340,6 +340,7 @@ func (d *sessionDialog) mouseUp(i int, ok bool) dialogAction {
 type dialogContent struct {
 	title      string
 	body       []string
+	verbatim   []string // file names and destinations must never be shortened
 	detail     string
 	buttons    []string
 	focus      int
@@ -468,6 +469,16 @@ func layoutDialog(c *dialogContent, faces formFaces, size image.Point, scale flo
 		for _, line := range wrapText(p, faces.text, inner) {
 			add(line, faces.text, formText)
 		}
+	}
+	for _, row := range c.verbatim {
+		top += l.px(4)
+		fits := func(s string) bool { return font.MeasureString(faces.text, s).Round() <= inner }
+		for row != "" && !fits(row) {
+			part := fitPrefix(row, fits)
+			add(part, faces.text, formText)
+			row = row[len(part):]
+		}
+		add(row, faces.text, formText)
 	}
 	if c.detail != "" {
 		top += l.px(8)
@@ -629,6 +640,13 @@ func (v *dialogView) render(c *dialogContent, size image.Point, scale float64) e
 		v.faces, v.scale = faces, scale
 	}
 	v.layout = layoutDialog(c, v.faces, size, scale)
+	if len(c.verbatim) > 0 && !v.layout.panel.In(image.Rectangle{Max: size}) {
+		// An approval dialog must show the entire selection before it
+		// offers any buttons. Cache the hint until the window changes.
+		c = &dialogContent{title: "Enlarge the window", mark: formAccent, focus: -1, pressed: -1,
+			body: []string{"Make room for all file names or press Escape to cancel."}}
+		v.layout = layoutDialog(c, v.faces, size, scale)
+	}
 	canvas := image.NewRGBA(image.Rectangle{Max: v.layout.panel.Size()})
 	renderDialog(canvas, c, &v.layout, v.faces.text)
 	if v.image != nil {

@@ -92,7 +92,13 @@ before running the client on a shared host.
 ## Local resources
 
 Clipboard redirection is enabled by default. Use `-no-clipboard` to opt
-out. Start with read-only directory shares and add only the devices you
+out. In the single desktop window, check the destination and every
+file name before choosing **Share**. The remote computer can read
+[the selected files](device-redirection.md#send-selected-files) immediately.
+Closing the connection ends access through the offer. Copies already
+made on the remote computer remain there.
+
+Start with read-only directory shares and add only the devices you
 intend to make available to the remote computer. Check the entire profile
 for repeated device entries. See [device redirection](device-redirection.md)
 for the difference between browser capture and raw device access.

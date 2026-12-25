@@ -2,7 +2,8 @@
 // Clipboard Virtual Channel Extension) for bidirectional clipboard
 // support over the "cliprdr" static virtual channel.
 //
-// Supports CF_UNICODETEXT (format ID 13) and CF_DIB (format ID 8).
+// Supports CF_UNICODETEXT (format ID 13), CF_DIB (format ID 8) and
+// optional local file offers over the file stream protocol.
 package cliprdr
 
 import (
@@ -24,15 +25,17 @@ var ErrClosed = errors.New("cliprdr: handler closed")
 
 // PDU message types (MS-RDPECLIP 2.2.1).
 const (
-	CBMonitorReady       uint16 = 0x0001
-	CBFormatList         uint16 = 0x0002
-	CBFormatListResponse uint16 = 0x0003
-	CBFormatDataRequest  uint16 = 0x0004
-	CBFormatDataResponse uint16 = 0x0005
-	CBTempDirectory      uint16 = 0x0006
-	CBClipCaps           uint16 = 0x0007
-	CBLockClipData       uint16 = 0x000A
-	CBUnlockClipData     uint16 = 0x000B
+	CBMonitorReady         uint16 = 0x0001
+	CBFormatList           uint16 = 0x0002
+	CBFormatListResponse   uint16 = 0x0003
+	CBFormatDataRequest    uint16 = 0x0004
+	CBFormatDataResponse   uint16 = 0x0005
+	CBTempDirectory        uint16 = 0x0006
+	CBClipCaps             uint16 = 0x0007
+	CBFileContentsRequest  uint16 = 0x0008
+	CBFileContentsResponse uint16 = 0x0009
+	CBLockClipData         uint16 = 0x000A
+	CBUnlockClipData       uint16 = 0x000B
 )
 
 // PDU flags.
@@ -253,6 +256,11 @@ type Handler struct {
 	closed             bool
 	localText          string
 	localImage         []byte
+	allowFiles         bool
+	fileCaps           uint32
+	fileEpoch          uint64
+	files              *fileTransfer
+	fileWorkers        int
 	listSeq            uint64
 	listAckedSeq       uint64
 	listAckCh          chan struct{}
@@ -290,6 +298,7 @@ func (h *Handler) SetEnabled(enabled bool) {
 	h.enabled = enabled
 	if !enabled {
 		h.queued = nil
+		h.retireFilesLocked()
 		h.discardPending = h.pendingFormat != 0
 		h.wakeListWaitersLocked()
 	}
@@ -304,6 +313,7 @@ func (h *Handler) SetEnabled(enabled bool) {
 func (h *Handler) Close() {
 	h.mu.Lock()
 	h.closed = true
+	h.retireFilesLocked()
 	h.wakeListWaitersLocked()
 	h.resetRequestsLocked()
 	h.mu.Unlock()
@@ -366,9 +376,15 @@ func (h *Handler) ProcessPDU(data []byte) {
 	case CBFormatListResponse:
 		h.handleFormatListResponse(msgFlags)
 	case CBFormatDataRequest:
-		h.handleFormatDataRequest(payload)
+		if len(payload) >= 4 && binary.LittleEndian.Uint32(payload) == fileListFormat {
+			h.sendFileList(msgFlags == 0 && binary.LittleEndian.Uint32(data[4:]) == 4)
+		} else {
+			h.handleFormatDataRequest(payload)
+		}
 	case CBFormatDataResponse:
 		h.handleFormatDataResponse(msgFlags, payload)
+	case CBFileContentsRequest:
+		h.handleFileRequest(payload, msgFlags == 0 && uint64(binary.LittleEndian.Uint32(data[4:])) == uint64(len(payload)))
 	case CBLockClipData, CBUnlockClipData:
 		var clipDataID uint32
 		if len(payload) >= 4 {
@@ -405,12 +421,18 @@ func (h *Handler) handleMonitorReady() {
 	h.mu.Lock()
 	h.resetRequestsLocked()
 	caps := h.serverCaps
+	// A restarted clipboard process cannot answer the former lists.
+	h.listAckedSeq = h.listSeq
+	h.wakeListWaitersLocked()
+	h.retireFilesLocked()
+	h.fileCaps = h.negotiateFiles(caps)
+	fileCaps := h.fileCaps
 	h.useLongFormatNames = caps&CBUseLongFormatNames != 0
 	h.mu.Unlock()
 	h.log.LogAttrs(context.Background(), slog.LevelInfo, "monitor ready", util.Hex8("serverCaps", caps))
 
 	// Send CB_CLIP_CAPS with our supported flags.
-	clientFlags := CBUseLongFormatNames
+	clientFlags := CBUseLongFormatNames | fileCaps
 	capsPDU := encodeCapsPDU(clientFlags)
 	h.log.LogAttrs(context.Background(), slog.LevelDebug, "sending client caps", slog.Int("version", 2), util.Hex8("flags", clientFlags))
 	if err := h.sendFn(capsPDU); err != nil {
@@ -485,6 +507,10 @@ func (h *Handler) formatList() ([]byte, bool) {
 // The remote copy replaces the shared clipboard, so the local data it
 // held is no longer offered, nor carried into a new connection.
 func (h *Handler) handleFormatList(payload []byte) {
+	h.mu.Lock()
+	h.retireFilesLocked()
+	h.localText, h.localImage = "", nil
+	h.mu.Unlock()
 	// Always ACK the format list to keep the protocol valid.
 	if err := h.sendFn(encodePDU(CBFormatListResponse, CBResponseOK, nil)); err != nil {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send format list response", slog.Any("error", err))
@@ -492,7 +518,6 @@ func (h *Handler) handleFormatList(payload []byte) {
 	}
 
 	h.mu.Lock()
-	h.localText, h.localImage = "", nil
 	enabled, notify, longNames := h.enabled, h.onRemoteCopy, h.useLongFormatNames
 	h.mu.Unlock()
 	if !enabled || notify == nil {
@@ -526,6 +551,14 @@ func (h *Handler) handleFormatListResponse(flags uint16) {
 	h.mu.Lock()
 	if h.listAckedSeq < h.listSeq {
 		h.listAckedSeq++
+		if f := h.files; f != nil && f.seq == h.listAckedSeq {
+			if flags == CBResponseOK {
+				f.accepted = true
+				close(f.ready)
+			} else {
+				h.retireFilesLocked()
+			}
+		}
 		h.wakeListWaitersLocked()
 	}
 	h.mu.Unlock()
@@ -658,6 +691,7 @@ func (h *Handler) setLocal(text string, pngData []byte) error {
 		h.mu.Unlock()
 		return nil
 	}
+	h.retireFilesLocked()
 	h.localText, h.localImage = text, pngData
 	// Remote data still on its way is older than this copy: drop it, so
 	// that it does not overwrite the copy on the local clipboard.

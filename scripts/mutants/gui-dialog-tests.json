@@ -206,5 +206,29 @@
     "run": "^TestSessionDialogWindow$/^Enter$",
     "old": "\t{ebiten.KeyEnter, keyEnter},\n",
     "new": ""
+  },
+  {
+    "name": "Omit the computer from the file approval prompt",
+    "file": "display/gui/file_drop.go",
+    "package": "./display/gui",
+    "run": "^TestFileDropReview$",
+    "old": "\"Remote computer: \" + d.target",
+    "new": "\"Remote computer\""
+  },
+  {
+    "name": "Announce the old local clipboard over the file offer",
+    "file": "display/gui/file_drop.go",
+    "package": "./display/gui",
+    "run": "^TestFileDropReview$",
+    "old": "clip.lastText, clip.lastImage, clip.hasSnap = text, img, true",
+    "new": "clip.lastText, clip.lastImage, clip.hasSnap = text, img, false"
+  },
+  {
+    "name": "Allow approval when file names are clipped",
+    "file": "display/gui/dialog.go",
+    "package": "./display/gui",
+    "run": "^TestFileDropLayout$",
+    "old": "if len(c.verbatim) > 0 && !v.layout.panel.In",
+    "new": "if false && len(c.verbatim) > 0 && !v.layout.panel.In"
   }
 ]

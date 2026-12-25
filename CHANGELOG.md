@@ -1011,6 +1011,12 @@
   Cancel also completes reader waits that missed the native wakeup.
   Session shutdown discards unsent smart card replies and waits for
   sends already in progress.
+- Added file drops to the single-window desktop viewer. Review the
+  computer and file names, choose Share, then paste in the remote
+  folder. The server must support clipboard file streaming. Library
+  users can opt in with `ClipboardFiles` and `PrepareClipboardFiles`.
+- A restart of the remote clipboard process now clears outstanding
+  format list acknowledgements so a new copy can proceed.
 
 ## Inherited upstream history
 

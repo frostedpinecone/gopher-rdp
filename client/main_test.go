@@ -221,6 +221,29 @@ func TestJoinOptionalValues(t *testing.T) {
 	}
 }
 
+// TestClipboardFileOptions restricts file streaming to a single desktop
+// viewer with clipboard redirection enabled.
+func TestClipboardFileOptions(t *testing.T) {
+	for _, tt := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"-gui"}, true},
+		{[]string{"-gui", "-no-clipboard"}, false},
+		{[]string{"-gui", "-display", "2,1"}, false},
+		{[]string{"-web"}, false},
+		{nil, false},
+	} {
+		opts, _, err := buildOptions(parseFlags(t, append([]string{"-host", "h"}, tt.args...)...), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opts.ClipboardFiles != tt.want {
+			t.Errorf("%v enabled clipboard files = %v, want %v", tt.args, opts.ClipboardFiles, tt.want)
+		}
+	}
+}
+
 // TestBuildOptions turns flags into client options and refuses an
 // unknown keyboard mode and numbers that do not fit their fields.
 func TestBuildOptions(t *testing.T) {

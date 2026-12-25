@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/pprof"
 	"slices"
@@ -623,6 +625,39 @@ func TestHandshakeChannels(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// TestClipboardFileReconnect verifies that an old offer and sender are
+// unusable after the next connection takes ownership of the channel.
+func TestClipboardFileReconnect(t *testing.T) {
+	c, conn := connectedClient(t)
+	c.channelMap = map[uint16]string{1004: "cliprdr"}
+	c.opts.ClipboardFiles = true
+	name := filepath.Join(t.TempDir(), "selection")
+	if err := os.WriteFile(name, []byte("first"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PrepareClipboardFiles([]string{name}); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("before connect got %v", err)
+	}
+	c.setupClipboard()
+	old := c.clipHandler
+	old.ProcessPDU([]byte{7, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0, 1, 0, 12, 0, 2, 0, 0, 0, 6, 0, 0, 0})
+	old.ProcessPDU([]byte{1, 0, 0, 0, 0, 0, 0, 0})
+	old.ProcessPDU([]byte{3, 0, 1, 0, 0, 0, 0, 0})
+	offer, err := c.PrepareClipboardFiles([]string{name})
+	if err != nil || len(conn.packets) != 2 || !slices.Equal(offer.Names(), []string{"selection"}) {
+		t.Fatalf("prepared %v, handshake packets %d, error %v", offer, len(conn.packets), err)
+	}
+	c.closeHandlers()
+	c.clearHandlers()
+	c.setupClipboard()
+	if err := offer.Share(t.Context()); err == nil {
+		t.Error("shared an old preview on the new connection")
+	}
+	if err := old.SetLocalClipboard("late"); !errors.Is(err, errConnectionReplaced) || len(conn.packets) != 2 {
+		t.Errorf("stale send returned %v, packets %d", err, len(conn.packets))
 	}
 }
 

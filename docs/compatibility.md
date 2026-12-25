@@ -45,12 +45,18 @@ remain unverified.
 | --- | --- | --- | --- |
 | Display and keyboard input | Browser | Ebitengine | No display |
 | Multiple monitors | One tab per monitor | One window per monitor | Unavailable |
+| [Local files for paste](device-redirection.md#send-selected-files) | Unavailable | Drop and approve in a single window | Unavailable |
 | H.264 | Decoded by the browser (single display) | Decoded with OpenH264 on Linux and macOS, if installed | No viewer |
 | Sound playback | Browser audio | Desktop audio | No playback UI |
 | Microphone | Browser permission required | CLI rejects this combination | No capture UI |
 | Webcam | Browser capture and H.264 encoding (single-display web only) | No capture UI | No capture UI |
 | Raw USB | Linux backend | Linux backend | Linux backend |
 | Remote pointer shape | Browser cursor | Drawn by the viewer | No display |
+
+File drops require clipboard file streaming and long format names.
+In the X11 window test, xrdp 0.10.1 accepted the offer and decoded the
+file name. The test container lacks a FUSE mount for reading the bytes.
+Pasting into a folder on Linux and Windows still needs verification.
 
 Neither viewer follows a pointer the server moves, as Windows' "snap
 to the default button" setting or an application that moves the

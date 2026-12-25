@@ -370,6 +370,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   together, that a new Monitor Ready, a local copy and a request's
   timeout each clear the requests that would otherwise wait forever, and
   that the client keeps a copy reported before its callback is set.
+  The [file tests](../protocol/cliprdr/files_test.go) check negotiation,
+  approval, file descriptors, out-of-order reads, queue limits and a
+  clipboard change during a blocked read.
 - [Display cases](../scripts/mutants/display-tests.json) cover pixel conversion,
   monitor clipping and WebSocket frames, and the clipboard helpers: the
   Wayland text types, the helpers detected, and the messages that mean
@@ -384,7 +387,10 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   that must begin and end on a button, which end of a session it keeps,
   its layout, and that Cancel stops the reconnect before it dials. The
   [window test](../display/gui/dialog_window_test.go) checks the dimmed
-  last frame and each way of closing it. Run them like the window cases.
+  last frame and each way of closing it. The
+  [drop tests](../display/gui/file_drop_test.go) check review pages,
+  clipped names, cancellation and the first paste after approval.
+  Run them like the window cases.
 - [GUI retry cases](../scripts/mutants/gui-retry-tests.json) check
   [Retry](../display/gui/retry_test.go) in the single window: which ends
   offer it, the default button, a failed and a canceled attempt, what the
@@ -587,7 +593,11 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   faults in the web viewer's page and in the desktop viewer that the
   viewers' tests against xrdp must catch: drag moves, the ISO key, the
   lock keys, Unicode mode and the desktop viewer's clipboard, both ways
-  and across a reconnect. Run the page cases with
+  and across a reconnect. On Linux amd64 and arm64 the
+  [file drop test](../display/gui/file_drop_linux_test.go) sends X11
+  drops and checks Cancel, Share and the paste keys. Without FUSE,
+  it checks the name xrdp decoded in its session log. The simulated
+  peer tests check the bytes independently. Run the page cases with
   `GOPHER_RDP_XRDP=1` and `GOPHER_RDP_BROWSER` set, and the window
   cases with `GOPHER_RDP_XRDP=1` through the
   [GUI mutation command](#run-a-gui-mutation-case).

@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"log/slog"
 	"math"
+	"net"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -217,6 +218,8 @@ type game struct {
 	resizing      resizeWatch
 	clip          *clipboardSync
 	clipNeedsSync atomic.Bool // a reconnect asks for the local clipboard
+	drop          *fileDrop   // local file preview, owned by the game loop
+	dropTarget    string
 
 	// pointers keeps the cursor made for each cached pointer shape by
 	// its cache index, with the update the shape came in.
@@ -299,6 +302,12 @@ func newGame(client *rdp.Client, opts *rdp.Options, width, height int) *game {
 		sound:        soundPlayer{log: logger},
 	}
 	g.clip = newClipboardSync(logger, true, client.SetClipboardData, client.WaitClipboardAck)
+	if opts.Clipboard && opts.ClipboardFiles {
+		g.dropTarget = opts.Host
+		if opts.Port != 0 {
+			g.dropTarget = net.JoinHostPort(opts.Host, strconv.Itoa(opts.Port))
+		}
+	}
 	g.registerPaint()
 	g.registerSession()
 	g.registerClipboard()
@@ -642,7 +651,8 @@ func (g *game) scale() float64 {
 // session, or to the dialog while the window shows one.
 func (g *game) Update() error {
 	showWindow(g.log)
-	inDialog := g.dialog.active()
+	sessionPrompt := g.dialog.active()
+	inDialog := sessionPrompt || g.drop != nil
 	g.grab.update(ebiten.IsFocused() && !inDialog)
 	if disconnectPressed() {
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "hotkey: disconnect")
@@ -650,6 +660,11 @@ func (g *game) Update() error {
 		return ebiten.Termination
 	}
 	if inDialog {
+		if !sessionPrompt {
+			g.updateDrop()
+			return g.view.err
+		}
+		g.dismissDrop()
 		g.clip.focusChanged(false)
 		action, err := g.view.update(&g.dialog, time.Now())
 		if err != nil {
@@ -658,12 +673,23 @@ func (g *game) Update() error {
 		return g.apply(action)
 	}
 	g.view.setCursor(ebiten.CursorShapeDefault)
+	if files := ebiten.DroppedFiles(); files != nil {
+		g.startDrop(files)
+		return nil
+	}
 	focused := ebiten.IsFocused()
 	g.clip.focusChanged(focused)
 	// A copy made while the session reconnected goes once it is back.
 	if focused && g.clipNeedsSync.Swap(false) {
 		g.clip.syncLocal()
 	}
+	g.shortcuts()
+	g.polled.poll(g.input, g.keyboardMode)
+	return nil
+}
+
+// shortcuts applies viewer hotkeys before forwarding the tick's input.
+func (g *game) shortcuts() {
 	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
 		toggleFullscreen()
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "hotkey: fullscreen",
@@ -682,8 +708,6 @@ func (g *game) Update() error {
 	if pastePressed() {
 		g.paste()
 	}
-	g.polled.poll(g.input, g.keyboardMode)
-	return nil
 }
 
 // clearInput discards queued input that has not started writing yet.
@@ -768,6 +792,11 @@ func (g *game) Draw(screen *ebiten.Image) {
 	g.unshown = g.unshown[:0]
 	if g.dialog.active() {
 		g.view.cover(screen, &g.dialog, g.viewScale, true, time.Now())
+		return
+	}
+	if g.drop != nil {
+		g.view.cover(screen, &g.dialog, g.viewScale, false, time.Now())
+		g.drop.draw(screen, &g.view, g.viewScale)
 		return
 	}
 	g.cursorMu.Lock()

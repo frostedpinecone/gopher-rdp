@@ -1148,6 +1148,7 @@ func buildOptions(f *cliFlags, logger *slog.Logger) (*rdp.Options, []rdp.Monitor
 		Cookie:               f.cookie,
 		ConsoleSession:       f.admin,
 		Clipboard:            !f.noClipboard,
+		ClipboardFiles:       !f.noClipboard && f.gui.set && !f.web.set && len(monitors) <= 1,
 		AudioOut:             f.audioOut.config(),
 		AudioIn:              f.audioIn.config(),
 		RemoteAudio:          f.audioOut.remote,

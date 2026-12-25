@@ -3,6 +3,8 @@ package rdp
 import (
 	"context"
 	"time"
+
+	"github.com/frostedpinecone/gopher-rdp/protocol/cliprdr"
 )
 
 // OnClipboardUpdate sets the callback invoked when the remote clipboard
@@ -117,6 +119,19 @@ func (c *Client) SetClipboardData(text string, pngData []byte) error {
 	}
 	c.forgetRemoteCopy()
 	return clip.SetLocalData(text, pngData)
+}
+
+// PrepareClipboardFiles checks explicitly selected local paths for an
+// outgoing copy. Enable Clipboard and ClipboardFiles before connecting.
+// Present the destination and [cliprdr.FileOffer.Names] for approval
+// before calling [cliprdr.FileOffer.Share]. The selection is specific
+// to this connection and cannot be carried across a reconnect.
+func (c *Client) PrepareClipboardFiles(paths []string) (*cliprdr.FileOffer, error) {
+	clip := loadHandler(c, &c.clipHandler)
+	if clip == nil {
+		return nil, ErrNotConnected
+	}
+	return clip.PrepareFiles(paths)
 }
 
 // WaitClipboardAck waits up to timeout for the server to acknowledge

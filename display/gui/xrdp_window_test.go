@@ -60,7 +60,7 @@ func runXrdpChild(mode rdp.KeyboardMode) int {
 	}
 	opts := &rdp.Options{Host: host, Port: portNum, Username: xrdptest.User,
 		Password: os.Getenv(windowXrdpPasswordEnv), Width: xrdpWindowW, Height: xrdpWindowH, Depth: 32,
-		Clipboard: true, NoDPR: true, KeyboardMode: mode,
+		Clipboard: true, ClipboardFiles: true, NoDPR: true, KeyboardMode: mode,
 		Logger: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))}
 	client, err := rdp.NewClient(opts)
 	if err != nil {

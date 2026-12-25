@@ -490,9 +490,16 @@ func (c *Client) openUSBChannel(ch *dvc.DynChannel) {
 // setupClipboard creates the cliprdr handler on its static channel, with
 // the sharing setting and local clipboard of the previous connection.
 func (c *Client) setupClipboard() {
-	clip := cliprdr.NewHandler(func(data []byte) error {
-		return c.sendChannelData("cliprdr", data)
+	var clip *cliprdr.Handler
+	clip = cliprdr.NewHandler(func(data []byte) error {
+		// A file read may finish after a reconnect has replaced us.
+		return c.sendChannelMessage("cliprdr", data, func() bool {
+			return loadHandler(c, &c.clipHandler) == clip
+		})
 	}, c.log.With("component", "CLIPRDR"))
+	if c.opts.ClipboardFiles {
+		clip.EnableFileStreaming()
+	}
 	clip.Restore(c.clipState)
 	storeHandler(c, &c.clipHandler, clip)
 	c.clipHandler.OnRemoteCopy(c.reportRemoteCopy)

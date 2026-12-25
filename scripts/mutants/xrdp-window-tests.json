@@ -54,5 +54,13 @@
     "run": "^TestXrdpClipboardWindow$",
     "old": "if h.enabled && h.localText != \"\" {",
     "new": "if h.enabled {"
+  },
+  {
+    "name": "Share the dropped file on Cancel",
+    "file": "display/gui/file_drop.go",
+    "package": "./display/gui",
+    "run": "^TestXrdpFileDropWindow$",
+    "old": "case 0:\n\t\td.closing = true",
+    "new": "case 0:\n\t\td.advance(g.clip)"
   }
 ]

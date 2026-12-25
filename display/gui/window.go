@@ -238,6 +238,7 @@ func (w *sessionWindow) receive(r connectResult) {
 
 // close closes the last client that retry created.
 func (w *sessionWindow) close() {
+	w.dismissDrop()
 	w.closeInput()
 	close(w.closed)
 	w.logError("RDP close failed", w.retries.close())

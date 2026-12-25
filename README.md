@@ -61,7 +61,9 @@ adds the desktop viewer.
   details that flags and the profile leave out.
 - RDP graphics pipeline and legacy drawing orders. H.264 is decoded by the
   browser, or by OpenH264 in the desktop viewer where it is installed.
-- Clipboard, audio playback and optional browser microphone and camera input.
+- Clipboard sharing, including [dropping files for paste](docs/device-redirection.md#clipboard-and-files)
+  in the single-window desktop viewer.
+- Audio playback and optional browser microphone and camera input.
 - Directory, printer, serial, parallel, smartcard and Linux USB redirection.
 - Connection events, heartbeat monitoring and configurable reconnection.
 

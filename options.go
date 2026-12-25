@@ -85,17 +85,18 @@ type Options struct {
 	DesktopComposition bool // Enable Desktop Window Manager (Aero Glass)
 
 	// Redirect
-	Clipboard   bool               // Redirect clipboard (default: true)
-	AudioOut    *AudioConfig       // Audio output config (nil = disabled)
-	AudioIn     *AudioConfig       // Audio input config (nil = disabled)
-	RemoteAudio bool               // Audio plays on server instead of client (audio-mode:1)
-	Drives      []DriveRedirect    // Redirect local directories as network drives
-	Serials     []SerialRedirect   // Redirect local serial ports
-	Parallels   []ParallelRedirect // Redirect local parallel ports
-	Printers    []PrinterRedirect  // Redirect printers (save print jobs to files)
-	Smartcard   *SmartcardRedirect // Smartcard redirection (nil = disabled)
-	Camera      bool               // Webcam redirection via RDPECAM (web viewer only)
-	USBDevices  []USBRedirect      // Redirect USB devices by VID/PID
+	Clipboard      bool               // Redirect clipboard (default: true)
+	ClipboardFiles bool               // Allow explicit local file offers over the clipboard
+	AudioOut       *AudioConfig       // Audio output config (nil = disabled)
+	AudioIn        *AudioConfig       // Audio input config (nil = disabled)
+	RemoteAudio    bool               // Audio plays on server instead of client (audio-mode:1)
+	Drives         []DriveRedirect    // Redirect local directories as network drives
+	Serials        []SerialRedirect   // Redirect local serial ports
+	Parallels      []ParallelRedirect // Redirect local parallel ports
+	Printers       []PrinterRedirect  // Redirect printers (save print jobs to files)
+	Smartcard      *SmartcardRedirect // Smartcard redirection (nil = disabled)
+	Camera         bool               // Webcam redirection via RDPECAM (web viewer only)
+	USBDevices     []USBRedirect      // Redirect USB devices by VID/PID
 
 	// Session
 	ConsoleSession bool // Connect to the console (admin) session

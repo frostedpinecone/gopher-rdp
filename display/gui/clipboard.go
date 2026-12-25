@@ -60,11 +60,8 @@ func newClipboardSync(
 	}
 }
 
-// syncLocal reads the local clipboard and announces it when its content
-// is non-empty and differs from the last shared snapshot.
-func (s *clipboardSync) syncLocal() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// snapshot reads the ordinary local clipboard formats with mu held.
+func (s *clipboardSync) snapshot() (string, []byte) {
 	text, errText := s.readText()
 	if errText != nil {
 		s.log.Debug("ReadClipboard failed", "error", errText)
@@ -79,6 +76,15 @@ func (s *clipboardSync) syncLocal() bool {
 			img = nil
 		}
 	}
+	return text, img
+}
+
+// syncLocal reads the local clipboard and announces it when its content
+// is non-empty and differs from the last shared snapshot.
+func (s *clipboardSync) syncLocal() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	text, img := s.snapshot()
 	if text == "" && len(img) == 0 {
 		return false
 	}

@@ -622,5 +622,85 @@
     "run": "^TestClipboardUpdateSetLate$",
     "old": "\tc.forgetRemoteCopy()\n\treturn clip.SetLocalData(text, pngData)",
     "new": "\treturn clip.SetLocalData(text, pngData)"
+  },
+  {
+    "name": "Read every file range at the beginning",
+    "file": "protocol/cliprdr/files.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardFileStream$",
+    "old": "handle.ReadAt(data[12:], int64(r.offset))",
+    "new": "handle.ReadAt(data[12:], 0)"
+  },
+  {
+    "name": "Send file names before list approval",
+    "file": "protocol/cliprdr/files.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardFileApproval$",
+    "old": "valid && f != nil && f.accepted",
+    "new": "valid && f != nil"
+  },
+  {
+    "name": "Treat a rejected file list as accepted",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardFileApproval$",
+    "old": "if flags == CBResponseOK {\n\t\t\t\tf.accepted",
+    "new": "if flags != 0 {\n\t\t\t\tf.accepted"
+  },
+  {
+    "name": "Accept a folder in the selection",
+    "file": "protocol/cliprdr/files.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardFileSelection$",
+    "old": "err != nil || !info.Mode().IsRegular()",
+    "new": "err != nil"
+  },
+  {
+    "name": "Let file requests supply a clipboard lock",
+    "file": "protocol/cliprdr/files.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardFileRequests$",
+    "old": "len(b) != 28 || le.Uint32(b[24:]) != 0",
+    "new": "len(b) != 28"
+  },
+  {
+    "name": "Send a read completed after clipboard replacement",
+    "file": "protocol/cliprdr/files.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardFileBlocked$",
+    "old": "if !current {\n\t\t\t\treturn",
+    "new": "if false && !current {\n\t\t\t\treturn"
+  },
+  {
+    "name": "Wait for the old clipboard process after a restart",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardFileRestart$",
+    "old": "h.listAckedSeq = h.listSeq\n\th.wakeListWaitersLocked()",
+    "new": "h.wakeListWaitersLocked()"
+  },
+  {
+    "name": "Send old clipboard replies on a new connection",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestClipboardFileReconnect$",
+    "old": "return loadHandler(c, &c.clipHandler) == clip",
+    "new": "return true"
+  },
+  {
+    "name": "Enable file drops with clipboard redirection off",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestClipboardFileOptions$",
+    "old": "!f.noClipboard && f.gui.set && !f.web.set && len(monitors) <= 1",
+    "new": "f.gui.set && !f.web.set && len(monitors) <= 1"
+  },
+  {
+    "name": "Report the old size after the approved file changes",
+    "file": "protocol/cliprdr/files.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestClipboardFileChanged$",
+    "old": "r.offset > size || !file.matches(handle)",
+    "new": "r.offset > size"
   }
 ]
