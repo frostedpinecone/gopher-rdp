@@ -854,6 +854,112 @@ func TestGraphicsChannelHistory(t *testing.T) {
 	}
 }
 
+// ackFailConn accepts setup packets and fails only the acknowledgement
+// of frame 7 on graphics channel 8. Its read side remains connected.
+type ackFailConn struct {
+	net.Conn
+	err      error
+	attempts int
+}
+
+// Write checks the dynamic channel header and complete acknowledgement.
+func (c *ackFailConn) Write(data []byte) (int, error) {
+	if bytes.HasSuffix(data, []byte{0x30, 8, 13, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 1, 0, 0, 0}) {
+		c.attempts++
+		return 0, c.err
+	}
+	return len(data), nil
+}
+
+// failFrameAck runs the receive loop over a quiet pipe. Only the frame
+// acknowledgement fails. The peer stays open until the caller returns.
+func failFrameAck(t *testing.T, c *Client) error {
+	t.Helper()
+	local, peer := net.Pipe()
+	t.Cleanup(func() { _ = peer.Close() })
+	conn := &ackFailConn{Conn: local, err: errors.New("frame write failed")}
+	c.conn, c.tpktConn = conn, tpkt.NewConn(conn, discardLogger)
+	c.userChannelID, c.ioChannelID = 1006, 1003
+	c.channelMap = map[uint16]string{1004: "drdynvc"}
+	c.setupChannels()
+	if err := c.startSession(); err != nil {
+		t.Fatal(err)
+	}
+	if err := peer.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range [][]byte{
+		slices.Concat([]byte{0x10, 8}, []byte(egfx.ChannelName), []byte{0}),
+		{0x30, 8, 0xe0, 4, 11, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 7, 0, 0, 0},
+	} {
+		chunk := channelChunk(uint32(len(data)), 3, string(data))
+		if _, err := peer.Write(rdptest.SendData(1004, chunk)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	synctest.Wait()
+	if conn.attempts != 1 {
+		t.Fatalf("got %d frame write attempts, want one", conn.attempts)
+	}
+	return conn.err
+}
+
+// TestGraphicsAckFailure checks that a failed asynchronous write
+// interrupts the read and reports its cause once.
+func TestGraphicsAckFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, err := NewClient(&Options{Host: "example.invalid", Logger: discardLogger})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		var reported []error
+		c.OnDisconnect(func(err error) { reported = append(reported, err) })
+		errWrite := failFrameAck(t, c)
+		if len(reported) != 1 || !errors.Is(reported[0], errWrite) || !errors.Is(c.DisconnectCause(), errWrite) {
+			t.Fatalf("disconnects %v, cause %v, want the frame write error", reported, c.DisconnectCause())
+		}
+		checkSessionSignals(t, c, c.SessionDone(), true, true)
+	})
+}
+
+// TestGraphicsAckReconnect gets a new picture after the write failure,
+// then loses the replacement connection for a different reason.
+func TestGraphicsAckReconnect(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		next, peer := net.Pipe()
+		c := reconnectClient(t, func(context.Context, string, string) (net.Conn, error) {
+			return next, nil
+		})
+		defer c.Close()
+		defer peer.Close()
+		c.opts.Clipboard, c.opts.HeartbeatTimeout = false, 0
+		c.opts.Width, c.opts.Height = 320, 240
+		var attempts []error
+		var pixels []byte
+		c.OnReconnectAttempt(func(a ReconnectAttempt) { attempts = append(attempts, a.Err) })
+		c.OnReconnected(func() { checkSessionSignals(t, c, c.SessionDone(), false, false) })
+		c.OnBitmap(func(u *BitmapUpdate) { pixels = append(pixels, u.Data[0]) })
+		errWrite := failFrameAck(t, c)
+		if len(attempts) != 1 || !errors.Is(attempts[0], errWrite) {
+			t.Fatalf("retries %v, want the frame write error", attempts)
+		}
+		server := rdptest.Handshake(t, peer)
+		if _, err := server.Write(fontMapPDU.data); err != nil {
+			t.Fatal(err)
+		}
+		sendSessionFrame(t, server, 0x31)
+		if !bytes.Equal(pixels, []byte{0x31}) || c.State() != StateConnected {
+			t.Fatalf("after recovery: pixels %x, state %v", pixels, c.State())
+		}
+		peer.Close()
+		synctest.Wait()
+		if len(attempts) != 2 || attempts[1] == nil || errors.Is(attempts[1], errWrite) {
+			t.Fatalf("replacement read failed, reconnect causes %v", attempts)
+		}
+	})
+}
+
 // TestGraphicsChannelWorker counts the graphics pipeline's ACK workers
 // as its channels open and close. Closing a channel stops its worker and
 // clears its handler, a second channel replaces the first one's, the

@@ -140,8 +140,8 @@
     "file": "protocol/egfx/egfx.go",
     "package": "./protocol/egfx",
     "run": "^TestCloseWaitsForAcknowledgement$",
-    "old": "\t\th.closeH264()\n\t})\n\t<-h.stopped\n",
-    "new": "\t\th.closeH264()\n\t})\n"
+    "old": "\th.stop(nil)\n\t<-h.stopped\n",
+    "new": "\th.stop(nil)\n"
   },
   {
     "name": "Write a queued ACK after Close",
@@ -150,5 +150,45 @@
     "run": "^TestCloseWaitsForAcknowledgement$",
     "old": "\t\tcase buf := <-h.ackCh:\n\t\t\tselect {\n\t\t\tcase <-h.done:\n\t\t\t\treturn\n",
     "new": "\t\tcase buf := <-h.ackCh:\n\t\t\tselect {\n\t\t\tcase <-h.done:\n\t\t\t\t_ = 0\n"
+  },
+  {
+    "name": "Acknowledge before the output copy",
+    "file": "protocol/egfx/egfx.go",
+    "package": "./protocol/egfx",
+    "run": "^TestAckAfterPaint$",
+    "old": "displayMs := h.flushFrame()",
+    "new": "defer h.flushFrame()\n\tvar displayMs int64"
+  },
+  {
+    "name": "Bypass the acknowledgement writer on overflow",
+    "file": "protocol/egfx/egfx.go",
+    "package": "./protocol/egfx",
+    "run": "^TestAckOrder$",
+    "old": "case h.ackCh <- buf:\n\t\treturn true",
+    "new": "case h.ackCh <- buf:\n\t\treturn true\n\tdefault:\n\t\treturn h.sendFn(buf) == nil"
+  },
+  {
+    "name": "Leave outstanding frame replies behind on shutdown",
+    "file": "protocol/egfx/egfx.go",
+    "package": "./protocol/egfx",
+    "run": "^TestAckQueueStop$",
+    "old": "for len(h.ackCh) > 0 {",
+    "new": "for len(h.ackCh) > cap(h.ackCh) {"
+  },
+  {
+    "name": "Hide the acknowledgement error from the session",
+    "file": "protocol/egfx/egfx.go",
+    "package": ".",
+    "run": "^TestGraphicsAckFailure$",
+    "old": "if h.onAckError != nil {",
+    "new": "if false && h.onAckError != nil {"
+  },
+  {
+    "name": "Carry the graphics error over to the next connection",
+    "file": "reconnect.go",
+    "package": ".",
+    "run": "^TestGraphicsAckReconnect$",
+    "old": "\tc.ackErr = nil\n",
+    "new": ""
   }
 ]

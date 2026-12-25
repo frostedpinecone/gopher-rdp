@@ -383,6 +383,10 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   file-manager formats, cut markers and a change of clipboard owner.
 - [EGFX cases](../scripts/mutants/egfx-tests.json) check surface and cache
   copies, bitmap row strides, progressive tile reuse and H.264 frame delivery.
+  The [frame tests](../protocol/egfx/ack_test.go) pause copying and fill
+  the reply queue to check when acknowledgements arrive and in what order.
+  [Client tests](../client_channels_test.go) force a write failure and check
+  the reported error and automatic reconnection.
 - [GUI dialog cases](../scripts/mutants/gui-dialog-tests.json) check the
   [dialog](../display/gui/dialog_test.go) a single window shows when its
   connection drops or its session ends: its text, countdown and plain

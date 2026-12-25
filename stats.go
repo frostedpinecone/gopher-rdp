@@ -188,6 +188,11 @@ func (c *Client) readPacket() (tpkt.PacketType, byte, []byte, error) {
 	s.count(&s.slowPath)
 	kind, action, data, err := c.tpktConn.ReadPacket()
 	if err != nil {
+		c.closeMu.Lock()
+		if c.ackErr != nil {
+			err = c.ackErr
+		}
+		c.closeMu.Unlock()
 		return kind, action, data, err
 	}
 	s.arrived, s.size = c.tpktConn.LastPacket()

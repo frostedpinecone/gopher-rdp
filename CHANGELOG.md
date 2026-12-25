@@ -1025,6 +1025,9 @@
 - The single-window viewer now keeps room for key and mouse button
   releases during network stalls. A full input queue could previously
   leave a modifier held or a drag active in the remote session.
+- The graphics pipeline now acknowledges frames in order after copying
+  their updates. If an acknowledgement write fails, the client reports
+  the error and follows the session's reconnect policy.
 
 ## Inherited upstream history
 

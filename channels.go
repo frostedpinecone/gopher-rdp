@@ -222,6 +222,20 @@ func (c *Client) openGraphicsChannel(ch *dvc.DynChannel) {
 	gfx := egfx.NewHandler(func(data []byte) error {
 		return c.dvc.SendData(ch.ID, data)
 	}, c.opts.Logger.With("component", "EGFX"))
+	gfx.OnAckError(func(err error) {
+		// Interrupt the reader even if the server is waiting for this
+		// acknowledgement. The reader owns disconnect and reconnect.
+		// Calling handleDisconnect here would join this very worker.
+		c.closeMu.Lock()
+		conn := c.conn
+		if conn == nil || c.closed || c.ackErr != nil || loadHandler(c, &c.egfxHandler) != gfx {
+			c.closeMu.Unlock()
+			return
+		}
+		c.ackErr = fmt.Errorf("sending graphics frame acknowledgement: %w", err)
+		c.closeMu.Unlock()
+		c.logCloseError(conn.Close())
+	})
 	gfx.SetClearCodecDecoder(clearcodec.New(c.opts.Logger.With("component", "CLEARCODEC")))
 	c.connectGraphicsOutput(gfx)
 	c.handlerMu.Lock()

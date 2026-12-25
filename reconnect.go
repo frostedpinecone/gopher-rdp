@@ -63,6 +63,7 @@ func (c *Client) clearConnection() {
 	c.resizeMu.Lock()
 	c.closeMu.Lock()
 	c.conn = nil
+	c.ackErr = nil
 	c.takePendingResize()
 	c.closeMu.Unlock()
 	c.resizeMu.Unlock()

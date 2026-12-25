@@ -305,6 +305,7 @@ type Client struct {
 	closeMu         sync.Mutex
 	closed          bool  // read under closeMu or stateMu, written under both
 	disconnectCause error // guarded by stateMu, fixed before SessionDone closes
+	ackErr          error // under closeMu, cause of a read interrupted by the graphics writer
 	connecting      bool  // initial Connect owns setup until it hands off to the reader
 	reconnecting    bool  // true until a replacement is installed or recovery fails
 }

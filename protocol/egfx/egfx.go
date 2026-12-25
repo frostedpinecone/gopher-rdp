@@ -188,12 +188,13 @@ type Handler struct {
 	frameDirtyRects []dirtyRect
 	frameH264       []*H264Frame // H.264 frames batched during StartFrame..EndFrame
 
-	// Asynchronous frame ACK — decouples ACK sending from writeMu
-	// contention so the receive goroutine isn't blocked waiting to write.
-	ackCh     chan []byte
-	done      chan struct{} // closed by Close() to stop the ack goroutine
-	closeOnce sync.Once
-	stopped   chan struct{} // closed when the ack goroutine returns
+	// One writer preserves order across both kinds of acknowledgement.
+	processMu  sync.Mutex // joins the last ProcessPDU before cleanup
+	ackCh      chan []byte
+	onAckError func(error)
+	done       chan struct{} // closed on shutdown or a failed write
+	closeOnce  sync.Once
+	stopped    chan struct{} // closed after worker cleanup
 
 	// Reusable buffers
 	decompBuf   []byte // ZGFX decompression output
@@ -217,16 +218,13 @@ func NewHandler(sendFn func([]byte) error, log *slog.Logger) *Handler {
 		done:        make(chan struct{}),
 		stopped:     make(chan struct{}),
 	}
-	// Send frame ACKs asynchronously — decoupled from writeMu so the
-	// receive goroutine isn't blocked waiting for a write slot.
 	go h.ackWorker()
 	return h
 }
 
-// ackWorker writes the queued frame ACKs until Close or a failed write.
-// It drops a queued ACK once Close has run.
+// ackWorker writes queued acknowledgements until Close or a failed write.
 func (h *Handler) ackWorker() {
-	defer close(h.stopped)
+	defer h.finish()
 	for {
 		select {
 		case buf := <-h.ackCh:
@@ -236,7 +234,7 @@ func (h *Handler) ackWorker() {
 			default:
 			}
 			if err := h.sendFn(buf); err != nil {
-				h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send frame ack", slog.Any("err", err))
+				h.stop(err)
 				return
 			}
 		case <-h.done:
@@ -245,18 +243,44 @@ func (h *Handler) ackWorker() {
 	}
 }
 
-// Close stops the background ACK goroutine and releases resources.
-// Must be called when the handler is no longer needed (e.g. on disconnect
-// or when its channel closes). It waits for the goroutine to return,
-// after an ACK being written, so no ACK is written once it returns and
-// none can reach a later channel that reuses the ID. It also closes the
-// H.264 decoders, so ProcessPDU must not be running.
-func (h *Handler) Close() {
+// stop wakes a producer waiting on a full queue before notifying the owner.
+func (h *Handler) stop(err error) {
 	h.closeOnce.Do(func() {
 		close(h.done)
-		h.closeH264()
+		if err == nil {
+			return
+		}
+		if h.onAckError != nil {
+			h.onAckError(err)
+		} else {
+			h.log.Error("failed to send frame ack", "err", err)
+		}
 	})
+}
+
+// finish releases the backlog and decoders after the last producer exits.
+func (h *Handler) finish() {
+	h.processMu.Lock()
+	for len(h.ackCh) > 0 {
+		<-h.ackCh
+	}
+	h.closeH264()
+	h.processMu.Unlock()
+	close(h.stopped)
+}
+
+// Close cancels pending acknowledgements and waits for the current write,
+// command and decoder cleanup. Do not call it from a handler callback.
+func (h *Handler) Close() {
+	h.stop(nil)
 	<-h.stopped
+}
+
+// OnAckError sets the callback for a terminal acknowledgement write error.
+// Set it before processing frames. It runs on the writer and must not wait
+// for Close or for a receive callback.
+func (h *Handler) OnAckError(fn func(error)) {
+	h.onAckError = fn
 }
 
 // SetClearCodecDecoder sets the decoder for CodecClearCodec payloads.
@@ -413,6 +437,13 @@ func (h *Handler) sendOffer(h264 bool) error {
 // Runs synchronously on the receive goroutine so TCP backpressure naturally
 // throttles the server when the client can't keep up.
 func (h *Handler) ProcessPDU(data []byte) {
+	h.processMu.Lock()
+	defer h.processMu.Unlock()
+	select {
+	case <-h.done:
+		return
+	default:
+	}
 	var err error
 	h.decompBuf, err = h.zgfx.Decompress(h.decompBuf[:0], data)
 	if err != nil {
@@ -423,6 +454,11 @@ func (h *Handler) ProcessPDU(data []byte) {
 	// Parse one or more RDPGFX PDUs from the decompressed buffer
 	buf := h.decompBuf
 	for len(buf) >= 8 {
+		select {
+		case <-h.done:
+			return
+		default:
+		}
 		cmdID := binary.LittleEndian.Uint16(buf[0:2])
 		// flags := binary.LittleEndian.Uint16(buf[2:4])
 		pduLen := binary.LittleEndian.Uint32(buf[4:8])
@@ -641,7 +677,8 @@ func (h *Handler) InFrame() bool {
 	return h.inFrame
 }
 
-// handleEndFrame acknowledges the frame and flushes its updates.
+// handleEndFrame copies the updates before acknowledging the frame
+// (MS-RDPEGFX 3.3.5.12).
 func (h *Handler) handleEndFrame(data []byte) {
 	if len(data) < 4 {
 		return
@@ -650,9 +687,7 @@ func (h *Handler) handleEndFrame(data []byte) {
 	h.framesDecoded++
 	h.inFrame = false
 
-	// Send Frame Acknowledge BEFORE display callbacks. The server only
-	// needs to know we decoded the frame — rendering can lag behind without
-	// stalling the server's frame pipeline.
+	displayMs := h.flushFrame()
 	// RDPGFX_FRAME_ACKNOWLEDGE_PDU: header(8) + queueDepth(4) + frameId(4) + totalDecoded(4) = 20
 	ackBuf := make([]byte, 20)
 	binary.LittleEndian.PutUint16(ackBuf[0:2], CmdFrameAcknowledge)
@@ -664,16 +699,31 @@ func (h *Handler) handleEndFrame(data []byte) {
 	binary.LittleEndian.PutUint32(ackBuf[8:12], 0x00000000)
 	binary.LittleEndian.PutUint32(ackBuf[12:16], frameID)
 	binary.LittleEndian.PutUint32(ackBuf[16:20], h.framesDecoded)
-	select {
-	case h.ackCh <- ackBuf:
-	default:
-		if err := h.sendFn(ackBuf); err != nil {
-			h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send frame ack", slog.Any("err", err))
-		}
+	// Capture timings before either message can wait for queue space.
+	var quality []byte
+	if h.negotiatedCapVersion >= CapVersion10 && h.frameStartMs != 0 {
+		quality = h.qoeFrameAck(frameID, displayMs)
 	}
+	if !h.queueAck(ackBuf) || quality != nil && !h.queueAck(quality) {
+		return
+	}
+	h.frameShown()
+}
 
-	// Flush each accumulated dirty rect as an independent display update.
-	// Measure display callback duration for the QoE timeDiffEDR field.
+// queueAck applies backpressure when the writer falls behind. Sending on
+// the caller instead could overtake the acknowledgements in the queue.
+func (h *Handler) queueAck(buf []byte) bool {
+	select {
+	case h.ackCh <- buf:
+		return true
+	case <-h.done:
+		return false
+	}
+}
+
+// flushFrame delivers the batch and measures display time without any
+// wait for the acknowledgement writer.
+func (h *Handler) flushFrame() int64 {
 	displayStart := time.Now()
 	if h.onBeginPaint != nil {
 		h.onBeginPaint()
@@ -694,23 +744,16 @@ func (h *Handler) handleEndFrame(data []byte) {
 	clear(h.frameH264)
 	h.frameH264 = h.frameH264[:0]
 
-	// QoE Frame Acknowledge (MS-RDPEGFX 2.2.3.2). Only valid on cap version
-	// 10 and above; sending on v8/v8.1 is a protocol error. Provides decode
-	// + display latency so the server can adapt Progressive RFX quality
-	// tiers to actual client performance.
-	if h.negotiatedCapVersion >= CapVersion10 && h.frameStartMs != 0 {
-		h.sendQoEFrameAck(frameID, displayMs)
-	}
-	h.frameShown()
+	return displayMs
 }
 
-// sendQoEFrameAck builds and dispatches a RDPGFX_QOE_FRAME_ACKNOWLEDGE_PDU.
+// qoeFrameAck builds an RDPGFX_QOE_FRAME_ACKNOWLEDGE_PDU.
 // The eight-byte header and frame ID precede these timing fields.
 //
 //	timestamp:    low 32 bits of frameStartMs (matches FreeRDP semantics)
 //	timeDiffSE:   total ms from handleStartFrame to now (decode + display)
 //	timeDiffEDR:  ms spent in display callbacks (clamped to u16)
-func (h *Handler) sendQoEFrameAck(frameID uint32, displayMs int64) {
+func (h *Handler) qoeFrameAck(frameID uint32, displayMs int64) []byte {
 	diffSE := time.Now().UnixMilli() - h.frameStartMs
 	if diffSE < 0 || diffSE > 65000 {
 		diffSE = 0
@@ -729,13 +772,7 @@ func (h *Handler) sendQoEFrameAck(frameID uint32, displayMs int64) {
 		slog.Int64("frameId", int64(frameID)),
 		slog.Int64("timeDiffSE", diffSE),
 		slog.Int64("timeDiffEDR", displayMs))
-	select {
-	case h.ackCh <- qoeBuf:
-	default:
-		if err := h.sendFn(qoeBuf); err != nil {
-			h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send QoE frame ack", slog.Any("err", err))
-		}
-	}
+	return qoeBuf
 }
 
 // handleResetGraphics resets surfaces while keeping the bitmap cache.
