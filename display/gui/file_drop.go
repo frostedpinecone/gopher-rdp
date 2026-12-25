@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"io/fs"
+	"slices"
 	"time"
 
 	"github.com/frostedpinecone/gopher-rdp/display"
@@ -28,6 +29,7 @@ type fileDrop struct {
 	result                chan dropResult
 	cancel                context.CancelFunc
 	offer                 *cliprdr.FileOffer
+	paste                 fileCopy // only a file-manager paste should send Ctrl+V
 	names                 []string
 	message               string
 	first, focus, pressed int
@@ -62,22 +64,35 @@ func droppedPaths(files fs.FS) ([]string, error) {
 	return names, nil
 }
 
-// startDrop prepares a preview. No file names or bytes go to the server
-// until the user has seen the entire selection and chosen Share.
+// startDrop prepares a selection for manual paste in a remote folder.
 func (g *game) startDrop(files fs.FS) {
-	d := &fileDrop{target: g.dropTarget, done: g.client.Done(), pressed: -1}
+	g.startFileReview(g.client.Done(), files, fileCopy{})
+}
+
+// startFileReview checks the selection off the game loop. No file names
+// or bytes go to the server until the user has chosen to share.
+func (g *game) startFileReview(done <-chan struct{}, files fs.FS, paste fileCopy) {
+	d := &fileDrop{target: g.dropTarget, done: done, pressed: -1, paste: paste}
 	g.drop = d
 	g.view.key = "" // different file lists can print alike when names contain spaces
 	if d.target == "" {
 		d.message = "File sharing is off for this session."
 		return
 	}
+	if paste.err != nil {
+		d.message = display.Sentence(paste.err.Error())
+		return
+	}
 	d.result = make(chan dropResult, 1)
 	go func() {
-		paths, err := droppedPaths(files)
-		if err != nil {
-			d.result <- dropResult{err: err}
-			return
+		paths := paste.paths
+		if files != nil {
+			var err error
+			paths, err = droppedPaths(files)
+			if err != nil {
+				d.result <- dropResult{err: err}
+				return
+			}
 		}
 		offer, err := g.client.PrepareClipboardFiles(paths)
 		d.result <- dropResult{offer: offer, err: err}
@@ -108,8 +123,7 @@ func (g *game) updateDrop() {
 		// A held confirmation key would be pressed again by the input
 		// synchronisation on the first tick back in the session.
 		d.closing = true
-		if !ebiten.IsKeyPressed(ebiten.KeyEnter) && !ebiten.IsKeyPressed(ebiten.KeySpace) &&
-			!ebiten.IsKeyPressed(ebiten.KeyEscape) && !ebiten.IsKeyPressed(ebiten.KeyTab) {
+		if !reviewKeyHeld() {
 			g.dismissDrop()
 		}
 		return
@@ -126,6 +140,14 @@ func (g *game) updateDrop() {
 	case 1:
 		d.advance(g.clip)
 	}
+}
+
+// reviewKeyHeld keeps the physical paste and approval keystrokes local
+// until they have been released.
+func reviewKeyHeld() bool {
+	return ebiten.IsKeyPressed(ebiten.KeyEnter) || ebiten.IsKeyPressed(ebiten.KeySpace) ||
+		ebiten.IsKeyPressed(ebiten.KeyEscape) || ebiten.IsKeyPressed(ebiten.KeyTab) ||
+		ebiten.IsKeyPressed(ebiten.KeyV) || ctrlPressed()
 }
 
 // choose returns the activated button, or -1. A click has to start
@@ -193,19 +215,42 @@ func (d *fileDrop) advance(clip *clipboardSync) {
 	result := make(chan dropResult, 1)
 	d.result = result
 	go func() {
-		clip.mu.Lock()
-		text, img := clip.snapshot()
-		clip.mu.Unlock()
-		err := offer.Share(ctx)
-		if err == nil {
-			// The first paste must not replace the offer with the old
-			// local clipboard. A copy made while waiting still wins.
-			clip.mu.Lock()
-			clip.lastText, clip.lastImage, clip.hasSnap = text, img, true
-			clip.mu.Unlock()
-		}
-		result <- dropResult{err: err}
+		result <- dropResult{err: clip.shareFiles(ctx, offer, d.paste)}
 	}()
+}
+
+// shareFiles checks a file-manager selection again at approval. A drop
+// also supersedes any file selection still on the local clipboard.
+func (clip *clipboardSync) shareFiles(ctx context.Context, offer *cliprdr.FileOffer, paste fileCopy) error {
+	clip.mu.Lock()
+	epoch := clip.remote.Load()
+	var text string
+	var img []byte
+	if !clip.checkFiles() {
+		text, img = clip.snapshot()
+	}
+	files := clip.files
+	clip.mu.Unlock()
+	if len(paste.paths) > 0 && (paste.epoch != epoch || files.err != nil || !slices.Equal(files.paths, paste.paths)) {
+		return errors.New("clipboard changed, copy the files and paste again")
+	}
+	if err := offer.Share(ctx); err != nil {
+		return err
+	}
+	// Protect the offer from a focus change announcing older text.
+	clip.mu.Lock()
+	if clip.remote.Load() == epoch {
+		clip.lastText, clip.lastImage, clip.hasSnap = text, img, true
+		clip.files.used = true
+	}
+	clip.mu.Unlock()
+	if len(paste.paths) > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return clip.pasteFiles(offer)
+	}
+	return nil
 }
 
 // content describes a local action. The server sees only the names shown.
@@ -218,17 +263,21 @@ func (d *fileDrop) content() dialogContent {
 	case d.cancel != nil:
 		c.title, c.buttons = "Waiting for the remote clipboard…", nil
 	case d.offer == nil:
-		c.title = "Checking dropped files…"
+		c.title = "Checking files…"
 	default:
 		last := min(d.first+filesPerPage, len(d.names))
 		c.title = fmt.Sprintf("Share files %d–%d of %d?", d.first+1, last, len(d.names))
 		c.verbatim = append([]string{"Remote computer: " + d.target}, d.names[d.first:last]...)
 		c.detail = "The remote computer can read these files as soon as you share. Then press Ctrl+V in the remote folder."
-		if last == len(d.names) {
-			c.buttons = append(c.buttons, "Share")
-		} else {
-			c.buttons = append(c.buttons, "Next")
+		action := "Share"
+		if len(d.paste.paths) > 0 {
+			c.detail = "The remote computer can read these files immediately. Paste them into the active remote window?"
+			action = "Share and paste"
 		}
+		if last < len(d.names) {
+			action = "Next"
+		}
+		c.buttons = append(c.buttons, action)
 	}
 	return c
 }

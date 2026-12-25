@@ -45,7 +45,7 @@ remain unverified.
 | --- | --- | --- | --- |
 | Display and keyboard input | Browser | Ebitengine | No display |
 | Multiple monitors | One tab per monitor | One window per monitor | Unavailable |
-| [Local files for paste](device-redirection.md#send-selected-files) | Unavailable | Drop and approve in a single window | Unavailable |
+| [Local files for paste](device-redirection.md#send-selected-files) | Unavailable | Single window, by drop or Linux file-manager copy | Unavailable |
 | H.264 | Decoded by the browser (single display) | Decoded with OpenH264 on Linux and macOS, if installed | No viewer |
 | Sound playback | Browser audio | Desktop audio | No playback UI |
 | Microphone | Browser permission required | CLI rejects this combination | No capture UI |
@@ -53,10 +53,18 @@ remain unverified.
 | Raw USB | Linux backend | Linux backend | Linux backend |
 | Remote pointer shape | Browser cursor | Drawn by the viewer | No display |
 
-File drops require clipboard file streaming and long format names.
-In the X11 window test, xrdp 0.10.1 accepted the offer and decoded the
-file name. The test container lacks a FUSE mount for reading the bytes.
-Pasting into a folder on Linux and Windows still needs verification.
+Both methods require clipboard file streaming and long format names.
+A user confirmed that dropping files and pasting them worked with
+Windows. [KRDP 6.8.4](https://github.com/KDE/krdp/blob/v6.8.4/src/Clipboard.cpp#L117-L121)
+disables file streaming, so neither method can deliver files through
+its clipboard. The X11 window tests with xrdp 0.10.1 verified both
+workflows through acceptance and file name decoding. The container
+lacked a FUSE mount for reading the bytes.
+
+The Linux clipboard reader was tested with Dolphin 26.12.0 on X11 and
+Wayland. Tests for [GNOME Files](https://github.com/GNOME/nautilus/blob/main/src/nautilus-clipboard.c)
+use sample clipboard data. A full file-manager paste into a Windows
+folder still needs a live check.
 
 Neither viewer follows a pointer the server moves, as Windows' "snap
 to the default button" setting or an application that moves the

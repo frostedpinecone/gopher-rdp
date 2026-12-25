@@ -183,6 +183,14 @@ func (o *FileOffer) Names() []string {
 	return names
 }
 
+// HasFileOffer reports whether the peer accepted this exact selection
+// and it still owns the clipboard on this connection.
+func (h *Handler) HasFileOffer(o *FileOffer) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.files != nil && h.files.offer == o && h.files.accepted
+}
+
 // Share opens the approved files and waits for acknowledgement of this
 // particular format list. Cancellation before acknowledgement withdraws
 // the offer. After success, a new copy, disable or disconnect retires it.

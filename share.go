@@ -20,7 +20,11 @@ import (
 func (c *Client) sendDataPDU(pduType2 uint8, payload []byte) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	return c.writeDataLocked(pduType2, payload)
+}
 
+// writeDataLocked writes a Share Data PDU while the caller owns writeMu.
+func (c *Client) writeDataLocked(pduType2 uint8, payload []byte) error {
 	securitySize := 0
 	if c.crypto != nil {
 		securitySize = 12

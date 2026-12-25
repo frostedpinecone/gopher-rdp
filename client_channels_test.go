@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
+	"github.com/frostedpinecone/gopher-rdp/protocol/caps"
 	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
 	"github.com/frostedpinecone/gopher-rdp/protocol/dvc"
 	"github.com/frostedpinecone/gopher-rdp/protocol/egfx"
@@ -626,6 +627,64 @@ func TestHandshakeChannels(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestClipboardFilePaste checks the complete shortcut in both input
+// modes. Neither a pending list nor a replaced one may trigger a paste.
+func TestClipboardFilePaste(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, conn := connectedClient(t)
+		c.channelMap = map[uint16]string{1004: "cliprdr"}
+		c.opts.ClipboardFiles = true
+		c.setupClipboard()
+		defer c.closeHandlers()
+		h := c.clipHandler
+		ack := []byte{3, 0, 1, 0, 0, 0, 0, 0}
+		h.ProcessPDU([]byte{7, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0, 1, 0, 12, 0, 2, 0, 0, 0, 6, 0, 0, 0})
+		h.ProcessPDU([]byte{1, 0, 0, 0, 0, 0, 0, 0})
+		h.ProcessPDU(ack)
+		name := filepath.Join(t.TempDir(), "local")
+		if err := os.WriteFile(name, []byte("first"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		offer, err := c.PrepareClipboardFiles([]string{name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := make(chan error, 1)
+		go func() { result <- offer.Share(t.Context()) }()
+		synctest.Wait()
+		if len(conn.packets) != 3 {
+			t.Fatalf("offer sent %d packets, want handshake and format list", len(conn.packets))
+		}
+		if err := c.PasteClipboardFiles(offer); err == nil || len(conn.packets) != 3 {
+			t.Fatal("sent a paste before acceptance")
+		}
+		h.ProcessPDU(ack)
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+		if err := c.PasteClipboardFiles(offer); err != nil {
+			t.Fatal(err)
+		}
+		want := []uint16{4, 0, 0, 0, 4, 0, 0x1D, 0, 0, 0, 4, 0, 0x2F, 0,
+			0, 0, 4, 0x8000, 0x2F, 0, 0, 0, 4, 0x8000, 0x1D, 0}
+		if got := lastWords(t, conn, len(want)); !slices.Equal(got, want) || len(conn.packets) != 4 {
+			t.Errorf("slow-path paste %x", got)
+		}
+		c.serverInputFlags.Store(uint32(caps.InputFlagFastPathInput))
+		if err := c.PasteClipboardFiles(offer); err != nil {
+			t.Fatal(err)
+		}
+		fast := []byte{0x10, 10, 0, 0x1D, 0, 0x2F, 1, 0x2F, 1, 0x1D}
+		if len(conn.packets) != 5 || !bytes.Equal(conn.packets[4], fast) {
+			t.Fatalf("fast-path paste %x", conn.packets[4:])
+		}
+		h.ProcessPDU(serverTextCopy)
+		if err := c.PasteClipboardFiles(offer); err == nil || len(conn.packets) != 6 {
+			t.Error("pasted a newer remote copy instead of the selected files")
+		}
+	})
 }
 
 // TestClipboardFileReconnect verifies that an old offer and sender are

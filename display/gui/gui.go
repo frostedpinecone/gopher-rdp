@@ -302,7 +302,10 @@ func newGame(client *rdp.Client, opts *rdp.Options, width, height int) *game {
 		sound:        soundPlayer{log: logger},
 	}
 	g.clip = newClipboardSync(logger, true, client.SetClipboardData, client.WaitClipboardAck)
+	g.clip.disabled = !opts.Clipboard
 	if opts.Clipboard && opts.ClipboardFiles {
+		g.clip.readFiles = display.ReadClipboardFiles
+		g.clip.pasteFiles = client.PasteClipboardFiles
 		g.dropTarget = opts.Host
 		if opts.Port != 0 {
 			g.dropTarget = net.JoinHostPort(opts.Host, strconv.Itoa(opts.Port))
@@ -310,7 +313,9 @@ func newGame(client *rdp.Client, opts *rdp.Options, width, height int) *game {
 	}
 	g.registerPaint()
 	g.registerSession()
-	g.registerClipboard()
+	if opts.Clipboard {
+		g.registerClipboard()
+	}
 	g.registerAudio()
 	// Show what the session drew before the viewer attached.
 	g.mu.Lock()
@@ -502,6 +507,7 @@ func (g *game) registerSession() {
 		g.mu.Lock()
 		g.showFramebuffer()
 		g.polled.locksSent.Store(false)
+		g.clip.remote.Add(1)
 		g.clipNeedsSync.Store(true)
 		g.dialog.reconnected()
 		g.mu.Unlock()
@@ -582,6 +588,7 @@ func (g *game) registerClipboard() {
 	// Last, since a copy the session reported before this runs comes at
 	// once and is requested from the callbacks above.
 	g.client.OnClipboardUpdate(func(hasText, hasImage bool) {
+		g.clip.remote.Add(1)
 		g.log.LogAttrs(context.Background(), slog.LevelInfo, "clipboard update from remote",
 			slog.Bool("hasText", hasText), slog.Bool("hasImage", hasImage))
 		g.logError("clipboard request failed", display.FetchRemoteClipboard(g.client, hasText, hasImage, true))
@@ -684,6 +691,9 @@ func (g *game) Update() error {
 		g.clip.syncLocal()
 	}
 	g.shortcuts()
+	if g.drop != nil {
+		return nil
+	}
 	g.polled.poll(g.input, g.keyboardMode)
 	return nil
 }
@@ -760,10 +770,24 @@ func (g *game) apply(a dialogAction) error {
 	return nil
 }
 
-// paste ensures any local clipboard change is announced and acknowledged
-// before the paste keystroke goes out.
+// paste intercepts the physical V while reviewing files. A Ctrl press
+// from an earlier tick needs a release even if the user cancels.
 func (g *game) paste() {
-	g.clip.beforePaste()
+	var done <-chan struct{}
+	if g.clip.readFiles != nil {
+		done = g.client.Done()
+	}
+	files := g.clip.beforePaste()
+	if files.err == nil && len(files.paths) == 0 {
+		return
+	}
+	for _, k := range []ebiten.Key{ebiten.KeyControlLeft, ebiten.KeyControlRight} {
+		if inpututil.KeyPressDuration(k) > 1 {
+			key := keyMap[k]
+			g.input.key(key.scancode, false, key.extended)
+		}
+	}
+	g.startFileReview(done, nil, files)
 }
 
 // dumpAll writes the framebuffer, the screen and the EGFX surfaces to

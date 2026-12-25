@@ -590,5 +590,45 @@
     "run": "^TestBrokerMonitorSize$",
     "old": "\tif slices.Equal(monitors, latest) {",
     "new": "\tif false && slices.Equal(monitors, latest) {"
+  },
+  {
+    "name": "Offer the text fallback of a file-manager copy",
+    "file": "display/gui/clipboard.go",
+    "package": "./display/gui",
+    "run": "^TestClipboardFileIntent$",
+    "old": "s.disabled || s.checkFiles()",
+    "new": "s.disabled || s.checkFiles() && false"
+  },
+  {
+    "name": "Prompt for local files older than the remote copy",
+    "file": "display/gui/clipboard.go",
+    "package": "./display/gui",
+    "run": "^TestClipboardFileIntent$",
+    "old": "!files.used && files.epoch == s.remote.Load()",
+    "new": "!files.used"
+  },
+  {
+    "name": "Share files after the local selection changed",
+    "file": "display/gui/file_drop.go",
+    "package": "./display/gui",
+    "run": "^TestClipboardFileManagerPaste$",
+    "old": "files.err != nil || !slices.Equal(files.paths, paste.paths)",
+    "new": "files.err != nil || false && !slices.Equal(files.paths, paste.paths)"
+  },
+  {
+    "name": "Send Ctrl+V after refusal of a file offer",
+    "file": "display/gui/file_drop.go",
+    "package": "./display/gui",
+    "run": "^TestClipboardFileManagerPaste$",
+    "old": "if err := offer.Share(ctx); err != nil {\n\t\treturn err",
+    "new": "if err := offer.Share(ctx); err != nil {\n\t\treturn clip.pasteFiles(offer)"
+  },
+  {
+    "name": "Open the file offer without sending the approved paste",
+    "file": "display/gui/file_drop.go",
+    "package": "./display/gui",
+    "run": "^TestClipboardFileManagerPaste$",
+    "old": "return clip.pasteFiles(offer)",
+    "new": "return nil"
   }
 ]

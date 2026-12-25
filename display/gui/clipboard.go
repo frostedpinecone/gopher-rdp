@@ -8,9 +8,11 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/frostedpinecone/gopher-rdp/display"
+	"github.com/frostedpinecone/gopher-rdp/protocol/cliprdr"
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 )
@@ -24,6 +26,11 @@ const pasteAckTimeout = 250 * time.Millisecond
 // every focus change or remote-to-remote paste.
 type clipboardSync struct {
 	mu         sync.Mutex
+	disabled   bool
+	readFiles  func() ([]string, error)
+	pasteFiles func(*cliprdr.FileOffer) error
+	remote     atomic.Uint64 // a newer remote copy wins, even without text or images
+	files      fileCopy
 	lastText   string
 	lastImage  []byte
 	hasSnap    bool
@@ -38,6 +45,34 @@ type clipboardSync struct {
 	// focused reports whether the window had the focus at the last
 	// tick; only the game loop reads and writes it.
 	focused bool
+}
+
+// fileCopy remembers which selection was seen before a remote copy.
+// Only an explicit paste may turn a selection into an offer.
+type fileCopy struct {
+	paths []string
+	epoch uint64
+	used  bool
+	err   error
+}
+
+// checkFiles records file selections without announcing their text
+// fallback or opening any files. The caller holds mu.
+func (s *clipboardSync) checkFiles() bool {
+	if s.readFiles == nil {
+		return false
+	}
+	epoch := s.remote.Load()
+	paths, err := s.readFiles()
+	s.files.err = err
+	if err != nil {
+		return true
+	}
+	if !slices.Equal(paths, s.files.paths) {
+		s.files = fileCopy{paths: paths, epoch: epoch}
+		s.hasSnap = false
+	}
+	return len(paths) != 0
 }
 
 // newClipboardSync returns a clipboard synchronizer backed by the OS
@@ -84,6 +119,9 @@ func (s *clipboardSync) snapshot() (string, []byte) {
 func (s *clipboardSync) syncLocal() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.disabled || s.checkFiles() {
+		return false
+	}
 	text, img := s.snapshot()
 	if text == "" && len(img) == 0 {
 		return false
@@ -119,16 +157,26 @@ func (s *clipboardSync) forget() {
 	s.lastText, s.lastImage, s.hasSnap = "", nil, false
 }
 
-// beforePaste announces any local clipboard changes and waits for any
-// pending CB_FORMAT_LIST_RESPONSE before the paste keystroke goes out.
-func (s *clipboardSync) beforePaste() {
+// beforePaste diverts a new file selection to the local approval dialog.
+// Ordinary pastes still wait for pending text and image announcements.
+func (s *clipboardSync) beforePaste() fileCopy {
+	if s.disabled {
+		return fileCopy{}
+	}
 	s.syncLocal()
+	s.mu.Lock()
+	files := s.files
+	s.mu.Unlock()
+	if files.err != nil || len(files.paths) > 0 && !files.used && files.epoch == s.remote.Load() {
+		return files
+	}
 	if s.waitAck == nil {
-		return
+		return fileCopy{}
 	}
 	if err := s.waitAck(pasteAckTimeout); err != nil {
 		s.log.Debug("clipboard format list ack wait ended", "error", err)
 	}
+	return fileCopy{}
 }
 
 // writeRemoteText writes remote clipboard text locally and records it
@@ -141,6 +189,7 @@ func (s *clipboardSync) writeRemoteText(text string) {
 		s.log.Error("WriteClipboard failed", "error", err)
 		return
 	}
+	s.files = fileCopy{}
 	s.lastText = text
 	s.lastImage = nil
 	s.hasSnap = true
@@ -155,6 +204,7 @@ func (s *clipboardSync) writeRemoteImage(pngData []byte) {
 		s.log.Error("WriteClipboardImage failed", "error", err)
 		return
 	}
+	s.files = fileCopy{}
 	s.lastText = ""
 	s.lastImage = slices.Clone(pngData)
 	s.hasSnap = true

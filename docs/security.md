@@ -93,7 +93,8 @@ before running the client on a shared host.
 
 Clipboard redirection is enabled by default. Use `-no-clipboard` to opt
 out. In the single desktop window, check the destination and every
-file name before choosing **Share**. The remote computer can read
+file name before choosing **Share** or **Share and paste**. The
+remote computer can read
 [the selected files](device-redirection.md#send-selected-files) immediately.
 Closing the connection ends access through the offer. Copies already
 made on the remote computer remain there.

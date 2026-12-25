@@ -1017,6 +1017,11 @@
   users can opt in with `ClipboardFiles` and `PrepareClipboardFiles`.
 - A restart of the remote clipboard process now clears outstanding
   format list acknowledgements so a new copy can proceed.
+- On Linux, copy files in a file manager and press Ctrl+V in a remote
+  folder in the single-window viewer. **Share and paste** sends the
+  shortcut once the server accepts the files. Switching windows alone
+  keeps file selections local. With `-no-clipboard`, the single-window
+  viewer skips clipboard reads during a session.
 
 ## Inherited upstream history
 

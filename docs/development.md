@@ -372,12 +372,15 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   that the client keeps a copy reported before its callback is set.
   The [file tests](../protocol/cliprdr/files_test.go) check negotiation,
   approval, file descriptors, out-of-order reads, queue limits and a
-  clipboard change during a blocked read.
+  clipboard change during a blocked read. The [client tests](../client_channels_test.go)
+  check the four scancodes for an approved paste on both input paths.
 - [Display cases](../scripts/mutants/display-tests.json) cover pixel conversion,
   monitor clipping and WebSocket frames, and the clipboard helpers: the
   Wayland text types, the helpers detected, and the messages that mean
   nothing is copied. Clipboard tests on Linux and macOS use temporary
   helper programs and leave the system clipboard untouched.
+  [Linux file-list cases](../display/clipboard_files_linux_test.go) cover
+  file-manager formats, cut markers and a change of clipboard owner.
 - [EGFX cases](../scripts/mutants/egfx-tests.json) check surface and cache
   copies, bitmap row strides, progressive tile reuse and H.264 frame delivery.
 - [GUI dialog cases](../scripts/mutants/gui-dialog-tests.json) check the
@@ -413,7 +416,10 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   address parsing, size limits, password masking, layout and messages.
   Add `-tags gui` to `go test`.
 - [GUI input cases](../scripts/mutants/gui-input-tests.json) check the
-  viewers' shared [input handling](../display/gui/input_test.go): key
+  [file paste](../display/gui/file_paste_test.go) through approval,
+  rejection, a newer copy and the peer's requests for both files. They
+  also check the viewers' shared [input handling](../display/gui/input_test.go),
+  including key
   repeat, wheel steps, UTF-16 units for typed characters, the resize
   debounce, when the lock keys go to the session and which modifiers
   make keys shortcuts in Unicode mode, when the desktop viewers offer the
@@ -597,7 +603,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   [file drop test](../display/gui/file_drop_linux_test.go) sends X11
   drops and checks Cancel, Share and the paste keys. Without FUSE,
   it checks the name xrdp decoded in its session log. The simulated
-  peer tests check the bytes independently. Run the page cases with
+  peer tests check the bytes independently. The [file paste test](../display/gui/file_paste_linux_test.go)
+  checks that the session receives one V after approval and both file
+  names from the X11 clipboard. Run the page cases with
   `GOPHER_RDP_XRDP=1` and `GOPHER_RDP_BROWSER` set, and the window
   cases with `GOPHER_RDP_XRDP=1` through the
   [GUI mutation command](#run-a-gui-mutation-case).

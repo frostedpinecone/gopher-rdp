@@ -702,5 +702,29 @@
     "run": "^TestClipboardFileChanged$",
     "old": "r.offset > size || !file.matches(handle)",
     "new": "r.offset > size"
+  },
+  {
+    "name": "Paste an offer waiting for its acknowledgement",
+    "file": "protocol/cliprdr/files.go",
+    "package": ".",
+    "run": "^TestClipboardFilePaste$",
+    "old": "h.files.offer == o && h.files.accepted",
+    "new": "h.files.offer == o"
+  },
+  {
+    "name": "Release Ctrl before V on a fast-path file paste",
+    "file": "clipboard.go",
+    "package": ".",
+    "run": "^TestClipboardFilePaste$",
+    "old": "events = fastpath.AppendScancodeEvent(events, v, fastpath.InputKbdRelease)",
+    "new": "events = fastpath.AppendScancodeEvent(events, ctrl, fastpath.InputKbdRelease)"
+  },
+  {
+    "name": "Leave V pressed on a slow-path file paste",
+    "file": "clipboard.go",
+    "package": ".",
+    "run": "^TestClipboardFilePaste$",
+    "old": "payload = pdu.AppendScancodeEvent(payload, v, pdu.KbdFlagsRelease)",
+    "new": "payload = pdu.AppendScancodeEvent(payload, v, 0)"
   }
 ]

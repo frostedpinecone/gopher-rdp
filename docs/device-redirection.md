@@ -8,40 +8,54 @@ client supports it.
 ## Clipboard and files
 
 Clipboard sharing is enabled by default. Set `no-clipboard true` to
-disable it, including file drops. All viewers share text. The single-window
-desktop viewer also shares bitmaps. On Linux the desktop viewer uses
+disable it, including file drops and file pastes. All viewers share
+text. The single-window desktop viewer also shares bitmaps. On Linux
+the desktop viewer uses
 `wl-copy` and `wl-paste` under Wayland, both from wl-clipboard, and
 otherwise `xclip` or `xsel`. It logs a warning when it finds none.
 
 ### Send selected files
 
-1. Drag up to 32 regular files from one local folder onto the single
-   desktop window. Leave folders and symbolic links out of the selection.
-2. Check the remote computer and file names. Choose **Next** to review
-   more names. **Cancel** or Escape leaves the clipboard alone.
-3. Choose **Share** only if you trust the remote computer. It can read
-   the files immediately, even before you paste. The offer contains
-   the names without their local paths.
-4. Open the destination folder on the remote desktop and press Ctrl+V.
-   The viewer lets you choose where to paste after the drop.
+Use the single-window desktop viewer with a server that supports
+[clipboard file streaming](compatibility.md#viewer-capabilities).
+Select up to 32 regular files. Leave folders and symbolic links out.
 
-The server must support clipboard file streaming. A new copy on the
-shared clipboard, disabling sharing or losing the connection ends the
-offer. Drop the files again after reconnecting. Keep them unchanged until
-the copy finishes. Copying files in a local file manager with Ctrl+C and
-transferring files back from the session are outside this workflow.
+- **Copy and paste on Linux.** In Dolphin or GNOME Files, select the
+  files and press Ctrl+C. Open the destination folder in the remote
+  session and press Ctrl+V. Review the selection and choose
+  **Share and paste**. The viewer sends Ctrl+V once the server accepts
+  the offer.
+  Switching windows alone keeps the file selection local. This needs
+  `wl-paste` and `wl-copy` on Wayland or `xclip` on X11. With `xsel`,
+  use drag and drop. Cut and plain-text paths cannot authorize a transfer.
+- **Drag and drop.** Drag files from one local folder onto the viewer.
+  Review the selection and choose **Share**. Then open the destination
+  folder on the remote desktop and press Ctrl+V yourself.
+
+Check the remote computer and all file names before approving. Choose
+**Next** for more names. Choose **Cancel** or press Escape to stop. After approval
+the remote computer can read the files immediately. The offer includes
+their names without their local paths. Keep the files unchanged until
+the copy finishes.
+
+A new copy on the shared clipboard, disabling sharing or losing the
+connection ends the offer. After reconnecting, drop the files again.
+Both methods send local files to the session. For transfers back, a
+writable redirected folder is an option if the server supports drives.
 
 Library callers can enable `Options.Clipboard` and `Options.ClipboardFiles`,
 pass explicitly selected absolute paths to [PrepareClipboardFiles](../clipboard.go),
 and show the destination and [FileOffer.Names](../protocol/cliprdr/files.go)
 before calling `Share`. Its success means the server accepted the offer.
-It may still decline a paste or lack a working file mount.
+It may still decline a paste or lack a working file mount. For a user
+who already requested a paste, call `Client.PasteClipboardFiles` with
+the accepted offer to send Ctrl+V while that offer is still current.
 
 ### Share a folder
 
-For ongoing access or a server without file streaming, you can share a
-directory under a drive name. The remote desktop can read the contents
-of this example share.
+On servers that support drive redirection, you can share a directory
+under a drive name. The remote desktop can read the contents of this
+example share.
 
 ```text
 drive Docs:/home/alex/Documents/share:ro

@@ -28,8 +28,8 @@
     "file": "display/gui/clipboard.go",
     "package": "./display/gui",
     "run": "^TestXrdpClipboardWindow$",
-    "old": "func (s *clipboardSync) beforePaste() {\n\ts.syncLocal()\n",
-    "new": "func (s *clipboardSync) beforePaste() {\n"
+    "old": "\ts.syncLocal()\n\ts.mu.Lock()\n\tfiles := s.files",
+    "new": "\ts.mu.Lock()\n\tfiles := s.files"
   },
   {
     "name": "Drop the text the session copies",
@@ -62,5 +62,13 @@
     "run": "^TestXrdpFileDropWindow$",
     "old": "case 0:\n\t\td.closing = true",
     "new": "case 0:\n\t\td.advance(g.clip)"
+  },
+  {
+    "name": "Forward V to the session before file approval",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestXrdpFilePasteWindow$",
+    "old": "if g.drop != nil {\n\t\treturn nil\n\t}\n\tg.polled.poll",
+    "new": "if false && g.drop != nil {\n\t\treturn nil\n\t}\n\tg.polled.poll"
   }
 ]

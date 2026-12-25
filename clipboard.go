@@ -2,9 +2,12 @@ package rdp
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/frostedpinecone/gopher-rdp/protocol/cliprdr"
+	"github.com/frostedpinecone/gopher-rdp/protocol/fastpath"
+	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 )
 
 // OnClipboardUpdate sets the callback invoked when the remote clipboard
@@ -132,6 +135,44 @@ func (c *Client) PrepareClipboardFiles(paths []string) (*cliprdr.FileOffer, erro
 		return nil, ErrNotConnected
 	}
 	return clip.PrepareFiles(paths)
+}
+
+// PasteClipboardFiles sends Ctrl+V for an explicit paste after Share.
+// Check ownership after waiting for the writer and send all four key
+// events in one packet so a reconnect cannot split the shortcut.
+func (c *Client) PasteClipboardFiles(offer *cliprdr.FileOffer) error {
+	if c.State() != StateConnected {
+		return ErrNotConnected
+	}
+	start := time.Now()
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	clip := loadHandler(c, &c.clipHandler)
+	if clip == nil || !clip.HasFileOffer(offer) {
+		return errors.New("clipboard changed before the file paste")
+	}
+	const ctrl, v = 0x1D, 0x2F
+	var err error
+	if c.useFastPathInput() {
+		var buf [4 * fastpath.ScancodeEventSize]byte
+		events := fastpath.AppendScancodeEvent(buf[:0], ctrl, 0)
+		events = fastpath.AppendScancodeEvent(events, v, 0)
+		events = fastpath.AppendScancodeEvent(events, v, fastpath.InputKbdRelease)
+		events = fastpath.AppendScancodeEvent(events, ctrl, fastpath.InputKbdRelease)
+		err = c.writeFastInputLocked(4, events)
+	} else {
+		var buf [pdu.InputPDUHeaderSize + 4*pdu.ScancodeEventSize]byte
+		payload := pdu.AppendInputPDUHeader(buf[:0], 4)
+		payload = pdu.AppendScancodeEvent(payload, ctrl, 0)
+		payload = pdu.AppendScancodeEvent(payload, v, 0)
+		payload = pdu.AppendScancodeEvent(payload, v, pdu.KbdFlagsRelease)
+		payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsRelease)
+		err = c.writeDataLocked(pdu.PDUType2Input, payload)
+	}
+	if err == nil {
+		c.stats.input.add(start)
+	}
+	return err
 }
 
 // WaitClipboardAck waits up to timeout for the server to acknowledge

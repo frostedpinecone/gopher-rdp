@@ -262,5 +262,45 @@
     "run": "^(TestReadClipboardText|TestWaylandClipboardTypes)$",
     "old": "\t\t\tout.Len() == 0 && m.noText(",
     "new": "\t\t\tout.Len() >= 0 && m.noText("
+  },
+  {
+    "name": "Ignore the KDE cut marker",
+    "file": "display/clipboard_files.go",
+    "package": "./display",
+    "run": "^TestClipboardFileFormats$",
+    "old": "if offersType(types, kdeCut) {",
+    "new": "if false && offersType(types, kdeCut) {"
+  },
+  {
+    "name": "Treat a GNOME cut as a copy",
+    "file": "display/clipboard_files.go",
+    "package": "./display",
+    "run": "^TestClipboardFileFormats$",
+    "old": "strings.TrimSuffix(action, \"\\r\") != \"copy\"",
+    "new": "strings.TrimSuffix(action, \"\\r\") == \"\""
+  },
+  {
+    "name": "Use the URI target even for plain text",
+    "file": "display/clipboard_files.go",
+    "package": "./display",
+    "run": "^TestClipboardFileFormats$",
+    "old": "} else if !offersType(types, uriList) {",
+    "new": "} else if false && !offersType(types, uriList) {"
+  },
+  {
+    "name": "Keep a file list after the clipboard owner changes",
+    "file": "display/clipboard_files.go",
+    "package": "./display",
+    "run": "^TestClipboardFileOwner$",
+    "old": "err != nil || current != types",
+    "new": "err != nil || false && current != types"
+  },
+  {
+    "name": "Skip path normalization on file URIs",
+    "file": "display/clipboard_files.go",
+    "package": "./display",
+    "run": "^TestClipboardFileURIs$",
+    "old": "!filepath.IsAbs(name) || filepath.Clean(name) != name",
+    "new": "!filepath.IsAbs(name)"
   }
 ]

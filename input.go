@@ -44,7 +44,11 @@ func (c *Client) sendFastPathInput(numEvents int, events []byte) error {
 func (c *Client) writeFastPathInput(numEvents int, events []byte) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	return c.writeFastInputLocked(numEvents, events)
+}
 
+// writeFastInputLocked writes an input PDU while the caller owns writeMu.
+func (c *Client) writeFastInputLocked(numEvents int, events []byte) error {
 	buf, sigOff, err := fastpath.AppendInputPDU(c.sendBuf[:0], numEvents, events, c.crypto != nil)
 	if err != nil {
 		return err
