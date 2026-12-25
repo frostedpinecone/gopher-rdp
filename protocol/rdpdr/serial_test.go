@@ -3,6 +3,7 @@ package rdpdr
 import (
 	"encoding/binary"
 	"log/slog"
+	"slices"
 	"testing"
 )
 
@@ -67,63 +68,31 @@ func TestSerialIoctlCodes(t *testing.T) {
 	}
 }
 
-// TestSerialWaitMaskRoundTrip checks that GET_WAIT_MASK returns what
-// SET_WAIT_MASK set.
-func TestSerialWaitMaskRoundTrip(t *testing.T) {
+// TestSerialInvalidWaitMask checks that a mask combining RXCHAR with
+// unsupported events is refused and leaves the port disabled.
+func TestSerialInvalidWaitMask(t *testing.T) {
 	var sent [][]byte
-	sendFn := func(data []byte) error {
-		cp := make([]byte, len(data))
-		copy(cp, data)
-		sent = append(sent, cp)
+	log := slog.New(slog.DiscardHandler)
+	h := NewHandler(func(data []byte) error {
+		sent = append(sent, slices.Clone(data[12:]))
 		return nil
-	}
-
-	h := NewHandler(sendFn, slog.New(slog.DiscardHandler), "PC")
-	dev := NewSerialDevice(1, "COM1", "/dev/null", slog.New(slog.DiscardHandler))
-	dev.fileID = 7 // fake open port for in-memory IOCTLs
-
-	// Build IOCTL payload for SET_WAIT_MASK
-	payload := make([]byte, 36)                    // OutputBufLen(4)+InputBufLen(4)+IoCtl(4)+Padding(20)+Input(4)
-	binary.LittleEndian.PutUint32(payload[0:4], 0) // output buf len
-	binary.LittleEndian.PutUint32(payload[4:8], 4) // input buf len
-	binary.LittleEndian.PutUint32(payload[8:12], ioctlSerialSetWaitMask)
-	// padding [12:32]
-	binary.LittleEndian.PutUint32(payload[32:36], 0xFF) // wait mask
-
-	dev.HandleIRP(h, &IORequest{
-		DeviceID:     1,
-		FileID:       7,
-		CompletionID: 1,
-		MajorFn:      IrpDeviceControl,
-		Payload:      payload,
-	})
-
-	if len(sent) != 1 {
-		t.Fatalf("expected 1 response, got %d", len(sent))
-	}
-
-	// Verify GET_WAIT_MASK
-	sent = sent[:0]
-	payload2 := make([]byte, 32)
-	binary.LittleEndian.PutUint32(payload2[0:4], 4)
-	binary.LittleEndian.PutUint32(payload2[4:8], 0)
-	binary.LittleEndian.PutUint32(payload2[8:12], ioctlSerialGetWaitMask)
-
-	dev.HandleIRP(h, &IORequest{
-		DeviceID:     1,
-		FileID:       7,
-		CompletionID: 2,
-		MajorFn:      IrpDeviceControl,
-		Payload:      payload2,
-	})
-
-	if len(sent) != 1 {
-		t.Fatalf("expected 1 response, got %d", len(sent))
-	}
-	resp := sent[0]
-	mask := binary.LittleEndian.Uint32(resp[20:24])
-	if mask != 0xFF {
-		t.Errorf("wait mask = 0x%X, want 0xFF", mask)
+	}, log, "PC")
+	dev := NewSerialDevice(1, "COM1", "", log)
+	dev.fileID = 7 // none of these requests needs a host serial port
+	for _, tc := range []struct {
+		code        uint32
+		input, want []byte
+	}{
+		{ioctlSerialSetWaitMask, le32(0xff), slices.Concat(le32(StatusInvalidParameter), le32(0))},
+		{ioctlSerialGetWaitMask, nil, slices.Concat(le32(StatusSuccess), le32(4), le32(0))},
+		{ioctlSerialWaitOnMask, nil, slices.Concat(le32(StatusInvalidParameter), le32(0))},
+	} {
+		sent = nil
+		payload := slices.Concat(le32(4), le32(uint32(len(tc.input))), le32(tc.code), make([]byte, 20), tc.input)
+		dev.HandleIRP(h, &IORequest{DeviceID: 1, FileID: 7, CompletionID: 1, MajorFn: IrpDeviceControl, Payload: payload})
+		if len(sent) != 1 || !slices.Equal(sent[0], tc.want) {
+			t.Errorf("IOCTL %#x sent %x, want %x", tc.code, sent, tc.want)
+		}
 	}
 }
 

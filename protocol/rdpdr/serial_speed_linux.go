@@ -4,6 +4,9 @@ package rdpdr
 
 import "syscall"
 
+// tiocInQ reports the number of bytes waiting for a read.
+const tiocInQ = syscall.TIOCINQ
+
 // cbaud is CBAUD, the speed bits of c_cflag, from asm-generic/termbits.h,
 // which x86, ARM and RISC-V use; the syscall package does not define it.
 const cbaud = 0x100F

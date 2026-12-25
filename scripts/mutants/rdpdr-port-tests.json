@@ -84,8 +84,8 @@
     "file": "protocol/rdpdr/serial_unix.go",
     "package": "./protocol/rdpdr",
     "run": "^TestSerialIOCTLs$",
-    "old": "\t\tresetTermios(fd)\n\t\ts.resetState()",
-    "new": "\t\tresetTermios(fd)\n\t\t_ = s.resetState"
+    "old": "replyZeroed(h, req, s.resetState(), lengthField)",
+    "new": "replyZeroed(h, req, StatusSuccess, lengthField)"
   },
   {
     "name": "Leave the port in canonical mode",
@@ -164,8 +164,8 @@
     "file": "protocol/rdpdr/serial_unix.go",
     "package": "./protocol/rdpdr",
     "run": "^TestSerialPurge$",
-    "old": "\treturn sysIoctl(fd, tcFlsh, tciflush)",
-    "new": "\treturn sysIoctl(fd, tcFlsh, tcoflush)"
+    "old": "err := sysIoctl(fd, tcFlsh, tciflush)",
+    "new": "err := sysIoctl(fd, tcFlsh, tcoflush)"
   },
   {
     "name": "Report the output queue as the input queue",
@@ -878,5 +878,125 @@
     "run": "^TestSerialTimeoutsRefused$",
     "old": "\tif len(input) < 20 {\n\t\treplyZeroed(h, req, StatusInvalidParameter, lengthField)\n\t\treturn\n\t}",
     "new": "\tif len(input) < 20 {\n\t\treplyZeroed(h, req, StatusInvalidParameter, lengthField)\n\t}"
+  },
+  {
+    "name": "Accept unsupported events on a serial port",
+    "file": "protocol/rdpdr/serial.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialInvalidWaitMask$",
+    "old": "binary.LittleEndian.Uint32(input)&^serialRXChar != 0",
+    "new": "false"
+  },
+  {
+    "name": "Allow oversized mask input",
+    "file": "protocol/rdpdr/serial.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialEventInvalid$",
+    "old": "len(input) != 4 || binary.LittleEndian.Uint32(input)&^serialRXChar",
+    "new": "len(input) < 4 || binary.LittleEndian.Uint32(input)&^serialRXChar"
+  },
+  {
+    "name": "Return a mask beyond the output buffer",
+    "file": "protocol/rdpdr/serial.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialEventInvalid$",
+    "old": "binary.LittleEndian.Uint32(req.Payload) < 4",
+    "new": "binary.LittleEndian.Uint32(req.Payload) < 3"
+  },
+  {
+    "name": "Report input already present at SET_WAIT_MASK",
+    "file": "protocol/rdpdr/serial_events_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialEventBaseline$",
+    "old": "poll: poll, queued: n",
+    "new": "poll: poll, queued: n-n"
+  },
+  {
+    "name": "Repeat the event for still queued bytes",
+    "file": "protocol/rdpdr/serial_events_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialEvents$",
+    "old": "e.received || n > e.queued",
+    "new": "e.received || n >= e.queued && n != 0"
+  },
+  {
+    "name": "Lose the event when a read takes the bytes first",
+    "file": "protocol/rdpdr/serial_events_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialEventHistory$/^read$",
+    "old": "fresh := n > e.queued",
+    "new": "fresh := false"
+  },
+  {
+    "name": "Report the unread tail of a partial read twice",
+    "file": "protocol/rdpdr/serial_events_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialEventReadFirst$",
+    "old": "_ = e.observe(int(fd))",
+    "new": "_ = fd"
+  },
+  {
+    "name": "Forget a received event on a queue clear",
+    "file": "protocol/rdpdr/serial_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialEventHistory$/^clear$",
+    "old": "s.events.queued = 0",
+    "new": "s.events.queued = 0\n\t\ts.events.received = false"
+  },
+  {
+    "name": "Report previously read bytes again on the next wait",
+    "file": "protocol/rdpdr/serial_events_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialEventHistory$/^immediate$",
+    "old": "e.received = false\n\t\treturn true, nil",
+    "new": "return true, nil"
+  },
+  {
+    "name": "Answer a duplicate wait with a zero mask",
+    "file": "protocol/rdpdr/serial_events.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialEventRead$",
+    "old": "replyZeroed(h, req, StatusInvalidParameter, lengthField)",
+    "new": "replyMask(h, req.DeviceID, req.CompletionID, 0)"
+  },
+  {
+    "name": "Turn a device hangup into a receive event",
+    "file": "protocol/rdpdr/serial_events.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialEventHangup$",
+    "old": "if received {",
+    "new": "if received || err != nil {"
+  },
+  {
+    "name": "Return RXCHAR on a change of mask",
+    "file": "protocol/rdpdr/serial_events.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialEventStop$/^disable$",
+    "old": "replyMask(w.h, w.device, w.completion, 0)",
+    "new": "replyMask(w.h, w.device, w.completion, serialRXChar)"
+  },
+  {
+    "name": "Forget to cancel a serial wait on close",
+    "file": "protocol/rdpdr/port.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialEventStop$/^close$",
+    "old": "events.stop(StatusCancelled, shutdown)",
+    "new": "events.stop(StatusSuccess, shutdown)"
+  },
+  {
+    "name": "Publish a pending serial wait on shutdown",
+    "file": "protocol/rdpdr/serial_events.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialEventStop$/^shutdown$",
+    "old": "w == nil || shutdown",
+    "new": "w == nil"
+  },
+  {
+    "name": "Close a port with a receive reply still in progress",
+    "file": "protocol/rdpdr/serial_events_unix.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialEventJoin$",
+    "old": "e.workers.Wait()",
+    "new": "if e.wait != nil { e.workers.Wait() }"
   }
 ]

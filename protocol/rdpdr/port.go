@@ -45,6 +45,11 @@ type port struct {
 	// Set while a Unix serial port has suspended output. Protected by life.
 	resumeOutput func(uintptr, *os.File) error
 
+	// Serial event mask. Replaced under both life and mu.
+	events *receiveEvents
+	// Overlapped transfers must finish before the Windows handle closes.
+	inFlight sync.WaitGroup
+
 	// The write queue, which one goroutine at a time runs in order.
 	writeCancels uint64        // how often the port closed or its writes were aborted, which retires the writes queued before
 	writes       []queuedWrite // writes waiting for the port, oldest first
@@ -242,7 +247,7 @@ func (p *port) create(h *Handler, req *IORequest, open func() (uintptr, error)) 
 		append(binary.LittleEndian.AppendUint32(nil, p.fileID), 0))
 }
 
-// Close shuts down the device without publishing pending read replies.
+// Close shuts down the device without publishing pending reads or waits.
 func (p *port) Close() {
 	p.life.Lock()
 	defer p.life.Unlock()
@@ -256,6 +261,8 @@ func (p *port) closePort(shutdown bool) {
 	p.fileID = 0
 	p.mu.Lock()
 	fd, file, done := p.fd, p.file, p.readDone
+	events := p.events
+	p.events = nil
 	p.fd, p.file = invalidPortHandle, nil
 	p.dropReads = shutdown
 	p.readAborts++
@@ -269,7 +276,11 @@ func (p *port) closePort(shutdown bool) {
 	if fd == invalidPortHandle {
 		return
 	}
+	if events != nil {
+		events.stop(StatusCancelled, shutdown)
+	}
 	cancelPortIO(fd, file, done)
+	p.inFlight.Wait()
 	if p.resumeOutput != nil {
 		if err := p.resumeOutput(fd, file); err != nil {
 			p.log.LogAttrs(context.Background(), slog.LevelWarn, "resuming port output on close failed", slog.Any("err", err))

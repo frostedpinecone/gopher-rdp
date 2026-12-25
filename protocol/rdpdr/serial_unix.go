@@ -64,7 +64,6 @@ const (
 	tiocmBic = 0x5417 // TIOCMBIC
 	tiocSBrk = 0x5427 // TIOCSBRK
 	tiocCBrk = 0x5428 // TIOCCBRK
-	tiocInQ  = 0x541B // TIOCINQ
 	tiocOutQ = 0x5411 // TIOCOUTQ
 	tcGetS   = 0x5401 // TCGETS
 	tcSetS   = 0x5402 // TCSETS
@@ -178,7 +177,7 @@ func (s *SerialDevice) timedRead(ph portHandle, buf []byte) (int, uint32) {
 	case !ok:
 		return 0, StatusCancelled
 	case plan.immediate:
-		n, err := syscall.Read(int(ph.fd), buf[got:])
+		n, err := s.readAvailable(ph.fd, buf[got:])
 		if err != nil && !errors.Is(err, syscall.EAGAIN) && got == 0 {
 			return 0, StatusUnsuccessful
 		}
@@ -253,7 +252,7 @@ func (s *SerialDevice) readWithin(ph portHandle, buf []byte, got int, plan readP
 		default:
 			return got, StatusUnsuccessful
 		}
-		n, err := ph.file.Read(buf[got:])
+		n, err := s.readInput(ph.file, buf[got:])
 		got += n
 		switch {
 		case errors.Is(err, os.ErrDeadlineExceeded):
@@ -366,8 +365,7 @@ func (s *SerialDevice) lineIOCTL(h *Handler, req *IORequest, ioctl uint32, input
 		s.ioctlGetCommStatus(h, req, fd)
 	case ioctlSerialResetDevice:
 		resetTermios(fd)
-		s.resetState()
-		replyZeroed(h, req, StatusSuccess, lengthField)
+		replyZeroed(h, req, s.resetState(), lengthField)
 	default:
 		return false
 	}
@@ -770,8 +768,20 @@ func (s *SerialDevice) purgeReads(fd int, abort, clearData bool) error {
 	}
 	s.mu.Lock()
 	s.unread = nil
-	s.mu.Unlock()
-	return sysIoctl(fd, tcFlsh, tciflush)
+	defer s.mu.Unlock()
+	if e := s.events; e != nil {
+		if err := e.observe(fd); err != nil {
+			return err
+		}
+		if e.received && e.wait != nil {
+			_ = e.file.SetReadDeadline(aborted)
+		}
+	}
+	err := sysIoctl(fd, tcFlsh, tciflush)
+	if err == nil && s.events != nil {
+		s.events.queued = 0
+	}
+	return err
 }
 
 // purgeWrites ends the port's writes with abort and discards data not yet

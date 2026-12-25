@@ -7,6 +7,9 @@ import (
 	"syscall"
 )
 
+// tiocInQ is FIONREAD, _IOR('f', 127, int) in Darwin's sys/filio.h.
+const tiocInQ = 0x4004667f
+
 // setTermiosSpeed sets t's input and output speeds.
 func setTermiosSpeed(t *syscall.Termios, speed uint32) {
 	t.Ispeed = uint64(speed)

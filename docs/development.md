@@ -736,7 +736,8 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   requests, and `FuzzReadMSUSBConfig` the configuration reader.
 - [Port redirection cases](../scripts/mutants/rdpdr-port-tests.json)
   check [serial and parallel ports](../protocol/rdpdr/port_linux_test.go)
-  on a pseudo-terminal, including XOFF and XON during writes, closing a
+  on a pseudo-terminal, including [receive events](../protocol/rdpdr/serial_events_linux_test.go)
+  before and during a wait, XOFF and XON during writes, closing a
   paused port, short writes and surplus data, the
   fields of failed replies, the baud rate in the kernel's speed bits, raw mode,
   [aborted reads and writes](../protocol/rdpdr/serial_purge_linux_test.go), the line

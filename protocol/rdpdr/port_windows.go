@@ -45,7 +45,7 @@ func cancelPortIO(fd uintptr, _ *os.File, done <-chan struct{}) {
 
 // openDevice opens a port device for reading and writing, as \\.\path
 // unless the path already has that prefix.
-func openDevice(path string) (syscall.Handle, error) {
+func openDevice(path string, flags uint32) (syscall.Handle, error) {
 	if !strings.HasPrefix(path, `\\.\`) {
 		path = `\\.\` + path
 	}
@@ -53,5 +53,5 @@ func openDevice(path string) (syscall.Handle, error) {
 	if err != nil {
 		return syscall.InvalidHandle, err
 	}
-	return syscall.CreateFile(p, syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0, nil, syscall.OPEN_EXISTING, 0, 0)
+	return syscall.CreateFile(p, syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0, nil, syscall.OPEN_EXISTING, flags, 0)
 }

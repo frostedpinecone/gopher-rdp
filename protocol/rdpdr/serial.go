@@ -77,7 +77,6 @@ const (
 // serialState is what the GET IOCTLs of a SerialDevice return from the
 // device rather than the port, guarded by the port's mu.
 type serialState struct {
-	waitMask    uint32
 	timeouts    [20]byte // SERIAL_TIMEOUTS (5 x uint32)
 	timeoutsSet bool     // the server set timeouts, which reads and writes then follow
 	chars       [6]byte  // SERIAL_CHARS
@@ -190,11 +189,11 @@ func (s *SerialDevice) stateIOCTL(h *Handler, req *IORequest, ioctl uint32, inpu
 	case ioctlSerialGetTimeouts:
 		s.ioctlGetTimeouts(h, req)
 	case ioctlSerialGetWaitMask:
-		s.ioctlGetWaitMask(h, req)
+		s.ioctlMask(h, req, false)
 	case ioctlSerialSetWaitMask:
 		s.ioctlSetWaitMask(h, req, input)
 	case ioctlSerialWaitOnMask:
-		s.ioctlWaitOnMask(h, req)
+		s.ioctlMask(h, req, true)
 	case ioctlSerialGetProperties:
 		s.ioctlGetProperties(h, req)
 	case ioctlSerialConfigSize:
@@ -216,14 +215,14 @@ func replyResult(h *Handler, req *IORequest, err error) {
 }
 
 // resetState clears the state the GET IOCTLs return.
-func (s *SerialDevice) resetState() {
+func (s *SerialDevice) resetState() uint32 {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.waitMask = 0
 	s.timeouts = [20]byte{}
 	s.timeoutsSet = false
 	s.chars = [6]byte{}
 	s.handflow = [16]byte{}
+	s.mu.Unlock()
+	return s.setReceiveMask(false)
 }
 
 // Shared IOCTL handlers — no platform-specific code.
@@ -302,32 +301,44 @@ func (s *SerialDevice) ioctlGetProperties(h *Handler, req *IORequest) {
 	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out[:])
 }
 
-// ioctlGetWaitMask returns the stored wait mask.
-func (s *SerialDevice) ioctlGetWaitMask(h *Handler, req *IORequest) {
-	s.mu.Lock()
-	mask := s.waitMask
-	s.mu.Unlock()
-	var out [4 + 4]byte // OutputBufferLength(4) + WaitMask(4)
-	binary.LittleEndian.PutUint32(out[0:4], 4)
-	binary.LittleEndian.PutUint32(out[4:8], mask)
-	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out[:])
-}
+// serialRXChar is SERIAL_EV_RXCHAR, the arrival of input on the port.
+const serialRXChar uint32 = 1
 
-// ioctlSetWaitMask stores the wait mask.
+// ioctlSetWaitMask rejects unsupported bits without disturbing a pending
+// wait. A valid SET, even with the same mask, ends that wait with zero.
 func (s *SerialDevice) ioctlSetWaitMask(h *Handler, req *IORequest, input []byte) {
-	if len(input) >= 4 {
-		s.mu.Lock()
-		s.waitMask = binary.LittleEndian.Uint32(input[0:4])
-		s.mu.Unlock()
+	if len(input) != 4 || binary.LittleEndian.Uint32(input)&^serialRXChar != 0 {
+		replyZeroed(h, req, StatusInvalidParameter, lengthField)
+		return
 	}
-	replyZeroed(h, req, StatusSuccess, lengthField)
+	status := s.setReceiveMask(binary.LittleEndian.Uint32(input) != 0)
+	replyZeroed(h, req, status, lengthField)
 }
 
-// ioctlWaitOnMask returns 0 (no events pending).
-func (s *SerialDevice) ioctlWaitOnMask(h *Handler, req *IORequest) {
-	var out [4 + 4]byte
-	binary.LittleEndian.PutUint32(out[0:4], 4)
-	h.sendIOCompletion(req.DeviceID, req.CompletionID, StatusSuccess, out[:])
+// ioctlMask checks the output capacity before reporting or consuming
+// an event. Caller holds s.life.
+func (s *SerialDevice) ioctlMask(h *Handler, req *IORequest, wait bool) {
+	if binary.LittleEndian.Uint32(req.Payload) < 4 || wait && s.events == nil {
+		replyZeroed(h, req, StatusInvalidParameter, lengthField)
+		return
+	}
+	if wait {
+		s.waitForInput(h, req)
+		return
+	}
+	var mask uint32
+	if s.events != nil {
+		mask = serialRXChar
+	}
+	replyMask(h, req.DeviceID, req.CompletionID, mask)
+}
+
+// replyMask returns the four-byte mask for GET_WAIT_MASK or WAIT_ON_MASK.
+func replyMask(h *Handler, device, completion, mask uint32) {
+	var out [8]byte
+	binary.LittleEndian.PutUint32(out[:4], 4)
+	binary.LittleEndian.PutUint32(out[4:], mask)
+	h.sendIOCompletion(device, completion, StatusSuccess, out[:])
 }
 
 // ioctlConfigSize returns 0 (no driver-specific config).

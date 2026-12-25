@@ -994,6 +994,10 @@
 - On Linux, serial XOFF and XON requests now pause and resume output
   without inserting control bytes into device commands. Closing a
   paused port releases the pause for the next open.
+- Redirected serial ports now report new input to applications waiting
+  for `RXCHAR`. An idle wait stays pending until input arrives, the
+  mask changes or the port resets or closes. Unsupported event masks
+  return `STATUS_INVALID_PARAMETER`.
 
 ## Inherited upstream history
 

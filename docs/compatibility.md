@@ -27,12 +27,13 @@ Close interrupts pending reads and waits for the reader to stop before
 releasing the handle. On Unix, if Go cannot poll a parallel device,
 the client retries non-blocking transfers that would otherwise wait.
 
-On Linux the client applies serial timeouts and handles receive and
-transmit aborts. The same code builds for macOS but has not been tested
-there. The serial settings use Linux system calls, so changing speed,
-line control or flow control is expected to fail on macOS. Windows uses
-the serial driver for timeouts and aborts and requests cancellation of
-pending I/O on close. These Windows paths have only been compiled.
+On Linux the client applies serial timeouts, handles receive and
+transmit aborts and supports `RXCHAR` waits for new input. The same
+code builds for macOS but has not been tested there. The serial settings
+use Linux system calls, so changing speed, line control or flow control
+is expected to fail on macOS. Windows uses overlapped serial I/O and
+the driver's timeouts, aborts and `WaitCommEvent` for `RXCHAR`. These
+Windows paths have only been compiled and linted.
 
 ## Viewer capabilities
 

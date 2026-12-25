@@ -150,6 +150,16 @@ the port open. Received bytes stay available unless it also asks to
 discard them. Closing a port cancels pending reads and discards any
 partial input the client held for that open port.
 
+A program can set the serial wait mask to `RXCHAR` (1) to be notified
+when input arrives. `WAIT_ON_MASK` reports new input once, even if a
+read already took the bytes. Waiting leaves the data available to read.
+Bytes already queued when the program sets the mask do not count.
+
+Only one wait can be pending per port. Setting the mask again or
+resetting the port completes that wait with zero. A zero mask disables
+events. Closing the port cancels the wait. Other mask bits, a second
+wait and a wait with events disabled return `STATUS_INVALID_PARAMETER`.
+
 On Linux, opening or resetting a serial port requests raw mode at
 9600 baud with eight data bits, no parity and one stop bit (8N1).
 If your device needs a different line format, set it again after
@@ -201,4 +211,5 @@ unless you specifically need device-level forwarding.
 - [Redirection options in the CLI](cli.md#redirect)
 - [Browser video encoder support](https://developer.mozilla.org/en-US/docs/Web/API/VideoEncoder/isConfigSupported_static)
 - [Device channel implementations](../protocol/rdpdr/)
+- [Windows serial wait semantics](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddser/ni-ntddser-ioctl_serial_wait_on_mask)
 - [Linux USB backend](../protocol/urbdrc/usbdevfs_linux.go)

@@ -4,9 +4,12 @@ package rdpdr
 
 import (
 	"encoding/binary"
+	"errors"
 	"math"
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 // kernel32 and the serial communication functions the Windows port calls.
@@ -167,7 +170,7 @@ func updateDCB(handle syscall.Handle, change func(*dcb)) error {
 // openPort opens the serial device at 9600 8N1, with timeouts that make
 // a read return what has arrived at once. Caller holds s.mu.
 func (s *SerialDevice) openPort() (uintptr, error) {
-	handle, err := openDevice(s.path)
+	handle, err := openDevice(s.path, syscall.FILE_FLAG_OVERLAPPED)
 	if err != nil {
 		return invalidPortHandle, err
 	}
@@ -207,9 +210,15 @@ func (s *SerialDevice) timedRead(ph portHandle, buf []byte) (int, uint32) {
 	s.mu.Lock()
 	t, set := parseTimeouts(s.timeouts), s.timeoutsSet
 	s.mu.Unlock()
-	n, status := readOnce(ph, buf)
-	if status != StatusSuccess || !set || n == len(buf) {
-		return n, status
+	n, err := s.serialIO(ph, buf, false)
+	if errors.Is(err, windows.ERROR_OPERATION_ABORTED) {
+		return 0, StatusCancelled
+	}
+	if err != nil && n == 0 {
+		return 0, StatusUnsuccessful
+	}
+	if !set || n == len(buf) {
+		return n, StatusSuccess
 	}
 	if plan := t.readPlan(length32(buf)); plan.immediate || plan.firstByte && n > 0 {
 		return n, StatusSuccess
@@ -224,17 +233,23 @@ func (s *SerialDevice) timedWrite(ph portHandle, data []byte) (int, uint32) {
 	s.mu.Lock()
 	t, set := parseTimeouts(s.timeouts), s.timeoutsSet
 	s.mu.Unlock()
-	if !set || t.writeLimit(length32(data)) == 0 {
-		return writeAll(ph, data)
+	limited := set && t.writeLimit(length32(data)) != 0
+	written := 0
+	for written < len(data) {
+		n, err := s.serialIO(ph, data[written:], true)
+		written += n
+		switch {
+		case errors.Is(err, windows.ERROR_OPERATION_ABORTED):
+			return written, StatusCancelled
+		case written == 0 && (err != nil || !limited):
+			return 0, StatusUnsuccessful
+		case limited && written < len(data):
+			return written, StatusTimeout
+		case err != nil || n == 0:
+			return written, StatusSuccess
+		}
 	}
-	n, err := ph.write(data)
-	switch {
-	case err != nil && n <= 0:
-		return 0, StatusUnsuccessful
-	case n < len(data):
-		return max(n, 0), StatusTimeout
-	}
-	return n, StatusSuccess
+	return written, StatusSuccess
 }
 
 // portIOCTL answers the IOCTLs that read or change the port, and returns
@@ -313,13 +328,16 @@ func (s *SerialDevice) signalIOCTL(h *Handler, req *IORequest, ioctl uint32, inp
 			break
 		}
 		flags := binary.LittleEndian.Uint32(input[0:4])
-		if flags&serialPurgeTxAbort != 0 {
-			s.mu.Lock()
-			s.writeCancels++ // the writes the driver does not have yet
-			s.mu.Unlock()
+		s.mu.Lock()
+		err := purgeComm(handle, flags)
+		if err == nil && flags&serialPurgeTxAbort != 0 {
+			s.writeCancels++
 		}
-		// SERIAL_PURGE flags are PurgeComm's.
-		replyResult(h, req, purgeComm(handle, flags))
+		if err == nil && flags&serialPurgeRxAbort != 0 {
+			s.readAborts++
+		}
+		s.mu.Unlock()
+		replyResult(h, req, err)
 	case ioctlSerialGetModemStatus:
 		msr, err := getCommModemStatus(handle)
 		if err != nil {
@@ -449,9 +467,8 @@ func (s *SerialDevice) ioctlGetCommStatus(h *Handler, req *IORequest, handle sys
 func (s *SerialDevice) ioctlResetDevice(h *Handler, req *IORequest, handle syscall.Handle) {
 	_ = updateDCB(handle, (*dcb).reset) // best effort, as when the port opens
 	_ = setCommTimeoutsWin(handle, &openTimeouts)
-	s.resetState()
 	s.mu.Lock()
 	s.dtrRts = serialDTRState | serialRTSState
 	s.mu.Unlock()
-	replyZeroed(h, req, StatusSuccess, lengthField)
+	replyZeroed(h, req, s.resetState(), lengthField)
 }
