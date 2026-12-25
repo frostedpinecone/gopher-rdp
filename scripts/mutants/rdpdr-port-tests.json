@@ -870,5 +870,13 @@
     "run": "^TestSerialOutputClose$",
     "old": "s.resumeOutput = s.resumeOnClose",
     "new": "s.resumeOutput = nil"
+  },
+  {
+    "name": "Read the short timeout buffer after replying with an error",
+    "file": "protocol/rdpdr/serial.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestSerialTimeoutsRefused$",
+    "old": "\tif len(input) < 20 {\n\t\treplyZeroed(h, req, StatusInvalidParameter, lengthField)\n\t\treturn\n\t}",
+    "new": "\tif len(input) < 20 {\n\t\treplyZeroed(h, req, StatusInvalidParameter, lengthField)\n\t}"
   }
 ]

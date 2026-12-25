@@ -60,13 +60,14 @@ func (p *port) handle() (portHandle, bool) {
 // on the slave side of a pseudo-terminal. The test plays the far end on
 // the master side.
 type portHarness struct {
-	t       *testing.T
-	h       *Handler
-	dev     Device
-	master  *os.File
-	replies chan []byte
-	fileID  uint32
-	nextID  uint32
+	t          *testing.T
+	h          *Handler
+	dev        Device
+	master     *os.File
+	replies    chan []byte
+	dispatched chan any // nil on normal return, otherwise the recovered panic
+	fileID     uint32
+	nextID     uint32
 }
 
 // newPortHarness redirects a serial port (COM3, device 3) or a parallel
@@ -74,7 +75,7 @@ type portHarness struct {
 func newPortHarness(t *testing.T, serial bool) *portHarness {
 	t.Helper()
 	master, path := openPTY(t)
-	ph := &portHarness{t: t, master: master, replies: make(chan []byte, 64)}
+	ph := &portHarness{t: t, master: master, replies: make(chan []byte, 64), dispatched: make(chan any, 1)}
 	ph.h = NewHandler(func(p []byte) error {
 		ph.replies <- slices.Clone(p)
 		return nil
@@ -90,10 +91,9 @@ func newPortHarness(t *testing.T, serial bool) *portHarness {
 	return ph
 }
 
-// request sends one request and returns its completion's status and the
-// output after the DR_DEVICE_IOCOMPLETION header. It fails when no
-// completion for it arrives within 5 seconds, even when the handler
-// blocks, and reports a panic in the handler as a failure.
+// request gives the handler and its completion a shared five seconds.
+// Check the handler's return first, so even a panic after sending a
+// reply fails this request immediately. The reply channel is buffered.
 func (ph *portHarness) request(major uint32, payload []byte) (status uint32, out []byte) {
 	ph.t.Helper()
 	ph.nextID++
@@ -103,13 +103,18 @@ func (ph *portHarness) request(major uint32, payload []byte) (status uint32, out
 		fileID = 0
 	}
 	go func() {
-		defer func() {
-			if v := recover(); v != nil {
-				ph.t.Errorf("request %d panicked: %v", major, v)
-			}
-		}()
+		defer func() { ph.dispatched <- recover() }()
 		ph.dev.HandleIRP(ph.h, &IORequest{DeviceID: ph.dev.ID(), FileID: fileID, CompletionID: id, MajorFn: major, Payload: payload})
 	}()
+	deadline := time.After(5 * time.Second)
+	select {
+	case v := <-ph.dispatched:
+		if v != nil {
+			ph.t.Fatalf("request %d (major %d) panicked: %v", id, major, v)
+		}
+	case <-deadline:
+		ph.t.Fatalf("request %d (major %d) blocked in the handler", id, major)
+	}
 	header := slices.Concat([]byte{0x72, 0x44, 0x43, 0x49}, le32(ph.dev.ID()), le32(id))
 	select {
 	case msg := <-ph.replies:
@@ -117,8 +122,8 @@ func (ph *portHarness) request(major uint32, payload []byte) (status uint32, out
 			ph.t.Fatalf("request %d answered with %x", major, msg)
 		}
 		return binary.LittleEndian.Uint32(msg[12:16]), msg[16:]
-	case <-time.After(5 * time.Second):
-		ph.t.Fatalf("request %d got no completion", major)
+	case <-deadline:
+		ph.t.Fatalf("request %d (major %d) got no completion", id, major)
 		return 0, nil
 	}
 }
