@@ -309,10 +309,9 @@ func TestWindowsClipboardImage(t *testing.T) {
 	}
 }
 
-// TestWindowsWheel turns the wheel over the event window and checks the
-// rotation Windows reports: 120 a click, positive up and to the right.
-// Each turn is one click: of several clicks sent at once Windows
-// sometimes drops one (roadmap #528).
+// TestWindowsWheel turns the wheel over the event window, by one click
+// and by several, and checks the rotation Windows reports: 120 a click,
+// positive up and to the right.
 func TestWindowsWheel(t *testing.T) {
 	s := wintest.Start(t)
 	c := windowsClient(t, s, nil)
@@ -321,7 +320,8 @@ func TestWindowsWheel(t *testing.T) {
 		clicks     int
 		horizontal bool
 		kind       string
-	}{{1, false, "wheel"}, {-1, false, "wheel"}, {-1, true, "hwheel"}, {1, true, "hwheel"}} {
+	}{{1, false, "wheel"}, {-1, false, "wheel"}, {5, false, "wheel"}, {-6, false, "wheel"},
+		{-1, true, "hwheel"}, {3, true, "hwheel"}} {
 		s.ClearEvents()
 		if err := c.SendMouseWheel(200, 150, turn.clicks, turn.horizontal); err != nil {
 			t.Fatalf("turning the wheel by %d, horizontal %v: %v", turn.clicks, turn.horizontal, err)

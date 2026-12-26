@@ -129,7 +129,7 @@ func TestReviewKRDPWheel(t *testing.T) {
 		{"one event of 60", events(0, wheel|60)},
 		{"one event of -120", events(0, wheel|negative|(0x100-120))},
 		{"one event of -240", events(0, wheel|negative|(0x100-240))},
-		{"6 clicks in one PDU, as SendMouseWheel does", func() error { return c.SendMouseWheel(640, 512, 6, false) }},
+		{"6 clicks with SendMouseWheel", func() error { return c.SendMouseWheel(640, 512, 6, false) }},
 		{"3 events of 240, 10 ms apart", events(gap, wheel|240, wheel|240, wheel|240)},
 		{"6 events of 120, 10 ms apart", events(gap, wheel|120, wheel|120, wheel|120, wheel|120, wheel|120, wheel|120)},
 	} {

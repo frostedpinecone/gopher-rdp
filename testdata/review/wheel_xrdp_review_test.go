@@ -34,7 +34,7 @@ func TestReviewXrdpWheel(t *testing.T) {
 		name string
 		send func() error
 	}{
-		{"6 clicks in one PDU, as SendMouseWheel does", func() error { return c.SendMouseWheel(100, 100, 6, false) }},
+		{"6 clicks with SendMouseWheel", func() error { return c.SendMouseWheel(100, 100, 6, false) }},
 		{"one event of 240", func() error { return c.SendMouse(100, 100, 0x0200|240) }},
 		{"one event of 255", func() error { return c.SendMouse(100, 100, 0x0200|255) }},
 		{"one event of 60", func() error { return c.SendMouse(100, 100, 0x0200|60) }},

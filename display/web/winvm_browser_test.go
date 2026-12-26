@@ -67,8 +67,9 @@ func (p *windowsPage) expectLocks(caps, num bool) {
 // so the numpad types a digit and A a capital; Caps Lock and Num Lock
 // pressed in the page go as keys; the ISO key and AltGr type <, > and |
 // with the Slovenian layout; Ctrl+Pause arrives as Ctrl+Break; a drag
-// holds the button until its end; and a click of the wheel each way,
-// also sideways, and the back and forward buttons arrive as such.
+// holds the button until its end; and turns of the wheel by one click
+// and by several, also sideways, and the back and forward buttons
+// arrive as such.
 func TestWindowsPage(t *testing.T) {
 	page := openBrowser(t)
 	s := wintest.Start(t)
@@ -109,14 +110,12 @@ func TestWindowsPage(t *testing.T) {
 	s.ExpectEvents("button Left 60 60", "release Left 180 120")
 
 	// The page counts 100 pixels as a click, and Windows 120 units of
-	// rotation, positive up and to the right. Each turn is one click: of
-	// several clicks sent at once Windows sometimes drops one (roadmap
-	// #528).
+	// rotation, positive up and to the right.
 	for _, turn := range []struct {
 		deltaX, deltaY float64
 		kind           string
 		rotation       int
-	}{{0, -100, "wheel", 120}, {0, 100, "wheel", -120}, {-100, 0, "hwheel", -120}, {100, 0, "hwheel", 120}} {
+	}{{0, -100, "wheel", 120}, {0, 500, "wheel", -600}, {-100, 0, "hwheel", -120}, {300, 0, "hwheel", 360}} {
 		s.ClearEvents()
 		p.wheel(180, 120, turn.deltaX, turn.deltaY)
 		s.ExpectTurn(turn.kind, turn.rotation)

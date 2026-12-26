@@ -245,26 +245,28 @@ const wheelDelta = 0x78
 // maxWheelClicks bounds the clicks one SendMouseWheel call sends.
 const maxWheelClicks = 64
 
-// sendFastPathWheel encodes clicks wheel events into one TS_FP_INPUT_PDU.
-func (c *Client) sendFastPathWheel(clicks int, flags, px, py uint16) error {
-	var stack [maxWheelClicks * fastpath.MouseEventSize]byte
-	events := stack[:0]
-	for range clicks {
-		events = fastpath.AppendMouseEvent(events, flags, px, py)
-	}
-	return c.sendFastPathInput(clicks, events)
-}
+// wheelEventClicks is the most clicks one wheel event carries: its
+// rotation is a nine-bit value, which holds 240 units but not 360.
+const wheelEventClicks = 2
+
+// wheelGap separates the events of one wheel turn. Windows gives a window
+// less than the whole turn when the events reach it together, and a link
+// can deliver packets sent a few milliseconds apart in one clump.
+const wheelGap = 10 * time.Millisecond
 
 // SendMouseWheel sends delta clicks of the mouse wheel: positive delta
 // scrolls up or right, negative down or left; set horizontal for
-// horizontal scrolling. Each click goes as its own TS_POINTER_EVENT
-// (InputMouse 0x8001) with PTRFLAGS_WHEEL or PTRFLAGS_HWHEEL and a
-// rotation of 120 units, Windows' WHEEL_DELTA, all in one Input PDU, so
-// that programs that count wheel messages scroll as far as those that
-// add up their rotation. More than maxWheelClicks clicks either way go
-// as that many; no clicks send nothing. A horizontal turn returns
-// ErrNotSupported, and sends nothing, unless the server's input
-// capabilities announce horizontal wheel events.
+// horizontal scrolling. The turn goes as TS_POINTER_EVENTs (InputMouse
+// 0x8001) with PTRFLAGS_WHEEL or PTRFLAGS_HWHEEL, each of two clicks, a
+// rotation of 240 units, and a last one of 120 for an odd turn. Each
+// goes in its own Input PDU, 10 ms after the one before, and the call
+// returns when the last is sent, up to 310 ms later: of wheel events
+// that arrive together, Windows 11 sometimes drops one. Other input
+// that another goroutine sends meanwhile goes between them. More than
+// maxWheelClicks clicks either way go as that many; no clicks send
+// nothing. A horizontal turn returns ErrNotSupported, and sends
+// nothing, unless the server's input capabilities announce horizontal
+// wheel events.
 func (c *Client) SendMouseWheel(x, y int, delta int, horizontal bool) error {
 	if c.State() != StateConnected {
 		return ErrNotConnected
@@ -276,27 +278,26 @@ func (c *Client) SendMouseWheel(x, y int, delta int, horizontal bool) error {
 	if delta > -maxWheelClicks && delta < maxWheelClicks {
 		clicks = max(delta, -delta)
 	}
-	if clicks == 0 {
-		return nil
-	}
 	flags := pdu.PtrFlagsWheel
 	if horizontal {
 		flags = pdu.PtrFlagsHWheel
 	}
-	// The rotation is a nine-bit two's complement value whose sign bit is
-	// PtrFlagsWheelNegative.
-	if delta < 0 {
-		flags |= pdu.PtrFlagsWheelNegative | (0x100 - wheelDelta)
-	} else {
-		flags |= wheelDelta
+	for sent := 0; sent < clicks; sent += wheelEventClicks {
+		if sent > 0 {
+			time.Sleep(wheelGap)
+		}
+		var rotation uint16 = wheelDelta
+		if clicks-sent >= wheelEventClicks {
+			rotation = wheelEventClicks * wheelDelta
+		}
+		// The rotation is a nine-bit two's complement value whose sign bit
+		// is PtrFlagsWheelNegative.
+		if delta < 0 {
+			rotation = pdu.PtrFlagsWheelNegative | (0x100 - rotation)
+		}
+		if err := c.SendMouse(x, y, flags|rotation); err != nil {
+			return err
+		}
 	}
-	px, py := clampUint16(x), clampUint16(y)
-	if c.useFastPathInput() {
-		return c.sendFastPathWheel(clicks, flags, px, py)
-	}
-	payload := pdu.AppendInputPDUHeader(make([]byte, 0, pdu.InputPDUHeaderSize+clicks*pdu.MouseEventSize), clampUint16(clicks))
-	for range clicks {
-		payload = pdu.AppendMouseEvent(payload, flags, px, py)
-	}
-	return c.sendInput(payload)
+	return nil
 }

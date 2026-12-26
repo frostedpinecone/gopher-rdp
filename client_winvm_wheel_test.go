@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/frostedpinecone/gopher-rdp/internal/wintest"
+	"github.com/frostedpinecone/gopher-rdp/protocol/fastpath"
+	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 )
 
 // wheelMeasureEnv names the environment variable that, set to 1, runs
@@ -36,11 +38,22 @@ type wheelWay struct {
 	send   func(c *Client) error
 }
 
-// wheelOnePDU sends a turn as the client does: SendMouseWheel, which puts
-// a wheel event for each click into one Input PDU.
-func wheelOnePDU(clicks int) wheelWay {
-	return wheelWay{fmt.Sprintf("%d clicks in one PDU, as SendMouseWheel does", clicks), clicks, func(c *Client) error {
+// wheelClient sends a turn as the client does: SendMouseWheel.
+func wheelClient(clicks int) wheelWay {
+	return wheelWay{fmt.Sprintf("%d clicks with SendMouseWheel", clicks), clicks, func(c *Client) error {
 		return c.SendMouseWheel(200, 150, clicks, false)
+	}}
+}
+
+// wheelOnePDU sends a turn as the client did until 2026-12-26: a wheel
+// event for each click, all in one fast-path Input PDU.
+func wheelOnePDU(clicks int) wheelWay {
+	return wheelWay{fmt.Sprintf("%d clicks, an event each, in one PDU", clicks), clicks, func(c *Client) error {
+		var events []byte
+		for range clicks {
+			events = fastpath.AppendMouseEvent(events, pdu.PtrFlagsWheel|oneClick, 200, 150)
+		}
+		return c.sendFastPathInput(clicks, events)
 	}}
 }
 
@@ -74,11 +87,14 @@ func rotations(n int, r uint16) []uint16 {
 }
 
 // wheelWays lists the ways the measurement compares: the client's own,
-// those of FreeRDP 3.33.1's two clients when a turn's clicks come at
-// once, and paced events of one and of two clicks.
+// its former one, those of FreeRDP 3.33.1's two clients when a turn's
+// clicks come at once, and paced events of one and of two clicks.
 func wheelWays() []wheelWay {
 	const ms = time.Millisecond
 	return []wheelWay{
+		wheelClient(3),
+		wheelClient(6),
+		wheelClient(20),
 		wheelOnePDU(3),
 		wheelOnePDU(6),
 		wheelEvents("6 clicks, an event each, at once, as xfreerdp", 0, rotations(6, oneClick)...),
@@ -235,7 +251,8 @@ func measureWheel(t *testing.T, s *wintest.Server, c *Client, way wheelWay) (who
 // link that delivers the client's packets at once and over ones that
 // deliver them in clumps every 5 and every 20 ms. It checks nothing: it
 // logs a line for each way and link, takes about ten minutes, and runs
-// only when GOPHER_RDP_WINDOWS_WHEEL is 1.
+// only when GOPHER_RDP_WINDOWS_WHEEL is 1. Windows takes fast-path
+// input, which the one-PDU way needs.
 func TestWindowsWheelDelivery(t *testing.T) {
 	if os.Getenv(wheelMeasureEnv) != "1" {
 		t.Skipf("set %s=1 to measure wheel turns against Windows", wheelMeasureEnv)

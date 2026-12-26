@@ -106,6 +106,10 @@ xrdp's behaviour limits what reaches the session:
 - xorgxrdp holds back the first wheel click after the vertical scroll
   direction changes and sends it with a later click, so a single click
   that reverses the direction does nothing.
+- A long turn of the wheel scrolls further than its clicks: a turn of
+  six clicks made seven wheel presses in the session, and one of 20
+  made 24, as if xorgxrdp pressed once for every 100 units of rotation,
+  where a click has 120.
 - xrdp loses input that arrives before it has joined the connection to
   the session's X server: about a second for a new session, and up to a
   few hundred milliseconds when connecting to a running one. The local
@@ -136,13 +140,18 @@ FreeRDP's `xfreerdp3` 3.33.1 does the same. The client cannot leave out
 the empty list of formats that causes it: without that list Windows
 announced none of the copies made in the session afterwards.
 
-One thing goes wrong there. Of several wheel clicks that arrive at
-once, as a turn of the wheel by more than one click sends them, a
-window in the session sometimes receives one fewer: of a six-click
-turn in 15 of 20 turns, and of a three-click turn in 1 of 20
-(`TestWindowsWheelDelivery`). Clicks that arrived one at a time all
-arrived. A fast turn of the wheel can therefore scroll less far than
-it should.
+Of wheel events that reach the session together, Windows sometimes
+gives a window one fewer: a turn of six clicks sent at once arrived
+whole in 4 of 20 turns. The client therefore sends a turn of several
+clicks as events of two clicks, 10 ms apart. Sent that way, turns of 3,
+6 and 20 clicks arrived whole in 20 of 20 turns each, over a direct
+link and over one that delivered the client's packets in clumps every
+5 ms; in clumps every 20 ms, one turn of 20 clicks in 20 arrived two
+clicks short (`TestWindowsWheelDelivery`). A link that holds packets
+back for longer than 10 ms can therefore still shorten a long turn.
+Windows gives a window one message with a rotation of 240 for an event
+of two clicks, so a program that scrolls one step a message, whatever
+its rotation, scrolls half as far.
 
 ## What has been tested
 

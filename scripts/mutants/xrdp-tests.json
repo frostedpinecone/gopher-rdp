@@ -36,8 +36,8 @@
     "file": "input.go",
     "package": ".",
     "run": "^TestXrdpWheel$",
-    "old": "\t\tflags |= pdu.PtrFlagsWheelNegative | (0x100 - wheelDelta)\n",
-    "new": "\t\tflags |= 0 * pdu.PtrFlagsWheelNegative | wheelDelta\n"
+    "old": "\t\t\trotation = pdu.PtrFlagsWheelNegative | (0x100 - rotation)\n",
+    "new": "\t\t\trotation = 0*pdu.PtrFlagsWheelNegative | rotation\n"
   },
   {
     "name": "Turn the wheel sideways as up and down",

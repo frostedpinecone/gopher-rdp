@@ -28,8 +28,8 @@
     "file": "input.go",
     "package": ".",
     "run": "^(TestSendMouseClamps|TestSendMouseWheel|TestRefreshRectClamps|TestResizeStoresRequestedSize|TestResizeMultiBounds)$",
-    "old": "pdu.PtrFlagsWheelNegative | (0x100 - wheelDelta)",
-    "new": "pdu.PtrFlagsWheelNegative | (0xff - wheelDelta)"
+    "old": "pdu.PtrFlagsWheelNegative | (0x100 - rotation)",
+    "new": "pdu.PtrFlagsWheelNegative | (0xff - rotation)"
   },
   {
     "name": "Scroll horizontally as vertically",
@@ -264,36 +264,76 @@
     "new": "binary.LittleEndian.PutUint16(buf[4:6], InputScancode)"
   },
   {
-    "name": "Send all wheel clicks as one event",
+    "name": "Send a wheel turn as its first event alone",
     "file": "input.go",
     "package": ".",
     "run": "^TestSendMouseWheel$",
-    "old": "\tfor range clicks {\n\t\tpayload = pdu.AppendMouseEvent(payload, flags, px, py)",
-    "new": "\tfor range min(clicks, 1) {\n\t\tpayload = pdu.AppendMouseEvent(payload, flags, px, py)"
+    "old": "\tfor sent := 0; sent < clicks; sent += wheelEventClicks {",
+    "new": "\tfor sent := 0; sent < min(clicks, 1); sent += wheelEventClicks {"
+  },
+  {
+    "name": "Send one wheel event too many",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestSendMouseWheel$",
+    "old": "\tfor sent := 0; sent < clicks; sent += wheelEventClicks {",
+    "new": "\tfor sent := 0; sent <= clicks; sent += wheelEventClicks {"
+  },
+  {
+    "name": "Send a wheel turn's events without a gap",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestSendMouseWheel$",
+    "old": "\t\tif sent > 0 {\n\t\t\ttime.Sleep(wheelGap)\n\t\t}\n",
+    "new": "\t\tif false && sent > 0 {\n\t\t\ttime.Sleep(wheelGap)\n\t\t}\n"
+  },
+  {
+    "name": "Send a wheel turn's events 1 ms apart",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestSendMouseWheel$",
+    "old": "const wheelGap = 10 * time.Millisecond",
+    "new": "const wheelGap = time.Millisecond"
+  },
+  {
+    "name": "Send every wheel event as one click",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestSendMouseWheel$",
+    "old": "\t\tif clicks-sent >= wheelEventClicks {\n",
+    "new": "\t\tif false && clicks-sent >= wheelEventClicks {\n"
+  },
+  {
+    "name": "Send an odd wheel turn's last click as two",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestSendMouseWheel$",
+    "old": "\t\tif clicks-sent >= wheelEventClicks {\n",
+    "new": "\t\tif clicks-sent >= wheelEventClicks-1 {\n"
+  },
+  {
+    "name": "Send wheel events of three clicks",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestSendMouseWheel$",
+    "old": "const wheelEventClicks = 2",
+    "new": "const wheelEventClicks = 3"
   },
   {
     "name": "Send a wheel click as 255 units",
     "file": "input.go",
     "package": ".",
     "run": "^TestSendMouseWheel$",
-    "old": "\t\tflags |= wheelDelta\n",
-    "new": "\t\tflags |= 0xff\n"
-  },
-  {
-    "name": "Send a wheel event without clicks",
-    "file": "input.go",
-    "package": ".",
-    "run": "^TestSendMouseWheel$",
-    "old": "\tif clicks == 0 {\n\t\treturn nil\n\t}\n\tflags := pdu.PtrFlagsWheel",
-    "new": "\tif false && clicks == 0 {\n\t\treturn nil\n\t}\n\tflags := pdu.PtrFlagsWheel"
+    "old": "\t\tvar rotation uint16 = wheelDelta\n",
+    "new": "\t\tvar rotation uint16 = 0xff\n"
   },
   {
     "name": "Turn one click down into one up",
     "file": "input.go",
     "package": ".",
     "run": "^TestSendMouseWheel$",
-    "old": "\tif delta < 0 {\n\t\tflags |= pdu.PtrFlagsWheelNegative",
-    "new": "\tif delta < -1 {\n\t\tflags |= pdu.PtrFlagsWheelNegative"
+    "old": "\t\tif delta < 0 {\n\t\t\trotation = pdu.PtrFlagsWheelNegative",
+    "new": "\t\tif delta < -1 {\n\t\t\trotation = pdu.PtrFlagsWheelNegative"
   },
   {
     "name": "Send back and forward to a server that does not support them",

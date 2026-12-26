@@ -1050,10 +1050,19 @@
   Windows 11 in a virtual machine, which `scripts/windows-vm.sh` installs
   in Docker from Microsoft's Windows 11 Enterprise evaluation, checking
   what a window in the Windows session received. The compatibility guide
-  records what works, that a connection with nothing copied locally
+  records what works and that a connection with nothing copied locally
   empties the session's clipboard, as Windows has it for FreeRDP's
-  client too, and a fault the tests showed: a window can receive one
-  click fewer of a wheel turn of several clicks.
+  client too.
+- A turn of the wheel by several clicks reaches a Windows session whole.
+  `SendMouseWheel` sends it as events of two clicks, with one of a
+  single click for an odd turn, each in its own Input PDU and 10 ms
+  after the one before, and returns when the last is sent: 20 ms later
+  for six clicks, and up to 310 ms for the 64 clicks it sends at most.
+  Before, every click went as an event of its own, all at once in one
+  PDU, and Windows 11 gave a window less than the whole turn in 16 of
+  20 turns of six clicks. The compatibility guide records what was
+  measured, and that a link that holds packets back for longer than
+  10 ms can still shorten a long turn.
 
 ## Inherited upstream history
 

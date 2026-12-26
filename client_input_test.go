@@ -34,9 +34,14 @@ func lastWords(t *testing.T, conn *packetCapture, n int) []uint16 {
 	if len(conn.packets) == 0 {
 		t.Fatal("nothing sent")
 	}
-	p := conn.packets[len(conn.packets)-1]
+	return packetWords(t, conn.packets[len(conn.packets)-1], n)
+}
+
+// packetWords returns the final n 16-bit values of a packet.
+func packetWords(t *testing.T, p []byte, n int) []uint16 {
+	t.Helper()
 	if len(p) < 2*n {
-		t.Fatalf("the last packet has %d bytes, want at least %d", len(p), 2*n)
+		t.Fatalf("the packet has %d bytes, want at least %d", len(p), 2*n)
 	}
 	words := make([]uint16, n)
 	for i := range words {
@@ -78,39 +83,47 @@ func sendWheel(t *testing.T, c *Client, delta int, horizontal bool) {
 	}
 }
 
-// TestSendMouseWheel checks that each click goes as its own event of
-// 120 units, a nine-bit two's complement rotation with PTRFLAGS_WHEEL
-// (0x0200) or PTRFLAGS_HWHEEL (0x0400), at most 64 a call, at the
-// clamped position, to a server that announces horizontal wheel events
-// (TS_INPUT_FLAG_MOUSE_HWHEEL, 0x0100).
+// TestSendMouseWheel checks that a turn goes as events of two clicks and
+// a last one of a single click, each a nine-bit two's complement
+// rotation with PTRFLAGS_WHEEL (0x0200) or PTRFLAGS_HWHEEL (0x0400), each
+// in its own Input PDU 10 ms after the one before, at most 64 clicks a
+// call, at the clamped position, to a server that announces horizontal
+// wheel events (TS_INPUT_FLAG_MOUSE_HWHEEL, 0x0100).
 func TestSendMouseWheel(t *testing.T) {
 	for _, tc := range []struct {
 		delta      int
 		horizontal bool
-		events     int
-		flags      uint16
+		flags      []uint16 // of each event
 	}{
-		{1, false, 1, 0x0200 | 0x78},
-		{-1, false, 1, 0x0200 | 0x0100 | 0x88},
-		{5, false, 5, 0x0200 | 0x78},
-		{-3, false, 3, 0x0200 | 0x0100 | 0x88},
-		{2, true, 2, 0x0400 | 0x78},
-		{1000, false, 64, 0x0200 | 0x78},
-		{math.MinInt, true, 64, 0x0400 | 0x0100 | 0x88},
+		{1, false, []uint16{0x0200 | 0x78}},
+		{-1, false, []uint16{0x0200 | 0x0100 | 0x88}},
+		{2, false, []uint16{0x0200 | 0xf0}},
+		{5, false, []uint16{0x0200 | 0xf0, 0x0200 | 0xf0, 0x0200 | 0x78}},
+		{-3, false, []uint16{0x0200 | 0x0100 | 0x10, 0x0200 | 0x0100 | 0x88}},
+		{2, true, []uint16{0x0400 | 0xf0}},
+		{1000, false, slices.Repeat([]uint16{0x0200 | 0xf0}, 32)},
+		{math.MinInt, true, slices.Repeat([]uint16{0x0400 | 0x0100 | 0x10}, 32)},
 	} {
-		c, conn := connectedClient(t)
-		c.serverInputFlags.Store(0x0100)
-		sendWheel(t, c, tc.delta, tc.horizontal)
-		// The Input PDU's event count and padding, then each event's
-		// time (two words), message type 0x8001, flags and position.
-		got := lastWords(t, conn, 2+6*tc.events)
-		want := []uint16{uint16(tc.events), 0}
-		for range tc.events {
-			want = append(want, 0, 0, 0x8001, tc.flags, 0, 0xffff)
-		}
-		if !slices.Equal(got, want) {
-			t.Errorf("wheel %d sent %#04x, want %#04x", tc.delta, got, want)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			c, conn := connectedClient(t)
+			c.serverInputFlags.Store(0x0100)
+			start := time.Now()
+			sendWheel(t, c, tc.delta, tc.horizontal)
+			if got, want := time.Since(start), time.Duration(len(tc.flags)-1)*10*time.Millisecond; got != want {
+				t.Errorf("wheel %d took %v, want %v for %d events", tc.delta, got, want, len(tc.flags))
+			}
+			if len(conn.packets) != len(tc.flags) {
+				t.Fatalf("wheel %d sent %d PDUs, want %d", tc.delta, len(conn.packets), len(tc.flags))
+			}
+			for i, packet := range conn.packets {
+				// The Input PDU's event count and padding, then the event's
+				// time (two words), message type 0x8001, flags and position.
+				got := packetWords(t, packet, 8)
+				if want := []uint16{1, 0, 0, 0, 0x8001, tc.flags[i], 0, 0xffff}; !slices.Equal(got, want) {
+					t.Errorf("wheel %d sent %#04x as PDU %d, want %#04x", tc.delta, got, i, want)
+				}
+			}
+		})
 	}
 	c, conn := connectedClient(t)
 	if err := c.SendMouseWheel(10, 10, 0, false); err != nil || len(conn.packets) != 0 {
@@ -413,18 +426,31 @@ func TestFastPathInput(t *testing.T) {
 		check("SendMouse move", c.SendMouse(683, 367, 0x0800), []byte{0x04, 0x09, 0x20, 0x00, 0x08, 0xab, 0x02, 0x6f, 0x01})
 		check("SendMouse clamp", c.SendMouse(-5, 70000, 0x9000), []byte{0x04, 0x09, 0x20, 0x00, 0x90, 0x00, 0x00, 0xff, 0xff})
 
-		// Mouse wheel: 1 click (inline count, 1-byte length), horizontal click,
-		// and 20 clicks (explicit numEvents byte + 2-byte length).
+		// Mouse wheel: 1 click (inline count, 1-byte length), a horizontal
+		// click, and 3 clicks as an event of two and one of one.
 		check("SendMouseWheel +1", c.SendMouseWheel(10, 20, 1, false), []byte{0x04, 0x09, 0x20, 0x78, 0x02, 0x0a, 0x00, 0x14, 0x00})
 		check("SendMouseWheel -1 horiz", c.SendMouseWheel(10, 20, -1, true), []byte{0x04, 0x09, 0x20, 0x88, 0x05, 0x0a, 0x00, 0x14, 0x00})
-		if err := c.SendMouseWheel(-1, 70000, 20, false); err != nil {
-			t.Fatalf("SendMouseWheel(20): %v", err)
+		before := len(conn.packets)
+		if err := c.SendMouseWheel(-1, 70000, 3, false); err != nil {
+			t.Fatalf("SendMouseWheel(3): %v", err)
+		}
+		want3 := [][]byte{
+			{0x04, 0x09, 0x20, 0xf0, 0x02, 0x00, 0x00, 0xff, 0xff},
+			{0x04, 0x09, 0x20, 0x78, 0x02, 0x00, 0x00, 0xff, 0xff},
+		}
+		if got3 := conn.packets[before:]; !slices.EqualFunc(got3, want3, bytes.Equal) {
+			t.Errorf("SendMouseWheel(3) = %x, want %x", got3, want3)
+		}
+
+		// 20 events in one PDU: 3-byte header (hdr=0x00, len=144 -> 0x80
+		// 0x90) + numEvents(20) + 20*7 events.
+		events := bytes.Repeat([]byte{0x20, 0x78, 0x02, 0x00, 0x00, 0xff, 0xff}, 20)
+		if err := c.sendFastPathInput(20, events); err != nil {
+			t.Fatalf("20 events: %v", err)
 		}
 		got20 := conn.packets[len(conn.packets)-1]
-		// 3-byte header (hdr=0x00, len=144 -> 0x80 0x90) + numEvents(20) + 20*7 events.
-		want20 := append([]byte{0x00, 0x80, 0x90, 20}, bytes.Repeat([]byte{0x20, 0x78, 0x02, 0x00, 0x00, 0xff, 0xff}, 20)...)
-		if !bytes.Equal(got20, want20) {
-			t.Errorf("SendMouseWheel(20) = %x, want %x", got20, want20)
+		if want20 := append([]byte{0x00, 0x80, 0x90, 20}, events...); !bytes.Equal(got20, want20) {
+			t.Errorf("20 events = %x, want %x", got20, want20)
 		}
 
 		// Stats.Input counts fast-path input sends.
@@ -461,11 +487,12 @@ func TestFastPathInputEncrypted(t *testing.T) {
 		t.Fatalf("encrypted fast-path mouse = %x, want %x", conn.packets[0], wantMouse)
 	}
 
-	// 20-click wheel: header 0x80, 2-byte length 152 (0x80 0x98), MAC(8) + RC4(numEvents(20) + 140).
-	if err := c.SendMouseWheel(10, 20, 20, false); err != nil {
-		t.Fatalf("SendMouseWheel: %v", err)
+	// 20 wheel events: header 0x80, 2-byte length 152 (0x80 0x98), MAC(8) + RC4(numEvents(20) + 140).
+	events := bytes.Repeat([]byte{0x20, 0x78, 0x02, 0x0a, 0x00, 0x14, 0x00}, 20)
+	if err := c.sendFastPathInput(20, events); err != nil {
+		t.Fatalf("20 events: %v", err)
 	}
-	plainWheel := append([]byte{20}, bytes.Repeat([]byte{0x20, 0x78, 0x02, 0x0a, 0x00, 0x14, 0x00}, 20)...)
+	plainWheel := append([]byte{20}, events...)
 	wantWheel := slices.Concat([]byte{0x80, 0x80, 0x98}, ref.Encrypt(plainWheel, sec.Encrypt)[4:])
 	if !bytes.Equal(conn.packets[1], wantWheel) {
 		t.Fatalf("encrypted fast-path wheel = %x, want %x", conn.packets[1], wantWheel)

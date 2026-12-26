@@ -280,19 +280,17 @@ goes through the connection it tests. The
 `RequireNLA`, drawing, keys with the US and Slovenian layouts, AltGr,
 Pause and Ctrl+Break, the lock keys, the clipboard's text both ways,
 a copy in the session for a client that has copied nothing, a bitmap
-copied in the session as Windows' screenshots are, the wheel's
-directions and the back and forward buttons. The recipe then
+copied in the session as Windows' screenshots are, wheel turns of one
+click and of several, and the back and forward buttons. The recipe then
 runs the [web viewer's page](../display/web/winvm_browser_test.go) in
 headless Chromium against the machine: the lock keys the page gives
 with its first input, the ISO and AltGr keys, Ctrl+Pause, a drag, the
 wheel, the back and forward buttons, Unicode mode with `@`, `é`, a
 Japanese character, an emoji and Ctrl+C, 20 pastes in a row and a copy
 from the session. The desktop viewer is not run against Windows yet.
-Wheel turns are single clicks, because Windows sometimes drops a click
-of several that arrive at once. No test expects a copy made in the
-session to survive a new connection, which empties the session's
-clipboard on Windows; the
-[compatibility guide](compatibility.md#servers) describes both. A
+No test expects a copy made in the session to survive a new
+connection, which empties the session's clipboard on Windows; the
+[compatibility guide](compatibility.md#servers) describes why. A
 plain `go test` skips these tests. Extra arguments such as `-v` go to
 `go test`.
 
@@ -329,10 +327,10 @@ gopher-rdp -config ~/VMs/gopher-rdp-windows/windows.conf -web
 
 [TestWindowsWheelDelivery](../client_winvm_wheel_test.go) is a
 measurement, not a check: it sends wheel turns of several clicks to the
-running machine in the ways the client and FreeRDP's clients send them,
-and paced, over a link that delivers the client's packets at once and
-over ones that deliver them in clumps, and logs how often the whole
-turn reached a window. It takes about ten minutes and runs only when
+running machine the way the client sends them, the way it sent them
+before, the ways FreeRDP's clients do, and paced, over a link that
+delivers the client's packets at once and over ones that deliver them
+in clumps, and logs how often the whole turn reached a window. It takes about ten minutes and runs only when
 asked:
 
 ```bash
@@ -617,7 +615,7 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   depths to opaque RGBA, paletted 8-bit delivery, and NSCodec opacity.
 - [Input and resize cases](../scripts/mutants/client-input-tests.json)
   check how mouse, wheel and refresh positions are clamped, the wheel's
-  events of one click each and their limit, the requested
+  events of two clicks, the gap between them and their limit, the requested
   size on reconnect, the box a multi-monitor layout spans, the
   layout a [replacement connection](../client_layout_test.go) announces
   after a multi-monitor resize, the Pause sequence and lock keys'
