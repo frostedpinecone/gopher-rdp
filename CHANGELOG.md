@@ -1046,6 +1046,13 @@
 - The desktop viewer uploads packed opaque EGFX rectangles directly and
   reuses its framebuffer scratch space for padded rows. This saves one
   full-screen RGBA buffer and reduces the work per frame.
+- `just test-windows` tests the client and the browser viewer against
+  Windows 11 in a virtual machine, which `scripts/windows-vm.sh` installs
+  in Docker from Microsoft's Windows 11 Enterprise evaluation, checking
+  what a window in the Windows session received. The compatibility guide
+  records what works and two faults the tests showed: a connection with
+  nothing copied locally empties the session's clipboard, and a window
+  can receive one click fewer of a wheel turn of several clicks.
 
 ## Inherited upstream history
 

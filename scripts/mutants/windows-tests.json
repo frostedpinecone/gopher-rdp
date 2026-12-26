@@ -1,0 +1,74 @@
+[
+  {
+    "name": "Draw no cached bitmap",
+    "file": "orders.go",
+    "package": ".",
+    "run": "^TestWindowsDraws$",
+    "old": "\t\tc.executeMemBlt(&state.MemBlt)\n",
+    "new": "\t\t_ = state.MemBlt\n"
+  },
+  {
+    "name": "Send fast-path keys without the extended flag",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestWindowsKeyboard$",
+    "old": "\t\tif extended {\n\t\t\tflags |= fastpath.InputKbdExtended\n\t\t}\n",
+    "new": "\t\tif false && extended {\n\t\t\tflags |= fastpath.InputKbdExtended\n\t\t}\n"
+  },
+  {
+    "name": "Send fast-path Pause without EXTENDED1 prefix",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestWindowsKeyboard$",
+    "old": "events := fastpath.AppendScancodeEvent(buf[:0], ctrl, fastpath.InputKbdExtended1)",
+    "new": "events := fastpath.AppendScancodeEvent(buf[:0], ctrl, 0)"
+  },
+  {
+    "name": "Send the fast-path lock keys without Caps Lock",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestWindowsLockKeys$",
+    "old": "return c.sendFastPathInput(1, fastpath.AppendSyncEvent(buf[:0], byte(keys)))",
+    "new": "return c.sendFastPathInput(1, fastpath.AppendSyncEvent(buf[:0], byte(keys)&^0x04))"
+  },
+  {
+    "name": "Turn the wheel down as up",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestWindowsWheel$",
+    "old": "\t\tflags |= pdu.PtrFlagsWheelNegative | (0x100 - wheelDelta)\n",
+    "new": "\t\tflags |= 0 * pdu.PtrFlagsWheelNegative | wheelDelta\n"
+  },
+  {
+    "name": "Turn the wheel sideways as up and down",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestWindowsWheel$",
+    "old": "\t\tflags = pdu.PtrFlagsHWheel\n",
+    "new": "\t\tflags = pdu.PtrFlagsWheel\n"
+  },
+  {
+    "name": "Send clipboard text as Latin-1",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": ".",
+    "run": "^TestWindowsClipboard$",
+    "old": "\ts = strings.ReplaceAll(s, \"\\n\", \"\\r\\n\")\n\tu16 := utf16.Encode([]rune(s))\n",
+    "new": "\ts = strings.ReplaceAll(s, \"\\n\", \"\\r\\n\")\n\tu16 := utf16.Encode([]rune(strings.Map(func(r rune) rune { return r & 0xff }, s)))\n"
+  },
+  {
+    "name": "Send fast-path MouseX as ordinary mouse event",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestWindowsBackForward$",
+    "old": "return c.sendFastPathInput(1, fastpath.AppendMouseXEvent(buf[:0], flags, clampUint16(x), clampUint16(y)))",
+    "new": "return c.sendFastPathInput(1, fastpath.AppendMouseEvent(buf[:0], flags, clampUint16(x), clampUint16(y)))"
+  },
+  {
+    "name": "Read a 32-bit image's unused byte as alpha",
+    "file": "protocol/cliprdr/encoding.go",
+    "package": ".",
+    "run": "^TestWindowsClipboardImage$",
+    "old": "\tif d.alphaMask {\n\t\treturn true\n\t}\n\tfor y := range d.height {",
+    "new": "\tif true {\n\t\treturn true\n\t}\n\tfor y := range d.height {"
+  }
+]

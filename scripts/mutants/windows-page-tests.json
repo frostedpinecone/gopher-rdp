@@ -1,0 +1,42 @@
+[
+  {
+    "name": "Send the ISO key as Z",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestWindowsPage$",
+    "old": "\"IntlBackslash\": 0x56,",
+    "new": "\"IntlBackslash\": 0x2C,"
+  },
+  {
+    "name": "Give the session Num Lock as off",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestWindowsPage$",
+    "old": "(e.getModifierState(\"NumLock\") ? 0x02 : 0) |",
+    "new": "(e.getModifierState(\"NumLock\") ? 0x00 : 0) |"
+  },
+  {
+    "name": "Send Ctrl+Pause as Pause in the page",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestWindowsPage$",
+    "old": "      if (heldKeys.has(\"ControlLeft\") || heldKeys.has(\"ControlRight\")) {",
+    "new": "      if (false) {"
+  },
+  {
+    "name": "Send back and forward as ordinary buttons",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestWindowsPage$",
+    "old": "sendPointer(lastX, lastY, (pressed ? 0x8000 : 0) | b[1], b[0]);",
+    "new": "sendPointer(lastX, lastY, (pressed ? 0x8000 : 0) | b[1]);"
+  },
+  {
+    "name": "Drop inserted text",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestWindowsPageUnicode$",
+    "old": "      if (e.inputType === \"insertText\") sendText(e.data || \"\");\n",
+    "new": ""
+  }
+]

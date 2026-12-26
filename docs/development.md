@@ -245,6 +245,91 @@ does not:
 GOPHER_RDP_DOCKER_BUILD="env DOCKER_BUILDKIT=0 docker build --memory 2g --memory-swap 2g" just test-xrdp
 ```
 
+The Windows tests sign the library's client in to Windows' own RDP
+server with NLA: Windows 11 Enterprise in a QEMU/KVM virtual machine
+that the third-party [dockurr/windows](https://github.com/dockur/windows)
+image runs in a Docker container. [windows-vm.sh](../scripts/windows-vm.sh)
+pins the image by digest and starts it. On its first start the image
+downloads Microsoft's 90-day evaluation of Windows 11 Enterprise, about
+8 GB, and installs it unattended with a local account, Remote Desktop
+and [install.bat](../internal/wintest/oem/install.bat); together that
+took 13 minutes where it was first run. Using the evaluation means
+accepting Microsoft's evaluation terms. The script needs Docker that
+the calling account can use, `/dev/kvm` and `/dev/net/tun`, and gives
+the container both devices and `NET_ADMIN`.
+
+Unlike the xrdp containers, the machine is kept: its folder,
+`~/VMs/gopher-rdp-windows` unless `GOPHER_RDP_WINDOWS_DIR` names
+another, holds the disk, a folder that Windows sees as drive `Z:`, and
+`windows.conf`, a private gopher-rdp profile with the account's
+generated password. RDP is published on `127.0.0.1:13389` and the
+image's web console, which shows the machine's screen without RDP, on
+`127.0.0.1:18006`. The machine gets 6 GiB of memory and 4 CPUs, and
+the container a cap of 2 GiB more; `scripts/windows-vm.sh --help` lists
+the variables that change the ports and sizes. The tests share the
+machine's one desktop session and sign in one after the other.
+
+The tests see what Windows made of the client's input through an
+[agent](../internal/wintest/agent/agent.ps1) in the session, which
+every sign-in starts from the shared folder. It runs PowerShell for
+them, to read and set the session's clipboard and to open an
+[event window](../internal/wintest/agent/events.ps1) that logs the
+keys, characters, buttons and wheel turns it receives, so no check
+goes through the connection it tests. The
+[library's tests](../client_winvm_test.go) check the sign-in with
+`RequireNLA`, drawing, keys with the US and Slovenian layouts, AltGr,
+Pause and Ctrl+Break, the lock keys, the clipboard's text both ways,
+a bitmap copied in the session as Windows' screenshots are, the
+wheel's directions and the back and forward buttons. The recipe then
+runs the [web viewer's page](../display/web/winvm_browser_test.go) in
+headless Chromium against the machine: the lock keys the page gives
+with its first input, the ISO and AltGr keys, Ctrl+Pause, a drag, the
+wheel, the back and forward buttons, Unicode mode with `@`, `é`, a
+Japanese character, an emoji and Ctrl+C, 20 pastes in a row and a copy
+from the session. The desktop viewer is not run against Windows yet.
+Wheel turns are single clicks, because Windows sometimes drops a click
+of several that arrive at once, and what a new connection does to the
+session's clipboard is left out; the
+[compatibility guide](compatibility.md#servers) describes both. A
+plain `go test` skips these tests. Extra arguments such as `-v` go to
+`go test`.
+
+```bash
+just test-windows
+```
+
+The machine keeps running afterwards. Stop it, which shuts Windows
+down:
+
+```bash
+scripts/windows-vm.sh stop
+```
+
+Copy the stopped machine's disk, to return to this state later:
+
+```bash
+scripts/windows-vm.sh save
+```
+
+Replace the stopped machine's disk with that copy, which discards
+everything Windows wrote since:
+
+```bash
+scripts/windows-vm.sh restore
+```
+
+Look at the running machine through the web viewer, with the profile
+the script wrote:
+
+```bash
+gopher-rdp -config ~/VMs/gopher-rdp-windows/windows.conf -web
+```
+
+To remove the machine, stop it, remove its container with
+`docker rm gopher-rdp-windows` and delete its folder. When the
+evaluation has run out, do that and let `just test-windows` install a
+new one.
+
 The form smoke test runs the desktop client against FreeRDP's shadow
 server on 127.0.0.1. It checks that the form reports a refused connection,
 then turns into the session and shows the server's screen, a plain colour.
@@ -599,6 +684,18 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   clipboard text and image and pointer transparency code that
   the xrdp tests must catch. Run them with `GOPHER_RDP_XRDP=1` once
   `just test-xrdp` has built the image.
+- [Windows cases](../scripts/mutants/windows-tests.json) plant faults in
+  the client's drawing, fast-path key, Pause, lock key, wheel and back
+  and forward button code and in its clipboard text and image code that
+  the Windows tests must catch, and
+  [Windows page cases](../scripts/mutants/windows-page-tests.json) faults
+  in the web viewer's page: the ISO key, the lock keys, Ctrl+Pause, the
+  back and forward buttons and inserted text. Run them with
+  `GOPHER_RDP_WINDOWS` naming the machine's `windows.conf`, the page
+  cases also with `GOPHER_RDP_BROWSER`, while the machine runs. The xrdp
+  page list's drag fault is left out: Windows takes a pointer move that
+  carries a button's flag as a move, so the drag still ends where it
+  should.
 - [xrdp page cases](../scripts/mutants/xrdp-page-tests.json) and
   [xrdp window cases](../scripts/mutants/xrdp-window-tests.json) plant
   faults in the web viewer's page and in the desktop viewer that the
@@ -852,5 +949,6 @@ as `TestBrokerDisconnect`.
 ## Resources
 
 - [Contribution guide](../CONTRIBUTING.md)
+- [dockur/windows](https://github.com/dockur/windows), the image that runs the Windows test machine
 - [Go command reference](https://pkg.go.dev/cmd/go)
 - [Go race detector](https://go.dev/doc/articles/race_detector)

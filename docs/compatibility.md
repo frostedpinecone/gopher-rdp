@@ -120,14 +120,36 @@ xrdp's behaviour limits what reaches the session:
   the session before a viewer connects reaches the local clipboard only
   when it is copied again.
 
+Against Windows 11 Enterprise 26H2 (build 26300), in the virtual machine
+of `just test-windows`, the NLA sign-in, drawing, keyboard input with
+the US and Slovenian layouts, Pause and Ctrl+Break, the lock keys, the
+clipboard's text both ways, a bitmap copied in the session, the wheel
+and the back and forward buttons work, through the library and through
+the browser viewer, which in Unicode mode also types `é`, a Japanese
+character and an emoji. The desktop viewer has not been run against it.
+Two things go wrong there:
+
+- A client that connects with nothing copied locally empties the
+  session's clipboard: what was copied in the session before is gone,
+  and nothing reaches the local clipboard until something is copied
+  again. The client starts the clipboard channel with an empty list of
+  formats, and Windows takes that as an emptied clipboard.
+- Of several wheel clicks that arrive at once, as a turn of the wheel by
+  more than one click sends them, a window in the session sometimes
+  receives one fewer: two of three in 2 of 20 turns, and five of six in
+  17 of 20. Clicks sent 5 ms apart all arrived, and so did single
+  clicks. A fast turn of the wheel can therefore scroll less far than it
+  should.
+
 ## What has been tested
 
 Build checks cover Linux and Windows amd64 web and GUI clients, plus the
 macOS amd64 and arm64 web clients. Linux loopback checks cover loading the viewer
 and monitor selection pages. `just smoke-nla` signs in to FreeRDP's
-shadow server on 127.0.0.1, and `just test-xrdp` to xrdp in Docker. These checks do not
-establish live Windows server compatibility, media quality or successful
-physical device forwarding.
+shadow server on 127.0.0.1, `just test-xrdp` to xrdp in Docker, and
+`just test-windows` to Windows 11 in a virtual machine. These checks do
+not establish compatibility with other Windows editions or with Windows
+Server, media quality or successful physical device forwarding.
 
 For a reproducible live report, record the client revision, OS and CPU,
 viewer, relevant browser version, server edition, requested feature and

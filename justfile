@@ -199,6 +199,15 @@ test-xrdp *flags:
     browser="${GOPHER_RDP_BROWSER:-$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)}"; [ -n "$browser" ] || { echo "test-xrdp: set GOPHER_RDP_BROWSER or put chromium on PATH" >&2; exit 1; }; GOPHER_RDP_XRDP=1 GOPHER_RDP_BROWSER="$browser" go test -count=1 -run '^TestXrdpPage' "$@" ./display/web
     GOPHER_RDP_XRDP=1 scripts/gui-window-test.sh -run '^TestXrdp' "$@"
 
+# Start the Windows 11 test VM in Docker (scripts/windows-vm.sh, whose first start downloads and installs the Windows 11 Enterprise evaluation) and run the client and the browser page (Chromium from GOPHER_RDP_BROWSER or PATH) against it; GOPHER_RDP_WINDOWS_DIR names the VM's folder, and flags such as -v go to go test.
+[group('verification')]
+[linux]
+[positional-arguments]
+test-windows *flags:
+    scripts/windows-vm.sh up
+    GOPHER_RDP_WINDOWS="${GOPHER_RDP_WINDOWS_DIR:-$HOME/VMs/gopher-rdp-windows}/windows.conf" go test -count=1 -run '^TestWindows' "$@" .
+    browser="${GOPHER_RDP_BROWSER:-$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)}"; [ -n "$browser" ] || { echo "test-windows: set GOPHER_RDP_BROWSER or put chromium on PATH" >&2; exit 1; }; GOPHER_RDP_WINDOWS="${GOPHER_RDP_WINDOWS_DIR:-$HOME/VMs/gopher-rdp-windows}/windows.conf" GOPHER_RDP_BROWSER="$browser" go test -count=1 -run '^TestWindowsPage' "$@" ./display/web
+
 # Run the smart card backend's tests against the installed pcscd, started privately under bubblewrap; flags such as -v go to go test.
 [group('verification')]
 [linux]
