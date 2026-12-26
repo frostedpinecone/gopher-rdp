@@ -410,14 +410,13 @@ func TestFastPathInput(t *testing.T) {
 		check("SendUnicode down", c.SendUnicode(0x20ac, true), []byte{0x04, 0x05, 0x80, 0xac, 0x20})
 		check("SendUnicode up", c.SendUnicode(0x20ac, false), []byte{0x04, 0x05, 0x81, 0xac, 0x20})
 
-		// Pause: 4 scancode events in one fast-path PDU.
-		check("SendPause", c.SendPause(), []byte{
-			0x10, 0x0a,
-			0x04, 0x1d,
-			0x00, 0x45,
-			0x05, 0x1d,
-			0x01, 0x45,
-		})
+		// Pause stays slow-path: xrdp drops the 0xE1 prefix from fast-path input.
+		if err := c.SendPause(); err != nil {
+			t.Fatalf("SendPause: %v", err)
+		}
+		if got := conn.packets[len(conn.packets)-1]; got[0] != tpkt.Version {
+			t.Errorf("SendPause first byte = %#02x, want slow-path TPKT %#02x", got[0], tpkt.Version)
+		}
 
 		// Lock keys: 1-byte TS_FP_SYNC_EVENT.
 		check("SendLockKeys", c.SendLockKeys(NumLock|CapsLock), []byte{0x04, 0x03, 0x66})

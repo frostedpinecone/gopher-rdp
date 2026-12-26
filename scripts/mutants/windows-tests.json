@@ -16,12 +16,12 @@
     "new": "\t\tif false && extended {\n\t\t\tflags |= fastpath.InputKbdExtended\n\t\t}\n"
   },
   {
-    "name": "Send fast-path Pause without EXTENDED1 prefix",
+    "name": "Send Pause without its 0xE1 prefix",
     "file": "input.go",
     "package": ".",
     "run": "^TestWindowsKeyboard$",
-    "old": "events := fastpath.AppendScancodeEvent(buf[:0], ctrl, fastpath.InputKbdExtended1)",
-    "new": "events := fastpath.AppendScancodeEvent(buf[:0], ctrl, 0)"
+    "old": "payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsExtended1)\n",
+    "new": "payload = pdu.AppendScancodeEvent(payload, ctrl, 0*pdu.KbdFlagsExtended1)\n"
   },
   {
     "name": "Send the fast-path lock keys without Caps Lock",

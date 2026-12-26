@@ -8,12 +8,12 @@
     "new": "\t\t_ = state.MemBlt\n"
   },
   {
-    "name": "Send keys without the extended flag",
+    "name": "Send fast-path keys without the extended flag",
     "file": "input.go",
     "package": ".",
     "run": "^TestXrdpKeyboard$",
-    "old": "\tif extended {\n\t\tflags |= pdu.KbdFlagsExtended\n\t}\n\tif !pressed {\n\t\tflags |= pdu.KbdFlagsRelease\n\t}\n\t// Stack-allocated",
-    "new": "\tif false && extended {\n\t\tflags |= pdu.KbdFlagsExtended\n\t}\n\tif !pressed {\n\t\tflags |= pdu.KbdFlagsRelease\n\t}\n\t// Stack-allocated"
+    "old": "\t\tif extended {\n\t\t\tflags |= fastpath.InputKbdExtended\n\t\t}\n",
+    "new": "\t\tif false && extended {\n\t\t\tflags |= fastpath.InputKbdExtended\n\t\t}\n"
   },
   {
     "name": "Send Pause without its 0xE1 prefix",
@@ -24,12 +24,20 @@
     "new": "payload = pdu.AppendScancodeEvent(payload, ctrl, 0*pdu.KbdFlagsExtended1)\n"
   },
   {
-    "name": "Send the lock keys without Caps Lock",
+    "name": "Send Pause as fast-path input",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestXrdpKeyboard$",
+    "old": "\tvar buf [pdu.InputPDUHeaderSize + 4*pdu.ScancodeEventSize]byte\n",
+    "new": "\tif c.useFastPathInput() {\n\t\tvar buf [4 * fastpath.ScancodeEventSize]byte\n\t\tevents := fastpath.AppendScancodeEvent(buf[:0], ctrl, fastpath.InputKbdExtended1)\n\t\tevents = fastpath.AppendScancodeEvent(events, numLock, 0)\n\t\tevents = fastpath.AppendScancodeEvent(events, ctrl, fastpath.InputKbdExtended1|fastpath.InputKbdRelease)\n\t\tevents = fastpath.AppendScancodeEvent(events, numLock, fastpath.InputKbdRelease)\n\t\treturn c.sendFastPathInput(4, events)\n\t}\n\tvar buf [pdu.InputPDUHeaderSize + 4*pdu.ScancodeEventSize]byte\n"
+  },
+  {
+    "name": "Send the fast-path lock keys without Caps Lock",
     "file": "input.go",
     "package": ".",
     "run": "^TestXrdpLockKeys$",
-    "old": "pdu.AppendSyncEvent(payload, uint32(keys))",
-    "new": "pdu.AppendSyncEvent(payload, uint32(keys)&^0x04)"
+    "old": "return c.sendFastPathInput(1, fastpath.AppendSyncEvent(buf[:0], byte(keys)))",
+    "new": "return c.sendFastPathInput(1, fastpath.AppendSyncEvent(buf[:0], byte(keys)&^0x04))"
   },
   {
     "name": "Turn the wheel down as up",
@@ -56,12 +64,12 @@
     "new": "\ts = strings.ReplaceAll(s, \"\\n\", \"\\r\\n\")\n\tu16 := utf16.Encode([]rune(strings.Map(func(r rune) rune { return r & 0xff }, s)))\n"
   },
   {
-    "name": "Send back and forward as another event type",
-    "file": "protocol/pdu/pdu.go",
+    "name": "Send fast-path MouseX as ordinary mouse event",
+    "file": "input.go",
     "package": ".",
     "run": "^TestXrdpBackForward$",
-    "old": "binary.LittleEndian.PutUint16(buf[4:6], InputMouseX)",
-    "new": "binary.LittleEndian.PutUint16(buf[4:6], InputMouse)"
+    "old": "return c.sendFastPathInput(1, fastpath.AppendMouseXEvent(buf[:0], flags, clampUint16(x), clampUint16(y)))",
+    "new": "return c.sendFastPathInput(1, fastpath.AppendMouseEvent(buf[:0], flags, clampUint16(x), clampUint16(y)))"
   },
   {
     "name": "Read the horizontal wheel from the wrong flag",

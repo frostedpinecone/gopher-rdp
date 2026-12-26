@@ -192,12 +192,12 @@
     "new": "\tif false && c.crypto != nil {\n\t\tc.crypto.EncryptFastPathInPlace(buf[sigOff:])\n\t}"
   },
   {
-    "name": "Send fast-path Pause without EXTENDED1 prefix",
+    "name": "Send Pause as fast-path input",
     "file": "input.go",
     "package": ".",
     "run": "^TestFastPathInput$",
-    "old": "events := fastpath.AppendScancodeEvent(buf[:0], ctrl, fastpath.InputKbdExtended1)",
-    "new": "events := fastpath.AppendScancodeEvent(buf[:0], ctrl, 0)"
+    "old": "\tvar buf [pdu.InputPDUHeaderSize + 4*pdu.ScancodeEventSize]byte\n",
+    "new": "\tif c.useFastPathInput() {\n\t\tvar buf [4 * fastpath.ScancodeEventSize]byte\n\t\tevents := fastpath.AppendScancodeEvent(buf[:0], ctrl, fastpath.InputKbdExtended1)\n\t\tevents = fastpath.AppendScancodeEvent(events, numLock, 0)\n\t\tevents = fastpath.AppendScancodeEvent(events, ctrl, fastpath.InputKbdExtended1|fastpath.InputKbdRelease)\n\t\tevents = fastpath.AppendScancodeEvent(events, numLock, fastpath.InputKbdRelease)\n\t\treturn c.sendFastPathInput(4, events)\n\t}\n\tvar buf [pdu.InputPDUHeaderSize + 4*pdu.ScancodeEventSize]byte\n"
   },
   {
     "name": "Send fast-path MouseX as ordinary mouse event",

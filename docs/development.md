@@ -629,7 +629,8 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   vs explicit `numEvents` and `sigOff` offsets), `EncryptFastPathInPlace`
   MAC and key updates, client routing across `INPUT_FLAG_FASTPATH_INPUT`
   and `INPUT_FLAG_FASTPATH_INPUT2`, Standard RDP Security encryption, wide
-  scancode fallback and slow-path fallback.
+  scancode fallback, Pause staying on the slow path and slow-path
+  fallback.
 - [Connection cases](../scripts/mutants/client-connect-tests.json) check
   the order of TLS and CredSSP retries, the TLS-only and legacy fallbacks,
   refused credentials, certificate checks, the TLS time limit and that
@@ -692,8 +693,8 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   [tests](../display/web/browser_dialog_test.go) save a picture of each
   dialog when `GOPHER_RDP_SCREENSHOTS` names a directory.
 - [xrdp cases](../scripts/mutants/xrdp-tests.json) plant faults in the
-  client's drawing, key, Pause, lock key, wheel, back and forward button,
-  clipboard text and image and pointer transparency code that
+  client's drawing, fast-path key, Pause, lock key, wheel, back and
+  forward button, clipboard text and image and pointer transparency code that
   the xrdp tests must catch. Run them with `GOPHER_RDP_XRDP=1` once
   `just test-xrdp` has built the image.
 - [Windows cases](../scripts/mutants/windows-tests.json) plant faults in

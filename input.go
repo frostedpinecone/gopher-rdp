@@ -136,20 +136,14 @@ func (c *Client) SendUnicode(codepoint uint16, pressed bool) error {
 // SendPause presses and releases the Pause key, which has no scancode of
 // its own: a keyboard sends it as Ctrl with the 0xE1 prefix
 // (KBDFLAGS_EXTENDED1) followed by Num Lock, and so does this method, in
-// one Input PDU.
+// one slow-path Input PDU, whatever the server announces: xrdp 0.10.1 and
+// 0.10.4 drop the prefix from fast-path input (xrdp_fastpath.c), which
+// turns Pause into Ctrl+Break.
 func (c *Client) SendPause() error {
 	if c.State() != StateConnected {
 		return ErrNotConnected
 	}
 	const ctrl, numLock = 0x1D, 0x45
-	if c.useFastPathInput() {
-		var buf [4 * fastpath.ScancodeEventSize]byte
-		events := fastpath.AppendScancodeEvent(buf[:0], ctrl, fastpath.InputKbdExtended1)
-		events = fastpath.AppendScancodeEvent(events, numLock, 0)
-		events = fastpath.AppendScancodeEvent(events, ctrl, fastpath.InputKbdExtended1|fastpath.InputKbdRelease)
-		events = fastpath.AppendScancodeEvent(events, numLock, fastpath.InputKbdRelease)
-		return c.sendFastPathInput(4, events)
-	}
 	var buf [pdu.InputPDUHeaderSize + 4*pdu.ScancodeEventSize]byte
 	payload := pdu.AppendInputPDUHeader(buf[:0], 4)
 	payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsExtended1)

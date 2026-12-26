@@ -41,12 +41,13 @@ The client advertises `INPUT_FLAG_FASTPATH_INPUT`,
 `INPUT_FLAG_FASTPATH_INPUT2` and `INPUT_FLAG_UNICODE` in its
 [input capabilities](../protocol/caps/caps.go). When the server advertises
 either fast-path input flag, [client input](../input.go) sends keyboard,
-Unicode, Pause, lock-key, mouse, extended mouse and wheel events as
+Unicode, lock-key, mouse, extended mouse and wheel events as
 [Fast-Path Input Event PDUs](../protocol/fastpath/input.go) (encrypted
 in-place with [EncryptFastPathInPlace](../protocol/sec/crypto.go) under
 Standard RDP Security). Otherwise it falls back to slow-path Share Data
 Input PDUs; connection finalization's initial Synchronize always stays
-slow-path.
+slow-path, and so does Pause, whose 0xE1 prefix xrdp 0.10.1 and 0.10.4
+drop from fast-path input, which makes it Ctrl+Break.
 
 ## Graphics paths
 
