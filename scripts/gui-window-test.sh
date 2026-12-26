@@ -12,11 +12,12 @@
 #   The ones in ./client run the program itself with -gui and stop it with a signal.
 #   The form test's connection attempts go to a stand-in that never opens a network
 #   connection. With GOPHER_RDP_XRDP=1, as `just test-xrdp` sets, the TestXrdp...Window
-#   tests connect the viewer to xrdp containers on loopback, and their clipboard checks
-#   need xclip. The desktop's DISPLAY, WAYLAND_DISPLAY and session bus are removed from
-#   the environment, so no window or input reaches the desktop. Needs Go, xvfb-run (with
-#   Xvfb and xauth), timeout, setxkbmap, xdotool, ImageMagick's import and libXfixes, which
-#   the pointer tests load to read the pointer X shows.
+#   tests connect the viewer to xrdp containers on loopback, and with GOPHER_RDP_WINDOWS,
+#   as `just test-windows` sets, the TestWindows...Window tests to the Windows test VM;
+#   their clipboard checks need xclip. The desktop's DISPLAY, WAYLAND_DISPLAY and session
+#   bus are removed from the environment, so no window or input reaches the desktop. Needs
+#   Go, xvfb-run (with Xvfb and xauth), timeout, setxkbmap, xdotool, ImageMagick's import and
+#   libXfixes, which the pointer tests load to read the pointer X shows.
 #   The default mode runs go test from the repository root. With --exec, run a
 #   test binary in its package directory, as required by go test -exec.
 #

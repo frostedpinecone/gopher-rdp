@@ -6,7 +6,6 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -17,7 +16,6 @@ import (
 
 	"github.com/ebitengine/purego"
 	"github.com/frostedpinecone/gopher-rdp/internal/xrdptest"
-	"github.com/frostedpinecone/gopher-rdp/protocol/cliprdr"
 )
 
 // TestXrdpFileDropWindow drops a file twice through X11. Enter cancels
@@ -40,16 +38,8 @@ func TestXrdpFileDropWindow(t *testing.T) {
 	if err := os.WriteFile(full, []byte("dropped contents"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	faces, err := newFormFaces(1)
-	if err != nil {
-		t.Fatal(err)
-	}
 	size := image.Pt(xrdpWindowW, xrdpWindowH)
-	d := fileDrop{target: net.JoinHostPort(s.Host, strconv.Itoa(s.Port)), offer: &cliprdr.FileOffer{}, names: []string{name}}
-	content := d.content()
-	layout := layoutDialog(&content, faces, size, 1)
-	cancel := layout.buttons[0].Add(layout.panel.Min)
-	preview := []pixelWant{{cancel.Min.X, center(cancel).Y, color.NRGBA(formAccent)}}
+	preview := filePreview(t, size, s.Host, s.Port, []string{name}, fileCopy{})
 	desktop := []pixelWant{{550, 412, color.NRGBA{255, 0, 0, 255}}}
 	c.dropFile(full)
 	c.waitNearPixels(size, preview)
@@ -83,9 +73,10 @@ func TestXrdpFileDropWindow(t *testing.T) {
 	}
 }
 
-// dropFile acts as an Xdnd source on the window test's private display.
+// dropFile acts as an Xdnd source of one or more files on the window
+// test's private display.
 // The viewer must request the URI before the source publishes it.
-func (c *windowChild) dropFile(full string) {
+func (c *windowChild) dropFile(paths ...string) {
 	c.t.Helper()
 	win, err := strconv.ParseUint(c.window, 10, 64)
 	if err != nil {
@@ -141,7 +132,10 @@ func (c *windowChild) dropFile(full string) {
 	if req.eventType() != 30 || req[5] != uint(win) || req[6] != selection || req[7] != target {
 		c.t.Fatalf("unexpected selection request %v", req)
 	}
-	uri := (&url.URL{Scheme: "file", Path: full}).String() + "\r\n"
+	uri := ""
+	for _, full := range paths {
+		uri += (&url.URL{Scheme: "file", Path: full}).String() + "\r\n"
+	}
 	if len(uri) > math.MaxInt32 {
 		c.t.Fatal("file URI too long")
 	}

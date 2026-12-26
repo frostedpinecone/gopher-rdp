@@ -287,7 +287,12 @@ headless Chromium against the machine: the lock keys the page gives
 with its first input, the ISO and AltGr keys, Ctrl+Pause, a drag, the
 wheel, the back and forward buttons, Unicode mode with `@`, `é`, a
 Japanese character, an emoji and Ctrl+C, 20 pastes in a row and a copy
-from the session. The desktop viewer is not run against Windows yet.
+from the session. Last come the desktop viewer's
+[window tests](../display/gui/winvm_window_test.go) on Xvfb, which also
+check Win+Pause, Caps Lock changed in another window, a paste from a
+text box's menu, files pasted and dropped into a File Explorer folder,
+a copy after locking the session and signing in again, and Windows'
+Japanese input method; they need xclip.
 No test expects a copy made in the session to survive a new
 connection, which empties the session's clipboard on Windows; the
 [compatibility guide](compatibility.md#servers) describes why. A
@@ -335,6 +340,14 @@ asked:
 
 ```bash
 GOPHER_RDP_WINDOWS_WHEEL=1 GOPHER_RDP_WINDOWS="$HOME/VMs/gopher-rdp-windows/windows.conf" go test -count=1 -timeout 30m -v -run '^TestWindowsWheelDelivery$' .
+```
+
+[TestWindowsPasteDelay](../client_winvm_paste_test.go) measures in about
+three minutes how often Ctrl+V pastes an older copy when a new one
+follows a paste at once:
+
+```bash
+GOPHER_RDP_WINDOWS_PASTE=1 GOPHER_RDP_WINDOWS="$HOME/VMs/gopher-rdp-windows/windows.conf" go test -count=1 -v -run '^TestWindowsPasteDelay$' .
 ```
 
 To remove the machine, stop it, remove its container with
@@ -704,7 +717,12 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   empty format list, after which Windows announces no copy, and
   [Windows page cases](../scripts/mutants/windows-page-tests.json) faults
   in the web viewer's page: the ISO key, the lock keys, Ctrl+Pause, the
-  back and forward buttons and inserted text. Run them with
+  back and forward buttons and inserted text, and
+  [Windows window cases](../scripts/mutants/windows-window-tests.json)
+  faults in the desktop viewer: the ISO key, Pause, the lock keys,
+  Unicode mode, the clipboard both ways, the approval of files and their
+  contents. Run the window cases with the
+  [GUI mutation command](#run-a-gui-mutation-case). Run them with
   `GOPHER_RDP_WINDOWS` naming the machine's `windows.conf`, the page
   cases also with `GOPHER_RDP_BROWSER`, while the machine runs. The xrdp
   page list's drag fault is left out: Windows takes a pointer move that

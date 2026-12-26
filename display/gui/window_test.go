@@ -71,11 +71,11 @@ func TestMain(m *testing.M) {
 	case "succeed":
 		os.Exit(runFormChild(true))
 	}
-	switch os.Getenv(windowXrdpEnv) {
+	switch os.Getenv(windowLiveEnv) {
 	case "scancode":
-		os.Exit(runXrdpChild(rdp.KeyboardScancode))
+		os.Exit(runLiveChild(rdp.KeyboardScancode))
 	case "unicode":
-		os.Exit(runXrdpChild(rdp.KeyboardUnicode))
+		os.Exit(runLiveChild(rdp.KeyboardUnicode))
 	}
 	if port := os.Getenv(windowMultiEnv); port != "" {
 		os.Exit(runMultiChild(port))

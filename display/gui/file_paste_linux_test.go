@@ -5,19 +5,16 @@ package gui
 import (
 	"image"
 	"image/color"
-	"net"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/frostedpinecone/gopher-rdp/display"
 	"github.com/frostedpinecone/gopher-rdp/internal/xrdptest"
-	"github.com/frostedpinecone/gopher-rdp/protocol/cliprdr"
 )
 
 // TestXrdpFilePasteWindow changes X11's clipboard to a pair of files.
@@ -37,16 +34,8 @@ func TestXrdpFilePasteWindow(t *testing.T) {
 	s.ClearPresses()
 	names := []string{"first.txt", "second.txt"}
 	paths := local.copyFiles(names)
-	faces, err := newFormFaces(1)
-	if err != nil {
-		t.Fatal(err)
-	}
 	size := image.Pt(xrdpWindowW, xrdpWindowH)
-	d := fileDrop{target: net.JoinHostPort(s.Host, strconv.Itoa(s.Port)), offer: &cliprdr.FileOffer{}, names: names, paste: fileCopy{paths: paths}}
-	content := d.content()
-	layout := layoutDialog(&content, faces, size, 1)
-	cancel := layout.buttons[0].Add(layout.panel.Min)
-	preview := []pixelWant{{cancel.Min.X, center(cancel).Y, color.NRGBA(formAccent)}}
+	preview := filePreview(t, size, s.Host, s.Port, names, fileCopy{paths: paths})
 	desktop := []pixelWant{{550, 412, color.NRGBA{255, 0, 0, 255}}}
 	c.hold("keydown 37", "tap 55", "keyup 37")
 	c.waitNearPixels(size, preview)
@@ -65,19 +54,29 @@ func TestXrdpFilePasteWindow(t *testing.T) {
 	checkPastedFiles(t, s, names)
 }
 
-// copyFiles serves text/uri-list on the private X display, keeping
-// ownership until the test ends.
+// copyFiles writes a small file for each name and offers them as
+// offerFiles does.
 func (l *localClipboard) copyFiles(names []string) []string {
 	l.t.Helper()
 	dir := l.t.TempDir()
 	paths := make([]string, 0, len(names))
-	var list strings.Builder
 	for _, name := range names {
 		full := filepath.Join(dir, name)
 		if err := os.WriteFile(full, []byte("contents of "+name), 0600); err != nil {
 			l.t.Fatal(err)
 		}
 		paths = append(paths, full)
+	}
+	l.offerFiles(paths)
+	return paths
+}
+
+// offerFiles serves paths as text/uri-list on the private X display,
+// keeping ownership until the test ends.
+func (l *localClipboard) offerFiles(paths []string) {
+	l.t.Helper()
+	var list strings.Builder
+	for _, full := range paths {
 		list.WriteString((&url.URL{Scheme: "file", Path: full}).String() + "\r\n")
 	}
 	l.clear()
@@ -93,7 +92,6 @@ func (l *localClipboard) copyFiles(names []string) []string {
 		}
 		return ""
 	})
-	return paths
 }
 
 // checkPastedFiles checks the URI list and contents on a working mount.

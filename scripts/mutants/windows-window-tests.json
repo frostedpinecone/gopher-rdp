@@ -1,0 +1,90 @@
+[
+  {
+    "name": "Send the ISO key as Z",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestWindowsSessionWindow$",
+    "old": "ebiten.KeyIntlBackslash:  {0x56, false},",
+    "new": "ebiten.KeyIntlBackslash:  {0x2C, false},"
+  },
+  {
+    "name": "Send typed characters as keys in Unicode mode",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestWindowsUnicodeWindow$",
+    "old": "\tunicode := mode == rdp.KeyboardUnicode\n",
+    "new": "\tunicode := false\n"
+  },
+  {
+    "name": "Paste without offering the new local copy",
+    "file": "display/gui/clipboard.go",
+    "package": "./display/gui",
+    "run": "^TestWindowsClipboardWindow$",
+    "old": "\ts.syncLocal()\n\ts.mu.Lock()\n\tfiles := s.files",
+    "new": "\ts.mu.Lock()\n\tfiles := s.files"
+  },
+  {
+    "name": "Drop the text the session copies",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestWindowsClipboardWindow$",
+    "old": "\t\tg.clip.writeRemoteText(text)\n",
+    "new": "\t\t_ = text\n"
+  },
+  {
+    "name": "Drop the image the session copies",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestWindowsClipboardWindow$",
+    "old": "\t\tg.clip.writeRemoteImage(pngData)\n",
+    "new": "\t\t_ = pngData\n"
+  },
+  {
+    "name": "Share the dropped file on Cancel",
+    "file": "display/gui/file_drop.go",
+    "package": "./display/gui",
+    "run": "^TestWindowsFileDropWindow$",
+    "old": "case 0:\n\t\td.closing = true",
+    "new": "case 0:\n\t\td.advance(g.clip)"
+  },
+  {
+    "name": "Forward V to the session before file approval",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestWindowsFilePasteWindow$",
+    "old": "if g.drop != nil {\n\t\treturn nil\n\t}\n\tg.polled.poll",
+    "new": "if false && g.drop != nil {\n\t\treturn nil\n\t}\n\tg.polled.poll"
+  },
+  {
+    "name": "Keep the local lock keys from the session",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestWindowsSessionWindow$",
+    "old": "\tsink.lockKeys(locks)\n\treturn true\n",
+    "new": "\treturn true\n"
+  },
+  {
+    "name": "Send Break for Pause without Ctrl",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestWindowsSessionWindow$",
+    "old": "\t} else {\n\t\tsink.pause()\n\t}\n",
+    "new": "\t} else {\n\t\tsink.key(breakScancode, true, true)\n\t\tsink.key(breakScancode, false, true)\n\t}\n"
+  },
+  {
+    "name": "Offer no local copy when the window regains the focus",
+    "file": "display/gui/clipboard.go",
+    "package": "./display/gui",
+    "run": "^TestWindowsMenuPasteWindow$",
+    "old": "\tif focused && !s.focused {\n\t\ts.syncLocal()\n",
+    "new": "\tif focused && !s.focused {\n\t\t_ = s\n"
+  },
+  {
+    "name": "Read every part of a file from its start",
+    "file": "protocol/cliprdr/files.go",
+    "package": "./display/gui",
+    "run": "^TestWindowsFilePasteWindow$",
+    "old": "handle.ReadAt(data[12:], int64(r.offset))",
+    "new": "handle.ReadAt(data[12:], 0*int64(r.offset))"
+  }
+]

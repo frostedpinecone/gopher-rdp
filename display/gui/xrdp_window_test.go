@@ -8,12 +8,8 @@ import (
 	"fmt"
 	"image/color"
 	"image/png"
-	"log/slog"
-	"net"
-	"os"
 	"os/exec"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -30,13 +26,6 @@ import (
 
 // xrdp viewer test settings.
 const (
-	// windowXrdpEnv makes the test binary run the viewer against xrdp,
-	// in "scancode" or "unicode" keyboard mode.
-	windowXrdpEnv = "GOPHER_RDP_WINDOW_TEST_XRDP"
-	// windowXrdpServerEnv names the container's host:port.
-	windowXrdpServerEnv = "GOPHER_RDP_WINDOW_TEST_XRDP_SERVER"
-	// windowXrdpPasswordEnv carries the test user's password.
-	windowXrdpPasswordEnv = "GOPHER_RDP_WINDOW_TEST_XRDP_PASSWORD"
 	// xrdpWindowW is the session's width in pixels. The session's event
 	// window covers its top left 400x300 pixels.
 	xrdpWindowW = 640
@@ -44,54 +33,13 @@ const (
 	xrdpWindowH = 480
 )
 
-// runXrdpChild connects to the xrdp container and runs the viewer as the
-// CLI does: it sets the viewer's callbacks after the connection, and
-// logs to stderr. It returns the exit status.
-func runXrdpChild(mode rdp.KeyboardMode) int {
-	host, port, err := net.SplitHostPort(os.Getenv(windowXrdpServerEnv))
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "xrdp viewer:", err)
-		return 1
-	}
-	portNum, err := strconv.Atoi(port)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "xrdp viewer:", err)
-		return 1
-	}
-	opts := &rdp.Options{Host: host, Port: portNum, Username: xrdptest.User,
-		Password: os.Getenv(windowXrdpPasswordEnv), Width: xrdpWindowW, Height: xrdpWindowH, Depth: 32,
-		Clipboard: true, ClipboardFiles: true, NoDPR: true, KeyboardMode: mode,
-		Logger: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))}
-	client, err := rdp.NewClient(opts)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "xrdp viewer:", err)
-		return 1
-	}
-	defer client.Close()
-	if err := client.Connect(); err != nil {
-		fmt.Fprintln(os.Stderr, "xrdp viewer:", err)
-		return 1
-	}
-	g := newGame(client, opts, xrdpWindowW, xrdpWindowH)
-	if err := runWindow(&readyGame{game: g}, xrdpWindowW, xrdpWindowH, true, "gopher-rdp"); err != nil {
-		fmt.Fprintln(os.Stderr, "xrdp viewer:", err)
-		return 1
-	}
-	return 0
-}
-
 // startXrdpViewer starts the viewer against s in a keyboard mode,
 // "scancode" or "unicode", waits for its first tick and for the
 // session, and gives it the focus.
 func startXrdpViewer(t *testing.T, s *xrdptest.Server, mode string) *windowChild {
 	t.Helper()
-	c := startTestProcess(t, windowXrdpEnv+"="+mode,
-		windowXrdpServerEnv+"="+net.JoinHostPort(s.Host, strconv.Itoa(s.Port)),
-		windowXrdpPasswordEnv+"="+s.Password)
-	c.window = c.findWindow(`^gopher-rdp$`)
-	if _, err := c.poll(msgSessionReady); err != nil {
-		t.Fatal(err)
-	}
+	c := startLiveViewer(t, mode, &rdp.Options{Host: s.Host, Port: s.Port, Username: xrdptest.User,
+		Password: s.Password, Width: xrdpWindowW, Height: xrdpWindowH})
 	s.WaitSession()
 	c.focus()
 	return c

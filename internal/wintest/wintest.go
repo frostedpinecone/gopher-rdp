@@ -39,7 +39,7 @@ import (
 
 // agentFiles holds the scripts that Windows runs from the shared folder.
 //
-//go:embed agent/agent.ps1 agent/events.ps1
+//go:embed agent/agent.ps1 agent/events.ps1 agent/text.ps1
 var agentFiles embed.FS
 
 // ProfileEnv names the environment variable that turns the tests on: the
@@ -70,6 +70,9 @@ const agentDir = "shared/gopher-rdp"
 // eventsTitle is the event window's title.
 const eventsTitle = "gopher-rdp events"
 
+// textTitle is the text window's title.
+const textTitle = "gopher-rdp text"
+
 // errAgentSilent reports that the agent did not run a script in time.
 var errAgentSilent = errors.New("the agent in the Windows session did not answer")
 
@@ -81,7 +84,7 @@ type Server struct {
 	User     string
 	Password string
 	dir      *os.Root // the machine's folder, which holds its profile
-	layout   string   // the event window's keyboard layout
+	layout   string   // the event or text window's keyboard layout
 	seen     int      // events that ClearEvents has put behind
 }
 
@@ -145,7 +148,7 @@ func (s *Server) installAgent() error {
 			return err
 		}
 	}
-	for _, name := range []string{"agent.ps1", "events.ps1"} {
+	for _, name := range []string{"agent.ps1", "events.ps1", "text.ps1"} {
 		want, err := agentFiles.ReadFile("agent/" + name)
 		if err != nil {
 			return err
@@ -368,8 +371,7 @@ func (s *Server) StartEvents(layout string) {
 	if os.Getenv(RawWheelEnv) == "1" {
 		rawWheel = " + ' -RawWheel'"
 	}
-	s.MustExec(`$script = Join-Path (Split-Path -Parent $PSScriptRoot) 'events.ps1'
-Start-Process powershell.exe -ArgumentList ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $script + '" -Layout ' + ` + psText(layout) + rawWheel + `)`)
+	s.startWindow("events.ps1", layout, rawWheel)
 	s.t.Cleanup(s.stopEvents)
 	Eventually(s.t, func() string {
 		lines := s.eventLines()
@@ -383,24 +385,186 @@ Start-Process powershell.exe -ArgumentList ('-NoProfile -WindowStyle Hidden -Exe
 	}
 }
 
+// startWindow starts one of the agent's window scripts with a keyboard
+// layout and further PowerShell for its arguments.
+func (s *Server) startWindow(script, layout, more string) {
+	s.t.Helper()
+	s.MustExec(`$script = Join-Path (Split-Path -Parent $PSScriptRoot) '` + script + `'
+Start-Process powershell.exe -ArgumentList ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $script + '" -Layout ' + ` + psText(layout) + more + `)`)
+}
+
+// stopWindow ends the agent's windows with a title and removes their log.
+func (s *Server) stopWindow(title, log string) {
+	script := `Get-Process powershell -ErrorAction SilentlyContinue |
+    Where-Object { $_.MainWindowTitle -eq '` + title + `' } | Stop-Process -Force`
+	if out, err := s.Exec(script); err != nil {
+		s.t.Errorf("closing the window %q: %v: %s", title, err, out)
+	}
+	if s.t.Failed() {
+		// Kept for a look at what the window wrote; the next failure replaces it.
+		if data, err := s.dir.ReadFile(agentDir + "/" + log + ".log"); err == nil {
+			_ = s.dir.WriteFile(agentDir+"/"+log+"-failed.log", data, 0o600)
+		}
+	}
+	if err := s.dir.Remove(agentDir + "/" + log + ".log"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		s.t.Errorf("removing the log of the window %q: %v", title, err)
+	}
+}
+
+// StartText opens a window with a text box where the event window goes,
+// for checks that need a program's own paste menu or, with the layout
+// "ja-JP", the Japanese input method. It closes when the test ends, and
+// has the keyboard only after a click: see [Server.FocusText].
+func (s *Server) StartText(layout string) {
+	s.t.Helper()
+	s.stopEvents()
+	s.stopWindow(textTitle, "text")
+	s.layout = layout
+	s.startWindow("text.ps1", layout, "")
+	s.t.Cleanup(func() { s.stopWindow(textTitle, "text") })
+	Eventually(s.t, func() string {
+		if _, err := s.dir.Stat(agentDir + "/text.log"); err != nil {
+			return "the text window did not open: " + err.Error()
+		}
+		return ""
+	})
+}
+
+// textState returns the language tag the text window types with and the
+// text in its box, both empty while the window has written neither.
+func (s *Server) textState() (layout, text string) {
+	data, err := s.dir.ReadFile(agentDir + "/text.log")
+	if err != nil {
+		return "", ""
+	}
+	layout, text, _ = strings.Cut(string(data), "\n")
+	return layout, text
+}
+
+// Text returns the text in the text window's box.
+func (s *Server) Text() string {
+	_, text := s.textState()
+	return text
+}
+
+// FocusText gives the text window the keyboard as [Server.FocusEvents]
+// does the event window, and waits until it types with its layout.
+func (s *Server) FocusText(click func()) {
+	s.t.Helper()
+	s.FocusWindow(textTitle, click)
+	Eventually(s.t, func() string {
+		if layout, _ := s.textState(); !strings.EqualFold(layout, s.layout) {
+			return "the text window types with " + strconv.Quote(layout) + ", want " + strconv.Quote(s.layout)
+		}
+		return ""
+	})
+}
+
+// ExpectText waits until the text window's box holds exactly want.
+func (s *Server) ExpectText(want string) {
+	s.t.Helper()
+	Eventually(s.t, func() string {
+		if text := s.Text(); text != want {
+			return "the text window holds " + strconv.Quote(text) + ", want " + strconv.Quote(want)
+		}
+		return ""
+	})
+}
+
+// folderName names the folder OpenFolder shows, and its window's title
+// starts with it.
+const folderName = "gopher-rdp-files"
+
+// folderScript sets $folder to the test's folder in the account's profile
+// and defines Close-Folder, which closes the Explorer windows that show it.
+const folderScript = `$folder = Join-Path $env:USERPROFILE '` + folderName + `'
+function Close-Folder {
+    foreach ($w in @((New-Object -ComObject Shell.Application).Windows())) {
+        if ($w.LocationName -eq '` + folderName + `') { $w.Quit() }
+    }
+}
+`
+
+// OpenFolder shows a new, empty folder in a File Explorer window that
+// covers the screen's rectangle from (400, 300) to (1020, 720), beside
+// the event window. The folder and its window go when the test ends.
+func (s *Server) OpenFolder() {
+	s.t.Helper()
+	const remove = folderScript + `Close-Folder
+if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+`
+	s.MustExec(remove + `[void](New-Item -ItemType Directory -Path $folder)
+Start-Process explorer.exe -ArgumentList $folder`)
+	s.t.Cleanup(func() {
+		if out, err := s.Exec(remove); err != nil {
+			s.t.Errorf("removing the folder in the session: %v: %s", err, out)
+		}
+	})
+	Eventually(s.t, func() string {
+		out, err := s.Exec(folderScript + `$found = 0
+foreach ($w in @((New-Object -ComObject Shell.Application).Windows())) {
+    if ($w.LocationName -eq '` + folderName + `') {
+        $w.Left = 400; $w.Top = 300; $w.Width = 620; $w.Height = 420
+        $found++
+    }
+}
+$found`)
+		if err != nil || out != "1" {
+			return fmt.Sprintf("Explorer shows the folder in %q windows (%v), want 1", out, err)
+		}
+		return ""
+	})
+}
+
+// FocusFolder gives the window of [Server.OpenFolder] the keyboard with
+// click, which clicks an empty part of its file list.
+func (s *Server) FocusFolder(click func()) {
+	s.t.Helper()
+	s.FocusWindow(folderName, click)
+}
+
+// FolderFiles returns the SHA-256 hash of each file in the folder of
+// [Server.OpenFolder], by name.
+func (s *Server) FolderFiles() (map[string]string, error) {
+	out, err := s.Exec(folderScript + `Get-ChildItem -LiteralPath $folder -Force |
+    ForEach-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash + ' ' + $_.Name }`)
+	if err != nil {
+		return nil, err
+	}
+	files := map[string]string{}
+	for line := range strings.Lines(out) {
+		hash, name, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if name != "" {
+			files[name] = strings.ToLower(hash)
+		}
+	}
+	return files, nil
+}
+
+// Lock locks the session and waits until Windows shows its lock screen.
+func (s *Server) Lock() {
+	s.t.Helper()
+	s.MustExec("rundll32.exe user32.dll,LockWorkStation")
+	Eventually(s.t, func() string {
+		if !s.Locked() {
+			return "the session is not locked"
+		}
+		return ""
+	})
+}
+
+// Locked reports whether the session shows its lock or sign-in screen.
+func (s *Server) Locked() bool {
+	s.t.Helper()
+	return s.MustExec(`$id = (Get-Process -Id $PID).SessionId
+@(Get-Process LogonUI -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $id }).Count`) != "0"
+}
+
 // stopEvents ends every event window in the session, also one that an
 // interrupted run left open, and removes the log, after keeping a failed
 // test's as events-failed.log.
 func (s *Server) stopEvents() {
-	const script = `Get-Process powershell -ErrorAction SilentlyContinue |
-    Where-Object { $_.MainWindowTitle -eq '` + eventsTitle + `' } | Stop-Process -Force`
-	if out, err := s.Exec(script); err != nil {
-		s.t.Errorf("closing the event window: %v: %s", err, out)
-	}
-	if s.t.Failed() {
-		// Kept for a look at what the window wrote; the next failure replaces it.
-		if data, err := s.dir.ReadFile(agentDir + "/events.log"); err == nil {
-			_ = s.dir.WriteFile(agentDir+"/events-failed.log", data, 0o600)
-		}
-	}
-	if err := s.dir.Remove(agentDir + "/events.log"); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		s.t.Errorf("removing the event window's log: %v", err)
-	}
+	s.stopWindow(eventsTitle, "events")
 }
 
 // eventLines returns the lines of the event window's log.
@@ -437,25 +601,32 @@ func (s *Server) Foreground() string {
 	return s.MustExec(foregroundScript)
 }
 
-// FocusEvents gives the event window the keyboard: it calls click, which
-// clicks the window through the client under test, until the window is
-// Windows' foreground window, and then puts the clicks' events behind.
-// The first click can go to something that covers the window, such as an
-// open Start menu, which it closes.
+// FocusEvents gives the event window the keyboard with click, as
+// [Server.FocusWindow] does, waits until it types with its layout and
+// then puts the clicks' events behind.
 func (s *Server) FocusEvents(click func()) {
+	s.t.Helper()
+	s.FocusWindow(eventsTitle, click)
+	s.waitLayout()
+	s.ClearEvents()
+}
+
+// FocusWindow calls click, which clicks a window through the client under
+// test, until the foreground window's title starts with prefix. The first
+// click can go to something that covers the window, such as an open Start
+// menu, which it closes.
+func (s *Server) FocusWindow(prefix string, click func()) {
 	s.t.Helper()
 	title := ""
 	for range 5 {
 		click()
 		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-			if title = s.Foreground(); title == eventsTitle {
-				s.waitLayout()
-				s.ClearEvents()
+			if title = s.Foreground(); strings.HasPrefix(title, prefix) {
 				return
 			}
 		}
 	}
-	s.t.Fatalf("after 5 clicks the foreground window is %q, want the event window", title)
+	s.t.Fatalf("after 5 clicks the foreground window is %q, want %q", title, prefix)
 }
 
 // waitLayout waits until the event window, now active, types with the

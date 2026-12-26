@@ -1048,13 +1048,15 @@
 - The desktop viewer uploads packed opaque EGFX rectangles directly and
   reuses its framebuffer scratch space for padded rows. This saves one
   full-screen RGBA buffer and reduces the work per frame.
-- `just test-windows` tests the client and the browser viewer against
+- `just test-windows` tests the client and both viewers against
   Windows 11 in a virtual machine, which `scripts/windows-vm.sh` installs
   in Docker from Microsoft's Windows 11 Enterprise evaluation, checking
   what a window in the Windows session received. The compatibility guide
   records what works and that a connection with nothing copied locally
   empties the session's clipboard, as Windows has it for FreeRDP's
-  client too.
+  client too. It also records that Windows can paste an older copy when
+  a new one follows a paste at once, and that characters typed with
+  AltGr do not reach Windows from the desktop viewer in Unicode mode.
 - A turn of the wheel by several clicks reaches a Windows session whole.
   `SendMouseWheel` sends it as events of two clicks, with one of a
   single click for an odd turn, each in its own Input PDU and 10 ms

@@ -130,7 +130,23 @@ the US and Slovenian layouts, Pause and Ctrl+Break, the lock keys, the
 clipboard's text both ways, a bitmap copied in the session, the wheel
 and the back and forward buttons work, through the library and through
 the browser viewer, which in Unicode mode also types `é`, a Japanese
-character and an emoji. The desktop viewer has not been run against it.
+character and an emoji. Through the single-window desktop viewer the
+same works, and so do Win+Pause, Caps Lock changed in another local
+window, pasting from a program's own menu, an image to the local
+clipboard, files pasted or dropped into a File Explorer folder, copying
+after the session was locked and signed in to again, and Windows' own
+Japanese input method in scancode mode. In Unicode mode, characters
+typed with AltGr, such as `@` on the Slovenian layout, do not arrive in
+the desktop viewer: use scancode mode with the matching layout in the
+session.
+
+Windows can paste an older copy when a new one follows a paste at once.
+Text copied locally right after a paste in the session, and offered to
+Windows within a few milliseconds, was not what the next Ctrl+V pasted,
+in 30 of 30 tries, even a second after Windows had acknowledged it.
+Copied half a second or more after the paste, it was right in 30 of 30
+(`TestWindowsPasteDelay`). FreeRDP's `xfreerdp3` 3.33.1, tried the same
+way, pasted the older text in 6 of 12.
 
 Windows starts the shared clipboard from the client's side. A client
 that connects with nothing copied locally therefore empties the
