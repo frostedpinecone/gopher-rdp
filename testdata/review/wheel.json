@@ -1,0 +1,6 @@
+{
+  "Replace": {
+    "client_wheel_xrdp_review_test.go": "testdata/review/wheel_xrdp_review_test.go",
+    "display/web/wheel_krdp_review_test.go": "testdata/review/wheel_krdp_review_test.go"
+  }
+}

@@ -160,10 +160,10 @@ func TestWindowsPageUnicode(t *testing.T) {
 // TestWindowsPageClipboard checks the page's clipboard against Windows:
 // each of 20 pastes puts the pasted text on the session's clipboard by
 // the time V has arrived, and text copied in the session reaches the
-// browser's clipboard. What a new viewer does to the session's copy is
-// not checked: the client starts the clipboard channel with an empty
-// format list, and Windows empties the session's clipboard for it
-// (roadmap #527).
+// browser's clipboard. No copy in the session survives a new viewer:
+// every client starts the clipboard channel with its format list, empty
+// while nothing is copied, and Windows empties the session's clipboard
+// for it.
 func TestWindowsPageClipboard(t *testing.T) {
 	page := openBrowser(t)
 	s := wintest.Start(t)

@@ -726,5 +726,13 @@
     "run": "^TestClipboardFilePaste$",
     "old": "payload = pdu.AppendScancodeEvent(payload, v, pdu.KbdFlagsRelease)",
     "new": "payload = pdu.AppendScancodeEvent(payload, v, 0)"
+  },
+  {
+    "name": "Send no format list while nothing is copied",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": "./protocol/cliprdr",
+    "run": "^TestLocalClipboardReplaced$",
+    "old": "\tlist, _ := h.formatList()\n\th.logAnnounce(h.sendFormatList(list))\n",
+    "new": "\tif list, _ := h.formatList(); len(list) > 8 {\n\t\th.logAnnounce(h.sendFormatList(list))\n\t}\n"
   }
 ]

@@ -411,7 +411,12 @@ func (h *Handler) handleCaps(payload []byte) {
 
 // handleMonitorReady negotiates format names, sends the client's
 // capabilities and then the format list for the local clipboard. Lists
-// that the application announces before this wait for it. Windows sends
+// that the application announces before this wait for it. The list goes
+// out even when it names no format: Windows announces what is copied in
+// the session only once it has received the client's first list. An
+// empty list also empties the session's clipboard, as it does when
+// FreeRDP's client sends one, so a copy made in the session before the
+// connection is lost. Windows sends
 // Monitor Ready again on the same connection when its clipboard process
 // restarts, after a lock screen or a UAC prompt; a request in flight
 // then gets no reply, so the handler forgets it and the queue.

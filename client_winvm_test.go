@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"image/png"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -190,8 +191,9 @@ func TestWindowsLockKeys(t *testing.T) {
 // offerText puts text on the client's clipboard and waits until the
 // session's clipboard holds it, which also shows that the clipboard
 // channel runs. A copy made in the session before then is lost: the
-// client starts the channel with an empty format list, and Windows
-// empties the session's clipboard for it (roadmap #527).
+// client starts the channel with its format list, empty while nothing is
+// copied, and Windows empties the session's clipboard for it, as it does
+// for FreeRDP's client.
 func offerText(t *testing.T, s *wintest.Server, c *Client, text string) {
 	t.Helper()
 	if err := c.SetClipboard(text); err != nil {
@@ -235,6 +237,38 @@ func TestWindowsClipboard(t *testing.T) {
 			t.Fatal("the session's copy did not reach the client")
 		}
 	}
+}
+
+// TestWindowsClipboardFromSession copies text in the session for a client
+// that has copied nothing: it reaches the client. Windows announces the
+// session's copies only once it has the client's first format list, and
+// loses what was copied before, so the test copies until a copy made
+// after that list arrives.
+func TestWindowsClipboardFromSession(t *testing.T) {
+	s := wintest.Start(t)
+	texts := make(chan string, 64)
+	windowsClient(t, s, func(c *Client) {
+		c.OnClipboardText(func(text string) { texts <- text })
+		c.OnClipboardUpdate(func(hasText, _ bool) {
+			if hasText {
+				_ = c.RequestClipboard()
+			}
+		})
+	})
+	const copied = "copied in the session, čebela "
+	deadline := time.Now().Add(wintest.Wait)
+	for i := 0; time.Now().Before(deadline); i++ {
+		s.Copy(copied + strconv.Itoa(i))
+		select {
+		case text := <-texts:
+			if !strings.HasPrefix(text, copied) {
+				t.Fatalf("the client received %q", text)
+			}
+			return
+		case <-time.After(time.Second):
+		}
+	}
+	t.Fatal("no copy made in the session reached a client that had copied nothing")
 }
 
 // TestWindowsClipboardImage copies a bitmap in the session whose pixels'

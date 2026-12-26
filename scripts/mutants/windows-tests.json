@@ -70,5 +70,13 @@
     "run": "^TestWindowsClipboardImage$",
     "old": "\tif d.alphaMask {\n\t\treturn true\n\t}\n\tfor y := range d.height {",
     "new": "\tif true {\n\t\treturn true\n\t}\n\tfor y := range d.height {"
+  },
+  {
+    "name": "Send no format list while nothing is copied",
+    "file": "protocol/cliprdr/cliprdr.go",
+    "package": ".",
+    "run": "^TestWindowsClipboardFromSession$",
+    "old": "\tlist, _ := h.formatList()\n\th.logAnnounce(h.sendFormatList(list))\n",
+    "new": "\tif list, _ := h.formatList(); len(list) > 8 {\n\t\th.logAnnounce(h.sendFormatList(list))\n\t}\n"
   }
 ]

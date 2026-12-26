@@ -279,8 +279,9 @@ goes through the connection it tests. The
 [library's tests](../client_winvm_test.go) check the sign-in with
 `RequireNLA`, drawing, keys with the US and Slovenian layouts, AltGr,
 Pause and Ctrl+Break, the lock keys, the clipboard's text both ways,
-a bitmap copied in the session as Windows' screenshots are, the
-wheel's directions and the back and forward buttons. The recipe then
+a copy in the session for a client that has copied nothing, a bitmap
+copied in the session as Windows' screenshots are, the wheel's
+directions and the back and forward buttons. The recipe then
 runs the [web viewer's page](../display/web/winvm_browser_test.go) in
 headless Chromium against the machine: the lock keys the page gives
 with its first input, the ISO and AltGr keys, Ctrl+Pause, a drag, the
@@ -288,8 +289,9 @@ wheel, the back and forward buttons, Unicode mode with `@`, `é`, a
 Japanese character, an emoji and Ctrl+C, 20 pastes in a row and a copy
 from the session. The desktop viewer is not run against Windows yet.
 Wheel turns are single clicks, because Windows sometimes drops a click
-of several that arrive at once, and what a new connection does to the
-session's clipboard is left out; the
+of several that arrive at once. No test expects a copy made in the
+session to survive a new connection, which empties the session's
+clipboard on Windows; the
 [compatibility guide](compatibility.md#servers) describes both. A
 plain `go test` skips these tests. Extra arguments such as `-v` go to
 `go test`.
@@ -323,6 +325,18 @@ the script wrote:
 
 ```bash
 gopher-rdp -config ~/VMs/gopher-rdp-windows/windows.conf -web
+```
+
+[TestWindowsWheelDelivery](../client_winvm_wheel_test.go) is a
+measurement, not a check: it sends wheel turns of several clicks to the
+running machine in the ways the client and FreeRDP's clients send them,
+and paced, over a link that delivers the client's packets at once and
+over ones that deliver them in clumps, and logs how often the whole
+turn reached a window. It takes about ten minutes and runs only when
+asked:
+
+```bash
+GOPHER_RDP_WINDOWS_WHEEL=1 GOPHER_RDP_WINDOWS="$HOME/VMs/gopher-rdp-windows/windows.conf" go test -count=1 -timeout 30m -v -run '^TestWindowsWheelDelivery$' .
 ```
 
 To remove the machine, stop it, remove its container with
@@ -687,7 +701,8 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
 - [Windows cases](../scripts/mutants/windows-tests.json) plant faults in
   the client's drawing, fast-path key, Pause, lock key, wheel and back
   and forward button code and in its clipboard text and image code that
-  the Windows tests must catch, and
+  the Windows tests must catch, with one that leaves out the first,
+  empty format list, after which Windows announces no copy, and
   [Windows page cases](../scripts/mutants/windows-page-tests.json) faults
   in the web viewer's page: the ISO key, the lock keys, Ctrl+Pause, the
   back and forward buttons and inserted text. Run them with

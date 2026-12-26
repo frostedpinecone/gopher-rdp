@@ -1050,9 +1050,10 @@
   Windows 11 in a virtual machine, which `scripts/windows-vm.sh` installs
   in Docker from Microsoft's Windows 11 Enterprise evaluation, checking
   what a window in the Windows session received. The compatibility guide
-  records what works and two faults the tests showed: a connection with
-  nothing copied locally empties the session's clipboard, and a window
-  can receive one click fewer of a wheel turn of several clicks.
+  records what works, that a connection with nothing copied locally
+  empties the session's clipboard, as Windows has it for FreeRDP's
+  client too, and a fault the tests showed: a window can receive one
+  click fewer of a wheel turn of several clicks.
 
 ## Inherited upstream history
 

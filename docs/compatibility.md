@@ -127,19 +127,22 @@ clipboard's text both ways, a bitmap copied in the session, the wheel
 and the back and forward buttons work, through the library and through
 the browser viewer, which in Unicode mode also types `é`, a Japanese
 character and an emoji. The desktop viewer has not been run against it.
-Two things go wrong there:
 
-- A client that connects with nothing copied locally empties the
-  session's clipboard: what was copied in the session before is gone,
-  and nothing reaches the local clipboard until something is copied
-  again. The client starts the clipboard channel with an empty list of
-  formats, and Windows takes that as an emptied clipboard.
-- Of several wheel clicks that arrive at once, as a turn of the wheel by
-  more than one click sends them, a window in the session sometimes
-  receives one fewer: two of three in 2 of 20 turns, and five of six in
-  17 of 20. Clicks sent 5 ms apart all arrived, and so did single
-  clicks. A fast turn of the wheel can therefore scroll less far than it
-  should.
+Windows starts the shared clipboard from the client's side. A client
+that connects with nothing copied locally therefore empties the
+session's clipboard: what was copied in the session before is gone, and
+nothing reaches the local clipboard until something is copied again.
+FreeRDP's `xfreerdp3` 3.33.1 does the same. The client cannot leave out
+the empty list of formats that causes it: without that list Windows
+announced none of the copies made in the session afterwards.
+
+One thing goes wrong there. Of several wheel clicks that arrive at
+once, as a turn of the wheel by more than one click sends them, a
+window in the session sometimes receives one fewer: of a six-click
+turn in 15 of 20 turns, and of a three-click turn in 1 of 20
+(`TestWindowsWheelDelivery`). Clicks that arrived one at a time all
+arrived. A fast turn of the wheel can therefore scroll less far than
+it should.
 
 ## What has been tested
 
