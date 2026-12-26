@@ -1382,9 +1382,39 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
     "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "ContextMenu"
   ]);
 
+  // Keys that only change what other keys do.
+  var modifierCodes = new Set([
+    "ControlLeft", "ControlRight", "ShiftLeft", "ShiftRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight"
+  ]);
+
   // Keys this page holds pressed in the session, by e.code. A tab that
   // loses focus gets no keyup for them, so releaseHeld sends their release.
   var heldKeys = new Set();
+
+  // Right Alt is AltGr on many layouts. In Unicode mode the characters
+  // typed with it go as Unicode, and Windows gives a program no character
+  // for a key pressed while Alt is down. So its press goes to the session
+  // only once a scancode key or a mouse button follows it. Releasing it
+  // before each character instead would open a program's menu, as Alt
+  // pressed and released alone does. heldKeys has it while the session does.
+  var altGrHeld = false, altGrUsed = false; // used: another key was pressed meanwhile
+
+  function needAltGr() {
+    if (!altGrHeld || heldKeys.has("AltRight")) return;
+    altGrUsed = true;
+    sendKey("AltRight", true);
+  }
+
+  function takeBackAltGr() {
+    altGrUsed = true;
+    if (heldKeys.has("AltRight")) sendKey("AltRight", false);
+  }
+
+  function releaseAltGr() {
+    if (!altGrUsed) needAltGr(); // a tap of it alone opens a program's menu
+    altGrHeld = altGrUsed = false;
+    if (heldKeys.has("AltRight")) sendKey("AltRight", false);
+  }
 
   function sendKey(code, pressed) {
     if (code === "Pause") {
@@ -1533,16 +1563,24 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
     // A dead key or an input method composes text in the text field,
     // whose compositionend sends it.
     if (kbMode === "unicode" && (e.isComposing || e.key === "Dead" || e.key === "Process")) {
+      takeBackAltGr();
       return;
     }
     e.preventDefault();
+    if (kbMode === "unicode" && e.code === "AltRight") {
+      if (!altGrHeld) altGrUsed = false;
+      altGrHeld = true;
+      return;
+    }
     if (kbMode === "unicode" && !controlKeyCodes.has(e.code) && !e.ctrlKey && !e.altKey && !e.metaKey) {
       // In unicode mode, send printable characters via unicode events.
       // e.key is the character the current layout produces: one code
       // point, which may take two UTF-16 units.
+      takeBackAltGr();
       if (Array.from(e.key).length === 1) sendText(e.key);
       return;
     }
+    if (!modifierCodes.has(e.code)) needAltGr();
     sendKey(e.code, true);
   });
 
@@ -1585,6 +1623,7 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
   document.addEventListener("keyup", function(e) {
     if (dialogKey(e)) {
       heldKeys.delete(e.code); // the next connection must not hold it
+      if (e.code === "AltRight") altGrHeld = false;
       return;
     }
     syncLocks(e);
@@ -1592,6 +1631,10 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
     // macOS: suppress Meta (Cmd) release — we never sent it as Win key.
     if (isMac && (e.code === "MetaLeft" || e.code === "MetaRight")) return;
     e.preventDefault();
+    if (kbMode === "unicode" && e.code === "AltRight") {
+      releaseAltGr();
+      return;
+    }
     if (kbMode === "unicode" && !controlKeyCodes.has(e.code) && !e.ctrlKey && !e.altKey && !e.metaKey) {
       // In unicode mode, key release for printable chars already sent above
       return;
@@ -1652,6 +1695,7 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
     canvas.setPointerCapture(e.pointerId);
     pointerPosition(e);
     heldButtons.add(e.button);
+    needAltGr();
     sendButton(e.button, true);
   });
 
@@ -1670,6 +1714,7 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
   // the page can no longer see the release: when the tab loses focus,
   // which switching tabs and minimizing the window also do.
   function releaseHeld() {
+    altGrHeld = false;
     if (ws.readyState !== WebSocket.OPEN) return;
     heldKeys.forEach(function(code) { sendKey(code, false); });
     heldButtons.forEach(function(button) { sendButton(button, false); });

@@ -846,5 +846,53 @@
     "run": "^TestPageH264$/^webgl2$",
     "old": "      if (buf[1] === 0) {\n        answerFrame(buf);\n",
     "new": "      if (buf[1] === 0) {\n"
+  },
+  {
+    "name": "Send AltGr with its characters",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageAltGr$",
+    "old": "      altGrHeld = true;\n      return;\n",
+    "new": "      altGrHeld = true;\n      needAltGr();\n      return;\n"
+  },
+  {
+    "name": "Keep Right Alt in the session for a character",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageAltGr$",
+    "old": "      takeBackAltGr();\n      if (Array.from",
+    "new": "      altGrUsed = true;\n      if (Array.from"
+  },
+  {
+    "name": "Tap Right Alt after a dead key",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageAltGr$",
+    "old": "      takeBackAltGr();\n      return;\n",
+    "new": "      return;\n"
+  },
+  {
+    "name": "Click without the held Right Alt",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageAltGr$",
+    "old": "    needAltGr();\n    sendButton(e.button, true);\n",
+    "new": "    sendButton(e.button, true);\n"
+  },
+  {
+    "name": "Send a key without the held Right Alt",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageAltGr$",
+    "old": "    if (!modifierCodes.has(e.code)) needAltGr();\n",
+    "new": ""
+  },
+  {
+    "name": "Hold Right Alt after the tab loses the focus",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageAltGr$",
+    "old": "    altGrHeld = false;\n    if (ws.readyState",
+    "new": "    if (ws.readyState"
   }
 ]

@@ -85,9 +85,64 @@ type inputState struct {
 	// shortcutKeys holds the keys that Unicode mode pressed as scancodes
 	// for a shortcut, so that their releases go as scancodes too.
 	shortcutKeys [ebiten.KeyMax + 1]bool
+	// altGr keeps Unicode mode's Right Alt from the session until a key
+	// or button needs it.
+	altGr altGr
 	// wheelX and wheelY keep the fractions of a wheel step, which a
 	// touchpad gives, until they add up to one: right and up.
 	wheelX, wheelY float64
+}
+
+// altGr is Right Alt in Unicode mode, which is AltGr on many layouts. The
+// characters typed with it go as Unicode, and Windows gives a program no
+// character for a key pressed while Alt is down. So its press goes to the
+// session only once a scancode key or a mouse button follows it.
+// Releasing it before each character instead would open a program's menu,
+// as Alt pressed and released alone does.
+type altGr struct {
+	held bool // pressed locally
+	sent bool // pressed in the session
+	used bool // another key was pressed while it was held
+}
+
+// press takes Right Alt's local press.
+func (a *altGr) press() { *a = altGr{held: true, sent: a.sent} }
+
+// need presses Right Alt in the session if it is held and not there yet,
+// for a key or button that goes with it.
+func (a *altGr) need(sink inputSink) {
+	if a.held && !a.sent {
+		a.send(sink, true)
+	}
+}
+
+// typed notes a key that types a character and takes Right Alt back from
+// the session.
+func (a *altGr) typed(sink inputSink) {
+	a.used = true
+	if a.sent {
+		a.send(sink, false)
+	}
+}
+
+// release takes Right Alt's local release. A tap of it alone goes to the
+// session, where it opens a program's menu.
+func (a *altGr) release(sink inputSink) {
+	if a.held && !a.used {
+		a.need(sink)
+	}
+	if a.sent {
+		a.send(sink, false)
+	}
+	*a = altGr{}
+}
+
+// send presses or releases Right Alt in the session.
+func (a *altGr) send(sink inputSink, pressed bool) {
+	entry := keyMap[ebiten.KeyAltRight]
+	sink.key(entry.scancode, pressed, entry.extended)
+	a.sent = pressed
+	a.used = a.used || pressed
 }
 
 // poll sends one tick's keyboard, mouse and wheel input to sink. In
@@ -111,7 +166,10 @@ func (s *inputState) poll(sink inputSink, mode rdp.KeyboardMode) {
 	// Option, Left Alt, on macOS still let characters through, which
 	// would type them twice.
 	if unicode && !shortcut {
-		sendChars(sink, ebiten.AppendInputChars(nil))
+		if chars := ebiten.AppendInputChars(nil); len(chars) > 0 {
+			s.altGr.typed(sink)
+			sendChars(sink, chars)
+		}
 	}
 	s.pollKeys(sink, unicode, shortcut, synced)
 	s.pollMouse(sink, synced)
@@ -131,22 +189,19 @@ func (s *inputState) pollKeys(sink inputSink, unicode, shortcut, synced bool) {
 	for _, key := range modifierKeys {
 		s.pressKey(sink, key, unicode, synced)
 	}
-	pollPause(sink)
+	s.pollPause(sink)
 	for key := range keyMap {
 		if slices.Contains(modifierKeys[:], key) {
 			continue
 		}
 		if !unicode || controlKeys[key] || shortcut {
-			// A key that is down now but was also released in this tick
-			// went up first; one that is up now went down first.
-			if inpututil.KeyPressDuration(key) > 0 {
-				s.releaseKey(sink, key)
-				s.pressKey(sink, key, unicode, synced)
-			} else {
-				s.pressKey(sink, key, unicode, synced)
-				s.releaseKey(sink, key)
-			}
-		} else if s.shortcutKeys[key] {
+			s.pollScancode(sink, key, unicode, synced)
+			continue
+		}
+		if inpututil.IsKeyJustPressed(key) {
+			s.altGr.typed(sink) // also a dead key, whose character comes later
+		}
+		if s.shortcutKeys[key] {
 			s.releaseKey(sink, key)
 		}
 	}
@@ -155,13 +210,60 @@ func (s *inputState) pollKeys(sink inputSink, unicode, shortcut, synced bool) {
 	}
 }
 
+// pollScancode sends a key's press and release in their order: a key that
+// is down now but was also released in this tick went up first, and one
+// that is up now went down first.
+func (s *inputState) pollScancode(sink inputSink, key ebiten.Key, unicode, synced bool) {
+	if inpututil.KeyPressDuration(key) > 0 {
+		s.releaseKey(sink, key)
+		s.pressKey(sink, key, unicode, synced)
+	} else {
+		s.pressKey(sink, key, unicode, synced)
+		s.releaseKey(sink, key)
+	}
+}
+
+// altGrPressedAgain reports whether Right Alt was released and pressed
+// again in this tick. Ebitengine counts a modifier as held in the tick of
+// its release, so its duration alone does not tell.
+func altGrPressedAgain() bool {
+	const key = ebiten.KeyAltRight
+	return inpututil.IsKeyJustPressed(key) && inpututil.IsKeyJustReleased(key) && inpututil.KeyPressDuration(key) > 0
+}
+
+// pressAltGr takes Right Alt's press in Unicode mode, and after a
+// Synchronize event, synced, presses it again if the session had it.
+func (s *inputState) pressAltGr(sink inputSink, synced bool) {
+	if inpututil.IsKeyJustPressed(ebiten.KeyAltRight) {
+		if altGrPressedAgain() {
+			s.altGr.release(sink)
+		}
+		s.altGr.press()
+	} else if s.altGr.held && inpututil.KeyPressDuration(ebiten.KeyAltRight) == 0 &&
+		!inpututil.IsKeyJustReleased(ebiten.KeyAltRight) {
+		// Its release went by unseen, as while a dialog had the keyboard.
+		s.altGr.used = true
+		s.altGr.release(sink)
+	}
+	if synced && s.altGr.sent {
+		s.altGr.send(sink, s.altGr.held)
+	}
+}
+
 // pressKey sends a key's scancode press if the key was pressed in this tick
 // or repeats, and if it is held after a Synchronize event, synced.
 func (s *inputState) pressKey(sink inputSink, key ebiten.Key, unicode, synced bool) {
+	if unicode && key == ebiten.KeyAltRight {
+		s.pressAltGr(sink, synced)
+		return
+	}
 	entry := keyMap[key]
 	ticks := inpututil.KeyPressDuration(key)
 	// A key also released in this tick has a press but no duration.
 	if inpututil.IsKeyJustPressed(key) || keyRepeats(ticks) || synced && ticks > 0 {
+		if !slices.Contains(modifierKeys[:], key) {
+			s.altGr.need(sink)
+		}
 		sink.key(entry.scancode, true, entry.extended)
 		s.shortcutKeys[key] = unicode && !controlKeys[key]
 	}
@@ -170,20 +272,28 @@ func (s *inputState) pressKey(sink inputSink, key ebiten.Key, unicode, synced bo
 // releaseKey sends a key's scancode release if the key was released in this
 // tick.
 func (s *inputState) releaseKey(sink inputSink, key ebiten.Key) {
-	entry := keyMap[key]
-	if inpututil.IsKeyJustReleased(key) {
-		sink.key(entry.scancode, false, entry.extended)
-		s.shortcutKeys[key] = false
+	if !inpututil.IsKeyJustReleased(key) {
+		return
 	}
+	if key == ebiten.KeyAltRight && s.altGr.held { // only in Unicode mode
+		if !altGrPressedAgain() {
+			s.altGr.release(sink)
+		}
+		return
+	}
+	entry := keyMap[key]
+	sink.key(entry.scancode, false, entry.extended)
+	s.shortcutKeys[key] = false
 }
 
 // pollPause sends the Pause key, which has no scancode and no release of
 // its own; see [rdp.Client.SendPause]. With Ctrl held a keyboard sends Break
 // instead, the extended scancode 0x46 pressed and released at once.
-func pollPause(sink inputSink) {
+func (s *inputState) pollPause(sink inputSink) {
 	if !inpututil.IsKeyJustPressed(ebiten.KeyPause) {
 		return
 	}
+	s.altGr.need(sink)
 	if ebiten.IsKeyPressed(ebiten.KeyControlLeft) || ebiten.IsKeyPressed(ebiten.KeyControlRight) {
 		sink.key(breakScancode, true, true)
 		sink.key(breakScancode, false, true)
@@ -237,6 +347,7 @@ func (s *inputState) pollMouse(sink inputSink, synced bool) {
 			send, down = sink.mouseX, pdu.PtrXFlagsDown
 		}
 		if inpututil.IsMouseButtonJustPressed(b.button) || synced && ebiten.IsMouseButtonPressed(b.button) {
+			s.altGr.need(sink)
 			send(x, y, down|b.flag)
 		}
 		if inpututil.IsMouseButtonJustReleased(b.button) {

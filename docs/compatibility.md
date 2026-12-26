@@ -136,9 +136,8 @@ window, pasting from a program's own menu, an image to the local
 clipboard, files pasted or dropped into a File Explorer folder, copying
 after the session was locked and signed in to again, and Windows' own
 Japanese input method in scancode mode. In Unicode mode, characters
-typed with AltGr, such as `@` on the Slovenian layout, do not arrive in
-the desktop viewer: use scancode mode with the matching layout in the
-session.
+typed with AltGr, such as `@` on the Slovenian layout, arrive from both
+viewers.
 
 Windows can paste an older copy when a new one follows a paste at once.
 Text copied locally right after a paste in the session, and offered to

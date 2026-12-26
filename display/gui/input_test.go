@@ -420,3 +420,35 @@ func TestShortcutHeld(t *testing.T) {
 		}
 	}
 }
+
+// TestAltGr checks when Right Alt reaches the session in Unicode mode:
+// not with typed characters, but before a key or button that goes with
+// it, until the next typed character, and as a tap when nothing else was
+// pressed.
+func TestAltGr(t *testing.T) {
+	const down, up = "key 38 down extended", "key 38 up extended"
+	steps := map[string]func(*altGr, inputSink){
+		"press": func(a *altGr, _ inputSink) { a.press() },
+		"key":   (*altGr).need, "type": (*altGr).typed, "release": (*altGr).release,
+	}
+	for _, tt := range []struct{ do, want string }{
+		{"press type release", ""},
+		{"press release", down + "," + up},
+		{"press key key release", down + "," + up},
+		{"press key type release", down + "," + up},
+		{"press type key release", down + "," + up},
+		{"press key type key release", strings.Join([]string{down, up, down, up}, ",")},
+		{"key type release", ""},
+		{"press type release press release", down + "," + up},
+		{"press key release key", down + "," + up},
+	} {
+		var a altGr
+		var r inputRecorder
+		for step := range strings.FieldsSeq(tt.do) {
+			steps[step](&a, &r)
+		}
+		if got := strings.Join(r.recorded(), ","); got != tt.want {
+			t.Errorf("%s sent %q, want %q", tt.do, got, tt.want)
+		}
+	}
+}

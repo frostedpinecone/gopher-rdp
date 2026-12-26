@@ -182,9 +182,9 @@ func checkWindowsPointer(c *windowChild, s *wintest.Server) {
 
 // TestWindowsUnicodeWindow checks the viewer in Unicode mode against
 // Windows: š of the local Slovenian layout arrives as that character in a
-// session with the US layout, and Ctrl+C as keys. AltGr+V's @ does not:
-// the viewer also holds Alt down in the session, and Windows gives a
-// program no character for a key pressed with Alt (roadmap #530).
+// session with the US layout, Ctrl+C as keys, and AltGr+V's @ without
+// AltGr's Right Alt: Windows gives a program no character for a key
+// pressed with Alt.
 func TestWindowsUnicodeWindow(t *testing.T) {
 	requireWindowTest(t)
 	s := wintest.Start(t)
@@ -199,6 +199,10 @@ func TestWindowsUnicodeWindow(t *testing.T) {
 	s.ClearEvents()
 	c.hold("keydown 37", "tap 54", "keyup 37")
 	s.ExpectEvents("key ControlKey", "key C", "char 3")
+
+	s.ClearEvents()
+	c.hold("keydown 108", "tap 55", "keyup 108")
+	s.ExpectEvents("key Packet", "char 64")
 }
 
 // expectLocalText waits until the local clipboard holds want.

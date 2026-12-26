@@ -611,6 +611,76 @@ func TestPageText(t *testing.T) {
 	}
 }
 
+// TestPageAltGr checks when Right Alt, AltGr on many layouts, reaches the
+// session in Unicode mode: not with a character or dead key typed with
+// it, but before a key or button that goes with it, until the next typed
+// character, and as a tap when nothing else was pressed. A tab that loses
+// the focus releases it. In scancode mode it goes at once.
+func TestPageAltGr(t *testing.T) {
+	page := openBrowser(t)
+	v := serveViewerPage(t)
+	left, top := openViewer(t, page, v, "unicode")
+	altDown, altUp := []byte{0x01, 0x38, 0, 0, 0x01}, []byte{0x01, 0x38, 0, 0, 0x81}
+	leftDown, leftUp := []byte{0x01, 0x4B, 0, 0, 0x01}, []byte{0x01, 0x4B, 0, 0, 0x81}
+	atDown, atUp := []byte{0x06, '@', 0, 0, 0}, []byte{0x06, '@', 0, 0, 0x80}
+	expect := func(what string, want ...[]byte) {
+		t.Helper()
+		for _, w := range want {
+			if got := v.next(t, 0x01, 0x06); !slices.Equal(got, w) {
+				t.Fatalf("%s: the page sent %x, want %x", what, got, w)
+			}
+		}
+	}
+	alt := func(kind string) { page.key(kind, "AltRight", "AltGraph", 18) }
+	tap := func(code, key string, keyCode int) {
+		page.key("rawKeyDown", code, key, keyCode)
+		page.key("keyUp", code, key, keyCode)
+	}
+	alt("rawKeyDown")
+	alt("rawKeyDown") // held keys repeat
+	tap("KeyV", "@", 86)
+	alt("keyUp")
+	alt("rawKeyDown")
+	tap("BracketLeft", "Dead", 219)
+	alt("keyUp")
+	tap("KeyV", "@", 86)
+	expect("AltGr+V, AltGr with a dead key, V", atDown, atUp, atDown, atUp)
+
+	alt("rawKeyDown")
+	alt("keyUp")
+	expect("a tap of Right Alt", altDown, altUp)
+
+	alt("rawKeyDown")
+	tap("ArrowLeft", "ArrowLeft", 37)
+	tap("KeyV", "@", 86)
+	alt("keyUp")
+	expect("Right Alt+Left, then AltGr+V", altDown, leftDown, leftUp, altUp, atDown, atUp)
+
+	alt("rawKeyDown")
+	page.mouse("mousePressed", left+40, top+30, true)
+	page.mouse("mouseReleased", left+40, top+30, false)
+	alt("keyUp")
+	for _, want := range [][]byte{altDown, {0x02, 40, 0, 30, 0, 0x00, 0x90}, {0x02, 40, 0, 30, 0, 0x00, 0x10}, altUp} {
+		got := v.next(t, 0x01, 0x02)
+		if got[0] == 0x02 && got[6] == 0x08 {
+			got = v.next(t, 0x01, 0x02) // the pointer's move to the click
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("Right Alt and a click: the page sent %x, want %x", got, want)
+		}
+	}
+
+	alt("rawKeyDown")
+	tap("ArrowLeft", "ArrowLeft", 37)
+	page.eval(`window.dispatchEvent(new Event("blur"))`, nil)
+	tap("ArrowLeft", "ArrowLeft", 37) // Right Alt went up in another window
+	expect("losing the focus", altDown, leftDown, leftUp, altUp, leftDown, leftUp)
+
+	openViewer(t, page, v, "scancode")
+	alt("rawKeyDown")
+	expect("scancode mode", altDown)
+}
+
 // TestPageClipboardPaste checks that pasting unchanged remote or local
 // text sends only KeyV without clobbering the remote clipboard, while
 // pasting new local text sends 0x05 before KeyV.

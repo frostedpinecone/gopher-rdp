@@ -630,5 +630,45 @@
     "run": "^TestClipboardFileManagerPaste$",
     "old": "return clip.pasteFiles(offer)",
     "new": "return nil"
+  },
+  {
+    "name": "Keep Right Alt in the session for a character",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestAltGr$",
+    "old": "\ta.used = true\n\tif a.sent {\n",
+    "new": "\ta.used = true\n\tif false && a.sent {\n"
+  },
+  {
+    "name": "Tap Right Alt after AltGr characters",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestAltGr$",
+    "old": "\tif a.held && !a.used {\n",
+    "new": "\tif a.held {\n"
+  },
+  {
+    "name": "Send no tap of Right Alt",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestAltGr$",
+    "old": "\tif a.held && !a.used {\n\t\ta.need(sink)\n",
+    "new": "\tif a.held && !a.used {\n\t\t_ = sink\n"
+  },
+  {
+    "name": "Send Right Alt that is not held",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestAltGr$",
+    "old": "\tif a.held && !a.sent {\n",
+    "new": "\tif !a.sent {\n"
+  },
+  {
+    "name": "Leave Right Alt pressed",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestAltGr$",
+    "old": "\tif a.sent {\n\t\ta.send(sink, false)\n\t}\n\t*a = altGr{}\n",
+    "new": "\t*a = altGr{}\n"
   }
 ]

@@ -147,8 +147,10 @@ func TestChildUnicodeWindow(t *testing.T) {
 // held in a Unicode mode window: they go as scancodes, and a key's
 // release goes as one even after Ctrl's. Right Alt, AltGr on many
 // layouts, leaves keys to the character path; on Xvfb's US layout it
-// is Alt, so E types nothing. Each expectation takes keyboard and
-// Unicode messages in order, so a character typed besides fails it.
+// is Alt, so E types nothing. It goes to the session itself only with a
+// scancode key or a mouse button, or tapped alone. Each expectation takes
+// keyboard and Unicode messages in order, so a character typed besides
+// fails it.
 func checkShortcuts(c *windowChild) {
 	c.t.Helper()
 	keys := []byte{MsgKeyboard, MsgUnicodeInput}
@@ -172,9 +174,20 @@ func checkShortcuts(c *windowChild) {
 	c.expectInOrder(keys, keyMsg(0x5B, 0x0100), keyMsg(0x12, 0), keyMsg(0x12, 0x8000), keyMsg(0x5B, 0x8100))
 	// A typed after its shortcuts goes as a character, with no scancode
 	// release left over from them.
+	typedA := []childMessage{{MsgUnicodeInput, le16('a', 0)}, {MsgUnicodeInput, le16('a', 0x8000)}}
 	hold("keydown 108", "keydown e", "keyup e", "keyup 108", "keydown a", "keyup a")
-	c.expectInOrder(keys, keyMsg(0x38, 0x0100), keyMsg(0x38, 0x8100),
-		childMessage{MsgUnicodeInput, le16('a', 0)}, childMessage{MsgUnicodeInput, le16('a', 0x8000)})
+	c.expectInOrder(keys, typedA...)
+	altDown, altUp := keyMsg(0x38, 0x0100), keyMsg(0x38, 0x8100)
+	hold("keydown 108", "keyup 108")
+	c.expectInOrder(keys, altDown, altUp)
+	// Right Alt+Left, then a character key while Right Alt is still down.
+	hold("keydown 108", "keydown Left", "keyup Left", "keydown e", "keyup e", "keyup 108", "keydown a", "keyup a")
+	c.expectInOrder(keys, slices.Concat([]childMessage{altDown, keyMsg(0x4B, 0x0100), keyMsg(0x4B, 0x8100), altUp}, typedA)...)
+	c.run("mousemove", "--window", c.window, "30", "20")
+	c.expect(MsgMouse, le16(30, 20, 0x0800))
+	hold("keydown 108", "mousedown 1", "mouseup 1", "keyup 108")
+	c.expectInOrder([]byte{MsgKeyboard, MsgUnicodeInput, MsgMouse}, altDown, childMessage{MsgMouse, le16(30, 20, 0x9000)},
+		childMessage{MsgMouse, le16(30, 20, 0x1000)}, altUp)
 }
 
 // requireWindowTest skips the test unless window tests are enabled and

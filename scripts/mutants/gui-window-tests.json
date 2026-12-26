@@ -516,16 +516,16 @@
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildUnicodeWindow$",
-    "old": "\tif unicode && !shortcut {\n\t\tsendChars(",
-    "new": "\tif unicode {\n\t\tsendChars("
+    "old": "\tif unicode && !shortcut {\n\t\tif chars",
+    "new": "\tif unicode {\n\t\tif chars"
   },
   {
     "name": "Drop a shortcut key's late release",
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildUnicodeWindow$",
-    "old": "\t\t} else if s.shortcutKeys[key] {",
-    "new": "\t\t} else if false && s.shortcutKeys[key] {"
+    "old": "\t\tif s.shortcutKeys[key] {\n",
+    "new": "\t\tif false && s.shortcutKeys[key] {\n"
   },
   {
     "name": "Mark no shortcut keys",
@@ -540,8 +540,8 @@
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildUnicodeWindow$",
-    "old": "\t\ts.shortcutKeys[key] = false\n",
-    "new": "\t\ts.shortcutKeys[key] = s.shortcutKeys[key]\n"
+    "old": "\ts.shortcutKeys[key] = false\n",
+    "new": "\ts.shortcutKeys[key] = s.shortcutKeys[key]\n"
   },
   {
     "name": "Send no keys as scancodes in scancode mode",
@@ -780,24 +780,24 @@
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildWindow$|^TestSessionWindow$",
-    "old": "\tfor _, key := range modifierKeys {\n\t\ts.pressKey(sink, key, unicode, synced)\n\t}\n\tpollPause(sink)\n\tfor key := range keyMap {\n\t\tif slices.Contains(modifierKeys[:], key) {\n\t\t\tcontinue\n",
-    "new": "\tpollPause(sink)\n\tfor key := range keyMap {\n\t\tif slices.Contains(modifierKeys[:], key) {\n\t\t\ts.pressKey(sink, key, unicode, synced)\n\t\t\tcontinue\n"
+    "old": "\tfor _, key := range modifierKeys {\n\t\ts.pressKey(sink, key, unicode, synced)\n\t}\n\ts.pollPause(sink)\n\tfor key := range keyMap {\n\t\tif slices.Contains(modifierKeys[:], key) {\n\t\t\tcontinue\n",
+    "new": "\ts.pollPause(sink)\n\tfor key := range keyMap {\n\t\tif slices.Contains(modifierKeys[:], key) {\n\t\t\ts.pressKey(sink, key, unicode, synced)\n\t\t\tcontinue\n"
   },
   {
     "name": "Release modifiers in any order with their keys",
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildWindow$|^TestSessionWindow$",
-    "old": "\t\tif slices.Contains(modifierKeys[:], key) {\n\t\t\tcontinue\n\t\t}\n\t\tif !unicode || controlKeys[key] || shortcut {\n\t\t\t// A key that is down now but was also released in this tick\n\t\t\t// went up first; one that is up now went down first.\n\t\t\tif inpututil.KeyPressDuration(key) > 0 {\n\t\t\t\ts.releaseKey(sink, key)\n\t\t\t\ts.pressKey(sink, key, unicode, synced)\n\t\t\t} else {\n\t\t\t\ts.pressKey(sink, key, unicode, synced)\n\t\t\t\ts.releaseKey(sink, key)\n\t\t\t}\n\t\t} else if s.shortcutKeys[key] {\n\t\t\ts.releaseKey(sink, key)\n\t\t}\n\t}\n\tfor _, key := range modifierKeys {\n\t\ts.releaseKey(sink, key)\n\t}\n",
-    "new": "\t\tif slices.Contains(modifierKeys[:], key) {\n\t\t\ts.releaseKey(sink, key)\n\t\t\tcontinue\n\t\t}\n\t\tif !unicode || controlKeys[key] || shortcut {\n\t\t\t// A key that is down now but was also released in this tick\n\t\t\t// went up first; one that is up now went down first.\n\t\t\tif inpututil.KeyPressDuration(key) > 0 {\n\t\t\t\ts.releaseKey(sink, key)\n\t\t\t\ts.pressKey(sink, key, unicode, synced)\n\t\t\t} else {\n\t\t\t\ts.pressKey(sink, key, unicode, synced)\n\t\t\t\ts.releaseKey(sink, key)\n\t\t\t}\n\t\t} else if s.shortcutKeys[key] {\n\t\t\ts.releaseKey(sink, key)\n\t\t}\n\t}\n"
+    "old": "\t\tif slices.Contains(modifierKeys[:], key) {\n\t\t\tcontinue\n\t\t}\n\t\tif !unicode || controlKeys[key] || shortcut {\n\t\t\ts.pollScancode(sink, key, unicode, synced)\n\t\t\tcontinue\n\t\t}\n\t\tif inpututil.IsKeyJustPressed(key) {\n\t\t\ts.altGr.typed(sink) // also a dead key, whose character comes later\n\t\t}\n\t\tif s.shortcutKeys[key] {\n\t\t\ts.releaseKey(sink, key)\n\t\t}\n\t}\n\tfor _, key := range modifierKeys {\n\t\ts.releaseKey(sink, key)\n\t}\n",
+    "new": "\t\tif slices.Contains(modifierKeys[:], key) {\n\t\t\ts.releaseKey(sink, key)\n\t\t\tcontinue\n\t\t}\n\t\tif !unicode || controlKeys[key] || shortcut {\n\t\t\ts.pollScancode(sink, key, unicode, synced)\n\t\t\tcontinue\n\t\t}\n\t\tif inpututil.IsKeyJustPressed(key) {\n\t\t\ts.altGr.typed(sink) // also a dead key, whose character comes later\n\t\t}\n\t\tif s.shortcutKeys[key] {\n\t\t\ts.releaseKey(sink, key)\n\t\t}\n\t}\n"
   },
   {
     "name": "Send Break before its Ctrl",
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildWindow$|^TestSessionWindow$",
-    "old": "\tfor _, key := range modifierKeys {\n\t\ts.pressKey(sink, key, unicode, synced)\n\t}\n\tpollPause(sink)\n",
-    "new": "\tpollPause(sink)\n\tfor _, key := range modifierKeys {\n\t\ts.pressKey(sink, key, unicode, synced)\n\t}\n"
+    "old": "\tfor _, key := range modifierKeys {\n\t\ts.pressKey(sink, key, unicode, synced)\n\t}\n\ts.pollPause(sink)\n",
+    "new": "\ts.pollPause(sink)\n\tfor _, key := range modifierKeys {\n\t\ts.pressKey(sink, key, unicode, synced)\n\t}\n"
   },
   {
     "name": "Press a key only when it is held at the end of the tick",
@@ -812,16 +812,16 @@
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildWindow$|^TestSessionWindow$",
-    "old": "\t\t\tif inpututil.KeyPressDuration(key) > 0 {",
-    "new": "\t\t\tif false && inpututil.KeyPressDuration(key) > 0 {"
+    "old": "\tif inpututil.KeyPressDuration(key) > 0 {",
+    "new": "\tif false && inpututil.KeyPressDuration(key) > 0 {"
   },
   {
     "name": "Release a tapped key before its press",
     "file": "display/gui/input.go",
     "package": "./display/gui",
     "run": "^TestChildWindow$|^TestSessionWindow$",
-    "old": "\t\t\tif inpututil.KeyPressDuration(key) > 0 {",
-    "new": "\t\t\tif true || inpututil.KeyPressDuration(key) > 0 {"
+    "old": "\tif inpututil.KeyPressDuration(key) > 0 {",
+    "new": "\tif true || inpututil.KeyPressDuration(key) > 0 {"
   },
   {
     "name": "Ignore quick taps in the connection form",
@@ -950,5 +950,29 @@
     "run": "^TestRunInterruptWindow$/^one_window$",
     "old": "session, stop.done)\n\t\treturn session.finishGUI(client, err, stop.line(windowClosed))\n\t}\n\tselect {",
     "new": "session, stop.done)\n\t\treturn session.finishGUI(client, err, windowClosed)\n\t}\n\tselect {"
+  },
+  {
+    "name": "Send AltGr with its characters",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildUnicodeWindow$",
+    "old": "\t\ts.pressAltGr(sink, synced)\n\t\treturn\n",
+    "new": "\t\ts.pressAltGr(sink, synced)\n\t\ts.altGr.need(sink)\n\t\treturn\n"
+  },
+  {
+    "name": "Send a key without the held Right Alt",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildUnicodeWindow$",
+    "old": "\t\tif !slices.Contains(modifierKeys[:], key) {\n\t\t\ts.altGr.need(sink)\n\t\t}\n",
+    "new": ""
+  },
+  {
+    "name": "Click without the held Right Alt",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestChildUnicodeWindow$",
+    "old": "\t\t\ts.altGr.need(sink)\n\t\t\tsend(x, y, down|b.flag)\n",
+    "new": "\t\t\tsend(x, y, down|b.flag)\n"
   }
 ]

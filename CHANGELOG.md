@@ -1055,8 +1055,12 @@
   records what works and that a connection with nothing copied locally
   empties the session's clipboard, as Windows has it for FreeRDP's
   client too. It also records that Windows can paste an older copy when
-  a new one follows a paste at once, and that characters typed with
-  AltGr do not reach Windows from the desktop viewer in Unicode mode.
+  a new one follows a paste at once.
+- With `-keyboard unicode`, characters typed with AltGr, such as `@` on
+  the Slovenian layout, reach Windows from both viewers. They were lost,
+  because the viewers also held Alt down in the session. Right Alt now
+  goes there only with a key that types no character, with a mouse
+  button, or when tapped alone.
 - A turn of the wheel by several clicks reaches a Windows session whole.
   `SendMouseWheel` sends it as events of two clicks, with one of a
   single click for an odd turn, each in its own Input PDU and 10 ms

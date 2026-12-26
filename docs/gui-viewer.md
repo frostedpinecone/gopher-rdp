@@ -162,7 +162,9 @@ characters. While Ctrl, Left Alt or the Windows key is held, keys go to
 the session as keys instead, so shortcuts such as Ctrl+C, Ctrl+Z and
 Alt+F work. Right Alt is AltGr on many layouts, which types characters
 such as `@` and `€`, so keys pressed with it stay characters: use Left
-Alt for Alt shortcuts. Sideways scrolling and the mouse's back and
+Alt for Alt shortcuts. Right Alt itself goes to the session only with a
+key that types no character, such as an arrow key, with a mouse button,
+or when tapped alone. Sideways scrolling and the mouse's back and
 forward buttons go to the session when its server supports them. Use `-audio-out` for playback. The CLI rejects `-audio-in`
 with `-gui`. Use the [web viewer](web-viewer.md) for a microphone or camera.
 

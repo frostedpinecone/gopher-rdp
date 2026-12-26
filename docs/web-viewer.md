@@ -83,7 +83,9 @@ need those options.
   differ, try `-keyboard unicode` for typed text. In Unicode mode the
   page also sends emoji, characters composed with dead keys, text from
   input methods such as those for Chinese and Japanese, and text from
-  mobile keyboards; a hidden text field holds the focus for them.
+  mobile keyboards; a hidden text field holds the focus for them. Right
+  Alt, which is AltGr on many layouts, goes to the session only with a
+  key that types no character, with a mouse button, or tapped alone.
 - Sideways scrolling and the mouse's back and forward buttons go to the
   session when its server supports them. Over the desktop the page keeps the browser from
   going back or forward on them, as checked in Chromium.

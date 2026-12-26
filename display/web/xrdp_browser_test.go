@@ -124,22 +124,23 @@ func eventPlaces(events []xrdptest.Event) string {
 	return strings.Join(places, ", ")
 }
 
-// TestXrdpPageUnicode checks the page in Unicode mode against xrdp: @
-// arrives as Shift and 2 on the session's US layout, Ctrl+C as keys, the
-// key that types Z on a Slovenian layout as z, inserted text as its
-// keys, and a flick of the wheel scrolls down. xrdp 0.10.1 types a
-// character only if the US layout the client announces has it, so it
-// drops č, é and emoji.
+// TestXrdpPageUnicode checks the page in Unicode mode against xrdp: @,
+// also typed with AltGr, arrives as Shift and 2 on the session's US
+// layout, Ctrl+C as keys, the key that types Z on a Slovenian layout as z,
+// inserted text as its keys, and a flick of the wheel scrolls down. xrdp
+// 0.10.1 types a character only if the US layout the client announces has
+// it, so it drops č, é and emoji.
 func TestXrdpPageUnicode(t *testing.T) {
 	page := openBrowser(t)
 	s := xrdptest.Start(t)
 	p := openXrdpPage(t, s, page, rdp.KeyboardUnicode)
 	s.ClearPresses()
 	p.keys("down Digit2 @ 50", "up Digit2 @ 50",
+		"down AltRight AltGraph 18", "down KeyV @ 86", "up KeyV @ 86", "up AltRight AltGraph 18",
 		"down ControlLeft Control 17 2", "down KeyC c 67 2", "up KeyC c 67 2", "up ControlLeft Control 17",
 		"down KeyY z 89", "up KeyY z 89")
 	page.call("Input.insertText", map[string]any{"text": "ok"})
-	s.ExpectPresses("key Shift_L", "key at", "key Control_L", "key c", "key z", "key o", "key k")
+	s.ExpectPresses("key Shift_L", "key at", "key Shift_L", "key at", "key Control_L", "key c", "key z", "key o", "key k")
 
 	s.ClearPresses()
 	p.wheel(100, 100, 0, 200)

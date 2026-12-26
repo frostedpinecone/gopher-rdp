@@ -134,10 +134,10 @@ func TestWindowsPage(t *testing.T) {
 }
 
 // TestWindowsPageUnicode checks the page in Unicode mode against Windows:
-// @, é, a character of a Japanese input method and an emoji arrive as
-// those characters, the emoji as its two UTF-16 units, each from a key
-// Windows calls Packet; Ctrl+C arrives as keys; and inserted text as its
-// characters.
+// @, also typed with AltGr, é, a character of a Japanese input method and
+// an emoji arrive as those characters, the emoji as its two UTF-16 units,
+// each from a key Windows calls Packet; Ctrl+C arrives as keys; and
+// inserted text as its characters.
 func TestWindowsPageUnicode(t *testing.T) {
 	page := openBrowser(t)
 	s := wintest.Start(t)
@@ -149,6 +149,13 @@ func TestWindowsPageUnicode(t *testing.T) {
 	s.ClearEvents()
 	p.keys("down ControlLeft Control 17 2", "down KeyC c 67 2", "up KeyC c 67 2", "up ControlLeft Control 17")
 	s.ExpectEvents("key ControlKey", "key C", "char 3")
+
+	// AltGr+V types @ on the Slovenian layout. The page keeps AltGr's Right
+	// Alt from the session: Windows gives a program no character for a key
+	// pressed with Alt.
+	s.ClearEvents()
+	p.keys("down AltRight AltGraph 18", "down KeyV @ 86", "up KeyV @ 86", "up AltRight AltGraph 18")
+	s.ExpectEvents("key Packet", "char 64")
 
 	s.ClearEvents()
 	page.call("Input.insertText", map[string]any{"text": "é日😀"})

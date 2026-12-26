@@ -203,11 +203,11 @@ func TestXrdpUnicodeWindow(t *testing.T) {
 	t.Cleanup(func() { cleanupCommand(t, "setxkbmap", "us") })
 	c := startXrdpViewer(t, s, "unicode")
 	s.ClearPresses()
-	// Keycode 108 is AltGr on the Slovenian layout, which goes as Right
-	// Alt; xrdp types @ with Shift and 2 on the session's US layout.
+	// Keycode 108 is AltGr on the Slovenian layout, which the viewer keeps
+	// from the session; xrdp types @ with Shift and 2 on the session's US layout.
 	// Keycode 37 is Left Ctrl and 54 C.
 	c.hold("keydown 108", "tap 55", "keyup 108", "keydown 37", "tap 54", "keyup 37")
-	s.ExpectPresses("key Alt_R", "key Shift_L", "key at", "key Control_L", "key c")
+	s.ExpectPresses("key Shift_L", "key at", "key Control_L", "key c")
 
 	s.ClearPresses()
 	c.hold("tap 29")
