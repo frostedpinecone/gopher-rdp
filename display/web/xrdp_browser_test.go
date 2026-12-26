@@ -5,7 +5,6 @@ package web
 import (
 	"fmt"
 	"log/slog"
-	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
@@ -24,12 +23,8 @@ import (
 
 // xrdpPage is the viewer page connected to an xrdp container.
 type xrdpPage struct {
-	*browserPage
-	s      *xrdptest.Server
-	client *rdp.Client
-	// left and top place the canvas in the page, and scale is its CSS
-	// pixels per desktop pixel.
-	left, top, scale float64
+	*sessionPage
+	s *xrdptest.Server
 }
 
 // openXrdpPage serves the web viewer for s in a keyboard mode, opens it
@@ -38,78 +33,13 @@ type xrdpPage struct {
 // browser's clipboard.
 func openXrdpPage(t *testing.T, s *xrdptest.Server, page *browserPage, mode rdp.KeyboardMode) *xrdpPage {
 	t.Helper()
-	clients := make(chan *rdp.Client, 1)
 	opts := &rdp.Options{Host: s.Host, Port: s.Port, Username: xrdptest.User, Password: s.Password,
 		Depth: 32, Clipboard: true, NoDPR: true, KeyboardMode: mode,
 		Logger: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))}
-	handler, _ := NewAutoWebHandler(opts, func(c *rdp.Client) { clients <- c })
-	const token = "xrdp-test-token"
-	server := httptest.NewServer(WithSessionToken(handler, token))
-	t.Cleanup(server.Close)
-	// The script runs in new documents only with the Page domain on.
-	page.call("Page.enable", nil)
-	page.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `window.testClipWrites = [];
-		navigator.clipboard.writeText = function(text) { window.testClipWrites.push(text); return Promise.resolve(); };`})
-	page.call("Page.navigate", map[string]any{"url": server.URL + "/?token=" + token})
-	p := &xrdpPage{browserPage: page, s: s}
-	select {
-	case p.client = <-clients:
-		t.Cleanup(func() { _ = p.client.Close() })
-	case <-time.After(xrdptest.Wait):
-		t.Fatal("the page's viewer created no client")
-	}
+	p := &xrdpPage{sessionPage: openSessionPage(t, opts, page), s: s}
 	s.WaitSession()
-	waitFor(t, page, "document.getElementById('overlay').classList.contains('hidden')")
-	var rect struct{ Left, Top, Width, W float64 }
-	page.eval(`(function(c){var r = c.getBoundingClientRect(); return {left: r.left, top: r.top, width: r.width, w: c.width}})(document.querySelector('canvas'))`, &rect)
-	p.left, p.top, p.scale = rect.Left, rect.Top, rect.Width/rect.W
+	p.shown()
 	return p
-}
-
-// at returns the page position of a point on the session's screen.
-func (p *xrdpPage) at(x, y int) (float64, float64) {
-	return p.left + float64(x)*p.scale, p.top + float64(y)*p.scale
-}
-
-// mouseAt sends a mouse event at a point on the session's screen, with
-// the named button, such as "left" or "back", and the held buttons'
-// mask.
-func (p *xrdpPage) mouseAt(kind string, x, y int, button string, buttons int) {
-	p.t.Helper()
-	px, py := p.at(x, y)
-	p.call("Input.dispatchMouseEvent", map[string]any{
-		"type": kind, "x": px, "y": py, "button": button, "buttons": buttons, "clickCount": 1,
-	})
-}
-
-// wheel turns the wheel by CSS pixels over a point on the session's
-// screen, as the canvas's wheel listener sees it.
-func (p *xrdpPage) wheel(x, y int, deltaX, deltaY float64) {
-	p.t.Helper()
-	px, py := p.at(x, y)
-	p.eval(fmt.Sprintf(`document.querySelector('canvas').dispatchEvent(new WheelEvent('wheel',
-		{deltaX: %v, deltaY: %v, clientX: %v, clientY: %v, bubbles: true, cancelable: true}))`, deltaX, deltaY, px, py), nil)
-}
-
-// keys sends key events, each "down CODE KEY VK [MODIFIERS]" or
-// "up CODE KEY VK [MODIFIERS]", with CDP's modifier mask: 2 for Ctrl, 8
-// for Shift.
-func (p *xrdpPage) keys(events ...string) {
-	p.t.Helper()
-	for _, e := range events {
-		var kind, code, key string
-		var vk, modifiers int
-		if _, err := fmt.Sscan(e, &kind, &code, &key, &vk, &modifiers); err != nil && !strings.Contains(err.Error(), "EOF") {
-			p.t.Fatalf("key event %q: %v", e, err)
-		}
-		cdpKind := "rawKeyDown"
-		if kind == "up" {
-			cdpKind = "keyUp"
-		}
-		p.call("Input.dispatchKeyEvent", map[string]any{
-			"type": cdpKind, "code": code, "key": key, "windowsVirtualKeyCode": vk, "modifiers": modifiers,
-		})
-	}
 }
 
 // expectLocks waits until X's indicators in the session show Caps Lock
