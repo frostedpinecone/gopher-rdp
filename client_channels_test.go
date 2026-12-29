@@ -236,14 +236,59 @@ func TestMicrophoneChannelWithoutMicrophone(t *testing.T) {
 	}
 }
 
-// TestSecondAudioPlaybackChannel keeps the handler of the first audio
-// output channel.
+// checkPlayback checks the training timestamp and size on the channel
+// that received them. Each probe carries a distinct timestamp.
+func (s *dynamicSession) checkPlayback(id, stamp byte) {
+	s.t.Helper()
+	training := []byte{0x30, id, 6, 0, 4, 0, stamp, 7, 6, 5}
+	if replies := s.send(training); len(replies) != 1 || !bytes.HasSuffix(replies[0], training) {
+		s.t.Errorf("playback channel %d: training %x received replies %x", id, training, replies)
+	}
+}
+
+// TestSecondAudioPlaybackChannel refuses overlapping playback but lets
+// the server reopen it. The second channel used to succeed yet stay silent.
 func TestSecondAudioPlaybackChannel(t *testing.T) {
 	s := newDynamicSession(t, nil)
-	s.create(3, "AUDIO_PLAYBACK_DVC")
+	defer s.c.closeHandlers()
+	const playback = "AUDIO_PLAYBACK_DVC"
+	if code, n := s.create(3, playback); code != 0 || n != 0 {
+		t.Fatalf("first channel: status %#x, extra packets %d", code, n)
+	}
 	first := s.c.rdpsndHandler
-	if status, _ := s.create(4, "AUDIO_PLAYBACK_DVC"); status != 0 || s.c.rdpsndHandler != first {
-		t.Fatalf("status %#x, handler replaced: %v", status, s.c.rdpsndHandler != first)
+	s.checkPlayback(3, 11)
+	if code, n := s.create(4, playback); code != 0xc0000001 || n != 0 || s.c.rdpsndHandler != first {
+		t.Errorf("overlap: status %#x, extra packets %d, handler replaced %t", code, n, s.c.rdpsndHandler != first)
+	}
+	s.send([]byte{0x40, 4})
+	s.checkPlayback(3, 22)
+	s.send([]byte{0x40, 3})
+	if s.c.rdpsndHandler != nil {
+		t.Error("closed playback handler still installed")
+	}
+	if code, n := s.create(4, playback); code != 0 || n != 0 || s.c.rdpsndHandler == first {
+		t.Errorf("reopen: status %#x, extra packets %d, handler reused %t", code, n, s.c.rdpsndHandler == first)
+	}
+	s.checkPlayback(4, 33)
+}
+
+// TestPlaybackOpen checks a failed creation cannot claim the audio
+// output. Previously the next channel never answered training.
+func TestPlaybackOpen(t *testing.T) {
+	for _, how := range []string{"refusal", "failed response"} {
+		t.Run(how, func(t *testing.T) {
+			s := newDynamicSession(t, nil)
+			defer s.c.closeHandlers()
+			const playback = "AUDIO_PLAYBACK_DVC"
+			s.failChannelOpen(playback, how)
+			if s.c.rdpsndHandler != nil {
+				t.Error("playback installed without a successful response")
+			}
+			if code, n := s.create(9, playback); code != 0 || n != 0 {
+				t.Fatalf("retry: status %#x, extra packets %d", code, n)
+			}
+			s.checkPlayback(9, 44)
+		})
 	}
 }
 
@@ -1012,7 +1057,7 @@ func TestGraphicsOpen(t *testing.T) {
 				if s.c.framebuf.Pixels[0] != 11 || graphicsWorkers(t)-base != 1 {
 					t.Fatal("first channel failed to draw or start its worker")
 				}
-				s.failGraphicsOpen(name)
+				s.failChannelOpen(egfx.ChannelName, name)
 				draw(7, 22)
 				if s.c.egfxHandler != current || s.c.framebuf.Pixels[0] != 22 || graphicsWorkers(t)-base != 1 {
 					t.Fatal("failed replacement took over the display or its worker")
@@ -1030,13 +1075,13 @@ func TestGraphicsOpen(t *testing.T) {
 	}
 }
 
-// failGraphicsOpen refuses channel 8 or fails its successful Create Response.
-func (s *dynamicSession) failGraphicsOpen(name string) {
+// failChannelOpen refuses channel 8 or fails its successful Create Response.
+func (s *dynamicSession) failChannelOpen(name, how string) {
 	s.t.Helper()
-	if name == "refusal" {
+	if how == "refusal" {
 		s.c.OnDynChannel(func(_ string, ch *dvc.DynChannel) { ch.Reject() })
 		defer s.c.OnDynChannel(nil)
-		if code, n := s.create(8, egfx.ChannelName); code != 0xc0000001 || n != 0 {
+		if code, n := s.create(8, name); code != 0xc0000001 || n != 0 {
 			s.t.Fatalf("refusal: status %#x, extra packets %d", code, n)
 		}
 		return
@@ -1044,7 +1089,7 @@ func (s *dynamicSession) failGraphicsOpen(name string) {
 	w := &writeFailure{Conn: s.conn, err: io.ErrClosedPipe}
 	old := s.c.tpktConn
 	s.c.tpktConn = tpkt.NewConn(w, discardLogger)
-	s.send(slices.Concat([]byte{0x10, 8}, []byte(egfx.ChannelName), []byte{0}))
+	s.send(slices.Concat([]byte{0x10, 8}, []byte(name), []byte{0}))
 	s.c.tpktConn = old
 	if !bytes.HasSuffix(w.packet, []byte{0x10, 8, 0, 0, 0, 0}) {
 		s.t.Fatalf("failed the wrong packet %x", w.packet)

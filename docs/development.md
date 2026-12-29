@@ -834,7 +834,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   check the static channels the client requests and which handler takes
   each dynamic channel. [The tests](../client_channels_test.go) run
   `mcsConnect` against a scripted Connect Response and open channels
-  with real Create Requests. The [microphone tests](../client_audio_test.go)
+  with real Create Requests. They check the channel ID, timestamp and
+  packet size in playback training replies after a close, refusal or
+  failed Create Response. The [microphone tests](../client_audio_test.go)
   check channel reuse and recording shutdown during reconnect and close.
   The [resize tests](../client_resize_test.go)
   request another layout during reactivation and graphics reset, then

@@ -1107,6 +1107,9 @@
 - The client refuses a second dynamic channel with an ID still in use.
   The original channel keeps its pending messages and close callback.
   The server can reuse the ID once the channel closes.
+- Audio playback can reopen after a channel closes, a request is
+  refused or the Create Response fails. A second simultaneous playback
+  request now receives a refusal and the first channel keeps working.
 
 ## Inherited upstream history
 

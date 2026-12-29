@@ -366,8 +366,8 @@ func (c *Client) connectGraphicsOutput(gfx *egfx.Handler) {
 	})
 }
 
-// openAudioPlayback handles audio output (MS-RDPEA). Without an audio
-// output configuration the channel is refused.
+// openAudioPlayback reserves the output for one accepted playback channel.
+// A rejected request or failed reply must leave it available for a retry.
 func (c *Client) openAudioPlayback(ch *dvc.DynChannel) {
 	if c.opts.AudioOut == nil {
 		ch.Reject()
@@ -375,37 +375,36 @@ func (c *Client) openAudioPlayback(ch *dvc.DynChannel) {
 		return
 	}
 	if c.rdpsndHandler != nil {
+		ch.Reject()
 		return
 	}
-	playbackID := ch.ID
-	c.rdpsndHandler = rdpsnd.NewHandler(func(data []byte) error {
-		if c.dvc == nil {
-			return nil
-		}
-		return c.dvc.SendData(playbackID, data)
+	mgr := c.dvc
+	playback := rdpsnd.NewHandler(func(data []byte) error {
+		return mgr.SendOn(ch, data)
 	}, c.opts.Logger.With("component", "RDPSND"))
-	c.rdpsndHandler.SetFormatFilter(rdpsnd.FormatFilter{
+	playback.SetFormatFilter(rdpsnd.FormatFilter{
 		Stereo:  c.opts.AudioOut.Stereo,
 		MinRate: c.opts.AudioOut.MinRate,
 		PCMOnly: c.opts.AudioOut.PCMOnly,
 	})
-	c.rdpsndHandler.OnWaveData(func(s *rdpsnd.AudioSample) {
+	playback.OnWaveData(func(s *rdpsnd.AudioSample) {
 		if fn := loadCallback(c, &c.onAudioData); fn != nil {
 			fn(s)
 		}
 	})
-	c.rdpsndHandler.OnClose(func() {
+	playback.OnClose(func() {
 		if fn := loadCallback(c, &c.onAudioClose); fn != nil {
 			fn()
 		}
 	})
-	ch.SetHandler(func(data []byte) {
-		if c.rdpsndHandler == nil {
-			return
-		}
-		c.rdpsndHandler.ProcessPDU(data)
+	ch.SetHandler(playback.ProcessPDU)
+	ch.OnOpen(func() {
+		c.rdpsndHandler = playback
+		c.log.LogAttrs(context.Background(), slog.LevelInfo, "audio playback DVC opened", slog.Int("id", int(ch.ID)))
 	})
-	c.log.LogAttrs(context.Background(), slog.LevelInfo, "audio playback DVC opened", slog.Int("id", int(playbackID)))
+	ch.OnClose(func() {
+		c.rdpsndHandler = nil
+	})
 }
 
 // openAudioInput gives one accepted channel exclusive use of the

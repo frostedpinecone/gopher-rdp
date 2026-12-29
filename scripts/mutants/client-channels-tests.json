@@ -268,8 +268,24 @@
     "file": "channels.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
-    "old": "\tif c.rdpsndHandler != nil {\n\t\treturn\n\t}\n\tplaybackID := ch.ID",
-    "new": "\tplaybackID := ch.ID"
+    "old": "\tif c.rdpsndHandler != nil {\n\t\tch.Reject()\n\t\treturn\n\t}",
+    "new": ""
+  },
+  {
+    "name": "Publish playback before a successful Create Response",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestPlaybackOpen$",
+    "old": "ch.OnOpen(func() {\n\t\tc.rdpsndHandler = playback",
+    "new": "c.rdpsndHandler = playback\n\tch.OnOpen(func() {"
+  },
+  {
+    "name": "Keep the playback handler after channel close",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestSecondAudioPlaybackChannel$",
+    "old": "\tch.OnClose(func() {\n\t\tc.rdpsndHandler = nil\n\t})",
+    "new": ""
   },
   {
     "name": "Ignore USB channel data",

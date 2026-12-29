@@ -217,6 +217,9 @@ Create a new client to connect again after closing.
 | Play or capture sound | Handle `OnAudioData` and `OnAudioClose`. For input, use `OnAudioInputOpen`, `AudioInputFormat`, `SendAudioInput` and `OnAudioInputClose`. |
 | Handle a custom dynamic channel | Register `OnDynChannel` before connecting. The client refuses duplicate live IDs before calling it. For channels you manage, use `OnOpen` for work that requires a successful Create Response. Setting callbacks on built-in channels replaces the client's callbacks. |
 
+The client accepts one playback channel at a time. If the channel
+closes, the server can open another one on the same connection.
+
 `OnAudioInputOpen` runs after the client confirms the initial format
 and again on a successful format change. Send samples in the format
 passed to the callback. A failed change keeps the previous format.
