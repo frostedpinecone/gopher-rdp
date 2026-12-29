@@ -62,6 +62,13 @@ type FormatFilter struct {
 	PCMOnly bool   // true = reject ADPCM formats
 }
 
+// A recording pairs the server's format with the PCM layout used by
+// callers. Replacing it retires samples queued for the previous layout.
+type recording struct {
+	wire AudioFormat
+	pcm  AudioFormat
+}
+
 // Handler manages the MS-RDPEAI protocol over the "AUDIO_INPUT" DVC.
 type Handler struct {
 	sendFn func([]byte) error
@@ -73,14 +80,7 @@ type Handler struct {
 	sendMu        sync.Mutex
 	serverFormats []AudioFormat
 	clientFormats []AudioFormat
-	activeFormat  AudioFormat
-
-	// ActiveFormat can be queried even while a send is in progress.
-	mu        sync.Mutex
-	pcmFormat AudioFormat
-
-	// Recording state
-	recording atomic.Bool
+	recording     atomic.Pointer[recording] // nil until the server has been answered
 
 	// Reusable send buffer — avoids per-packet allocation in SendAudioData.
 	sendBuf []byte
@@ -115,8 +115,8 @@ func (h *Handler) SetFormatFilter(f FormatFilter) {
 	h.filter = f
 }
 
-// OnOpen sets the callback invoked when the server opens audio input
-// and recording should begin with the given format.
+// OnOpen sets the callback invoked after a successful Open or format
+// change. The callback may immediately send samples in the new format.
 func (h *Handler) OnOpen(fn func(AudioFormat)) {
 	h.onOpen = fn
 }
@@ -128,17 +128,18 @@ func (h *Handler) OnClose(fn func()) {
 
 // Recording returns true if the server has opened audio input.
 func (h *Handler) Recording() bool {
-	return h.recording.Load()
+	return h.recording.Load() != nil
 }
 
 // ActiveFormat returns the audio format callers should use for PCM data.
 // When the server selected ADPCM, this returns the PCM-equivalent format
 // (same rate/channels, 16-bit PCM) so callers always provide raw PCM.
-// Only meaningful when Recording() returns true.
+// A stopped or unopened channel returns the zero format.
 func (h *Handler) ActiveFormat() AudioFormat {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.pcmFormat
+	if current := h.recording.Load(); current != nil {
+		return current.pcm
+	}
+	return AudioFormat{}
 }
 
 // ProcessPDU dispatches an incoming audin PDU.
@@ -349,25 +350,33 @@ func (h *Handler) handleFormatChange(body []byte) {
 	h.selectFormat(binary.LittleEndian.Uint32(body[:4]), false)
 }
 
-// selectFormat discards any partial block before starting a new stream.
+// selectFormat keeps the last confirmed stream, including its partial
+// block, until both sides agree on a new format.
 func (h *Handler) selectFormat(idx uint32, opening bool) {
 	h.sendMu.Lock()
+	current := h.recording.Load()
+	if !opening && current == nil {
+		h.sendMu.Unlock()
+		return
+	}
 	if uint64(idx) >= uint64(len(h.clientFormats)) {
 		h.sendMu.Unlock()
 		h.log.LogAttrs(context.Background(), slog.LevelWarn, "format index out of range", slog.Uint64("idx", uint64(idx)))
 		return
 	}
-	h.activeFormat = h.clientFormats[idx]
+	if err := h.confirmFormat(idx, opening); err != nil {
+		h.sendMu.Unlock()
+		h.log.LogAttrs(context.Background(), slog.LevelError, "audio input format not confirmed", slog.Any("err", err))
+		return
+	}
+	wire := h.clientFormats[idx]
+	callerFmt := pcmFormat(wire)
+	if !h.recording.CompareAndSwap(current, &recording{wire: wire, pcm: callerFmt}) {
+		h.sendMu.Unlock()
+		return // Stop retired the old stream during confirmation.
+	}
 	h.IMAEncState = IMAEncState{}
 	h.pendingPCM = h.pendingPCM[:0]
-	h.mu.Lock()
-	h.computePCMFormat()
-	callerFmt := h.pcmFormat
-	h.mu.Unlock()
-	if opening {
-		h.recording.Store(true)
-		h.sendOpenReply(idx)
-	}
 	h.sendMu.Unlock()
 
 	// The callback may immediately call SendAudioData.
@@ -382,24 +391,22 @@ func (h *Handler) selectFormat(idx uint32, opening bool) {
 	}
 }
 
-// sendOpenReply confirms the initial format before audio can be sent.
-func (h *Handler) sendOpenReply(formatIdx uint32) {
-	// Send OPEN_REPLY with S_OK, then FORMAT_CHANGE confirming the format.
-	var reply [5]byte
-	reply[0] = MsgOpenReply
-	binary.LittleEndian.PutUint32(reply[1:5], 0) // HRESULT S_OK
-	if err := h.sendFn(reply[:]); err != nil {
-		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send open reply", slog.Any("err", err))
+// confirmFormat sends OPEN_REPLY with S_OK only on Open. In both cases
+// FORMAT_CHANGE must precede the first packet using this index. The
+// caller holds sendMu across both replies and the format switch.
+func (h *Handler) confirmFormat(formatIdx uint32, opening bool) error {
+	if opening {
+		if err := h.sendFn([]byte{MsgOpenReply, 0, 0, 0, 0}); err != nil {
+			return fmt.Errorf("send open reply: %w", err)
+		}
 	}
-
-	// MSG_SNDIN_FORMATCHANGE echoes the initialFormat index back to the server.
-	// Required by the Windows RDP server to finalize format selection (version 2).
 	var fmtChange [5]byte
 	fmtChange[0] = MsgFormatChange
 	binary.LittleEndian.PutUint32(fmtChange[1:5], formatIdx)
 	if err := h.sendFn(fmtChange[:]); err != nil {
-		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send format change", slog.Any("err", err))
+		return fmt.Errorf("send format change: %w", err)
 	}
+	return nil
 }
 
 // SendAudioData sends audio data to the server. Callers always provide raw
@@ -408,22 +415,20 @@ func (h *Handler) sendOpenReply(formatIdx uint32) {
 // Sends MSG_SNDIN_DATA_INCOMING followed by MSG_SNDIN_DATA.
 // No-op if not currently recording.
 func (h *Handler) SendAudioData(pcm []byte) error {
-	if !h.recording.Load() {
-		return nil
-	}
-	if len(pcm) == 0 {
+	current := h.recording.Load()
+	if current == nil || len(pcm) == 0 {
 		return nil
 	}
 
 	h.sendMu.Lock()
 	defer h.sendMu.Unlock()
 
-	// Re-check under lock — channel may have closed between check and lock.
-	if !h.recording.Load() {
+	// Re-check under lock in case the channel closed or changed format.
+	if h.recording.Load() != current {
 		return nil
 	}
 
-	f := h.activeFormat
+	f := current.wire
 	if f.Tag == WaveFormatIMAADPCM || f.Tag == WaveFormatADPCM {
 		return h.sendADPCM(pcm, f)
 	}
@@ -439,7 +444,7 @@ func (h *Handler) sendADPCM(pcm []byte, f AudioFormat) error {
 		return fmt.Errorf("audin: invalid ADPCM block layout")
 	}
 	blockBytes := 2 * frames * channels
-	for len(pcm) > 0 && h.recording.Load() {
+	for len(pcm) > 0 && h.Recording() {
 		var block []byte
 		if len(h.pendingPCM) == 0 && len(pcm) >= blockBytes {
 			block, pcm = pcm[:blockBytes], pcm[blockBytes:]
@@ -491,14 +496,11 @@ func (h *Handler) sendPacket(payload []byte) error {
 	return nil
 }
 
-// computePCMFormat sets h.pcmFormat to a PCM-equivalent of h.activeFormat.
-// For PCM formats, pcmFormat == activeFormat. For ADPCM, it keeps the same
-// rate/channels but uses 16-bit PCM so callers always provide raw PCM.
-// Caller must hold h.mu.
-func (h *Handler) computePCMFormat() {
-	f := h.activeFormat
+// pcmFormat preserves the rate and channels of an ADPCM stream but
+// requests raw 16-bit samples from the caller.
+func pcmFormat(f AudioFormat) AudioFormat {
 	if f.Tag == WaveFormatADPCM || f.Tag == WaveFormatIMAADPCM {
-		h.pcmFormat = AudioFormat{
+		return AudioFormat{
 			Tag:            WaveFormatPCM,
 			Channels:       f.Channels,
 			SamplesPerSec:  f.SamplesPerSec,
@@ -506,9 +508,8 @@ func (h *Handler) computePCMFormat() {
 			BlockAlign:     f.Channels * 2,
 			AvgBytesPerSec: f.SamplesPerSec * uint32(f.Channels) * 2,
 		}
-	} else {
-		h.pcmFormat = f
 	}
+	return f
 }
 
 // ADPCMSamplesPerBlock returns samples per channel, or zero for an
@@ -520,7 +521,7 @@ func ADPCMSamplesPerBlock(tag uint16, blockAlign, channels int, extraData []byte
 // Stop ends an active recording on channel or session close. A nil or
 // idle handler has no recording to stop.
 func (h *Handler) Stop() {
-	if h == nil || !h.recording.Swap(false) {
+	if h == nil || h.recording.Swap(nil) == nil {
 		return
 	}
 	// Finish any announced packet before notifying the caller. A sender

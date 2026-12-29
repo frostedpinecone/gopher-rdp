@@ -52,8 +52,8 @@
     "file": "protocol/audin/audin.go",
     "package": "./protocol/audin",
     "run": "^TestCaptureBlocks$",
-    "old": "h.pendingPCM = h.pendingPCM[:0]\n\th.mu.Lock()",
-    "new": "h.mu.Lock()"
+    "old": "h.IMAEncState = IMAEncState{}\n\th.pendingPCM = h.pendingPCM[:0]",
+    "new": "h.IMAEncState = IMAEncState{}"
   },
   {
     "name": "Reset the IMA step size between blocks",
@@ -62,6 +62,14 @@
     "run": "^TestCaptureBlocks$",
     "old": "state.stepIndex[ch] = byte(enc.Index & math.MaxUint8)",
     "new": "state.stepIndex[ch] = 0"
+  },
+  {
+    "name": "Revive stopped capture on a late format confirmation",
+    "file": "protocol/audin/audin.go",
+    "package": "./protocol/audin",
+    "run": "^TestStopDuringChange$",
+    "old": "h.recording.CompareAndSwap(current,",
+    "new": "h.recording.CompareAndSwap(h.recording.Load(),"
   },
   {
     "name": "Allow a format change during a packet",

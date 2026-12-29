@@ -21,8 +21,8 @@ func (c *Client) OnAudioClose(fn func()) {
 	c.cbMu.Unlock()
 }
 
-// OnAudioInputOpen sets the callback invoked when the server opens the audio
-// input channel and microphone capture should begin with the given format.
+// OnAudioInputOpen sets the callback invoked after the client confirms
+// an initial or changed recording format. It may call SendAudioInput.
 func (c *Client) OnAudioInputOpen(fn func(audin.AudioFormat)) {
 	c.cbMu.Lock()
 	c.onAudioInputOpen = fn
@@ -72,8 +72,6 @@ func (c *Client) AudioInputFormat() (audin.AudioFormat, bool) {
 	if input == nil {
 		return audin.AudioFormat{}, false
 	}
-	if !input.Recording() {
-		return audin.AudioFormat{}, false
-	}
-	return input.ActiveFormat(), true
+	f := input.ActiveFormat()
+	return f, f.Tag != 0
 }

@@ -1101,6 +1101,9 @@
   and before a reconnect attempt. Late browser permission grants,
   audio callbacks and queued recording blocks no longer carry over
   to a replacement microphone or another channel using the same ID.
+- The client starts microphone capture only after both opening replies
+  succeed. A format change now waits for the current packet to finish
+  and confirms the new format before sending samples in it.
 
 ## Inherited upstream history
 

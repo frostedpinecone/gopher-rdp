@@ -3,9 +3,11 @@ package audin
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"log/slog"
 	"math"
 	"runtime"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -256,6 +258,113 @@ func TestOpenAndRecording(t *testing.T) {
 	}
 }
 
+// TestAudioOpenReplies fails each reply in turn. Both failures used to
+// start recording and let the callback send a packet.
+func TestAudioOpenReplies(t *testing.T) {
+	for _, fail := range []byte{MsgOpenReply, MsgFormatChange} {
+		h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
+		h.ProcessPDU(buildFormatsPDU([]AudioFormat{buildPCMFormat(1, 8000, 16)}))
+		var sent [][]byte
+		var opens int
+		h.OnOpen(func(f AudioFormat) {
+			opens++
+			if !h.Recording() || h.ActiveFormat().SamplesPerSec != 8000 || f.SamplesPerSec != 8000 {
+				t.Error("recording not ready in open callback")
+			}
+			if err := h.SendAudioData([]byte{1, 2, 3, 4}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		retry := false
+		h.SetSendFn(func(data []byte) error {
+			sent = append(sent, bytes.Clone(data))
+			if data[0] == MsgOpenReply || data[0] == MsgFormatChange {
+				if h.Recording() {
+					t.Errorf("recording already active during reply %d", data[0])
+				}
+				if !retry && data[0] == fail {
+					return errors.New("scripted reply failure")
+				}
+			}
+			return nil
+		})
+		open := buildOpenPDU(2, 0)
+		h.ProcessPDU(open)
+		if err := h.SendAudioData([]byte{5, 6, 7, 8}); err != nil {
+			t.Fatal(err)
+		}
+		want := [][]byte{{4, 0, 0, 0, 0}, {7, 0, 0, 0, 0}, {5}, {6, 1, 2, 3, 4}}
+		n := 1
+		if fail == MsgFormatChange {
+			n++
+		}
+		if h.Recording() || opens != 0 || !slices.EqualFunc(sent, want[:n], bytes.Equal) {
+			t.Errorf("failed reply %d: opens %d, recording %t, writes %x", fail, opens, h.Recording(), sent)
+		}
+		retry, sent = true, nil
+		h.ProcessPDU(open)
+		if !h.Recording() || opens != 1 || !slices.EqualFunc(sent, want, bytes.Equal) {
+			t.Errorf("retry after %d: opens %d, recording %t, writes %x", fail, opens, h.Recording(), sent)
+		}
+	}
+}
+
+// TestIdleFormatChange used to get two extra capture callbacks, one
+// before the opening handshake and another after Stop.
+func TestIdleFormatChange(t *testing.T) {
+	var sent []byte
+	h := NewHandler(func(data []byte) error {
+		sent = append(sent, data[0])
+		return nil
+	}, slog.New(slog.DiscardHandler))
+	h.ProcessPDU(buildFormatsPDU([]AudioFormat{buildPCMFormat(1, 8000, 16), buildPCMFormat(2, 16000, 16)}))
+	var rates []uint32
+	h.OnOpen(func(f AudioFormat) { rates = append(rates, f.SamplesPerSec) })
+	sent = nil
+	h.ProcessPDU(buildFormatChangePDU(1))
+	h.ProcessPDU(buildOpenPDU(2, 0))
+	h.Stop()
+	h.ProcessPDU(buildFormatChangePDU(1))
+	if h.Recording() || !slices.Equal(rates, []uint32{8000}) || !bytes.Equal(sent, []byte{4, 7}) {
+		t.Errorf("idle change: rates %v, recording %t, writes %x", rates, h.Recording(), sent)
+	}
+}
+
+// TestFailedFormatChange preserves a split IMA block if the server never
+// received the new format index. The old handler silently switched to PCM.
+func TestFailedFormatChange(t *testing.T) {
+	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
+	ima := AudioFormat{Tag: WaveFormatIMAADPCM, Channels: 1, SamplesPerSec: 8000,
+		BlockAlign: 5, BitsPerSample: 4, ExtraData: []byte{3, 0}}
+	h.ProcessPDU(buildFormatsPDU([]AudioFormat{ima, buildPCMFormat(2, 16000, 16)}))
+	h.ProcessPDU(buildOpenPDU(3, 0))
+	if !h.Recording() || h.ActiveFormat().SamplesPerSec != 8000 {
+		t.Fatal("IMA format did not open")
+	}
+	var sent [][]byte
+	changes := 0
+	h.OnOpen(func(AudioFormat) { changes++ })
+	h.SetSendFn(func(data []byte) error {
+		sent = append(sent, bytes.Clone(data))
+		if data[0] == MsgFormatChange {
+			return errors.New("scripted confirmation failure")
+		}
+		return nil
+	})
+	if err := h.SendAudioData([]byte{42, 0, 0}); err != nil || len(sent) != 0 {
+		t.Fatalf("partial IMA block: %x, err %v", sent, err)
+	}
+	h.ProcessPDU(buildFormatChangePDU(1))
+	if err := h.SendAudioData([]byte{0, 0, 0}); err != nil {
+		t.Fatal(err)
+	}
+	if changes != 0 || h.ActiveFormat().SamplesPerSec != 8000 || len(sent) != 3 ||
+		!bytes.Equal(sent[0], []byte{7, 1, 0, 0, 0}) || !bytes.Equal(sent[1], []byte{5}) ||
+		len(sent[2]) != 6 || !bytes.HasPrefix(sent[2], []byte{6, 42, 0}) {
+		t.Errorf("failed change: callbacks %d, format %+v, writes %x", changes, h.ActiveFormat(), sent)
+	}
+}
+
 // TestSendAudioData checks the announcement and PCM payload.
 func TestSendAudioData(t *testing.T) {
 	var sentPDUs [][]byte
@@ -316,7 +425,7 @@ func TestSendAudioData_EmptyNoop(t *testing.T) {
 		return nil
 	}, slog.New(slog.DiscardHandler))
 
-	h.recording.Store(true)
+	h.recording.Store(&recording{})
 	if err := h.SendAudioData(nil); err != nil {
 		t.Fatalf("SendAudioData(nil): %v", err)
 	}
@@ -359,6 +468,13 @@ func TestFormatChange(t *testing.T) {
 	if lastFmt.Channels != 2 {
 		t.Errorf("changed format channels = %d, want 2", lastFmt.Channels)
 	}
+
+	sentPDUs = nil
+	h.ProcessPDU(buildFormatChangePDU(0))
+	if lastFmt.Channels != 1 || lastFmt.SamplesPerSec != 8000 ||
+		len(sentPDUs) != 1 || !bytes.Equal(sentPDUs[0], []byte{7, 0, 0, 0, 0}) {
+		t.Fatalf("switch back to mono: format %+v, confirmation %x", lastFmt, sentPDUs)
+	}
 }
 
 // TestStop checks that closing a recording is idempotent.
@@ -368,7 +484,7 @@ func TestStop(t *testing.T) {
 	var closeCalled bool
 	h.OnClose(func() { closeCalled = true })
 
-	h.recording.Store(true)
+	h.recording.Store(&recording{})
 	h.Stop()
 
 	if h.Recording() {
@@ -511,7 +627,8 @@ func TestCaptureBlocks(t *testing.T) {
 	if err := h.SendAudioData(make([]byte, 6)); err != nil {
 		t.Fatal(err)
 	}
-	if len(sent) != 6 || !bytes.Equal(sent[5], []byte{MsgData, 0, 0, 0, 0, 0, 0, 0}) {
+	if len(sent) != 7 || !bytes.Equal(sent[4], []byte{7, 1, 0, 0, 0}) ||
+		!bytes.Equal(sent[5], []byte{5}) || !bytes.Equal(sent[6], []byte{MsgData, 0, 0, 0, 0, 0, 0, 0}) {
 		t.Fatalf("stale PCM or step index after format change: %x", sent)
 	}
 }
@@ -545,6 +662,50 @@ func TestStopDuringSend(t *testing.T) {
 		t.Fatalf("first block never reached the transport: %v", err)
 	case <-blocked:
 	}
+	stopDuringWrite(t, h, release)
+	if err := <-sent; err != nil || !bytes.Equal(messages, []byte{MsgDataIncoming, MsgData}) {
+		t.Fatalf("messages across stop: %x, err %v", messages, err)
+	}
+}
+
+// TestStopDuringChange holds a format confirmation across Stop. Replacing
+// the recording unconditionally would reactivate it after shutdown.
+func TestStopDuringChange(t *testing.T) {
+	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
+	h.ProcessPDU(buildFormatsPDU([]AudioFormat{buildPCMFormat(1, 8000, 16), buildPCMFormat(2, 16000, 16)}))
+	h.ProcessPDU(buildOpenPDU(2, 0))
+	if !h.Recording() {
+		t.Fatal("microphone did not open")
+	}
+	changes := 0
+	h.OnOpen(func(AudioFormat) { changes++ })
+	blocked, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	h.SetSendFn(func(data []byte) error {
+		if bytes.Equal(data, []byte{7, 1, 0, 0, 0}) {
+			close(blocked)
+			<-release
+		}
+		return nil
+	})
+	go func() {
+		h.ProcessPDU(buildFormatChangePDU(1))
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("missing confirmation")
+	case <-blocked:
+	}
+	stopDuringWrite(t, h, release)
+	<-done
+	if changes != 0 || h.Recording() || h.ActiveFormat().Tag != 0 {
+		t.Fatalf("late confirmation: callbacks %d, recording %t", changes, h.Recording())
+	}
+}
+
+// stopDuringWrite starts shutdown before releasing a held packet.
+func stopDuringWrite(t *testing.T, h *Handler, release chan struct{}) {
+	t.Helper()
 	stopped := make(chan struct{})
 	h.OnClose(func() { close(stopped) })
 	go h.Stop()
@@ -558,9 +719,6 @@ func TestStopDuringSend(t *testing.T) {
 	}
 	close(release)
 	<-stopped
-	if err := <-sent; err != nil || !bytes.Equal(messages, []byte{MsgDataIncoming, MsgData}) {
-		t.Fatalf("messages across stop: %x, err %v", messages, err)
-	}
 }
 
 // TestFormatDuringSend holds a packet between announcement and data.
@@ -568,15 +726,30 @@ func TestFormatDuringSend(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
 		h.ProcessPDU(buildFormatsPDU([]AudioFormat{buildPCMFormat(1, 8000, 16), buildPCMFormat(2, 44100, 16)}))
-		h.ProcessPDU(buildOpenPDU(128, 0))
+		h.ProcessPDU(buildOpenPDU(1, 0))
 		release := make(chan struct{})
 		var messages []byte
+		var reply []byte
 		h.SetSendFn(func(data []byte) error {
 			messages = append(messages, data[0])
+			if data[0] == MsgFormatChange {
+				reply = bytes.Clone(data)
+				if h.ActiveFormat().SamplesPerSec != 8000 {
+					t.Error("new format visible before confirmation")
+				}
+			}
 			if data[0] == MsgDataIncoming {
 				<-release
 			}
 			return nil
+		})
+		h.OnOpen(func(f AudioFormat) {
+			if f.Channels != 2 || f.SamplesPerSec != 44100 {
+				t.Errorf("format change: %+v", f)
+			}
+			if err := h.SendAudioData([]byte{3, 4, 5, 6}); err != nil {
+				t.Error(err)
+			}
 		})
 		done := make(chan error, 1)
 		go func() { done <- h.SendAudioData([]byte{1, 2}) }()
@@ -595,8 +768,9 @@ func TestFormatDuringSend(t *testing.T) {
 		go h.ProcessPDU(buildFormatChangePDU(1))
 		close(release)
 		synctest.Wait()
-		if err := <-done; err != nil || !bytes.Equal(messages, []byte{MsgDataIncoming, MsgData}) {
-			t.Fatalf("sent %x, err %v", messages, err)
+		if err := <-done; err != nil || !bytes.Equal(messages, []byte{5, 6, 7, 5, 6}) ||
+			!bytes.Equal(reply, []byte{7, 1, 0, 0, 0}) {
+			t.Fatalf("sent %x, confirmation %x, err %v", messages, reply, err)
 		}
 		if after := h.ActiveFormat().SamplesPerSec; unlocked || during != 8000 || after != 44100 {
 			t.Fatalf("format unlocked %t, rate during send %d, after send %d", unlocked, during, after)
