@@ -29,7 +29,8 @@ func (c *Client) OnAudioInputOpen(fn func(audin.AudioFormat)) {
 	c.cbMu.Unlock()
 }
 
-// OnAudioInputClose sets the callback invoked when audio input recording stops.
+// OnAudioInputClose sets the callback invoked once when an active recording
+// ends, including on connection loss or client shutdown. It may call Close.
 func (c *Client) OnAudioInputClose(fn func()) {
 	c.cbMu.Lock()
 	c.onAudioInputClose = fn
@@ -45,21 +46,21 @@ func (c *Client) SendAudioInput(pcm []byte) error {
 		return nil
 	}
 	c.silenceMu.Lock()
-	c.stopSilenceFillLocked()
+	if loadHandler(c, &c.audinHandler) == input {
+		c.stopSilenceFillLocked()
+	}
 	c.silenceMu.Unlock()
 	return input.SendAudioData(pcm)
 }
 
-// stopSilenceFillLocked stops any active silence fill goroutine.
+// stopSilenceFillLocked stops and joins the sender before a new microphone
+// or real samples take over. The sender never takes silenceMu.
 // Must be called with c.silenceMu held.
 func (c *Client) stopSilenceFillLocked() {
 	if c.silenceStop != nil {
-		select {
-		case <-c.silenceStop:
-		default:
-			close(c.silenceStop)
-		}
-		c.silenceStop = nil
+		close(c.silenceStop)
+		<-c.silenceDone
+		c.silenceStop, c.silenceDone = nil, nil
 	}
 }
 

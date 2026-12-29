@@ -285,6 +285,7 @@ type Client struct {
 	// the browser mic permission prompt is pending.
 	silenceMu   sync.Mutex
 	silenceStop chan struct{}
+	silenceDone chan struct{}
 
 	stats sessionStats // counted for Stats
 

@@ -102,10 +102,9 @@ func (c *Client) clearConnection() {
 	c.serverBpp = int(c.opts.Depth)
 }
 
-// closeHandlers stops the channel handlers that hold goroutines, files
-// or devices: the graphics pipeline, the camera, USB and device
-// redirection.
+// closeHandlers stops channel handlers that hold goroutines, files or devices.
 func (c *Client) closeHandlers() {
+	loadHandler(c, &c.audinHandler).Stop()
 	if clip := loadHandler(c, &c.clipHandler); clip != nil {
 		clip.Close()
 	}

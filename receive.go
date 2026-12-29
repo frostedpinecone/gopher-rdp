@@ -19,6 +19,9 @@ import (
 // It uses readPacket to handle both TPKT (slow-path) and fast-path framing.
 func (c *Client) receiveLoop() {
 	defer func() {
+		// During recovery the other handlers can live through the retry
+		// delay. Stop capture as soon as the last dispatch finishes.
+		loadHandler(c, &c.audinHandler).Stop()
 		if c.receiveLoopDone != nil {
 			close(c.receiveLoopDone)
 		}

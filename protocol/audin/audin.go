@@ -439,7 +439,7 @@ func (h *Handler) sendADPCM(pcm []byte, f AudioFormat) error {
 		return fmt.Errorf("audin: invalid ADPCM block layout")
 	}
 	blockBytes := 2 * frames * channels
-	for len(pcm) > 0 {
+	for len(pcm) > 0 && h.recording.Load() {
 		var block []byte
 		if len(h.pendingPCM) == 0 && len(pcm) >= blockBytes {
 			block, pcm = pcm[:blockBytes], pcm[blockBytes:]
@@ -517,13 +517,20 @@ func ADPCMSamplesPerBlock(tag uint16, blockAlign, channels int, extraData []byte
 	return adpcm.SamplesPerBlock(tag, blockAlign, channels, extraData)
 }
 
-// Stop stops recording. Called when the DVC is closed.
+// Stop ends an active recording on channel or session close. A nil or
+// idle handler has no recording to stop.
 func (h *Handler) Stop() {
-	if h.recording.Swap(false) {
-		h.log.LogAttrs(context.Background(), slog.LevelInfo, "audio input stopped")
-		if h.onClose != nil {
-			h.onClose()
-		}
+	if h == nil || !h.recording.Swap(false) {
+		return
+	}
+	// Finish any announced packet before notifying the caller. A sender
+	// holding sendMu observes the stop between blocks of a large batch.
+	h.sendMu.Lock()
+	h.pendingPCM = h.pendingPCM[:0]
+	h.sendMu.Unlock()
+	h.log.LogAttrs(context.Background(), slog.LevelInfo, "audio input stopped")
+	if h.onClose != nil {
+		h.onClose()
 	}
 }
 

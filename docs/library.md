@@ -217,6 +217,12 @@ Create a new client to connect again after closing.
 | Play or capture sound | Handle `OnAudioData` and `OnAudioClose`. For input, use `OnAudioInputOpen`, `AudioInputFormat`, `SendAudioInput` and `OnAudioInputClose`. |
 | Handle a dynamic channel | Register `OnDynChannel` before connecting. |
 
+Stop the local microphone in `OnAudioInputClose`. It runs once per
+active recording when the channel closes, the client shuts down or the
+connection is lost. It can call `Close`. Wait for `OnAudioInputOpen`
+before resuming capture after a reconnect. The client accepts one
+microphone channel at a time.
+
 ### Send input
 
 `SendKeyboard` clears the extended-key flag. Use `SendKeyboardExtended`

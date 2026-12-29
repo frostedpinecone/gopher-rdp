@@ -144,12 +144,12 @@
     "new": "\tgfx := c.startGraphics(ch)\n\tch.OnOpen(func() {"
   },
   {
-    "name": "Open the microphone channel without a handler",
+    "name": "Set up microphone capture when audio input is disabled",
     "file": "channels.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
-    "old": "\tcase name == \"AUDIO_INPUT\" && c.audinHandler != nil:",
-    "new": "\tcase name == \"AUDIO_INPUT\":"
+    "old": "\tcase name == \"AUDIO_INPUT\" && c.opts.AudioIn != nil:",
+    "new": "\tcase name == \"AUDIO_INPUT\":\n\t\tif c.opts.AudioIn == nil { c.opts.AudioIn = &AudioConfig{} }"
   },
   {
     "name": "Leave the camera enumerator unhandled",
@@ -292,8 +292,8 @@
     "file": "channels.go",
     "package": ".",
     "run": "^(TestStaticChannelDefinitions|TestDynamicChannelRouting|TestEchoChannel|TestMicrophoneChannelWithoutMicrophone|TestSecondAudioPlaybackChannel|TestDisplayChannelFlushesQueuedResize|TestGraphicsReset|TestConnectMonitors|TestConnectResponseRefused|TestConnectDesktopSize)$",
-    "old": "\tif c.opts.AudioIn != nil {\n\t\tc.setupAudioInput()\n\t}",
-    "new": "\tif false && c.opts.AudioIn != nil {\n\t\tc.setupAudioInput()\n\t}"
+    "old": "\t\tstoreHandler(c, &c.audinHandler, input)\n",
+    "new": ""
   },
   {
     "name": "Create no camera handler",

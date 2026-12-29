@@ -1097,6 +1097,10 @@
 - The browser releases its camera on connection loss, tab disconnection
   and capture errors. A late permission grant or frame from an earlier
   request can no longer start or feed a replacement capture.
+- Microphone recording now stops when the channel or session closes
+  and before a reconnect attempt. Late browser permission grants,
+  audio callbacks and queued recording blocks no longer carry over
+  to a replacement microphone or another channel using the same ID.
 
 ## Inherited upstream history
 

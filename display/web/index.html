@@ -524,111 +524,101 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
   // Browser captures at its native rate (e.g. 48000Hz from PipeWire/PulseAudio).
   // Go side resamples to server's format (typically 44100Hz stereo 16-bit).
   // WS message: [0x07][srcRate:u32 LE][srcCh:u16 LE][pcm S16LE interleaved...]
-  var micStream = null;
-  var micAudioCtx = null;
-  var micSource = null;
-  var micProcessor = null;
+  var microphone = null;
   var micIndicator = document.getElementById("mic-indicator");
-  var micBrowserRate = 0;
-  // Accumulation buffer for ~10ms chunks
-  var micAccumBufs = null; // array of Float32Array per channel
-  var micAccumFrames = 0;
-  var micAccumTarget = 0; // frames per ~10ms at browser rate
 
-  function startMic(channels, rate, bps, bufMs) {
+  async function startMic(bufMs) {
     stopMic();
-    navigator.mediaDevices.getUserMedia({
-      audio: {echoCancellation: true, noiseSuppression: true}
-    }).then(function(stream) {
-      micStream = stream;
-      // Use browser's native sample rate — avoids NotSupportedError
-      micAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      micBrowserRate = micAudioCtx.sampleRate;
-      if (!bufMs || bufMs <= 0) bufMs = 10;
-      micAccumTarget = Math.round(micBrowserRate * bufMs / 1000);
-      micAccumBufs = null;
-      micAccumFrames = 0;
-      micSource = micAudioCtx.createMediaStreamSource(stream);
+    // Permission and worklet loading can both finish after another
+    // recording starts. Only this request may connect its audio nodes.
+    var capture = {};
+    microphone = capture;
+    try {
+      var stream = await navigator.mediaDevices.getUserMedia({
+        audio: {echoCancellation: true, noiseSuppression: true}
+      });
+      if (microphone !== capture) {
+        stream.getTracks().forEach(function(t) { t.stop(); });
+        return;
+      }
+      capture.stream = stream;
+      stream.getTracks().forEach(function(t) {
+        t.onended = function() { if (microphone === capture) stopMic(); };
+      });
+      // Use the browser's native sample rate.
+      var ctx = new (window.AudioContext || window.webkitAudioContext)();
+      capture.ctx = ctx;
+      capture.target = Math.round(ctx.sampleRate * (bufMs || 10) / 1000);
+      capture.source = ctx.createMediaStreamSource(stream);
 
-      if (micAudioCtx.audioWorklet) {
+      if (ctx.audioWorklet) {
         var workletCode = 'class MicProcessor extends AudioWorkletProcessor{process(inputs){if(inputs[0]&&inputs[0].length>0){var out=[];for(var i=0;i<inputs[0].length;i++){out.push(new Float32Array(inputs[0][i]));}this.port.postMessage(out);}return true;}}registerProcessor("mic-processor",MicProcessor);';
-        var blob = new Blob([workletCode], {type: "application/javascript"});
-        var url = URL.createObjectURL(blob);
-        micAudioCtx.audioWorklet.addModule(url).then(function() {
-          URL.revokeObjectURL(url);
-          if (!micAudioCtx) return;
-          var workletNode = new AudioWorkletNode(micAudioCtx, "mic-processor");
-          workletNode.port.onmessage = function(e) {
-            accumulateAndSend(e.data);
+        capture.url = URL.createObjectURL(new Blob([workletCode], {type: "application/javascript"}));
+        try {
+          await ctx.audioWorklet.addModule(capture.url);
+          if (microphone !== capture) return;
+          capture.processor = new AudioWorkletNode(ctx, "mic-processor");
+          capture.processor.port.onmessage = function(e) {
+            accumulateAndSend(capture, e.data);
           };
-          micSource.connect(workletNode);
-          workletNode.connect(micAudioCtx.destination);
-          micProcessor = workletNode;
-          micIndicator.style.display = "block";
-        }).catch(function() {
-          setupScriptProcessor();
-        });
-      } else {
-        setupScriptProcessor();
+        } catch (err) {
+          if (microphone !== capture) return;
+          console.warn("[mic] using script processor:", err);
+        } finally {
+          releaseMicModule(capture);
+        }
       }
-    }).catch(function(err) {
-      console.warn("[mic] getUserMedia failed:", err);
-    });
-  }
-
-  function setupScriptProcessor() {
-    if (!micAudioCtx || !micSource) return;
-    var proc = micAudioCtx.createScriptProcessor(4096, 2, 2);
-    proc.onaudioprocess = function(e) {
-      var chans = [];
-      for (var ch = 0; ch < e.inputBuffer.numberOfChannels; ch++) {
-        chans.push(new Float32Array(e.inputBuffer.getChannelData(ch)));
+      if (!capture.processor) {
+        capture.processor = ctx.createScriptProcessor(4096, 2, 2);
+        capture.processor.onaudioprocess = function(e) {
+          var chans = [];
+          for (var ch = 0; ch < e.inputBuffer.numberOfChannels; ch++) {
+            chans.push(e.inputBuffer.getChannelData(ch));
+          }
+          accumulateAndSend(capture, chans);
+        };
       }
-      accumulateAndSend(chans);
-    };
-    micSource.connect(proc);
-    proc.connect(micAudioCtx.destination);
-    micProcessor = proc;
-    micIndicator.style.display = "block";
-  }
-
-  function accumulateAndSend(inputChannels) {
-    var srcCh = inputChannels.length;
-    var frames = inputChannels[0].length;
-    if (!micAccumBufs) {
-      micAccumBufs = [];
-      for (var c = 0; c < srcCh; c++) {
-        micAccumBufs.push(new Float32Array(micAccumTarget + 256));
-      }
-      micAccumFrames = 0;
-    }
-    // Grow if needed
-    if (micAccumFrames + frames > micAccumBufs[0].length) {
-      for (var c = 0; c < srcCh; c++) {
-        var nb = new Float32Array(micAccumFrames + frames + 256);
-        nb.set(micAccumBufs[c]);
-        micAccumBufs[c] = nb;
-      }
-    }
-    for (var c = 0; c < srcCh; c++) {
-      micAccumBufs[c].set(inputChannels[c], micAccumFrames);
-    }
-    micAccumFrames += frames;
-    while (micAccumFrames >= micAccumTarget) {
-      var sendChans = [];
-      for (var c = 0; c < srcCh; c++) {
-        sendChans.push(micAccumBufs[c].subarray(0, micAccumTarget));
-      }
-      sendMicPCM(sendChans);
-      var remain = micAccumFrames - micAccumTarget;
-      for (var c = 0; c < srcCh; c++) {
-        micAccumBufs[c].copyWithin(0, micAccumTarget, micAccumTarget + remain);
-      }
-      micAccumFrames = remain;
+      capture.source.connect(capture.processor);
+      capture.processor.connect(ctx.destination);
+      micIndicator.style.display = "block";
+    } catch (err) {
+      if (microphone !== capture) return;
+      stopMic();
+      console.warn("[mic] capture failed:", err);
     }
   }
 
-  function sendMicPCM(inputChannels) {
+  function releaseMicModule(capture) {
+    if (capture.url) {
+      URL.revokeObjectURL(capture.url);
+      capture.url = null;
+    }
+  }
+
+  // Keep at most one chunk of samples per channel. Discard queued
+  // callbacks from a processor that has already been disconnected.
+  function accumulateAndSend(capture, inputChannels) {
+    if (microphone !== capture || !inputChannels.length) return;
+    if (!capture.buffers || capture.buffers.length !== inputChannels.length) {
+      capture.buffers = inputChannels.map(function() { return new Float32Array(capture.target); });
+      capture.frames = 0;
+    }
+    var off = 0, frames = inputChannels[0].length;
+    while (off < frames) {
+      var n = Math.min(frames - off, capture.target - capture.frames);
+      for (var ch = 0; ch < inputChannels.length; ch++) {
+        capture.buffers[ch].set(inputChannels[ch].subarray(off, off + n), capture.frames);
+      }
+      off += n;
+      capture.frames += n;
+      if (capture.frames === capture.target) {
+        sendMicPCM(capture.buffers, capture.ctx.sampleRate);
+        capture.frames = 0;
+      }
+    }
+  }
+
+  function sendMicPCM(inputChannels, rate) {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     var srcCh = inputChannels.length;
     var frames = inputChannels[0].length;
@@ -637,7 +627,7 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
     var buf = new Uint8Array(headerSize + pcmBytes);
     var dv = new DataView(buf.buffer);
     buf[0] = 0x07;
-    dv.setUint32(1, micBrowserRate, true);
+    dv.setUint32(1, rate, true);
     dv.setUint16(5, srcCh, true);
     var off = headerSize;
     for (var i = 0; i < frames; i++) {
@@ -653,20 +643,19 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
   }
 
   function stopMic() {
-    if (micProcessor) {
-      micProcessor.disconnect();
-      if (micProcessor.port) micProcessor.port.close();
-      micProcessor = null;
-    }
-    if (micSource) { micSource.disconnect(); micSource = null; }
-    if (micStream) {
-      micStream.getTracks().forEach(function(t) { t.stop(); });
-      micStream = null;
-    }
-    if (micAudioCtx) { micAudioCtx.close(); micAudioCtx = null; }
-    micAccumBufs = null;
-    micAccumFrames = 0;
+    var capture = microphone;
+    microphone = null;
     if (micIndicator) micIndicator.style.display = "none";
+    if (!capture) return;
+    if (capture.stream) capture.stream.getTracks().forEach(function(t) { t.stop(); });
+    releaseMicModule(capture);
+    if (capture.processor) {
+      capture.processor.disconnect();
+      if (capture.processor.port) capture.processor.port.close();
+      else capture.processor.onaudioprocess = null;
+    }
+    if (capture.source) capture.source.disconnect();
+    if (capture.ctx) capture.ctx.close().catch(function() {});
   }
 
   // --- Camera capture (RDPECAM) ---
@@ -1009,9 +998,13 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
     ws.send(logBuf);
   };
 
-  ws.onclose = function() {
+  function stopCapture() {
     stopMic();
     stopCamera();
+  }
+
+  ws.onclose = function() {
+    stopCapture();
     if (!ended) showDialog({title: "Disconnected", text: closeReason, mark: "ended"});
     ended = true;
   };
@@ -1024,15 +1017,13 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
       var end = buf.length > 1 ? JSON.parse(new TextDecoder().decode(buf.subarray(1))) : {};
       showDialog({title: end.title || "Disconnected", text: end.reason || "The session ended.", detail: end.detail,
         mark: end.byUser ? "closed" : "ended", canRetry: end.retry});
+      stopCapture();
       if (end.retry) {
         away = true;
         retryButton.disabled = false; // also when a retry failed at once
-        stopMic();
-        stopCamera();
         return;
       }
       ended = true;
-      stopCamera();
       ws.close();
       return;
     }
@@ -1066,7 +1057,7 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
       // [0x0E][0] once the client is connected
       away = buf[1] !== 0;
       if (buf[1] === 1) {
-        stopCamera();
+        stopCapture();
         reconnectStarted();
       } else if (buf[1] === 2) {
         reconnectAttempt(JSON.parse(new TextDecoder().decode(buf.subarray(2))));
@@ -1235,7 +1226,7 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
       if (micCh === 0 && micRate === 0 && micBps === 0) {
         stopMic();
       } else {
-        startMic(micCh, micRate, micBps, bufMs);
+        startMic(bufMs);
       }
     } else if (msgType === 0x0B) {
       // Camera control: [0x0B][subtype][params...]

@@ -156,8 +156,8 @@
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageRetryKeys$/^scancode$",
-    "old": "        stopMic();\n        stopCamera();",
-    "new": "        stopCamera();"
+    "old": "      stopCapture();\n      if (end.retry) {",
+    "new": "      stopCamera();\n      if (end.retry) {"
   },
   {
     "name": "Keep running with -exit-on-disconnect",

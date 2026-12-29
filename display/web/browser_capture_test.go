@@ -69,6 +69,135 @@ func checkCapture(t *testing.T, script string) {
 	}
 }
 
+// microphoneDevices holds worklet loads and sample delivery until the
+// test chooses to finish them, even after the socket has closed.
+const microphoneDevices = `
+	const start = () => receive([7,1,0,128,187,0,0,16,0,10,0]), stop = () => receive([7,0,0,0,0,0,0,0,0,0,0]);
+	const active = () => getComputedStyle(document.getElementById("mic-indicator")).display !== "none";
+	const contexts = [], modules = new Set(), samples = new Float32Array(480).fill(0.5);
+	const packets = () => sent.filter(m => m[0] === 7);
+	const node = () => ({connect() {}, disconnect() { this.detached = true; }});
+	let worklet = false;
+	URL.createObjectURL = blob => { modules.add(blob); return blob; };
+	URL.revokeObjectURL = url => modules.delete(url);
+	window.AudioContext = class {
+		constructor() {
+			this.sampleRate = 48000;
+			this.processors = [];
+			contexts.push(this);
+			if (worklet) this.audioWorklet = {addModule: () => new Promise((ok, fail) => {
+				this.loaded = ok;
+				this.failed = fail;
+			})};
+		}
+		createMediaStreamSource() { this.source = node(); return this.source; }
+		createScriptProcessor() { const n = node(); this.processors.push(n); return n; }
+		async close() { this.closed = true; }
+	};
+	window.AudioWorkletNode = class {
+		constructor(ctx) {
+			const n = node();
+			n.port = {close() { this.closed = true; }};
+			ctx.processors.push(n);
+			return n;
+		}
+	};
+	function scriptSample(proc, data = samples) {
+		proc({inputBuffer: {numberOfChannels: 1, getChannelData: () => data}});
+	}
+	function released(i) {
+		const ctx = contexts[i];
+		check(requests[i].track.stops === 1 && ctx.closed && ctx.source.detached &&
+			ctx.processors.every(p => p.detached && (!p.port || p.port.closed)), "microphone still in use");
+	}
+`
+
+// TestPageMicrophone exercises both browser audio paths. Chromium used to
+// report "late microphone started" and "old samples sent on replacement".
+func TestPageMicrophone(t *testing.T) {
+	for _, tc := range []struct{ name, script string }{
+		{"late permission", `
+			start(); stop(); await grant(0);
+			check(requests[0].opts.audio && requests[0].track.stops === 1 && !active() &&
+				!contexts.length, "late microphone started");
+		`},
+		{"socket close", `
+			start(); await hangUp(); await grant(0);
+			check(requests[0].track.stops === 1 && !active(), "late microphone survived socket close");
+		`},
+		{"replacement", `
+			start(); start(); await grant(1); await grant(0);
+			check(active() && contexts.length === 1 && requests[0].track.stops === 1 &&
+				!requests[1].track.stops, "old permission replaced the microphone");
+			stop(); check(requests[1].track.stops === 1 && !active(), "replacement leaked");
+		`},
+		{"connection loss", `
+			start(); await grant(0);
+			check(active(), "microphone did not start");
+			receive([14,1]); released(0);
+			check(!active(), "indicator lit after connection loss");
+		`},
+		{"track ended", `
+			start(); await grant(0);
+			check(active(), "microphone did not start");
+			requests[0].track.onended?.();
+			released(0);
+			check(!active(), "indicator lit after track ended");
+		`},
+		{"script samples", `
+			start(); await grant(0);
+			const old = contexts[0].processors[0].onaudioprocess;
+			scriptSample(old, samples.subarray(0, 1));
+			check(active() && !packets().length, "partial sample sent");
+			scriptSample(old, new Float32Array(960));
+			check(packets().length === 2 && packets()[0].length === 967 &&
+				packets()[0][7] === 255 && packets()[0][8] === 63 && packets()[1][7] === 0, "chunking failed");
+			start(); await grant(1); released(0);
+			scriptSample(old);
+			check(packets().length === 2, "old samples sent on replacement");
+			scriptSample(contexts[1].processors[0].onaudioprocess);
+			check(packets().length === 3 && packets()[2][7] === 255, "replacement sample missing");
+			stop(); stop(); released(1);
+		`},
+		{"late worklet", `
+			worklet = true;
+			start(); await grant(0);
+			check(modules.size === 1 && !active(), "worklet is not pending");
+			start(); await grant(1); released(0);
+			contexts[0].loaded(); await settle();
+			check(!active() && !contexts[1].processors.length && modules.size === 1, "old worklet started");
+			contexts[1].loaded(); await settle();
+			const old = contexts[1].processors[0].port.onmessage;
+			old({data: [samples]});
+			check(active() && packets().length === 1 && !modules.size, "worklet did not start");
+			stop(); released(1);
+			start(); await grant(2);
+			old({data: [samples]});
+			check(packets().length === 1, "old worklet sent samples");
+			await hangUp(); released(2);
+			check(!modules.size, "worklet URL retained on close");
+		`},
+		{"worklet fallback", `
+			worklet = true;
+			start(); await grant(0);
+			start(); await grant(1); released(0);
+			contexts[0].failed(Error("obsolete")); await settle();
+			check(!active() && !contexts[1].processors.length, "old worklet started fallback");
+			contexts[1].failed(Error("unsupported")); await settle();
+			scriptSample(contexts[1].processors[0].onaudioprocess);
+			check(active() && packets().length === 1 && !modules.size, "fallback failed");
+			await hangUp(); released(1);
+		`},
+		{"setup failure", `
+			window.AudioContext.prototype.createScriptProcessor = () => { throw Error("unavailable"); };
+			start(); await grant(0); released(0);
+			check(!active(), "indicator lit after setup failure");
+		`},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkCapture(t, microphoneDevices+tc.script) })
+	}
+}
+
 // cameraDevices keeps frame delivery and encoder errors under test control.
 const cameraDevices = `
 	const start = () => receive([11,1,64,1,240,0,30,0]), stop = () => receive([11,2]);

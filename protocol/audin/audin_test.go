@@ -5,8 +5,10 @@ import (
 	"encoding/binary"
 	"log/slog"
 	"math"
+	"runtime"
 	"testing"
 	"testing/synctest"
+	"time"
 )
 
 // buildPCMFormat creates a PCM AUDIO_FORMAT for testing.
@@ -511,6 +513,53 @@ func TestCaptureBlocks(t *testing.T) {
 	}
 	if len(sent) != 6 || !bytes.Equal(sent[5], []byte{MsgData, 0, 0, 0, 0, 0, 0, 0}) {
 		t.Fatalf("stale PCM or step index after format change: %x", sent)
+	}
+}
+
+// TestStopDuringSend holds the first of two encoded blocks in the
+// transport. Stop used to let the second block through as well.
+func TestStopDuringSend(t *testing.T) {
+	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
+	h.ProcessPDU(buildFormatsPDU([]AudioFormat{{
+		Tag: WaveFormatIMAADPCM, Channels: 1, SamplesPerSec: 8000,
+		BlockAlign: 5, BitsPerSample: 4, ExtraData: []byte{3, 0},
+	}}))
+	h.ProcessPDU(buildOpenPDU(3, 0))
+	if !h.Recording() {
+		t.Fatal("IMA format did not open")
+	}
+	var messages []byte
+	blocked, release := make(chan struct{}), make(chan struct{})
+	h.SetSendFn(func(data []byte) error {
+		messages = append(messages, data[0])
+		if len(messages) == 2 && data[0] == MsgData {
+			close(blocked)
+			<-release
+		}
+		return nil
+	})
+	sent := make(chan error, 1)
+	go func() { sent <- h.SendAudioData(make([]byte, 12)) }()
+	select {
+	case err := <-sent:
+		t.Fatalf("first block never reached the transport: %v", err)
+	case <-blocked:
+	}
+	stopped := make(chan struct{})
+	h.OnClose(func() { close(stopped) })
+	go h.Stop()
+	deadline := time.Now().Add(2 * time.Second)
+	for h.Recording() && time.Now().Before(deadline) {
+		runtime.Gosched()
+	}
+	if h.Recording() {
+		close(release)
+		t.Fatal("recording stayed active during the blocked write")
+	}
+	close(release)
+	<-stopped
+	if err := <-sent; err != nil || !bytes.Equal(messages, []byte{MsgDataIncoming, MsgData}) {
+		t.Fatalf("messages across stop: %x, err %v", messages, err)
 	}
 }
 

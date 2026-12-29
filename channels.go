@@ -102,10 +102,7 @@ func (c *Client) setupChannels() {
 	if c.opts.Clipboard {
 		c.setupClipboard()
 	}
-	// The rdpsnd handler is created when AUDIO_PLAYBACK_DVC opens.
-	if c.opts.AudioIn != nil {
-		c.setupAudioInput()
-	}
+	// Audio handlers are created when their dynamic channels open.
 	if c.opts.Camera {
 		storeHandler(c, &c.rdpecamHandler, rdpecam.NewHandler(c.opts.Logger.With("component", "RDPECAM"), "gopher-rdp Camera"))
 	}
@@ -139,7 +136,7 @@ func (c *Client) openDynamicChannel(name string, ch *dvc.DynChannel) {
 		c.openGraphicsChannel(ch)
 	case name == "AUDIO_PLAYBACK_DVC":
 		c.openAudioPlayback(ch)
-	case name == "AUDIO_INPUT" && c.audinHandler != nil:
+	case name == "AUDIO_INPUT" && c.opts.AudioIn != nil:
 		c.openAudioInput(ch)
 	case name == rdpecam.EnumChannelName && c.rdpecamHandler != nil:
 		c.openCameraEnumerator(ch)
@@ -411,29 +408,45 @@ func (c *Client) openAudioPlayback(ch *dvc.DynChannel) {
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "audio playback DVC opened", slog.Int("id", int(playbackID)))
 }
 
-// openAudioInput connects the microphone handler (MS-RDPEAI) to its
-// channel.
+// openAudioInput gives one accepted channel exclusive use of the
+// microphone. A reused ID must not inherit samples or negotiated formats.
 func (c *Client) openAudioInput(ch *dvc.DynChannel) {
-	audinID := ch.ID
-	c.audinHandler.SetSendFn(func(data []byte) error {
-		if c.dvc == nil {
-			return nil
-		}
-		return c.dvc.SendData(audinID, data)
+	if c.audinHandler != nil {
+		ch.Reject()
+		return
+	}
+	mgr := c.dvc
+	input := audin.NewHandler(func(data []byte) error {
+		return mgr.SendOn(ch, data)
+	}, c.opts.Logger.With("component", "AUDIN"))
+	input.SetFormatFilter(audin.FormatFilter{
+		Stereo:  c.opts.AudioIn.Stereo,
+		MinRate: c.opts.AudioIn.MinRate,
+		PCMOnly: c.opts.AudioIn.PCMOnly,
 	})
-	ch.SetHandler(func(data []byte) {
-		if c.audinHandler == nil {
-			return
+	input.OnOpen(func(f audin.AudioFormat) {
+		c.startSilenceFill(input, f)
+		if fn := loadCallback(c, &c.onAudioInputOpen); fn != nil {
+			fn(f)
 		}
-		c.audinHandler.ProcessPDU(data)
+	})
+	input.OnClose(func() {
+		c.silenceMu.Lock()
+		c.stopSilenceFillLocked()
+		c.silenceMu.Unlock()
+		if fn := loadCallback(c, &c.onAudioInputClose); fn != nil {
+			fn()
+		}
+	})
+	ch.SetHandler(input.ProcessPDU)
+	ch.OnOpen(func() {
+		storeHandler(c, &c.audinHandler, input)
+		c.log.LogAttrs(context.Background(), slog.LevelInfo, "audio input DVC opened", slog.Int("id", int(ch.ID)))
 	})
 	ch.OnClose(func() {
-		if c.audinHandler == nil {
-			return
-		}
-		c.audinHandler.Stop()
+		input.Stop()
+		storeHandler(c, &c.audinHandler, nil)
 	})
-	c.log.LogAttrs(context.Background(), slog.LevelInfo, "audio input DVC opened", slog.Int("id", int(audinID)))
 }
 
 // openCameraEnumerator connects the webcam enumeration channel
@@ -548,52 +561,24 @@ func (c *Client) setupClipboard() {
 	})
 }
 
-// setupAudioInput creates the microphone handler. Its send function is
-// replaced when AUDIO_INPUT opens; until real samples flow, silence
-// keeps the channel alive.
-func (c *Client) setupAudioInput() {
-	storeHandler(c, &c.audinHandler, audin.NewHandler(func([]byte) error {
-		return nil // replaced by DVC send in openAudioInput
-	}, c.opts.Logger.With("component", "AUDIN")))
-	c.audinHandler.SetFormatFilter(audin.FormatFilter{
-		Stereo:  c.opts.AudioIn.Stereo,
-		MinRate: c.opts.AudioIn.MinRate,
-		PCMOnly: c.opts.AudioIn.PCMOnly,
-	})
-	c.audinHandler.OnOpen(func(f audin.AudioFormat) {
-		c.startSilenceFill(f)
-		if fn := loadCallback(c, &c.onAudioInputOpen); fn != nil {
-			fn(f)
-		}
-	})
-	c.audinHandler.OnClose(func() {
-		c.silenceMu.Lock()
-		c.stopSilenceFillLocked()
-		c.silenceMu.Unlock()
-		if fn := loadCallback(c, &c.onAudioInputClose); fn != nil {
-			fn()
-		}
-	})
-}
-
 // startSilenceFill sends 10 ms of silence every 10 ms to keep
 // AUDIO_INPUT alive while no real microphone data flows, for example
 // while a browser permission prompt is pending.
-func (c *Client) startSilenceFill(f audin.AudioFormat) {
+func (c *Client) startSilenceFill(handler *audin.Handler, f audin.AudioFormat) {
 	c.silenceMu.Lock()
 	c.stopSilenceFillLocked()
-	stop := make(chan struct{})
-	c.silenceStop = stop
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	c.silenceStop, c.silenceDone = stop, stopped
 	c.silenceMu.Unlock()
 
 	bytesPerFrame := int(f.Channels) * int(f.BitsPerSample) / 8
 	framesPerTick := int(f.SamplesPerSec) / 100 // 10ms
 	silent := make([]byte, framesPerTick*bytesPerFrame)
-	handler := c.audinHandler
 	c.closeMu.Lock()
 	done := c.done
 	c.closeMu.Unlock()
 	go func() {
+		defer close(stopped)
 		ticker := time.NewTicker(10 * time.Millisecond)
 		defer ticker.Stop()
 		for {

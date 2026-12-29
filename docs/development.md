@@ -148,9 +148,10 @@ with a test server that records what the page sends over its WebSocket.
 They check the keys and mouse buttons the page releases, the pointer
 messages of a drag, and that the back and forward buttons reach the
 session without taking the browser back, and what the page draws from
-H.264 pictures. The [camera tests](../display/web/browser_capture_test.go)
-use synthetic tracks to check late permission grants, encoder failures,
-disconnects and both video element fallbacks.
+H.264 pictures. The [capture tests](../display/web/browser_capture_test.go)
+use synthetic tracks to check late permission grants, worklet loads,
+queued microphone samples, encoder failures, disconnects and both
+video element fallbacks.
 
 The recipe takes Chromium from `GOPHER_RDP_BROWSER` or `PATH`, and
 each run gets a private profile and home. A plain `go test` skips
@@ -831,7 +832,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   check the static channels the client requests and which handler takes
   each dynamic channel. [The tests](../client_channels_test.go) run
   `mcsConnect` against a scripted Connect Response and open channels
-  with real Create Requests. The [resize tests](../client_resize_test.go)
+  with real Create Requests. The [microphone tests](../client_audio_test.go)
+  check channel reuse and recording shutdown during reconnect and close.
+  The [resize tests](../client_resize_test.go)
   request another layout during reactivation and graphics reset, then
   compare Confirm Active and `OnResize` with the framebuffer. A simulated
   clock checks that only the current connection's timer can trigger a
