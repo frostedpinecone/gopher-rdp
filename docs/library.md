@@ -61,6 +61,14 @@ other systems silence alone ends the connection. A
 a negative one and one under two nanoseconds, whose half, the
 keep-alive interval, would be zero.
 
+After setup, each outgoing packet has a 30-second write deadline,
+even with the heartbeat off or while frames keep arriving. A large
+channel message gets a fresh deadline for each chunk. A timeout,
+short write or other write failure ends that connection and follows
+the usual [reconnection policy](#when-recovery-stops). The client never
+resends part of a packet. Calling `Close` from another goroutine
+interrupts an active write without waiting for its deadline.
+
 ### Monitor layouts
 
 `Options.Monitors` accepts up to `rdp.MaxMonitors` (16) entries. Mark

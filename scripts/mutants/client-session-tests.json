@@ -20,8 +20,8 @@
     "file": "reconnect.go",
     "package": ".",
     "run": "^TestServerEndsSession$/^active$/^disconnect$",
-    "old": "c.endSession(err)\n\tc.closeMu.Unlock()\n\tc.closeTransport()",
-    "new": "c.endSession(nil)\n\tc.closeMu.Unlock()\n\tc.closeTransport()"
+    "old": "c.endSession(err)\n\tc.closeMu.Unlock()\n\tif failedWrite != nil {",
+    "new": "c.endSession(nil)\n\tc.closeMu.Unlock()\n\tif failedWrite != nil {"
   },
   {
     "name": "Use the connection channel as the final signal",
@@ -68,8 +68,32 @@
     "file": "reconnect.go",
     "package": ".",
     "run": "^TestSessionSecondDrop$/^handoff$",
-    "old": "func (c *Client) handleDisconnect(err error) {\n\tc.closeMu.Lock()\n\tif c.closed || c.reconnecting {",
-    "new": "func (c *Client) handleDisconnect(err error) {\n\tc.closeMu.Lock()\n\tif c.closed || c.reconnecting || c.announced != nil {"
+    "old": "if c.closed || c.reconnecting || failedWrite != nil && failedWrite != c.done {",
+    "new": "if c.closed || c.reconnecting || failedWrite != nil && failedWrite != c.done || c.announced != nil {"
+  },
+  {
+    "name": "End a replacement connection on a late write error",
+    "file": "reconnect.go",
+    "package": ".",
+    "run": "^TestSessionWriteRecovery$",
+    "old": " || failedWrite != nil && failedWrite != c.done",
+    "new": ""
+  },
+  {
+    "name": "Let a stalled packet hold the writer for another minute",
+    "file": "session_conn.go",
+    "package": ".",
+    "run": "^TestSessionWriteDeadline$",
+    "old": "sessionWriteLimit = 30 * time.Second",
+    "new": "sessionWriteLimit = 90 * time.Second"
+  },
+  {
+    "name": "Leave the packet deadline armed after success",
+    "file": "session_conn.go",
+    "package": ".",
+    "run": "^TestSessionWriteProgress$",
+    "old": "s.SetWriteDeadline(time.Time{})",
+    "new": "s.SetWriteDeadline(time.Now().Add(sessionWriteLimit))"
   },
   {
     "name": "Announce a connection already lost",

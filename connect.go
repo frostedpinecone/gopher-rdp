@@ -72,10 +72,6 @@ func (c *Client) connect() error {
 	if err := c.joinSession(); err != nil {
 		return err
 	}
-	// The session outlives the setup deadline.
-	if err := c.conn.SetDeadline(time.Time{}); err != nil {
-		return fmt.Errorf("%w: %w", ErrConnectionFailed, err)
-	}
 	return c.startSession()
 }
 
@@ -280,8 +276,24 @@ func (c *Client) joinSession() error {
 	return nil
 }
 
+// startSessionIO switches from the overall setup deadline to individual
+// write deadlines. Wait for any channel write started during setup before
+// removing its deadline. The session reader has not started yet.
+func (c *Client) startSessionIO() error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if err := c.conn.SetDeadline(time.Time{}); err != nil {
+		return err
+	}
+	c.tpktConn.SetTCPConn(&sessionConn{Conn: c.tpktConn.GetTCPConn(), client: c, done: c.Done()})
+	return nil
+}
+
 // startSession starts the receive loop and, when enabled, the heartbeat.
 func (c *Client) startSession() error {
+	if err := c.startSessionIO(); err != nil {
+		return fmt.Errorf("%w: %w", ErrConnectionFailed, err)
+	}
 	c.closeMu.Lock()
 	if c.closed {
 		c.closeMu.Unlock()

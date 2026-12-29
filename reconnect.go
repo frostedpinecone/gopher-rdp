@@ -277,8 +277,15 @@ func (c *Client) resizeViaReconnect() {
 // heartbeat timeout), it starts a reconnect loop; otherwise it calls the
 // onDisconnect callback.
 func (c *Client) handleDisconnect(err error) {
+	c.disconnect(err, nil)
+}
+
+// disconnect claims a loss once. A failed write can be reported after
+// the reader already lost the connection and even after its replacement
+// started. Only the writer's own connection can be ended by that failure.
+func (c *Client) disconnect(err error, failedWrite <-chan struct{}) {
 	c.closeMu.Lock()
-	if c.closed || c.reconnecting {
+	if c.closed || c.reconnecting || failedWrite != nil && failedWrite != c.done {
 		c.closeMu.Unlock()
 		return
 	}
@@ -303,10 +310,15 @@ func (c *Client) handleDisconnect(err error) {
 
 	c.endSession(err)
 	c.closeMu.Unlock()
-	c.closeTransport()
-	// Only the heartbeat runs outside the reader. Interrupt its
-	// socket before waiting for any pending dispatch to finish.
-	if errors.Is(err, ErrHeartbeatTimeout) {
+	if failedWrite != nil {
+		// The stream can contain half a packet. Do not write a TLS alert.
+		c.logCloseError(c.conn.Close())
+	} else {
+		c.closeTransport()
+	}
+	// A loss detected outside the reader must interrupt its socket and
+	// queue waits before joining any dispatch in progress.
+	if failedWrite != nil || errors.Is(err, ErrHeartbeatTimeout) {
 		c.waitForReceiver()
 	}
 	if c.announced != nil {

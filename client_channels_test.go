@@ -872,9 +872,10 @@ func (c *ackFailConn) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-// failFrameAck runs the receive loop over a quiet pipe. Only the frame
-// acknowledgement fails. The peer stays open until the caller returns.
-func failFrameAck(t *testing.T, c *Client) error {
+// failFrameAck fails only the frame acknowledgement. A failure at the
+// channel, before the transport, exercises the graphics writer's own
+// error callback even when socket errors also trigger recovery.
+func failFrameAck(t *testing.T, c *Client, atChannel bool) error {
 	t.Helper()
 	local, peer := net.Pipe()
 	t.Cleanup(func() { _ = peer.Close() })
@@ -883,6 +884,13 @@ func failFrameAck(t *testing.T, c *Client) error {
 	c.userChannelID, c.ioChannelID = 1006, 1003
 	c.channelMap = map[uint16]string{1004: "drdynvc"}
 	c.setupChannels()
+	if atChannel {
+		c.dvc = dvc.NewHandler(func(data []byte) error {
+			_, err := conn.Write(data)
+			return err
+		}, discardLogger, vcChunkSize)
+		c.dvc.OnChannel(c.openDynamicChannel)
+	}
 	if err := c.startSession(); err != nil {
 		t.Fatal(err)
 	}
@@ -908,20 +916,24 @@ func failFrameAck(t *testing.T, c *Client) error {
 // TestGraphicsAckFailure checks that a failed asynchronous write
 // interrupts the read and reports its cause once.
 func TestGraphicsAckFailure(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		c, err := NewClient(&Options{Host: "example.invalid", Logger: discardLogger})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer c.Close()
-		var reported []error
-		c.OnDisconnect(func(err error) { reported = append(reported, err) })
-		errWrite := failFrameAck(t, c)
-		if len(reported) != 1 || !errors.Is(reported[0], errWrite) || !errors.Is(c.DisconnectCause(), errWrite) {
-			t.Fatalf("disconnects %v, cause %v, want the frame write error", reported, c.DisconnectCause())
-		}
-		checkSessionSignals(t, c, c.SessionDone(), true, true)
-	})
+	for _, layer := range []string{"transport", "channel"} {
+		t.Run(layer, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, err := NewClient(&Options{Host: "example.invalid", Logger: discardLogger})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer c.Close()
+				var reported []error
+				c.OnDisconnect(func(err error) { reported = append(reported, err) })
+				errWrite := failFrameAck(t, c, layer == "channel")
+				if len(reported) != 1 || !errors.Is(reported[0], errWrite) || !errors.Is(c.DisconnectCause(), errWrite) {
+					t.Fatalf("disconnects %v, cause %v, want the frame write error", reported, c.DisconnectCause())
+				}
+				checkSessionSignals(t, c, c.SessionDone(), true, true)
+			})
+		})
+	}
 }
 
 // TestGraphicsAckReconnect gets a new picture after the write failure,
@@ -941,7 +953,7 @@ func TestGraphicsAckReconnect(t *testing.T) {
 		c.OnReconnectAttempt(func(a ReconnectAttempt) { attempts = append(attempts, a.Err) })
 		c.OnReconnected(func() { checkSessionSignals(t, c, c.SessionDone(), false, false) })
 		c.OnBitmap(func(u *BitmapUpdate) { pixels = append(pixels, u.Data[0]) })
-		errWrite := failFrameAck(t, c)
+		errWrite := failFrameAck(t, c, true)
 		if len(attempts) != 1 || !errors.Is(attempts[0], errWrite) {
 			t.Fatalf("retries %v, want the frame write error", attempts)
 		}

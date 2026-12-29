@@ -3,9 +3,11 @@ package rdp
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -53,7 +55,7 @@ func TestDeviceAnswerAfterReconnect(t *testing.T) {
 // The reader waits for room only after a frame passed a full queue. During
 // backoff the worker can finish before the handler gets its Close.
 func TestDriveQueueShutdown(t *testing.T) {
-	for _, mode := range []string{"close", "retry", "backoff"} {
+	for _, mode := range []string{"close", "retry", "backoff", "write"} {
 		for _, limit := range []string{"requests", "bytes"} {
 			t.Run(mode+"/"+limit, func(t *testing.T) {
 				dir := t.TempDir()
@@ -92,7 +94,7 @@ func checkDriveShutdown(t *testing.T, dir, mode, limit string) {
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
 	defer c.Close()
-	if err := peer.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+	if err := peer.SetDeadline(time.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	c.conn, c.tpktConn = conn, tpkt.NewConn(conn, discardLogger)
@@ -110,11 +112,18 @@ func checkDriveShutdown(t *testing.T, dir, mode, limit string) {
 	if !drawn || started.Load() != 1 {
 		t.Fatalf("before loss, drawn %t and started %d, want true and 1", drawn, started.Load())
 	}
-	if mode == "close" {
+	switch mode {
+	case "close":
 		if err := c.Close(); err != nil {
 			t.Fatal(err)
 		}
-	} else {
+	case "write":
+		// The reader is waiting for queue space, not in a socket read.
+		// A write timeout must still initiate recovery.
+		if err := c.SendKeyboard(1, true); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("key write returned %v, want a timeout", err)
+		}
+	default:
 		c.handleDisconnect(ErrHeartbeatTimeout)
 	}
 	if mode == "backoff" {

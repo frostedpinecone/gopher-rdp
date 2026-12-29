@@ -212,16 +212,16 @@
     "file": "reconnect.go",
     "package": ".",
     "run": "^TestHeartbeatTerminalCleanup$",
-    "old": "if errors.Is(err, ErrHeartbeatTimeout) {",
-    "new": "if false && errors.Is(err, ErrHeartbeatTimeout) {"
+    "old": "if failedWrite != nil || errors.Is(err, ErrHeartbeatTimeout) {",
+    "new": "if failedWrite != nil || false && errors.Is(err, ErrHeartbeatTimeout) {"
   },
   {
     "name": "Leave the active connection open after a server disconnect",
     "file": "reconnect.go",
     "package": ".",
     "run": "^TestServerEndsSession$/^active$/^disconnect$",
-    "old": "c.endSession(err)\n\tc.closeMu.Unlock()\n\tc.closeTransport()",
-    "new": "c.endSession(err)\n\tc.closeMu.Unlock()"
+    "old": "\t} else {\n\t\tc.closeTransport()\n\t}",
+    "new": "\t}"
   },
   {
     "name": "Retry a saved layout the replacement server cannot accept",
