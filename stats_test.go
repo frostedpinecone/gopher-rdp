@@ -208,7 +208,7 @@ func TestStatsReceived(t *testing.T) {
 	conn.input.Reset(input)
 	c.receiveLoop()
 	// The next read counts what no handler did.
-	if _, _, _, err := c.readPacket(); err == nil {
+	if _, _, _, err := c.readPacket(c.Done()); err == nil {
 		t.Fatal("packets are left")
 	}
 	got := c.Stats()
@@ -339,7 +339,7 @@ func TestStatsAllocations(t *testing.T) {
 	ch := &dvc.DynChannel{Name: egfx.ChannelName}
 	c.TimeShownFrames(true)
 	allocations := testing.AllocsPerRun(100, func() {
-		if _, _, _, err := c.readPacket(); err != nil {
+		if _, _, _, err := c.readPacket(c.Done()); err != nil {
 			t.Fatal(err)
 		}
 		c.stats.beginFrame()

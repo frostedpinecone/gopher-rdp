@@ -296,10 +296,9 @@ func (c *Client) disconnect(err error, failedWrite <-chan struct{}) {
 		c.closeDone()
 		conn := c.conn
 		c.closeMu.Unlock()
-		// Nothing the lost connection sends reaches the viewer after the
-		// loss: closing its socket ends the reader's next read. The TLS
-		// layer closes in resetForReconnect, without waiting to write to
-		// a server that stopped answering.
+		// Interrupt the blocked read. Both readers discard packets still
+		// buffered in TLS. A callback already running can finish before
+		// resetForReconnect replaces the connection.
 		if conn != nil {
 			c.logCloseError(conn.Close())
 		}

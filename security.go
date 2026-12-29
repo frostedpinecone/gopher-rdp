@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log/slog"
-	"time"
 
 	"github.com/frostedpinecone/gopher-rdp/protocol/mcs"
 	"github.com/frostedpinecone/gopher-rdp/protocol/sec"
@@ -151,17 +150,17 @@ func (c *Client) sendClientInfo() error {
 // readDecryptedPDU reads an MCS Send Data Indication and, if Standard RDP
 // Security is active, strips the security header and decrypts the payload.
 func (c *Client) readDecryptedPDU() (channelID uint16, payload []byte, err error) {
+	// Setup and recovery also read here, before startSession assigns
+	// readerDone. Use the lifetime of the attempt making these reads.
+	done := c.Done()
 	// Loop to handle fast-path packets that arrive interleaved with slow-path.
 	// Fast-path updates are dispatched inline; the loop continues until a
 	// slow-path PDU arrives (MS-RDPBCGR 3.2.5.1).
 	for {
-		pktType, actionByte, data, err := c.readPacket()
+		pktType, actionByte, data, err := c.readPacket(done)
 		if err != nil {
 			return 0, nil, fmt.Errorf("reading packet: %w", err)
 		}
-		// Reactivation reads here, not in receiveLoop: its packets count
-		// for the heartbeat too.
-		c.lastReceived.Store(time.Now().UnixNano())
 
 		if pktType == tpkt.PacketFastPath {
 			// Dispatch fast-path update inline (same as receiveLoop)

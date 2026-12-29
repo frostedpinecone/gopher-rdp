@@ -98,12 +98,14 @@ the dial and closes the raw socket to interrupt I/O. Setup can then
 finish releasing handlers without racing their construction.
 
 The [client](../reconnect.go) closes `Done()` on each loss and closes the
-lost connection's socket before announcing it; its reader dispatches
-nothing read after that. Recovery waits
-for the old reader and heartbeat tasks to stop before replacing the
-connection. The new reader can report another loss immediately, even
-while the application handles the previous recovery. `SessionDone()`
-stays open until final shutdown, including logoff and local close.
+lost connection's socket before announcing it. The receive loop and
+[reactivation](../activation.go) both check the connection's lifetime
+after each packet read. They discard packets buffered across shutdown.
+Recovery waits for the old reader and heartbeat tasks to stop before
+replacing the connection. The new reader can report another loss
+immediately, even while the application handles the previous recovery.
+`SessionDone()` stays open until final shutdown, including logoff and
+local close.
 The [library guide](library.md#connection-and-session-lifetime) describes
 the order of signals and callbacks.
 

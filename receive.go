@@ -25,18 +25,11 @@ func (c *Client) receiveLoop() {
 	}()
 	done := c.readerDone
 	for {
-		pktType, actionByte, data, err := c.readPacket()
+		pktType, actionByte, data, err := c.readPacket(done)
 		if err != nil {
 			c.handleDisconnect(err)
 			return
 		}
-		// A packet read as the connection was lost is not dispatched.
-		select {
-		case <-done:
-			return
-		default:
-		}
-		c.lastReceived.Store(time.Now().UnixNano())
 
 		switch pktType {
 		case tpkt.PacketTPKT:

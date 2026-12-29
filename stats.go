@@ -3,6 +3,7 @@ package rdp
 import (
 	"math"
 	"math/bits"
+	"net"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -180,10 +181,10 @@ func (s *sessionStats) count(to *atomic.Uint64) {
 	s.size = 0
 }
 
-// readPacket reads the next packet of the session, and notes its size and
-// arrival. A slow-path packet counts as such unless its handler says what
-// it carried.
-func (c *Client) readPacket() (tpkt.PacketType, byte, []byte, error) {
+// readPacket records a packet's size and arrival. Only packets read
+// before the attempt ends reach a handler and refresh the heartbeat.
+// Slow-path packets count as such unless a handler says what they carried.
+func (c *Client) readPacket(done <-chan struct{}) (tpkt.PacketType, byte, []byte, error) {
 	s := &c.stats
 	s.count(&s.slowPath)
 	kind, action, data, err := c.tpktConn.ReadPacket()
@@ -199,6 +200,12 @@ func (c *Client) readPacket() (tpkt.PacketType, byte, []byte, error) {
 	if kind == tpkt.PacketFastPath {
 		s.count(&s.fastPath)
 	}
+	select {
+	case <-done:
+		return kind, action, nil, net.ErrClosed
+	default:
+	}
+	c.lastReceived.Store(time.Now().UnixNano())
 	return kind, action, data, nil
 }
 

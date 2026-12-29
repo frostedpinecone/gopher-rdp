@@ -755,6 +755,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   attempts. The [local peer](../client_session_test.go) sends a distinct
   pixel after each of two recoveries. Other tests hold a bitmap callback
   or a heartbeat timeout open across the next retry. The
+  [read tests](../client_read_test.go) pause a complete packet while
+  the connection ends. They cover setup, the active session and the
+  nested reads during reactivation. The
   [write tests](../client_write_test.go) keep frames arriving while
   the peer stops reading, expire a partial packet with another sender
   waiting and complete a new TLS handshake after a timeout. On Linux the

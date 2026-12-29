@@ -1,5 +1,21 @@
 [
   {
+    "name": "Deliver a late packet during reactivation",
+    "file": "security.go",
+    "package": ".",
+    "run": "^(TestPacketAtShutdown|TestSetupReadLifetime)$",
+    "old": "\tdone := c.Done()\n",
+    "new": "\tvar done <-chan struct{}\n"
+  },
+  {
+    "name": "Use the old reader's lifetime during reconnect setup",
+    "file": "security.go",
+    "package": ".",
+    "run": "^TestSetupReadLifetime$",
+    "old": "\tdone := c.Done()\n",
+    "new": "\tdone := c.readerDone\n"
+  },
+  {
     "name": "Lose the local shortcut on close",
     "file": "client.go",
     "package": ".",
@@ -192,12 +208,12 @@
     "new": "\t\t\t\t<-reader"
   },
   {
-    "name": "Leave reactivation reads out of the heartbeat",
-    "file": "security.go",
+    "name": "Leave incoming packets out of the heartbeat",
+    "file": "stats.go",
     "package": ".",
     "run": "^TestHeartbeatDuringReactivation$",
-    "old": "\t\t// for the heartbeat too.\n\t\tc.lastReceived.Store(time.Now().UnixNano())\n",
-    "new": "\t\t// for the heartbeat too.\n\t\t_ = time.Now()\n"
+    "old": "\tc.lastReceived.Store(time.Now().UnixNano())\n",
+    "new": ""
   },
   {
     "name": "Leave the lost connection open until the retry",
@@ -209,11 +225,11 @@
   },
   {
     "name": "Dispatch a packet read after the loss",
-    "file": "receive.go",
+    "file": "stats.go",
     "package": ".",
-    "run": "^(TestHeartbeatLossStopsOldFrames|TestHeartbeatLossDropsBufferedFrame)$",
-    "old": "\t\tselect {\n\t\tcase <-done:\n\t\t\treturn\n\t\tdefault:\n\t\t}\n",
-    "new": "\t\t_ = done\n"
+    "run": "^(TestHeartbeatLossStopsOldFrames|TestHeartbeatLossDropsBufferedFrame|TestPacketAtShutdown)$",
+    "old": "\tcase <-done:\n\t\treturn kind, action, nil, net.ErrClosed",
+    "new": "\tcase <-done:\n\t\t_ = net.ErrClosed"
   },
   {
     "name": "Log the close while holding the close lock",

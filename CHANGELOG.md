@@ -1085,6 +1085,9 @@
   and receive changes that arrive while they attach. The CLI, form
   and Retry keep their settings separate from the live session.
   Library callers can use `Options.Clone` to do the same.
+- During server reactivation the client now discards any packet
+  that finishes reading after the connection ends. A late bitmap,
+  channel message or resize can no longer reach the viewer this way.
 
 ## Inherited upstream history
 

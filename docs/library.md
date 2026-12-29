@@ -144,8 +144,9 @@ to watch the new connection.
 
 1. When recovery starts, the client enters `StateDisconnected` and
    closes the old `Done()` before calling `OnReconnecting` once. The
-   lost connection delivers no update after that. The first attempt
-   waits for that callback to return.
+   first attempt waits for that callback to return. The reader drops
+   packets that finish reading after `Done()` closes, including during
+   server reactivation. A callback already running can still finish.
 2. The new reader can deliver updates as soon as the client reaches
    `StateConnected`. If it loses the connection before the client can
    announce success, the client can skip `OnReconnected`. If it drops
