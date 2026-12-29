@@ -105,16 +105,20 @@ func (s *monitorSession) queueBitmaps(batch []bitmapMsg) {
 	}
 }
 
-// queueDesktop queues the client's picture of a part of the desktop, for a
-// tab that joins a running session and already gets the updates. Those that
-// arrive meanwhile are queued after it.
-func (s *monitorSession) queueDesktop(client *rdp.Client, part MonitorRect) {
+// queueDesktop queues a snapshot ahead of later updates. With no monitor
+// rectangle, take the whole desktop at the size of the pixels we got.
+// Return the desktop size, or zeroes between connections.
+func (s *monitorSession) queueDesktop(client *rdp.Client, part *MonitorRect) (width, height int) {
 	client.ReadFramebuffer(func(pixels []byte, w, h int) {
+		width, height = w, h
 		desktop := bitmapMsg{Width: w, Height: h, BitsPerPixel: 32, TopDown: true, Data: pixels}
-		if msg, ok := clipBitmapToMonitor(desktop, part); ok {
+		if part == nil {
+			s.queueBitmaps([]bitmapMsg{desktop})
+		} else if msg, ok := clipBitmapToMonitor(desktop, *part); ok {
 			s.queueBitmaps([]bitmapMsg{msg})
 		}
 	})
+	return width, height
 }
 
 // queueCursor queues a pointer update for the tab. Each update replaces

@@ -228,15 +228,15 @@
     "file": "display/web/viewer.go",
     "package": "./display/web",
     "run": "^TestLateTab$",
-    "old": "\ts.queueDesktop(client, MonitorRect{Width: width, Height: height})\n",
-    "new": ""
+    "old": "\twidth, height := s.queueDesktop(client, nil)\n",
+    "new": "\twidth, height := client.FramebufferDims()\n"
   },
   {
     "name": "Open a monitor's tab without the client's picture",
     "file": "display/web/dispatcher.go",
     "package": "./display/web",
     "run": "^TestLateTab$",
-    "old": "\ts.queueDesktop(client, part)\n",
+    "old": "\ts.queueDesktop(client, &part)\n",
     "new": ""
   },
   {
@@ -244,8 +244,8 @@
     "file": "display/web/viewer.go",
     "package": "./display/web",
     "run": "^TestLateTabH264$",
-    "old": "\ts.queueDesktop(client, MonitorRect{Width: width, Height: height})\n\tif err := client.RestartGraphics(); err != nil {\n\t\tv.log.Debug(\"graphics not restarted\", \"error\", err)\n\t}\n",
-    "new": "\ts.queueDesktop(client, MonitorRect{Width: width, Height: height})\n"
+    "old": "\tif err := client.RestartGraphics(); err != nil {\n\t\tv.log.Debug(\"graphics not restarted\", \"error\", err)\n\t}\n\tif err := client.RefreshRect(0, 0, width, height);",
+    "new": "\tif err := client.RefreshRect(0, 0, width, height);"
   },
   {
     "name": "Keep the H.264 of an earlier tab",

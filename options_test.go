@@ -7,11 +7,45 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
+
+// TestOptionsClone checks the settings a second attempt starts with,
+// including the monitor widths and smart card path validation can change.
+func TestOptionsClone(t *testing.T) {
+	saved := &Options{
+		Host: "example.invalid", Width: 320, Height: 240, Username: "fixture",
+		Monitors: []MonitorConfig{{Primary: true, Width: 321, Height: 240}},
+		AudioIn:  &AudioConfig{BufMs: 42}, AudioOut: &AudioConfig{Stereo: true},
+		Smartcard: &SmartcardRedirect{},
+		Drives:    []DriveRedirect{{Name: "drive"}}, Serials: []SerialRedirect{{Name: "serial"}},
+		Parallels: []ParallelRedirect{{Name: "port"}}, Printers: []PrinterRedirect{{Name: "printer"}},
+		USBDevices: []USBRedirect{{VID: 1}}, Logger: slog.New(slog.DiscardHandler),
+	}
+	attempt := saved.Clone()
+	if !reflect.DeepEqual(attempt, saved) || attempt.Logger != saved.Logger {
+		t.Fatal("the copy changed the settings")
+	}
+	if attempt == saved || attempt.Smartcard == saved.Smartcard || attempt.AudioIn == saved.AudioIn || attempt.AudioOut == saved.AudioOut ||
+		&attempt.Monitors[0] == &saved.Monitors[0] || &attempt.Drives[0] == &saved.Drives[0] ||
+		&attempt.Serials[0] == &saved.Serials[0] || &attempt.Parallels[0] == &saved.Parallels[0] ||
+		&attempt.Printers[0] == &saved.Printers[0] || &attempt.USBDevices[0] == &saved.USBDevices[0] {
+		t.Fatal("the copy shares mutable settings")
+	}
+	attempt.Drives, attempt.Serials, attempt.Parallels, attempt.Printers = nil, nil, nil, nil
+	client, err := NewClient(attempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if attempt.Monitors[0].Width != 320 || saved.Monitors[0].Width != 321 || attempt.Smartcard.SocketPath == "" || saved.Smartcard.SocketPath != "" {
+		t.Fatal("validation did not normalize the client's own settings independently")
+	}
+}
 
 // TestValidateDefaults fills in the port, screen, scale, smart card
 // socket, logger and user name that a caller left out, and keeps the

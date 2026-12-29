@@ -678,6 +678,11 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   [single-tab](../display/web/recovery_test.go) and
   [monitor](../display/web/monitors_test.go) tests run the viewers
   against [rdptest](../internal/rdptest/rdptest.go)'s loopback server.
+  The [startup tests](../display/web/startup_size_test.go) change the
+  resolution while the viewer attaches and while the first size message
+  is still going out. The [CLI](../client/desktop_size_test.go) and
+  [desktop](../display/gui/startup_size_test.go) checks exercise the
+  saved settings and the screen size on initial connection and Retry.
 - [Browser page cases](../scripts/mutants/web-browser-tests.json) check
   that the page releases held keys and buttons when it loses focus,
   sends drag moves without button flags, keeps a captured pointer's

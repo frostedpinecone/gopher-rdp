@@ -1,5 +1,13 @@
 [
   {
+    "name": "Normalize the monitor widths of the saved settings",
+    "file": "options.go",
+    "package": ".",
+    "run": "^TestOptionsClone$",
+    "old": "out.Monitors = slices.Clone(o.Monitors)",
+    "new": "out.Monitors = o.Monitors"
+  },
+  {
     "name": "Accept a missing host",
     "file": "options.go",
     "package": ".",

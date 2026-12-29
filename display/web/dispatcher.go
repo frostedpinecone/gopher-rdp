@@ -245,12 +245,22 @@ func (d *Dispatcher) registerCallbacks(client *rdp.Client) {
 	watchRecovery(client, d.notifyViewers, d.confirmDesktop, redraw)
 }
 
-// confirmDesktop places the tabs on the server's desktop of size w×h and
+// confirmDesktop orders a resize with the initial framebuffer snapshot.
+func (d *Dispatcher) confirmDesktop(w, h int) {
+	d.sizeMu.Lock()
+	defer d.sizeMu.Unlock()
+	d.updateDesktop(w, h)
+}
+
+// updateDesktop places the tabs on the server's desktop of size w×h and
 // tells each its own size. A desktop that kept the active layout's size,
 // and not the pending one's, means that the server has not applied the
 // pending layout, so the tabs stay where they are. On a desktop of any
-// other size, they show what it has of the latest layout.
-func (d *Dispatcher) confirmDesktop(w, h int) {
+// other size, they show what it has of the latest layout. sizeMu is held.
+func (d *Dispatcher) updateDesktop(w, h int) {
+	if w <= 0 || h <= 0 {
+		return // No framebuffer while recovering.
+	}
 	d.mu.Lock()
 	d.desktop = image.Pt(w, h)
 	if d.pending.rects != nil && (d.pending.size() == d.desktop || d.active.size() != d.desktop) {
@@ -266,10 +276,8 @@ func (d *Dispatcher) confirmDesktop(w, h int) {
 }
 
 // sendSizes tells each tab the size of its part of the desktop. A tab
-// whose monitor lies outside the desktop hears nothing.
+// whose monitor lies outside the desktop hears nothing. sizeMu is held.
 func (d *Dispatcher) sendSizes() {
-	d.sizeMu.Lock()
-	defer d.sizeMu.Unlock()
 	d.mu.Lock()
 	sessions := slices.Clone(d.sessions)
 	parts := make([]MonitorRect, len(sessions))
@@ -402,7 +410,7 @@ func (d *Dispatcher) sendPicture(client *rdp.Client, s *monitorSession, part Mon
 		d.log.Warn("monitor lies outside the server's desktop", "monitor", s.index)
 		return
 	}
-	s.queueDesktop(client, part)
+	s.queueDesktop(client, &part)
 	if err := client.RefreshRect(part.X, part.Y, part.Width, part.Height); err != nil {
 		d.log.Debug("RefreshRect failed", "monitor", s.index, "error", err)
 	}
@@ -424,7 +432,9 @@ func (d *Dispatcher) redraw(s *monitorSession) {
 func (d *Dispatcher) showMonitor(client *rdp.Client, s *monitorSession, part MonitorRect) {
 	// The tab's window can have another size than the monitor. Tell it
 	// before its first frame.
+	d.sizeMu.Lock()
 	d.sendSizes()
+	d.sizeMu.Unlock()
 	d.sendPicture(client, s, part)
 
 	// If audio input is already recording, send format to this new session.
@@ -466,10 +476,10 @@ func (d *Dispatcher) prepareMonitor(index, w, h int) (*rdp.Client, error) {
 // d.mu, which its callbacks take. Close interrupts the connection. The
 // caller holds d.attachMu.
 func (d *Dispatcher) connect(layout desktopLayout) (*rdp.Client, error) {
-	cfg := *d.opts
+	cfg := d.opts.Clone()
 	cfg.Width, cfg.Height = layout.width, layout.height
 	cfg.Monitors = layout.configs()
-	client, err := rdp.NewClient(&cfg)
+	client, err := rdp.NewClient(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errCreateClient, err)
 	}
@@ -501,8 +511,12 @@ func (d *Dispatcher) connect(layout desktopLayout) (*rdp.Client, error) {
 	copy(d.monitors, layout.rects)
 	d.offered = false
 	d.mu.Unlock()
-	d.log.Info("RDP connected", "width", cfg.Width, "height", cfg.Height)
-	d.confirmDesktop(client.FramebufferDims())
+	logConnected(client, d.log)
+	// A resize can arrive as soon as the reader starts. Do not apply a
+	// snapshot taken before its callback after the callback returns.
+	d.sizeMu.Lock()
+	d.updateDesktop(client.FramebufferDims())
+	d.sizeMu.Unlock()
 	if again {
 		d.notifyViewers(func(b browserControls) { b.status(statusConnected) })
 		redrawDesktop(client, d.log)()

@@ -460,7 +460,7 @@
     "file": "display/web/dispatcher.go",
     "package": "./display/web",
     "run": "^TestMonitorsResize$",
-    "old": "\td.sendSizes()\n\td.sendPicture(client, s, part)\n",
+    "old": "\td.sizeMu.Lock()\n\td.sendSizes()\n\td.sizeMu.Unlock()\n\td.sendPicture(client, s, part)\n",
     "new": "\td.sendPicture(client, s, part)\n"
   },
   {

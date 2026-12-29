@@ -83,7 +83,7 @@ type retrier struct {
 // start returns a new client for the caller to connect, which the viewer's
 // caller has seen.
 func (r *retrier) start(opts *rdp.Options) (*rdp.Client, error) {
-	client, err := rdp.NewClient(opts)
+	client, err := rdp.NewClient(opts.Clone())
 	if err != nil {
 		return nil, err
 	}

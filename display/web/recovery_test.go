@@ -139,7 +139,7 @@ func nextMessage(t *testing.T, tab net.Conn, want byte, refuse ...byte) []byte {
 		case msg[0] == want:
 			return slices.Clone(msg)
 		case slices.Contains(refuse, msg[0]):
-			t.Fatalf("tab received message %#x while waiting for %#x", msg, want)
+			t.Fatalf("tab received %d bytes starting %#x while waiting for %#x", len(msg), msg[:min(len(msg), 16)], want)
 		}
 	}
 }

@@ -28,7 +28,14 @@ go doc -all .
 Start from `rdp.DefaultOptions()` and set `Host`. A zero-value `Options`
 struct follows a different path through validation. In particular, zero
 dimensions become 1024 × 768. `NewClient` validates and retains the
-supplied options. Finish configuring them before use.
+supplied options. To keep settings for Retry, use
+`rdp.NewClient(opts.Clone())`. The [copy](../options.go) has independent
+monitor and device settings and shares the logger and callbacks. Keep
+the original for the viewer. The client updates the dimensions and
+monitor layout in its own copy, even while `Connect` returns. Avoid
+reading or copying live options. Read both dimensions together with
+`FramebufferDims()` or register `OnResize` before connecting. A size of
+`(0, 0)` means there is no framebuffer, for example during recovery.
 
 `Options.Port` accepts 1 to 65535. The zero value means the caller
 omitted the port and selects 3389. Validation returns an error for a

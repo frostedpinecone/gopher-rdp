@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/user"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/frostedpinecone/gopher-rdp/protocol/egfx"
@@ -130,6 +131,29 @@ type Options struct {
 
 	// Advanced
 	Cookie string // Routing cookie (optional)
+}
+
+// Clone makes independent settings for a connection, sharing only the
+// logger and callbacks. Clone a saved configuration before passing it
+// to [NewClient]. A running client can update its own options.
+func (o *Options) Clone() *Options {
+	out := *o
+	out.Monitors = slices.Clone(o.Monitors)
+	out.Drives = slices.Clone(o.Drives)
+	out.Serials = slices.Clone(o.Serials)
+	out.Parallels = slices.Clone(o.Parallels)
+	out.Printers = slices.Clone(o.Printers)
+	out.USBDevices = slices.Clone(o.USBDevices)
+	if o.Smartcard != nil {
+		out.Smartcard = new(*o.Smartcard)
+	}
+	if o.AudioIn != nil {
+		out.AudioIn = new(*o.AudioIn)
+	}
+	if o.AudioOut != nil {
+		out.AudioOut = new(*o.AudioOut)
+	}
+	return &out
 }
 
 // AudioConfig configures audio format filtering for output or input.

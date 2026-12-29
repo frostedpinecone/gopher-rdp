@@ -178,7 +178,9 @@ func (l *launcher) submit() {
 	l.form.err = ""
 	l.form.busy = true
 	l.target = formatComputer(opts.Host, opts.Port)
-	l.opts = opts
+	// A custom connector can give opts directly to a running client.
+	saved := opts.Clone()
+	l.opts = saved
 	l.form.status = "Connecting to " + l.target + "…"
 	go func() {
 		var r connectResult
@@ -186,7 +188,7 @@ func (l *launcher) submit() {
 		if r.err == nil {
 			// Register the viewer's callbacks at once, as Run does, so that
 			// no update that arrives before the next tick is lost.
-			r.session = newGame(r.client, opts, int(opts.Width), int(opts.Height))
+			r.session = newGame(r.client, saved, int(saved.Width), int(saved.Height))
 		}
 		l.results <- r
 	}()

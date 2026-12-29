@@ -174,8 +174,18 @@ func connectViewer(opts *rdp.Options, log *slog.Logger, avc bool, setup func(*rd
 		log.Error("RDP connection failed", "error", err)
 		return nil, err
 	}
-	log.Info("RDP connected", "width", opts.Width, "height", opts.Height)
+	logConnected(client, log)
 	return client, nil
+}
+
+// logConnected reads a consistent size from the running session. An
+// immediate loss may have cleared the framebuffer already.
+func logConnected(client *rdp.Client, log *slog.Logger) {
+	if w, h := client.FramebufferDims(); w > 0 && h > 0 {
+		log.Info("RDP connected", "width", w, "height", h)
+	} else {
+		log.Info("RDP connected")
+	}
 }
 
 // audioFrame encodes a PCM block once for all viewers, including the

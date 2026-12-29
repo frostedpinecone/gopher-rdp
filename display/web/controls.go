@@ -83,6 +83,10 @@ func (b browserControls) attempt(a rdp.ReconnectAttempt) {
 
 // resize forwards a confirmed desktop size to the viewer.
 func (b browserControls) resize(width, height int) {
+	if width == 0 || height == 0 {
+		// The framebuffer is absent between connections.
+		return
+	}
 	if width < 0 || width > math.MaxUint16 || height < 0 || height > math.MaxUint16 {
 		b.log.Warn("desktop dimensions out of range", "width", width, "height", height)
 		return

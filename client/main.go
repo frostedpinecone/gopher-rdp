@@ -1411,7 +1411,12 @@ func runSession(f *cliFlags, opts *rdp.Options, monitors []rdp.MonitorConfig, lo
 		if len(monitors) > 1 {
 			cliLogf("Multi-display GUI: %d monitors", len(monitors))
 		}
-		err := runGUI(client, opts, monitors, f.logOut, int(opts.Width), int(opts.Height), session, stop.done)
+		w, h := client.FramebufferDims()
+		if w == 0 || h == 0 {
+			// A loss can clear the framebuffer before the window opens.
+			w, h = int(opts.Width), int(opts.Height)
+		}
+		err := runGUI(client, opts, monitors, f.logOut, w, h, session, stop.done)
 		return session.finishGUI(client, err, stop.line(windowClosed))
 	}
 	select {
@@ -1441,6 +1446,9 @@ func cliLogf(format string, args ...any) {
 // on the terminal and connects it. With logBitmaps it also logs bitmap
 // updates, for runs without a viewer.
 func connectClient(opts *rdp.Options, logger *slog.Logger, logBitmaps bool, session *sessionLog) (*rdp.Client, error) {
+	// The viewer keeps the requested settings for Retry. Only the client
+	// owns the dimensions and layout the server can change after Connect.
+	opts = opts.Clone()
 	// NewClient fills in defaults such as the user name; the hint below
 	// depends on what was given.
 	user, pass := opts.Username, opts.Password

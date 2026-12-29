@@ -1080,6 +1080,11 @@
 - Input and redraw requests waiting to be written now return
   `ErrNotConnected` when their connection ends. A wheel turn stops
   there too, so remaining clicks cannot reach a new desktop.
+- The web and desktop viewers now read both desktop dimensions
+  together during startup. Tabs keep their last size during a loss
+  and receive changes that arrive while they attach. The CLI, form
+  and Retry keep their settings separate from the live session.
+  Library callers can use `Options.Clone` to do the same.
 
 ## Inherited upstream history
 

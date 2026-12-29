@@ -1,5 +1,13 @@
 [
   {
+    "name": "Let the server overwrite the direct viewer settings",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestDirectViewerSettings$",
+    "old": "\topts = opts.Clone()\n",
+    "new": ""
+  },
+  {
     "name": "Skip the desktop disconnect message",
     "file": "client/session.go",
     "package": "./client",

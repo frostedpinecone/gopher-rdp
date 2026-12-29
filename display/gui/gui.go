@@ -247,8 +247,9 @@ type game struct {
 	interpolate bool // use bilinear interpolation instead of nearest-neighbor
 }
 
-// Run launches the graphical desktop viewer using Ebiten for a client that
-// connected with opts, and returns when its window closes.
+// Run launches the graphical desktop viewer using Ebiten and returns
+// when its window closes. Pass the saved settings for Retry as opts.
+// Give [rdp.NewClient] a separate copy made with [rdp.Options.Clone].
 func Run(client *rdp.Client, opts *rdp.Options, width, height int, options ...Option) error {
 	w := newSessionWindow(newGame(client, opts, width, height), opts, newRetryOptions(options))
 	defer w.close()
@@ -282,6 +283,11 @@ func newGame(client *rdp.Client, opts *rdp.Options, width, height int) *game {
 	}
 	logger = logger.With("component", "GUI")
 
+	// An immediate resize can precede callback registration. During
+	// recovery use the requested size until a framebuffer exists again.
+	if w, h := client.FramebufferDims(); w > 0 && h > 0 {
+		width, height = w, h
+	}
 	screen := ebiten.NewImage(width, height)
 	screen.Fill(color.NRGBA{0, 0, 0, 0xFF}) // opaque black — prevents desktop bleed-through
 	inputQ := newClientInputQueue(client, logger)

@@ -92,6 +92,12 @@ a device pixel ratio of 2 requests a 3840 × 2160 remote surface for that
 window. Use `-no-dpr` to keep a one-to-one relationship between logical
 window dimensions and the requested remote size.
 
+The server can choose another size during startup. The viewer uses
+the current framebuffer size when available. If the connection drops
+before the viewer opens, it uses the requested size until a new
+framebuffer arrives. **Retry** keeps the saved connection settings
+and requests the current window size.
+
 `-desktop-scale` changes the DPI request sent to the server. It affects
 remote UI scaling independently of the local pixel ratio. The default
 image filter is nearest-neighbor. Try `-interpolate` if scaled edges

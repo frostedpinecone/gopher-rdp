@@ -1,5 +1,21 @@
 [
   {
+    "name": "Log the width twice at viewer startup",
+    "file": "display/web/web.go",
+    "package": "./display/web",
+    "run": "^TestViewerStartupSize$",
+    "old": "log.Info(\"RDP connected\", \"width\", w, \"height\", h)",
+    "new": "log.Info(\"RDP connected\", \"width\", w, \"height\", w)"
+  },
+  {
+    "name": "Replace the confirmed layout with an absent framebuffer",
+    "file": "display/web/dispatcher.go",
+    "package": "./display/web",
+    "run": "^TestMissingDesktop$",
+    "old": "if w <= 0 || h <= 0 {\n\t\treturn // No framebuffer while recovering.",
+    "new": "if false {\n\t\treturn"
+  },
+  {
     "name": "End the session at the first drop",
     "file": "display/web/viewer.go",
     "package": "./display/web",
@@ -196,16 +212,16 @@
     "file": "display/web/viewer.go",
     "package": "./display/web",
     "run": "^TestTabServerSize$",
-    "old": "\t\twidth, height = fw, fh\n\t\ts.resize(width, height)\n",
-    "new": "\t\ts.resize(fw, fh)\n"
+    "old": "\twidth, height := s.queueDesktop(client, nil)\n",
+    "new": "\ts.queueDesktop(client, nil)\n\tv.mu.Lock()\n\twidth, height := v.size.X, v.size.Y\n\tv.mu.Unlock()\n"
   },
   {
     "name": "Resize the tab even when the size matches",
     "file": "display/web/viewer.go",
     "package": "./display/web",
     "run": "^TestTabServerSize$",
-    "old": "fw > 0 && fh > 0 && (fw != width || fh != height) {",
-    "new": "fw > 0 && fh > 0 {"
+    "old": "\tv.mu.Lock()\n\twidth, height := v.size.X, v.size.Y\n\tv.mu.Unlock()\n\tif fw, fh := client.FramebufferDims(); fw > 0 && fh > 0 && (fw != width || fh != height) {",
+    "new": "\tif fw, fh := client.FramebufferDims(); fw > 0 && fh > 0 {"
   },
   {
     "name": "Connect while holding the dispatcher lock",
