@@ -134,7 +134,7 @@ viewer processes.
 | --- | --- |
 | Right Ctrl+F4 | Disconnect the session. In a multi-monitor session this closes all viewer windows. It also closes the dialog about a lost or ended connection. |
 | F11 | Toggle fullscreen for the focused window. Leaving fullscreen gives the window back the size it had before. The resolution follows the size the window gets. |
-| Ctrl+V | With clipboard sharing enabled, offer the local clipboard to the remote desktop if it changed since it was last shared, and send V only after the server takes it, waiting at most a quarter of a second. A single window offers the text and the image of one copy together; multiple windows share text. A window also offers a changed local clipboard when it gains the focus, so pasting from the remote desktop's menus works too. |
+| Ctrl+V | Share changed text and, in a single window, images. [File pastes](device-redirection.md#send-selected-files) require approval. |
 | Ctrl+Shift+R | Redraw the single viewer window from its local framebuffer. |
 | Ctrl+Shift+D | Save diagnostic images in the current working directory in single-window mode. |
 
@@ -143,6 +143,13 @@ Ctrl+F4, plain F4 and F12 go to the remote desktop when the viewer
 receives them. To disconnect with the mouse, close the viewer window
 or the last remaining monitor window. Check the
 [CLI status messages](cli.md#logging) to see how the session ended.
+
+With clipboard sharing enabled, a window also offers a changed copy
+when it gains focus, so you can paste from a remote menu. A single
+window offers text and an image from the same copy together. For text
+and images, Ctrl+V waits up to 250 ms for a pending reply before
+forwarding V. The remote desktop can still
+[paste an older copy](troubleshooting.md#connecting-and-displaying-a-session).
 
 In scancode mode the viewer also sends the key left of Z on ISO
 keyboards, which types `<` and `>` on many European layouts, and Pause,

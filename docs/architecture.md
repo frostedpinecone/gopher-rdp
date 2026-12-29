@@ -29,9 +29,11 @@ callbacks and translates local input into client calls.
 2. GUI and headless clients establish the RDP connection directly. A
    single-window GUI client without a host or password first opens the
    [connection form](../display/gui/launcher.go) and connects when the
-   user submits it; the session then takes over the same window. The
+   user submits it. The session then takes over the same window. The
    [web handler](../display/web/web.go) first serves the embedded page.
-   The browser supplies the viewport size when it opens a WebSocket.
+   For a single display, the [CLI viewer](../display/web/viewer.go)
+   uses the viewport size in the first `/ws` request to start RDP
+   before it completes the WebSocket upgrade.
 3. `Connect` establishes TCP and [negotiates the transport and security
    path](../connect.go), [joins channels](../mcs.go), sends the
    [Client Info](../security.go), completes [licensing](../licensing.go)

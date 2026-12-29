@@ -20,7 +20,8 @@ are separate steps.
 | Symptom | What to check |
 | --- | --- |
 | Browser shows `forbidden` | Use the complete URL printed by the current process on the same computer. A bookmark from a previous launch is stale. |
-| Browser opens but never shows a desktop | Check the terminal for a connection failure. The first browser connection starts RDP. After correcting the profile, restart the client. |
+| Browser opens but never shows a desktop | Check the terminal for a connection failure. A [single-display session](web-viewer.md#open-a-session) can start before the tab connects. Stop the client with Ctrl+C before changing the profile and starting again. |
+| `Connection lost, reconnecting...` while the picture was still changing | Look for `writing session packet` in the last error. A server can keep sending frames while a write to it stalls. The [30-second write deadline](library.md#defaults) applies even with the heartbeat off. |
 | `connection failed` | Confirm the configured host and RDP port with the server administrator. The local browser port is separate. |
 | `the server received another security request than the client sent` | Something between the computers, such as a proxy or an attacker, changed the connection request, or the server repeats it wrongly. Connect without the proxy. If a server does this by itself, report it with its name and version. |
 | `authentication failed` | Check account, domain, server sign-in policy and the private profile before retrying. Repeated failures can lock an account. |
@@ -28,7 +29,8 @@ are separate steps.
 | The Windows key or another shortcut also acts on the local desktop | On Linux, give the viewer window the focus and check that `grab-keyboard` is not turned off. With the grab off, KDE Plasma's [window rule](gui-viewer.md#input-and-audio) leaves its global shortcuts to the viewer. |
 | Wrong symbols when typing | Compare remote and local keyboard layouts. Try `-keyboard unicode` for typed text. |
 | `no local clipboard helper found` | On Linux, install wl-clipboard under Wayland or `xclip` or `xsel` under X11, as [the requirements](../REQUIREMENTS.md#build-and-run) describe. |
-| Pasting into the session gives an older clipboard | Check that `no-clipboard` is off in the profile. A paste waits at most a quarter of a second for the server to take the new clipboard; with a slower link, paste again. |
+| Pasting into the session gives an older copy | Check that `no-clipboard` is off. The viewer waits up to 250 ms for a reply before forwarding Ctrl+V. Even after a reply, [Windows can paste an earlier copy](compatibility.md#servers). Allow time between copies. For commands, paste into a plain text editor and check the text before running anything. |
+| `Waiting for the remote clipboard…` stays open | After [approving files](device-redirection.md#send-selected-files), Escape has no effect. If a send is blocked, the dialog can outlast the ten-second wait for a reply. Keep the files unchanged until the transfer ends. |
 | Oversized desktop | Compare browser or OS scale with the requested size. Try `-no-dpr` in single-display mode. |
 | Wrong colours or a slow picture in the desktop viewer | Try `-no-avc`. If that helps, the [H.264 decoder](gui-viewer.md#h264) is the cause. Include its name and version from the log in a report. |
 | Rendering fails after connection | Try `-no-avc`, then test `-no-gfx` separately to isolate the graphics path. |

@@ -6,8 +6,9 @@
 > [original gopher-rdp project](https://github.com/bouncyball-git/gopher-rdp).
 
 Connect to a Windows desktop from a browser or a native window, or embed an
-RDP client in a Go application. The core protocol implementation uses the Go
-standard library. The optional desktop viewer uses [Ebitengine](https://ebitengine.org/).
+RDP client in a Go application. The client uses the Go standard library
+and `golang.org/x/sys` for platform-specific calls. The optional desktop
+viewer uses [Ebitengine](https://ebitengine.org/).
 
 **Keywords/tags** · Go, RDP, remote desktop, WebSocket, Ebitengine, device redirection
 
@@ -38,7 +39,8 @@ just run-web -config "$HOME/.config/gopher-rdp/session.conf" -web 8080
 Open the complete URL printed after **Web viewer at** in a browser on the
 same computer. Keep that URL private. The RDP connection starts when the
 viewer reports its display size. A listening port alone does not confirm
-a successful sign-in. Press Ctrl+C in the terminal to stop the viewer.
+a successful sign-in. Press Ctrl+C in the terminal to stop the viewer,
+even if you [closed the tab during setup](docs/web-viewer.md#open-a-session).
 
 ## Choose a client
 
@@ -65,7 +67,8 @@ adds the desktop viewer.
   by drag and drop or, on Linux, copy and paste from a file manager.
 - Audio playback and optional browser microphone and camera input.
 - Directory, printer, serial, parallel, smartcard and Linux USB redirection.
-- Connection events, heartbeat monitoring and configurable reconnection.
+- Connection events, heartbeat monitoring and [automatic reconnection](docs/cli.md#session)
+  after a lost connection or a stalled write.
 
 Availability depends on both ends of a session. Check the
 [compatibility matrix](docs/compatibility.md) and

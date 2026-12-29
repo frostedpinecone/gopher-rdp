@@ -33,23 +33,33 @@ Select up to 32 regular files. Leave folders and symbolic links out.
   folder on the remote desktop and press Ctrl+V yourself.
 
 Check the remote computer and all file names before approving. Choose
-**Next** for more names. Choose **Cancel** or press Escape to stop. After approval
-the remote computer can read the files immediately. The offer includes
-their names without their local paths. Keep the files unchanged until
-the copy finishes.
+**Next** for more names. Choose **Cancel** or press Escape to stop
+before approval.
+
+After approval, the remote computer can read the files immediately.
+The offer includes their names without their local paths. Keep the
+files unchanged until the copy finishes. Escape has no effect while
+the viewer waits for the remote clipboard. A blocked send can keep
+the dialog open past its ten-second timeout.
 
 A new copy on the shared clipboard, disabling sharing or losing the
 connection ends the offer. After reconnecting, drop the files again.
+If copying the same paths again in a file manager does not open a new
+approval dialog on Ctrl+V, drag the files into the viewer to review
+the selection again.
+
 Both methods send local files to the session. For transfers back, a
 writable redirected folder is an option if the server supports drives.
 
 Library callers can enable `Options.Clipboard` and `Options.ClipboardFiles`,
 pass explicitly selected absolute paths to [PrepareClipboardFiles](../clipboard.go),
 and show the destination and [FileOffer.Names](../protocol/cliprdr/files.go)
-before calling `Share`. Its success means the server accepted the offer.
-It may still decline a paste or lack a working file mount. For a user
-who already requested a paste, call `Client.PasteClipboardFiles` with
-the accepted offer to send Ctrl+V while that offer is still current.
+before calling `Share`. Its context bounds the wait for acknowledgement.
+A file open or a channel write in progress can delay its return.
+Success means the server accepted the offer. It may still decline a
+paste or lack a working file mount. If the user already requested a
+paste, call `Client.PasteClipboardFiles` with the accepted offer to
+send Ctrl+V while that offer is still current.
 
 ### Share a folder
 

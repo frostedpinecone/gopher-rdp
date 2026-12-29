@@ -9,15 +9,20 @@ mouse and optional media input. There is no separate web build step.
 1. Follow the [quick start](../README.md#quick-start). Leave the terminal open.
 2. Open the full URL printed by the current process on that computer.
    The URL includes a private token and changes on each launch.
-3. The page measures its viewport. When the browser connects over WebSocket,
-   the client starts RDP negotiation. Look for the remote desktop or
-   sign-in screen. If the page stays blank, check the [diagnostic table](troubleshooting.md).
+3. The page sends its display size to the viewer. Look for the remote
+   desktop or sign-in screen. If the page stays blank, check the
+   [diagnostic table](troubleshooting.md#connecting-and-displaying-a-session).
 4. Sign out within the remote OS if you want to end the remote login.
    Use Ctrl+C to stop the local process.
 
-Closing a single display's tab ends the session, also while the client
-reconnects. If you open the address in a second tab, that one takes the
-session over. It starts with the picture that the viewer already has.
+With a single display, [RDP starts](architecture.md#from-startup-to-a-desktop)
+before the browser finishes connecting. If you close the tab during
+setup or the WebSocket connection fails to open, the session can keep
+running. Use Ctrl+C in the terminal to stop it.
+
+Once connected, closing the active tab ends the session, even during
+automatic reconnection. Opening the same address in a second tab takes
+over the session with the picture the viewer already has.
 
 ## Lost and ended connections
 
@@ -45,8 +50,9 @@ each attempt and the final reason too.
 
 Click **Retry** to connect again on the same page, after the last
 attempt failed, the connection could not be made or you clicked Cancel.
-The viewer keeps running until then, with your password in memory. Close
-the page to stop it; with several displays, close the landing page.
+The viewer keeps running until then, with your password in memory. To
+stop it, close the page showing **Retry** or press Ctrl+C in the terminal.
+With several displays, close the landing page.
 `-exit-on-disconnect` makes it stop by itself, for use in a script. A
 session that the server ended, such as by a sign-out, offers no Retry and
 stops the viewer. So does a refused password, since trying it again could
@@ -96,12 +102,15 @@ need those options.
 - The browser keeps F11 for fullscreen. The page forwards F12 if the
   browser delivers it. The [desktop viewer's disconnect shortcut](gui-viewer.md#session-shortcuts)
   applies only to native windows.
-- Ctrl+V pastes plain text. The page offers it to the session only when
-  it differs from the text shared last, so pasting text copied in the
-  session keeps its formatting there, and the paste key waits until the
-  session has taken a new offer. On macOS, the page translates Cmd+C and
-  Cmd+V to Ctrl+C and Ctrl+V for the remote desktop. A remote copy
-  reaches the browser as text; images copied in the session stay there.
+- Ctrl+V pastes plain text. On macOS, the page translates Cmd+C and
+  Cmd+V to Ctrl+C and Ctrl+V. A remote copy reaches the browser as
+  text. Images copied in the session stay there.
+- To preserve formatting within the remote desktop, the page skips
+  sending text identical to the last shared copy. After **Retry** it can
+  still remember text that the new session lacks. For a new offer, the
+  viewer waits up to 250 ms for a reply, then forwards the paste key
+  even on timeout. Check the [pasted text](troubleshooting.md#connecting-and-displaying-a-session)
+  before using it.
 - When the tab loses focus, as switching tabs or windows does, it releases
   the keys and mouse buttons it held in the session. A drag goes on
   outside the page until the button is released.

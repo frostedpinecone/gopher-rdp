@@ -38,6 +38,13 @@ runtime compatibility claim.
 
 ## Test a change
 
+Run the ordinary checks with the live test settings unset. In
+particular, `GOPHER_RDP_WINDOWS` selects a Windows test profile and
+`GOPHER_RDP_XRDP=1` enables container tests. Setting just
+`GOPHER_RDP_BROWSER` can launch Chromium in both sets of page tests
+before they check for a server. Scope those settings to the intended
+test command.
+
 Start with the affected packages. For example, check the CLI configuration
 parser and browser viewer without a remote desktop.
 
@@ -45,18 +52,19 @@ parser and browser viewer without a remote desktop.
 go test -count=1 ./client ./display/web
 ```
 
-Run the full gate: vet for Linux, Windows and macOS, the tests of every
-package including the [executable documentation](../example_test.go),
-and the tests as a 32-bit build. When those pass, it runs the linter and
-the format check and reports both.
+Run the default gate on Linux. It vets for Linux, Windows and macOS,
+tests the default build including the [executable documentation](../example_test.go),
+then repeats the tests as a 32-bit build. When those pass, it runs
+the linter and the format check and reports both. Lint includes the
+`gui` tag. Run `just test-gui` separately for the tagged tests.
 
 ```bash
 just check
 ```
 
-Run every package's tests as a 32-bit build on its own. It catches
-constants and values that overflow a 32-bit `int`, such as an NTSTATUS
-above 0x7FFFFFFF, which a 64-bit build hides.
+On a host that can run Go's `386` binaries, run the default tests with
+`GOARCH=386` and cgo disabled. This catches constants and values that
+overflow a 32-bit `int`, such as an NTSTATUS above 0x7FFFFFFF.
 
 ```bash
 just test-386
@@ -82,8 +90,8 @@ Check concurrent behavior on a platform with Go race detector support.
 just race
 ```
 
-Run the tagged client and viewer tests. They need no display; the window
-tests below open windows and start their own Xvfb.
+Run the tagged client and viewer tests. They skip the interactive
+window tests unless you enable them explicitly.
 
 ```bash
 just test-gui
@@ -416,6 +424,42 @@ Inspect coverage without creating a report file.
 
 ```bash
 go test -cover ./...
+```
+
+## Check connection boundaries
+
+Run these tests from the repository root. They use in-memory connections,
+loopback servers and temporary files. They need no remote desktop.
+
+Check that shutdown unblocks a reader waiting for [drive queue space](../client_drive_test.go)
+and a [writer waiting on a peer](../client_write_test.go). The same
+run checks that the client discards [late packets](../client_read_test.go)
+and keeps [pending input](../client_input_lifetime_test.go) on its
+original connection.
+
+```bash
+go test -count=1 -run \
+  '^Test(DriveQueue|SessionWrite|PacketAtShutdown|PendingInput|WheelConnection)' .
+```
+
+Check [interrupts during startup](../client/stop_test.go) and
+[viewer settings](../client/desktop_size_test.go). The tests call the
+CLI signal handler directly and leave other processes alone.
+
+```bash
+go test -count=1 -run \
+  '^Test(DirectSetup|SetupFailure|DirectViewerSettings)' ./client
+```
+
+On a platform with the race detector, exercise a [resize during tab
+startup](../display/web/startup_size_test.go) and [redraws after a
+tab falls behind](../display/web/picture_limit_test.go). These tests
+run without a browser.
+
+```bash
+go test -race -count=3 -run \
+  '^Test(ViewerStartup|ResizeDuringAttach|Tab.*Limit|TabSnapshot|RedrawEnds)' \
+  ./display/web
 ```
 
 ## Check documentation

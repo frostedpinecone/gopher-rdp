@@ -192,7 +192,8 @@ part of each wait spreads out clients that lost the same server.
 `OnReconnectAttempt` reports each attempt's number, the limit, the wait
 and the error that led to it, before the wait starts. A
 `MaxReconnectAttempts` of 0 retries without limit. Each recovery counts
-its attempts from 1 again.
+its attempts from 1 again. `Validate` accepts negative limits, which
+skip all retries.
 
 Call `Close()` to stop automatic recovery, including from
 `OnReconnecting` and `OnReconnectAttempt`. It cancels the retry delay or pending dial and closes
@@ -348,10 +349,15 @@ last := now.Since(&before)
 fmt.Println(last.Received.Total(), last.Drawn.Count(), last.Drawn.Quantile(0.95))
 ```
 
+`Received` can lag by one slow-path packet. See [CLI statistics](cli.md#statistics)
+for how the counters handle disconnects and messages split across packets.
+
 `Drawn` ends when your drawing callbacks return. For the time until a frame is
 on the screen, turn on `TimeShownFrames`. A viewer of your own then takes
 `FrameStart` in its `OnEndPaint` callback and passes it to `FrameShown` once
-it shows the frame. The web and the desktop viewer do this already.
+it shows the frame. The web viewer and the single-window desktop viewer
+do this already. The multi-window desktop viewer does not report `Shown`.
+
 `Input` times each successful input PDU write, including the wait for
 another writer and the Synchronize sent during finalization. Pause
 counts once. A wheel turn can contribute several samples, excluding
@@ -370,13 +376,16 @@ via `OnClipboardText` or `OnClipboardImage` (PNG). To offer data to the
 remote session, use `SetClipboard` or `SetClipboardImage`, or
 `SetClipboardData` for the text and image of one local copy together.
 Each call replaces what was offered before, so text and an image set by
-separate calls are not offered together. Before sending the keystroke
-that pastes, call `WaitClipboardAck` with a short timeout: it returns
-once the server has taken the offer, so the paste does not get the
-previous clipboard. The client tells the server once its clipboard channel
-is ready, and offers the data again after a reconnect, until something is
-copied in the remote session. `SetClipboardEnabled` also outlasts a
-reconnect.
+separate calls are not offered together. Before sending the paste
+keystroke, call `WaitClipboardAck` with a short timeout and handle its
+error. It waits for replies to format lists already sent. It can return
+`nil` before the channel is ready to send the offer or after the server
+rejects it. Even after an acknowledgement,
+[Windows can paste an earlier copy](compatibility.md#servers).
+
+The client offers the data when its clipboard channel becomes ready,
+and again after an automatic reconnect, until something is copied in
+the remote session. `SetClipboardEnabled` also outlasts a reconnect.
 
 A remote copy can offer text and an image together. A local clipboard
 written with one and then the other keeps only the second, so request the
