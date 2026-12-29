@@ -148,10 +148,13 @@ with a test server that records what the page sends over its WebSocket.
 They check the keys and mouse buttons the page releases, the pointer
 messages of a drag, and that the back and forward buttons reach the
 session without taking the browser back, and what the page draws from
-H.264 pictures. The recipe takes Chromium from `GOPHER_RDP_BROWSER`
-or `PATH`, and each run gets a private profile and home; a plain
-`go test` skips these tests. Extra arguments such as `-v` go to
-`go test`.
+H.264 pictures. The [camera tests](../display/web/browser_capture_test.go)
+use synthetic tracks to check late permission grants, encoder failures,
+disconnects and both video element fallbacks.
+
+The recipe takes Chromium from `GOPHER_RDP_BROWSER` or `PATH`, and
+each run gets a private profile and home. A plain `go test` skips
+these tests. Extra arguments such as `-v` go to `go test`.
 
 ```bash
 just test-browser

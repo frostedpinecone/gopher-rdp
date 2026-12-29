@@ -1094,6 +1094,9 @@
 - A slow browser tab or desktop monitor window now has a fixed limit
   on queued picture data. When it falls behind, the viewer sends a
   fresh picture in bounded pieces while other displays keep drawing.
+- The browser releases its camera on connection loss, tab disconnection
+  and capture errors. A late permission grant or frame from an earlier
+  request can no longer start or feed a replacement capture.
 
 ## Inherited upstream history
 

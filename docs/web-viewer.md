@@ -125,6 +125,11 @@ choose what the remote session can receive. The browser may require a
 click before playing sound. A browser that can display the desktop
 may still lack an H.264 encoder for camera capture.
 
+The page stops the camera when the session loses its connection, the
+viewer socket closes or capture fails. If a browser permission prompt
+is still open when capture stops, granting it later releases that
+camera stream immediately.
+
 ## Resources
 
 - [Browser client source](../display/web/index.html)

@@ -670,40 +670,62 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
   }
 
   // --- Camera capture (RDPECAM) ---
-  var camEncoder = null;
-  var camStream = null;
-  var camReader = null;
-  var camRunning = false;
+  // Each permission request owns its resources. A late grant or encoder
+  // callback from an earlier request cannot act on a replacement stream.
+  var camera = null;
 
-  function startCamera(width, height, fps) {
+  async function startCamera(width, height, fps) {
     stopCamera();
     if (typeof VideoEncoder === "undefined") {
       console.warn("[cam] VideoEncoder not supported");
       return;
     }
-    camRunning = true;
-    var camFrameCount = 0;
-    var camKeyInterval = fps * 2; // keyframe every 2 seconds
-    navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: fps } }
-    }).then(function(stream) {
-      if (!camRunning) { stream.getTracks().forEach(function(t) { t.stop(); }); return; }
-      camStream = stream;
+    var capture = {};
+    camera = capture;
+    var frameCount = 0;
+
+    function failed(err) {
+      if (camera !== capture) return;
+      stopCamera();
+      console.warn("[cam] capture failed:", err);
+    }
+
+    function encode(frame) {
+      try {
+        if (camera !== capture) return;
+        capture.encoder.encode(frame, {keyFrame: frameCount % (fps * 2) === 0});
+        frameCount++;
+      } finally {
+        frame.close();
+      }
+    }
+
+    try {
+      var stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: fps } }
+      });
+      if (camera !== capture) {
+        stream.getTracks().forEach(function(t) { t.stop(); });
+        return;
+      }
+      capture.stream = stream;
       var track = stream.getVideoTracks()[0];
+      track.onended = function() { if (camera === capture) stopCamera(); };
       var settings = track.getSettings();
       var encW = settings.width || width;
       var encH = settings.height || height;
 
-      camEncoder = new VideoEncoder({
+      capture.encoder = new VideoEncoder({
         output: function(chunk) {
+          if (camera !== capture || ws.readyState !== WebSocket.OPEN) return;
           var buf = new Uint8Array(1 + chunk.byteLength);
           buf[0] = 0x0C; // wsMsgCameraData
           chunk.copyTo(buf.subarray(1));
-          if (ws.readyState === 1) ws.send(buf.buffer);
+          ws.send(buf.buffer);
         },
-        error: function(e) { console.error("[cam] encoder error:", e); }
+        error: failed
       });
-      camEncoder.configure({
+      capture.encoder.configure({
         codec: "avc1.420028",
         width: encW,
         height: encH,
@@ -713,73 +735,69 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
         avc: { format: "annexb" }
       });
 
-      // Feed video frames to the encoder.
-      // Prefer MediaStreamTrackProcessor (Chrome 94+), fall back to
-      // HTMLVideoElement + requestVideoFrameCallback, then setInterval + canvas.
       if (typeof MediaStreamTrackProcessor !== "undefined") {
-        var processor = new MediaStreamTrackProcessor({ track: track });
-        camReader = processor.readable.getReader();
-        (function readFrame() {
-          if (!camRunning) return;
-          camReader.read().then(function(result) {
-            if (result.done || !camRunning) { if (result.value) result.value.close(); return; }
-            var frame = result.value;
-            if (camEncoder && camEncoder.state === "configured") {
-              var isKey = (camFrameCount % camKeyInterval) === 0;
-              camEncoder.encode(frame, { keyFrame: isKey });
-              camFrameCount++;
-            }
-            frame.close();
-            readFrame();
-          }).catch(function(e) { console.error("[cam] readFrame error:", e); });
-        })();
-      } else {
-        // Fallback: render to hidden video + canvas, create VideoFrame manually
-        var vid = document.createElement("video");
-        vid.srcObject = stream;
-        vid.muted = true;
-        vid.play();
-        var camCanvas = document.createElement("canvas");
-        camCanvas.width = encW;
-        camCanvas.height = encH;
-        var camCtx = camCanvas.getContext("2d");
-
-        function grabFrame() {
-          if (!camRunning || !camEncoder || camEncoder.state !== "configured") return;
-          camCtx.drawImage(vid, 0, 0, encW, encH);
-          var frame = new VideoFrame(camCanvas, { timestamp: camFrameCount * (1000000 / fps) });
-          var isKey = (camFrameCount % camKeyInterval) === 0;
-          camEncoder.encode(frame, { keyFrame: isKey });
-          camFrameCount++;
-          frame.close();
+        var processor = new MediaStreamTrackProcessor({track: track});
+        capture.reader = processor.readable.getReader();
+        while (camera === capture) {
+          var result = await capture.reader.read();
+          if (result.done) {
+            if (camera === capture) stopCamera();
+            return;
+          }
+          encode(result.value);
         }
+        return;
+      }
 
-        if (vid.requestVideoFrameCallback) {
-          (function rvfc() {
-            if (!camRunning) return;
-            grabFrame();
-            vid.requestVideoFrameCallback(rvfc);
-          })();
-          // Kick off after video starts playing
-          vid.requestVideoFrameCallback(function() {});
-        } else {
-          // Last resort: setInterval
-          var camInterval = setInterval(function() {
-            if (!camRunning) { clearInterval(camInterval); return; }
-            grabFrame();
-          }, Math.round(1000 / fps));
+      // Without a track processor, wait for the video to start before
+      // drawing frames. It can be stopped while play() is pending.
+      var video = document.createElement("video");
+      capture.video = video;
+      video.srcObject = stream;
+      video.muted = true;
+      await video.play();
+      if (camera !== capture) return;
+      var canvas = document.createElement("canvas");
+      canvas.width = encW;
+      canvas.height = encH;
+      var ctx = canvas.getContext("2d");
+
+      function grabFrame() {
+        if (camera !== capture) return;
+        try {
+          ctx.drawImage(video, 0, 0, encW, encH);
+          encode(new VideoFrame(canvas, {timestamp: frameCount * (1000000 / fps)}));
+          if (video.requestVideoFrameCallback) {
+            capture.callback = video.requestVideoFrameCallback(grabFrame);
+          }
+        } catch (err) {
+          failed(err);
         }
       }
-    }).catch(function(err) {
-      console.warn("[cam] getUserMedia failed:", err);
-    });
+
+      if (video.requestVideoFrameCallback) {
+        capture.callback = video.requestVideoFrameCallback(grabFrame);
+      } else {
+        capture.interval = setInterval(grabFrame, Math.round(1000 / fps));
+      }
+    } catch (err) {
+      failed(err);
+    }
   }
 
   function stopCamera() {
-    camRunning = false;
-    if (camReader) { camReader.cancel().catch(function(){}); camReader = null; }
-    if (camEncoder && camEncoder.state !== "closed") { camEncoder.close(); camEncoder = null; }
-    if (camStream) { camStream.getTracks().forEach(function(t) { t.stop(); }); camStream = null; }
+    var capture = camera;
+    if (!capture) return;
+    camera = null;
+    if (capture.stream) capture.stream.getTracks().forEach(function(t) { t.stop(); });
+    if (capture.reader) capture.reader.cancel().catch(function() {});
+    if (capture.encoder && capture.encoder.state !== "closed") capture.encoder.close();
+    if (capture.interval != null) clearInterval(capture.interval);
+    if (capture.video) {
+      if (capture.callback != null) capture.video.cancelVideoFrameCallback(capture.callback);
+      capture.video.pause();
+      capture.video.srcObject = null;
+    }
   }
 
   // Set tab title from monitor params
@@ -993,6 +1011,7 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
 
   ws.onclose = function() {
     stopMic();
+    stopCamera();
     if (!ended) showDialog({title: "Disconnected", text: closeReason, mark: "ended"});
     ended = true;
   };
@@ -1013,6 +1032,7 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
         return;
       }
       ended = true;
+      stopCamera();
       ws.close();
       return;
     }
@@ -1046,6 +1066,7 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
       // [0x0E][0] once the client is connected
       away = buf[1] !== 0;
       if (buf[1] === 1) {
+        stopCamera();
         reconnectStarted();
       } else if (buf[1] === 2) {
         reconnectAttempt(JSON.parse(new TextDecoder().decode(buf.subarray(2))));
