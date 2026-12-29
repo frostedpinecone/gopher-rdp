@@ -1,5 +1,13 @@
 [
   {
+    "name": "Keep dialing after the client closes",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestConnectCancelDial$",
+    "old": "context.WithDeadline(c.lifetime, deadline)",
+    "new": "context.WithDeadline(context.Background(), deadline)"
+  },
+  {
     "name": "Deliver a late packet during reactivation",
     "file": "security.go",
     "package": ".",

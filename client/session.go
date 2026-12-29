@@ -18,10 +18,11 @@ import (
 // sessionLog reports each session's shutdown once, even if the viewer
 // exits while the terminal disconnect callback is still pending.
 type sessionLog struct {
-	once   sync.Once                  // closes done
-	done   chan struct{}              // closed at the first shutdown
-	client atomic.Pointer[rdp.Client] // the client watched last
-	stats  time.Duration              // the -stats interval, 0 without
+	once      sync.Once                  // closes done
+	done      chan struct{}              // closed at the first shutdown
+	client    atomic.Pointer[rdp.Client] // the client watched last
+	stats     time.Duration              // the -stats interval, 0 without
+	setupStop *stopSignal                // interrupts the initial direct connection only
 
 	mu       sync.Mutex
 	reported bool  // the end of the last client's session is
@@ -64,6 +65,40 @@ func (s *stopSignal) line(otherwise string) string {
 		return fmt.Sprintf("Disconnected (%s)", sig)
 	}
 	return otherwise
+}
+
+// errSetupStopped distinguishes an interrupted dial or handshake from
+// a failed connection, even if a signal arrives during failure cleanup.
+var errSetupStopped = errors.New("connection setup interrupted")
+
+// connect waits for setup or a stop request. The connection form owns
+// its own cancellation and calls this with a nil signal. A direct run
+// always joins Connect before handing over to the viewer or returning.
+func (s *stopSignal) connect(client *rdp.Client) error {
+	if s == nil {
+		return client.Connect()
+	}
+	select {
+	case <-s.done:
+		closeClient(client)
+		return errSetupStopped
+	default:
+	}
+	result := make(chan error, 1)
+	go func() { result <- client.Connect() }()
+	select {
+	case err := <-result:
+		return err
+	case <-s.done:
+		// The first close wins. A failure that already ended this
+		// attempt retains its real error.
+		_ = client.CloseWithCause(errSetupStopped)
+		err := <-result
+		if errors.Is(client.DisconnectCause(), errSetupStopped) {
+			return errSetupStopped
+		}
+		return err
+	}
 }
 
 // watch keeps temporary connection loss separate from final shutdown. A

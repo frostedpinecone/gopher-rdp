@@ -813,7 +813,12 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   and `-single-auth-attempt` set [their options](../client/security_test.go)
   from the command line and from a profile, and that SIGINT
   [ends a session](../client/interrupt_unix_test.go) in the terminal and in
-  the web viewer with its closing lines.
+  the web viewer with its closing lines. The
+  [setup checks](../client/stop_test.go) inject SIGINT and SIGTERM
+  directly into the CLI's signal handler. They exercise a pending
+  signal, a silent peer and the handoff to a connected session. A
+  [held dial](../client_connect_lifecycle_test.go) also checks that
+  closing the client cancels setup before a socket exists.
 - [Statistics cases](../scripts/mutants/stats-tests.json) check the bytes
   counted for each kind of packet, the [frame times](../stats_test.go) and
   their histogram, also across a reconnect, the frames a web viewer's page

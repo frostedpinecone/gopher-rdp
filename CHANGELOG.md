@@ -1088,6 +1088,9 @@
 - During server reactivation the client now discards any packet
   that finishes reading after the connection ends. A late bitmap,
   channel message or resize can no longer reach the viewer this way.
+- Ctrl+C and SIGTERM now interrupt the first direct GUI or headless
+  connection, including a stalled dial or handshake. The CLI reports
+  the stop once and exits with status 0.
 
 ## Inherited upstream history
 

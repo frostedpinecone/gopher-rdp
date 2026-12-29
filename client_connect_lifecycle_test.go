@@ -9,10 +9,43 @@ import (
 	"slices"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
 	"github.com/frostedpinecone/gopher-rdp/protocol/x224"
 )
+
+// TestConnectCancelDial holds the first dial until its context ends.
+// The CLI can stop setup before any socket exists. Its cause must
+// survive the resulting connection error.
+func TestConnectCancelDial(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, err := NewClient(&Options{Host: "example.invalid"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		started := false
+		c.dialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			started = true
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		result := make(chan error, 1)
+		go func() { result <- c.Connect() }()
+		synctest.Wait()
+		if !started || c.State() != StateConnecting {
+			t.Fatalf("dial started %t in state %v", started, c.State())
+		}
+		before := time.Now()
+		stop := errors.New("stop at the first dial")
+		_ = c.CloseWithCause(stop)
+		err = <-result
+		if !errors.Is(err, context.Canceled) || !errors.Is(c.DisconnectCause(), stop) || time.Since(before) != 0 {
+			t.Errorf("dial returned %v after %v, cause %v", err, time.Since(before), c.DisconnectCause())
+		}
+	})
+}
 
 // TestConnectCancelChannels cancels before, during and after setupChannels.
 // The drive must stay open while setup owns it and close as Connect returns.

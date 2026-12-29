@@ -1403,7 +1403,12 @@ func runSession(f *cliFlags, opts *rdp.Options, monitors []rdp.MonitorConfig, lo
 			}, session, stop.done)
 		return session.finishGUI(client, err, stop.line(windowClosed))
 	}
+	session.setupStop = stop
 	client, err := connectClient(opts, logger, !f.gui.set, session)
+	if errors.Is(err, errSetupStopped) {
+		session.end(nil, stop.line(""))
+		return 0
+	}
 	if err != nil {
 		return 1
 	}
@@ -1474,7 +1479,10 @@ func connectClient(opts *rdp.Options, logger *slog.Logger, logBitmaps bool, sess
 	session.watch(client)
 
 	cliLogf("Connecting to %s:%d as %s...", opts.Host, opts.Port, user)
-	if err := client.Connect(); err != nil {
+	if err := session.setupStop.connect(client); err != nil {
+		if errors.Is(err, errSetupStopped) {
+			return nil, err
+		}
 		cliLogf("Connection failed: %v", err)
 		if (user == "" || pass == "") && strings.Contains(strings.ToLower(err.Error()), "credssp") {
 			cliLogf("Hint: server requires NLA (CredSSP) — provide -user and -pass, or disable NLA on the server")

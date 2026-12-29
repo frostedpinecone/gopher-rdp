@@ -67,10 +67,16 @@ in all. Even with unlimited retries, recovery stops if the server
 rejects credentials, disconnects or redirects the session, or cannot
 accept the saved multi-monitor layout.
 
-Ctrl+C in the terminal, or SIGTERM, ends the program in every mode as
-closing the viewer does: it closes the session, prints
-`Disconnected (interrupt)` and, with `-stats`, the session's total, and
-exits with status 0. A second signal ends it at once.
+Ctrl+C in the terminal or SIGTERM closes the session, prints the
+reason and, with `-stats`, the session's total, then exits with
+status 0. In headless mode and with a direct GUI connection, this
+also interrupts the initial dial or handshake. A connection that
+already failed still exits with status 1. A second signal forces an exit.
+
+After a successful connection the headless and desktop modes can exit
+with status 0 even after retries run out. Check the disconnect message
+on standard error in those modes. See [Logging](#logging) for the web
+viewer's exit codes.
 
 ## Visual effects
 

@@ -1,5 +1,29 @@
 [
   {
+    "name": "Ignore the first signal until setup finishes",
+    "file": "client/main.go",
+    "package": "./client",
+    "run": "^TestDirectSetupStop$",
+    "old": "\tsession.setupStop = stop\n",
+    "new": ""
+  },
+  {
+    "name": "Let a late signal hide a connection failure",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestSetupFailure$",
+    "old": "if errors.Is(client.DisconnectCause(), errSetupStopped) {",
+    "new": "if true {"
+  },
+  {
+    "name": "Connect with a stop already pending",
+    "file": "client/session.go",
+    "package": "./client",
+    "run": "^TestDirectSetupHandoff$",
+    "old": "\tselect {\n\tcase <-s.done:\n\t\tcloseClient(client)\n\t\treturn errSetupStopped\n\tdefault:\n\t}\n",
+    "new": "\tselect {\n\tcase <-s.done:\n\t\treturn client.Connect()\n\tdefault:\n\t}\n"
+  },
+  {
     "name": "Let the server overwrite the direct viewer settings",
     "file": "client/main.go",
     "package": "./client",
