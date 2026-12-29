@@ -1071,6 +1071,9 @@
   20 turns of six clicks. The compatibility guide records what was
   measured, and that a link that holds packets back for longer than
   10 ms can still shorten a long turn.
+- A full redirected drive queue no longer holds up shutdown or
+  reconnection. Waiting requests are discarded when the connection
+  ends. The operation already running can finish and release its files.
 
 ## Inherited upstream history
 

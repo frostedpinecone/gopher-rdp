@@ -376,6 +376,36 @@ func (qh *heldQueue) closing() <-chan struct{} {
 	return done
 }
 
+// TestRequestQueueLoss ends a connection before handler cleanup. The
+// worker must finish its request without starting an older queued one
+// or admitting a new one, even when there is plenty of room.
+func TestRequestQueueLoss(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		qh := newHeldQueue(t)
+		done := make(chan struct{})
+		qh.q.done = done
+		qh.accept(1, nil)
+		qh.accept(2, nil)
+		if got := qh.running(); !slices.Equal(got, []uint32{1}) {
+			qh.failf("started %v before loss, want only 1", got)
+		}
+		close(done)
+		qh.accept(3, nil)
+		if n := qh.used().requests; n != 2 {
+			t.Errorf("admitted %d requests, want the two before loss", n)
+		}
+		qh.release(1)
+		if got := qh.running(); len(got) > 0 || qh.busy() {
+			qh.failf("after loss started %v, busy %t", got, qh.busy())
+		}
+		qh.h.Close()
+		qh.h.Close()
+		if n := qh.dev.closes.Load(); n != 1 {
+			t.Errorf("closed the drive %d times, want once", n)
+		}
+	})
+}
+
 // TestRequestQueueCloseIdle closes a handler whose queued device is idle:
 // the device is closed when Close returns.
 func TestRequestQueueCloseIdle(t *testing.T) {

@@ -651,7 +651,7 @@ func (c *Client) sendDeviceData(from *rdpdr.Handler, data []byte) error {
 func (c *Client) addRedirectedDevices(rdpdrLog *slog.Logger) {
 	nextID := uint32(1)
 	for _, d := range c.opts.Drives {
-		c.rdpdrHandler.AddDrive(nextID, d.Name, d.LocalPath, d.ReadOnly)
+		c.rdpdrHandler.AddDriveUntil(nextID, d.Name, d.LocalPath, d.ReadOnly, c.Done())
 		rdpdrLog.LogAttrs(context.Background(), slog.LevelInfo, "drive registered",
 			slog.String("name", d.Name), slog.String("path", d.LocalPath), slog.Bool("readOnly", d.ReadOnly))
 		nextID++

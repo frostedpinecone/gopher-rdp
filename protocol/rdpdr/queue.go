@@ -21,7 +21,8 @@ const (
 // or a network mount. On the caller's goroutine, the session's reader,
 // the screen and the sound would wait with them.
 type requestQueue struct {
-	dev Device
+	dev  Device
+	done <-chan struct{} // connection lost, even before handler cleanup
 
 	mu      sync.Mutex
 	waiting []*IORequest  // requests not yet started, oldest first
@@ -52,7 +53,22 @@ func (q *requestQueue) add(h *Handler, req *IORequest) {
 		if done {
 			return
 		}
-		<-room
+		select {
+		case <-room:
+		case <-q.done:
+			return
+		}
+	}
+}
+
+// stopped reports whether the connection or the handler has ended.
+// The caller holds mu.
+func (q *requestQueue) stopped() bool {
+	select {
+	case <-q.done:
+		return true
+	default:
+		return q.closed
 	}
 }
 
@@ -64,7 +80,7 @@ func (q *requestQueue) tryAdd(h *Handler, req *IORequest, first bool) (room <-ch
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	switch {
-	case q.closed:
+	case q.stopped():
 		return nil, true
 	case len(q.waiting) >= maxQueuedRequests,
 		len(q.waiting) > 0 && q.bytes+len(req.Payload) > maxQueuedRequestBytes:
@@ -109,6 +125,11 @@ func (q *requestQueue) run(h *Handler) {
 // request ran left the device open for that request: next closes it.
 func (q *requestQueue) next() (*IORequest, bool) {
 	q.mu.Lock()
+	// During reconnect backoff the handler can still be open. Do not
+	// start another request for the lost connection in that interval.
+	if q.stopped() {
+		q.waiting, q.bytes = nil, 0
+	}
 	if len(q.waiting) == 0 {
 		q.running = false
 		closed := q.closed

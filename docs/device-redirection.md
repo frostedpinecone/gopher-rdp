@@ -78,13 +78,18 @@ and writes against those locks, so they protect only programs that use
 them. Both cover one session and one `drive` entry: programs on your
 computer and other sessions can still open and change the file.
 
-Each drive answers its requests one at a time, apart from the screen and
-the sound. A read that waits for a slow disk or a network mount holds up
-the other requests to that drive, but the session goes on drawing. When
-the session ends during such a read, the drive's files close once the
-read returns. With `-log RDPDR`, the client logs for each drive at the
-end of the session how many requests it got, how many waited at most
-behind a running one, and the largest request and reply.
+Each drive handles one request at a time. Up to 64 more can wait,
+with up to 4 MiB of request data between them. The first waiting
+request can exceed that size. If another request has to wait for room,
+the session stops reading screen and sound updates too. Closing the
+connection or starting recovery interrupts that wait and discards
+queued requests. A drive operation already in progress can finish
+later. Its files close once it returns, without holding up reconnect.
+
+With `-log RDPDR`, the `drive requests` line at cleanup gives each
+active drive's request count, peak waiting count and bytes, largest
+request and number of waits for room (`stalls`). The `largestReply`
+figure covers all devices on the connection, including other drives.
 
 For each directory search the client reads up to 128 names at a time
 and saves only matching names, in sorted order. Searches on one drive

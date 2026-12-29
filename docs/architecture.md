@@ -44,8 +44,11 @@ callbacks and translates local input into client calls.
    [surface commands](../surface.go) and [pointers](../pointer.go)),
    input-related events and [virtual channel](../vchannel.go) traffic.
    Each redirected drive answers its requests on a
-   [goroutine of its own](../protocol/rdpdr/queue.go), in order, so a slow
-   disk or network mount does not keep the loop from the next packet.
+   [goroutine of its own](../protocol/rdpdr/queue.go), in order. A slow
+   disk or network mount can still stall the reader when the next
+   request has to wait for [queue space](device-redirection.md#share-a-folder).
+   Closing the connection's `Done()` channel wakes that reader and
+   stops the drive from starting any waiting request.
    The application's [callbacks](../callbacks.go) determine how to present
    or forward them. [Input](../input.go) (using Fast-Path Input PDUs when
    the server advertises them, with slow-path fallback) and

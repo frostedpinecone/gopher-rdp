@@ -264,14 +264,22 @@ func NewHandler(sendFn func([]byte) error, log *slog.Logger, computerName string
 }
 
 // AddDrive registers a disk device for redirection. Its requests run in
-// order on a goroutine of their own, so that [Handler.ProcessPDU] does
-// not wait for the disk.
+// order on a goroutine of their own. [Handler.ProcessPDU] waits for
+// space when the drive's queue fills.
 func (h *Handler) AddDrive(deviceID uint32, name, localPath string, readOnly bool) {
+	h.AddDriveUntil(deviceID, name, localPath, readOnly, nil)
+}
+
+// AddDriveUntil registers a drive as [Handler.AddDrive] does. Closing
+// done stops admission, wakes a waiting [Handler.ProcessPDU] and
+// prevents queued requests from starting. Call [Handler.Close] to
+// release the drive once any operation already running returns.
+func (h *Handler) AddDriveUntil(deviceID uint32, name, localPath string, readOnly bool, done <-chan struct{}) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	dev := NewDiskDevice(deviceID, name, localPath, readOnly, h.log)
 	h.devices[deviceID] = dev
-	h.queues[deviceID] = &requestQueue{dev: dev}
+	h.queues[deviceID] = &requestQueue{dev: dev, done: done}
 }
 
 // AddSerial registers a serial port device for redirection.
