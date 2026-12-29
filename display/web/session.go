@@ -3,9 +3,11 @@ package web
 import (
 	"encoding/binary"
 	"log/slog"
+	"sync"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
 	"github.com/frostedpinecone/gopher-rdp/display"
+	"github.com/frostedpinecone/gopher-rdp/display/internal/picture"
 	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
 )
 
@@ -16,19 +18,29 @@ type monitorSession struct {
 	host       sessionHost
 	dispatcher *Dispatcher
 	index      int
-	bitmapCh   chan []bitmapMsg
+	bitmapCh   chan *paintQueue
 	cursorCh   chan rdp.PointerUpdate
 	clipCh     chan string
 	audioCh    chan []byte
-	h264Ch     chan []byte
-	dropped    int
+	video      bool // H.264 was negotiated for this standalone tab
+
+	paintMu  sync.Mutex
+	pictures picture.Budget
+	current  paintQueue
+	painting bool
+	gap      bool // skip updates until the sender gets the redraw marker
+	wake     bool // send that marker once the paint has finished
+	rects    int
+	frames   int
+	dropped  int
 }
 
 // newMonitorSession keeps slow viewers from blocking the RDP callbacks.
 func newMonitorSession(conn *wsConn, log *slog.Logger, bufMs int) *monitorSession {
 	return &monitorSession{
 		browserControls: browserControls{conn: conn, log: log, bufMs: bufMs},
-		bitmapCh:        make(chan []bitmapMsg, 512),
+		bitmapCh:        make(chan *paintQueue, 512),
+		pictures:        picture.Budget{Limit: 64 << 20}, // includes the encoded copy
 		cursorCh:        make(chan rdp.PointerUpdate, 64),
 		clipCh:          make(chan string, 4),
 		audioCh:         make(chan []byte, 32),
@@ -63,64 +75,6 @@ func registerMedia(client *rdp.Client, log *slog.Logger, broadcast func(func(*mo
 	})
 }
 
-// queuePaint returns the number of dropped updates. On overflow replace
-// the backlog with one nil marker. Only the sender can take a snapshot or
-// restart video: the drawing callback holds the client's drawing lock.
-// Each stream has one producer, including snapshots ordered by ReadFramebuffer.
-func queuePaint[T any](ch chan []T, batch []T) int {
-	select {
-	case ch <- batch:
-		return 0
-	default:
-	}
-	dropped := len(batch) + discardPaint(ch)
-	select {
-	case ch <- nil: // discardPaint made room in the buffered queue
-	default:
-	}
-	return dropped
-}
-
-// discardPaint skips at most one backlog even if more updates arrive.
-func discardPaint[T any](ch <-chan []T) int {
-	dropped := 0
-	for range len(ch) {
-		select {
-		case stale := <-ch:
-			dropped += len(stale)
-		default:
-			return dropped
-		}
-	}
-	return dropped
-}
-
-// queueBitmaps counts lost rectangles on this tab.
-func (s *monitorSession) queueBitmaps(batch []bitmapMsg) {
-	if lost := queuePaint(s.bitmapCh, batch); lost > 0 {
-		s.dropped += lost
-		if s.dropped%100 < lost {
-			s.log.Warn("dropped bitmap updates", "count", s.dropped)
-		}
-	}
-}
-
-// queueDesktop queues a snapshot ahead of later updates. With no monitor
-// rectangle, take the whole desktop at the size of the pixels we got.
-// Return the desktop size, or zeroes between connections.
-func (s *monitorSession) queueDesktop(client *rdp.Client, part *MonitorRect) (width, height int) {
-	client.ReadFramebuffer(func(pixels []byte, w, h int) {
-		width, height = w, h
-		desktop := bitmapMsg{Width: w, Height: h, BitsPerPixel: 32, TopDown: true, Data: pixels}
-		if part == nil {
-			s.queueBitmaps([]bitmapMsg{desktop})
-		} else if msg, ok := clipBitmapToMonitor(desktop, *part); ok {
-			s.queueBitmaps([]bitmapMsg{msg})
-		}
-	})
-	return width, height
-}
-
 // queueCursor queues a pointer update for the tab. Each update replaces
 // the pointer, so when the queue is full the oldest goes and the newest
 // stays, and the page ends on the session's pointer. The client's receive
@@ -141,14 +95,10 @@ func (s *monitorSession) queueCursor(u rdp.PointerUpdate) {
 	}
 }
 
-// run reads input while dedicated senders keep audio and H.264 frames
-// independent of bitmap and clipboard processing.
+// run keeps audio independent of picture encoding and delivery.
 func (s *monitorSession) run() {
 	defer s.conn.shutdown(s.log, nil)
-	go s.sendFrames(s.audioCh, "audio")
-	if s.h264Ch != nil {
-		go s.sendFrames(s.h264Ch, "H.264")
-	}
+	go s.sendAudio()
 	go s.sendUpdates()
 
 	buf := make([]byte, 65536)
@@ -212,31 +162,14 @@ func (s *monitorSession) cancelReconnect(client *rdp.Client) {
 	}
 }
 
-// recoverPicture discards updates behind a gap, including video that
-// may refer to a missing picture. The host checks tab ownership and
-// restarts graphics when H.264 was forwarded to the browser.
-func recoverPicture[T any](s *monitorSession, ch <-chan []T) {
-	discardPaint(ch)
-	select {
-	case <-s.conn.done:
-		return
-	default:
-		s.host.redraw(s)
-	}
-}
-
-// sendFrames writes complete WebSocket frames from one media stream.
-func (s *monitorSession) sendFrames(ch <-chan []byte, stream string) {
+// sendAudio writes complete WebSocket audio frames.
+func (s *monitorSession) sendAudio() {
 	defer s.conn.shutdown(s.log, nil)
 	for {
 		select {
-		case frame := <-ch:
-			if frame == nil {
-				recoverPicture(s, ch)
-				continue
-			}
+		case frame := <-s.audioCh:
 			if _, err := s.conn.Write(frame); err != nil {
-				s.log.Error("WebSocket media write failed", "stream", stream, "error", err)
+				s.log.Error("WebSocket audio write failed", "error", err)
 				return
 			}
 		case <-s.conn.done:
@@ -245,21 +178,25 @@ func (s *monitorSession) sendFrames(ch <-chan []byte, stream string) {
 	}
 }
 
-// sendUpdates serializes the viewer's bitmap, pointer and clipboard updates.
+// sendUpdates keeps a paint's bitmaps, video and timing requests in
+// order. Only this sender handles a gap or reads a recovery snapshot.
 func (s *monitorSession) sendUpdates() {
+	defer s.retirePictures()
 	defer s.conn.shutdown(s.log, nil)
-	var frames bitmapBuffer
 	for {
 		var err error
 		var operation string
 		select {
-		case batch := <-s.bitmapCh:
-			if batch == nil {
-				recoverPicture(s, s.bitmapCh)
+		case paint := <-s.bitmapCh:
+			if paint == nil {
+				s.recoverPicture()
 				continue
 			}
-			operation = "bitmap"
-			err = frames.writeBatch(s.conn, batch)
+			operation = "picture"
+			err = paint.write(s.conn, s.host)
+			s.paintMu.Lock()
+			s.release(paint)
+			s.paintMu.Unlock()
 		case cursor := <-s.cursorCh:
 			operation = "cursor"
 			if msg := cursorMessage(&cursor); msg != nil {

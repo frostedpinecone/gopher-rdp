@@ -1091,6 +1091,9 @@
 - Ctrl+C and SIGTERM now interrupt the first direct GUI or headless
   connection, including a stalled dial or handshake. The CLI reports
   the stop once and exits with status 0.
+- A slow browser tab or desktop monitor window now has a fixed limit
+  on queued picture data. When it falls behind, the viewer sends a
+  fresh picture in bounded pieces while other displays keep drawing.
 
 ## Inherited upstream history
 

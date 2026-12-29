@@ -10,13 +10,15 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/display"
 )
 
-// bitmapMsg owns a copy of the pixels so the decoder can reuse its input.
+// bitmapMsg borrows decoder pixels until clipping gives the tab a
+// packed copy. A nonzero stride belongs to an RGBA surface.
 type bitmapMsg struct {
 	X, Y          int
 	Width, Height int
 	BitsPerPixel  int
 	TopDown       bool
 	Data          []byte
+	stride        int
 	Frame         time.Time // when the first packet of its frame arrived, if measured
 }
 
@@ -61,27 +63,36 @@ func (m bitmapMsg) pixelBytes() int {
 
 // appendBitmap appends a viewer rectangle header and its RGBA pixels.
 func (m bitmapMsg) appendBitmap(buf []byte) []byte {
-	if m.X < 0 || m.X > math.MaxUint16 || m.Y < 0 || m.Y > math.MaxUint16 {
-		return buf
-	}
-	if m.Width <= 0 || m.Width > 32768 || m.Height <= 0 || m.Height > 32768 {
-		return buf
-	}
 	if m.pixelBytes() == 0 || m.Width > (math.MaxInt-len(buf)-9)/4/m.Height {
 		return buf
 	}
-
+	start := len(buf)
+	buf = m.appendHeader(buf)
+	if len(buf) == start {
+		return buf
+	}
 	size := m.Width * m.Height * 4
-	buf = slices.Grow(buf, 9+size)
-	buf = append(buf, wsMsgBitmap)
-	buf = binary.LittleEndian.AppendUint16(buf, uint16(m.X))
-	buf = binary.LittleEndian.AppendUint16(buf, uint16(m.Y))
-	buf = binary.LittleEndian.AppendUint16(buf, uint16(m.Width))
-	buf = binary.LittleEndian.AppendUint16(buf, uint16(m.Height))
+	buf = slices.Grow(buf, size)
 	if m.BitsPerPixel == 32 && m.TopDown {
 		return append(buf, m.Data[:size]...)
 	}
 	end := len(buf) + size
 	display.ConvertToRGBA(buf[len(buf):end], m.Data, m.Width, m.Height, m.BitsPerPixel, m.TopDown)
 	return buf[:end]
+}
+
+// appendHeader writes a rectangle in monitor coordinates. Leave the
+// buffer untouched if the rectangle would wrap on the wire.
+func (m bitmapMsg) appendHeader(buf []byte) []byte {
+	if m.X < 0 || m.X > math.MaxUint16 || m.Y < 0 || m.Y > math.MaxUint16 {
+		return buf
+	}
+	if m.Width <= 0 || m.Width > 32768 || m.Height <= 0 || m.Height > 32768 {
+		return buf
+	}
+	buf = append(buf, wsMsgBitmap)
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(m.X))
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(m.Y))
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(m.Width))
+	return binary.LittleEndian.AppendUint16(buf, uint16(m.Height))
 }

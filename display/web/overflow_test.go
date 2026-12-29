@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 
 	"github.com/frostedpinecone/gopher-rdp/internal/rdptest"
+	"github.com/frostedpinecone/gopher-rdp/protocol/egfx"
 )
 
 // repaintHost counts the requests a tab makes to recover its picture.
@@ -86,27 +87,28 @@ func TestVideoOverflow(t *testing.T) {
 			s := newMonitorSession(conn, slog.New(slog.DiscardHandler), 0)
 			host := &repaintHost{}
 			s.host = host
-			s.h264Ch = make(chan []byte, 64)
-			q := paintQueue{video: s.h264Ch, log: s.log}
-			for range cap(s.h264Ch) + 3 {
-				q.queueVideo([]byte{1})
+			for range maxQueuedVideo + 3 {
+				s.queueVideo(&egfx.H264Frame{NALData: []byte{1}})
 			}
 			if closed {
 				conn.shutdown(s.log, nil)
 			}
-			go s.sendFrames(s.h264Ch, "H.264")
+			go s.sendUpdates()
 			synctest.Wait()
 			if !closed {
-				q.queueVideo([]byte{2})
+				s.queueVideo(&egfx.H264Frame{NALData: []byte{2}})
 				synctest.Wait()
-				if len(rec.writes) == 0 || !bytes.Equal(rec.writes[len(rec.writes)-1], []byte{2}) {
-					t.Fatal("sender never caught up")
+				if len(rec.writes) != 1 || len(rec.writes[0]) != 17 || rec.writes[0][2] != wsMsgH264 || rec.writes[0][16] != 2 {
+					t.Error("expected only the new video frame after recovery")
 				}
 			}
 			conn.shutdown(s.log, nil)
 			synctest.Wait()
 			if closed && host.requests != 0 || !closed && host.requests != 1 {
 				t.Errorf("closed %t: got %d redraws", closed, host.requests)
+			}
+			if s.frames != 0 || s.pictures.Used != 0 {
+				t.Errorf("closed %t: retained %d frames and %d bytes", closed, s.frames, s.pictures.Used)
 			}
 		}
 	})

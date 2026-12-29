@@ -268,7 +268,7 @@
     "file": "display/web/viewer.go",
     "package": "./display/web",
     "run": "^TestLateTabH264$",
-    "old": "\tif s.h264Ch != nil || v.tab.session.Load() != s {",
+    "old": "\tif s.video || v.tab.session.Load() != s {",
     "new": "\tif v.tab.session.Load() != s {"
   },
   {

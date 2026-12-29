@@ -544,7 +544,10 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   reconnect, the window protocol's field limits and message
   lengths, the child windows' log file and log groups, audio
   conversion, and the [single window's state](../display/gui/session_state_test.go)
-  when its session ends before it attaches. Add `-tags gui` to `go test`.
+  when its session ends before it attaches. The
+  [window queue tests](../display/gui/broker_overflow_test.go) check
+  paint and pipe byte limits, ordered redraws and release on exit.
+  Add `-tags gui` to `go test`.
 - [GUI input queue cases](../scripts/mutants/gui-input-queue-tests.json)
   check the single-window viewer's [input queue](../display/gui/input_queue_test.go)
   during a stalled write. The window stays responsive, adjacent pointer
@@ -974,6 +977,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   conversion, clipboard image ownership and waits for the server to take
   an offer, keyboard, Pause, lock key and wheel events, display sizes,
   frame encoding and that a full pointer queue keeps the newest update.
+  The [picture queue tests](../display/web/picture_limit_test.go)
+  share a small limit across video and bitmap data, reconstruct a tiled
+  redraw and check that replacing a tab releases its pictures.
 
 In a disposable copy, run the named package with the case's `run` filter.
 Confirm the test passes first. Replace `old` with `new` once in `file`,

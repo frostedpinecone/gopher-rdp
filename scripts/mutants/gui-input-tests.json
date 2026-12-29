@@ -1,5 +1,37 @@
 [
   {
+    "name": "Leave headers out of the pipe byte limit",
+    "file": "display/gui/window_queue.go",
+    "package": "./display/gui",
+    "run": "^(TestWindowByteLimit|TestWindowPaintLimit)$",
+    "old": "!c.pictures.Take(size)",
+    "new": "!c.pictures.Take(size-bitmapHeader)"
+  },
+  {
+    "name": "Keep a departed window's picture queue",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestWindowRetirement$",
+    "old": "\tdefer child.retire()\n",
+    "new": ""
+  },
+  {
+    "name": "Send the redraw from the first monitor's origin",
+    "file": "display/gui/window_queue.go",
+    "package": "./display/gui",
+    "run": "^TestWindowByteLimit$",
+    "old": "picture.Stream(client, mon.bounds(), limit,",
+    "new": "picture.Stream(client, mon.bounds().Sub(mon.bounds().Min), limit,"
+  },
+  {
+    "name": "Allocate pixels while a repaint is pending",
+    "file": "display/gui/window_queue.go",
+    "package": "./display/gui",
+    "run": "^TestWindowPaintLimit$",
+    "old": "if c.pending != nil || len(c.batch)+len(c.writeCh)",
+    "new": "if len(c.batch)+len(c.writeCh)"
+  },
+  {
     "name": "Send characters as truncated code points",
     "file": "display/gui/input.go",
     "package": "./display/gui",
@@ -548,8 +580,8 @@
     "file": "display/gui/broker.go",
     "package": "./display/gui",
     "run": "^TestBrokerReactivation$",
-    "old": "pix != nil {\n\t\t\ts.routeBitmaps(",
-    "new": "pix != nil && w < 0 {\n\t\t\ts.routeBitmaps("
+    "old": "fw > 0 && fh > 0 {\n\t\t\ts.routeBitmaps(",
+    "new": "fw > 0 && fh < 0 {\n\t\t\ts.routeBitmaps("
   },
   {
     "name": "Move the windows when the server keeps its desktop",

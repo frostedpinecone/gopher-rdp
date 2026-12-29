@@ -16,6 +16,7 @@ import (
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
 	"github.com/frostedpinecone/gopher-rdp/display"
+	"github.com/frostedpinecone/gopher-rdp/display/internal/picture"
 	"github.com/frostedpinecone/gopher-rdp/protocol/disp"
 	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 	"github.com/frostedpinecone/gopher-rdp/protocol/rdpsnd"
@@ -30,15 +31,19 @@ type MonitorInfo struct {
 
 // childProc holds the process and pipes for a child.
 type childProc struct {
-	cmd     *exec.Cmd
-	stdin   io.WriteCloser
-	stdout  io.ReadCloser
-	writeCh chan []byte // buffered channel for async writes
-	queueMu sync.Mutex
-	pending *windowBacklog // under queueMu, never held over a pipe write
-	dialog  dialogMail
-	done    chan struct{}
-	exited  bool // guarded by the broker's mu
+	cmd      *exec.Cmd
+	stdin    io.WriteCloser
+	stdout   io.ReadCloser
+	writeCh  chan []byte // buffered channel for async writes
+	queueMu  sync.Mutex
+	pictures picture.Budget // counts pipe frames, including a write in progress
+	batch    [][]byte       // queued only once the paint finishes
+	painting bool
+	retired  bool
+	pending  *windowBacklog // under queueMu, never held over a pipe write
+	dialog   dialogMail
+	done     chan struct{}
+	exited   bool // guarded by the broker's mu
 }
 
 // windowBacklog holds just the latest control messages and one request
@@ -245,6 +250,7 @@ func spawnChild(idx int, mon MonitorInfo, opts *rdp.Options, childLog *os.File, 
 // to the child's stdin pipe.
 func (s *brokerState) runChildWriter(idx int) {
 	child := s.children[idx]
+	defer child.retire()
 	for {
 		var data []byte
 		select {
@@ -262,7 +268,13 @@ func (s *brokerState) runChildWriter(idx int) {
 		case <-child.done:
 			return
 		}
-		_, err := child.stdin.Write(data)
+		var err error
+		if len(data) > 0 {
+			_, err = child.stdin.Write(data)
+			if data[4] == MsgBitmap {
+				child.releasePicture(len(data))
+			}
+		}
 		if err == nil {
 			err = s.flushWindow(idx)
 		}
@@ -278,12 +290,17 @@ func (s *brokerState) runChildWriter(idx int) {
 func (s *brokerState) flushWindow(idx int) error {
 	child := s.children[idx]
 	child.queueMu.Lock()
-	if len(child.writeCh) != 0 || child.pending == nil {
+	if len(child.writeCh) != 0 || child.pending == nil || child.painting {
 		child.queueMu.Unlock()
 		return nil
 	}
 	pending := child.pending
 	child.pending = nil
+	var tile int
+	if pending.repaint {
+		tile = child.pictures.ReserveTile(0)
+		defer child.releasePicture(tile)
+	}
 	child.queueMu.Unlock()
 
 	for _, data := range [][]byte{pending.locks, pending.resize, pending.cursor, pending.clipboard} {
@@ -293,18 +310,8 @@ func (s *brokerState) flushWindow(idx int) error {
 			}
 		}
 	}
-	if client := s.current(); pending.repaint && client != nil {
-		client.ReadFramebuffer(func(pixels []byte, w, h int) {
-			s.mu.Lock()
-			mon := s.monitors[idx]
-			active := !child.exited && s.current() == client
-			s.mu.Unlock()
-			if active {
-				// Queue the snapshot before the next update. Writing the
-				// pipe here would stall drawing on every monitor.
-				sendBitmap(child, mon, bitmapRect{Width: w, Height: h, Data: pixels})
-			}
-		})
+	if pending.repaint {
+		return s.redrawWindow(idx, tile)
 	}
 	return nil
 }
@@ -313,28 +320,24 @@ func (s *brokerState) flushWindow(idx int) error {
 // fills, coalesce subsequent messages until its writer catches up. Audio
 // missed during this interval is no longer useful.
 func sendToChild(child *childProc, msgType byte, payload []byte) {
-	select {
-	case <-child.done:
+	child.queueMu.Lock()
+	defer child.queueMu.Unlock()
+	if child.stopped() {
 		return
-	default:
 	}
 	buf, err := frame(msgType, payload)
 	if err != nil {
 		return
 	}
-	child.queueMu.Lock()
-	defer child.queueMu.Unlock()
 	if child.pending == nil {
 		select {
 		case child.writeCh <- buf:
 			return
 		default:
-			child.pending = &windowBacklog{}
+			child.deferWindow()
 		}
 	}
 	switch msgType {
-	case MsgBitmap:
-		child.pending.repaint = true
 	case MsgResendLocks:
 		child.pending.locks = buf
 	case MsgResize:
@@ -631,8 +634,8 @@ func (s *brokerState) resized(client *rdp.Client, w, h int) {
 	if adopt {
 		// The server can draw the new desktop before this callback, and
 		// those bitmaps went out in the old layout.
-		if pix, w, h := client.FramebufferTopDown(); pix != nil {
-			s.routeBitmaps([]bitmapRect{{Width: w, Height: h, Data: pix}})
+		if fw, fh := client.FramebufferDims(); fw > 0 && fh > 0 {
+			s.routeBitmaps([]bitmapRect{{Width: fw, Height: fh, client: client}})
 		}
 	}
 	if err := client.RefreshRect(0, 0, w, h); err != nil {
@@ -752,50 +755,24 @@ func (s *brokerState) catchUp(client *rdp.Client) {
 	}
 }
 
-// registerBitmaps routes client's bitmaps to the children,
-// gathering those of an EGFX frame until it ends. The client's receive
-// goroutine runs every drawing callback, so the batch needs no lock.
+// registerBitmaps copies only the rows visible to each live child.
+// The client has drawn each ordinary bitmap into the framebuffer by
+// the time it calls us. Strided updates can be copied directly.
 func (s *brokerState) registerBitmaps(client *rdp.Client) {
-	var (
-		inPaint    bool
-		frameBatch []bitmapRect
-	)
-	route := func(rect bitmapRect) {
-		if inPaint {
-			frameBatch = append(frameBatch, rect)
-			return
-		}
-		s.routeBitmaps([]bitmapRect{rect})
-	}
 	client.OnPaint(func() {
-		inPaint = true
-		frameBatch = frameBatch[:0]
+		for _, child := range s.children {
+			child.beginPaint()
+		}
 	}, func() {
-		inPaint = false
-		if len(frameBatch) > 0 {
-			s.routeBitmaps(frameBatch)
+		for _, child := range s.children {
+			child.endPaint()
 		}
 	})
 	client.OnStridedBitmap(func(x, y, w, h int, data []byte, stride int) {
-		dstStride := w * 4
-		dataCopy := make([]byte, dstStride*h)
-		for row := range h {
-			copy(dataCopy[row*dstStride:row*dstStride+dstStride], data[row*stride:row*stride+dstStride])
-		}
-		route(bitmapRect{X: x, Y: y, Width: w, Height: h, Data: dataCopy})
+		s.routeBitmaps([]bitmapRect{{X: x, Y: y, Width: w, Height: h, Data: data, stride: stride}})
 	})
 	client.OnBitmap(func(u *rdp.BitmapUpdate) {
-		if u.Width <= 0 || u.Height <= 0 || u.Width > 32768 || u.Height > 32768 {
-			return
-		}
-		needed := u.Width * u.Height * 4
-		rgba := make([]byte, needed)
-		if u.BitsPerPixel == 32 && u.TopDown && len(u.Data) >= needed {
-			copy(rgba, u.Data[:needed])
-		} else if len(u.Data) >= u.Width*u.Height*(u.BitsPerPixel/8) {
-			display.ConvertToRGBA(rgba, u.Data, u.Width, u.Height, u.BitsPerPixel, u.TopDown)
-		}
-		route(bitmapRect{X: u.X, Y: u.Y, Width: u.Width, Height: u.Height, Data: rgba})
+		s.routeBitmaps([]bitmapRect{{X: u.X, Y: u.Y, Width: u.Width, Height: u.Height, client: client}})
 	})
 }
 
@@ -806,84 +783,15 @@ func (s *brokerState) logError(msg string, err error) {
 	}
 }
 
-// bitmapRect holds a 32bpp RGBA bitmap in virtual desktop coordinates.
-type bitmapRect struct {
-	X, Y          int
-	Width, Height int
-	Data          []byte // 32bpp RGBA, top-down, Width*Height*4 bytes
-}
-
-// routeBitmaps clips each rectangle to each monitor and sends the part
-// in it to that monitor's child.
+// routeBitmaps routes rectangles in the current layout. A resize
+// replaces the layout as a whole, leaving the old slice unchanged.
 func (s *brokerState) routeBitmaps(rects []bitmapRect) {
 	s.mu.Lock()
-	monitors := make([]MonitorInfo, len(s.monitors))
-	copy(monitors, s.monitors)
-	children := s.children
+	monitors := s.monitors
 	s.mu.Unlock()
-
 	for i, mon := range monitors {
 		for _, rect := range rects {
-			sendBitmap(children[i], mon, rect)
+			s.children[i].queueBitmap(mon, rect)
 		}
 	}
-}
-
-// sendBitmap queues the part of rect visible in one window.
-func sendBitmap(child *childProc, mon MonitorInfo, rect bitmapRect) {
-	clipped, ok := clipBitmapToMonitor(rect, mon)
-	if !ok {
-		return
-	}
-	payload := make([]byte, 8+len(clipped.Data))
-	EncodeBitmapInto(payload, clampU16(clipped.X), clampU16(clipped.Y),
-		clampU16(clipped.Width), clampU16(clipped.Height), clipped.Data)
-	sendToChild(child, MsgBitmap, payload)
-}
-
-// clipBitmapToMonitor clips a bitmap rect to a monitor's area and translates
-// to monitor-local coordinates. Returns the clipped rect and true if there
-// is an intersection, false otherwise.
-func clipBitmapToMonitor(rect bitmapRect, mon MonitorInfo) (bitmapRect, bool) {
-	ix0 := max(rect.X, mon.X)
-	iy0 := max(rect.Y, mon.Y)
-	ix1 := min(rect.X+rect.Width, mon.X+mon.Width)
-	iy1 := min(rect.Y+rect.Height, mon.Y+mon.Height)
-	if ix0 >= ix1 || iy0 >= iy1 {
-		return bitmapRect{}, false
-	}
-
-	iw := ix1 - ix0
-	ih := iy1 - iy0
-
-	// No clipping needed — just translate.
-	if ix0 == rect.X && iy0 == rect.Y && iw == rect.Width && ih == rect.Height {
-		out := rect
-		out.X = rect.X - mon.X
-		out.Y = rect.Y - mon.Y
-		return out, true
-	}
-
-	// Extract sub-rectangle.
-	srcStride := rect.Width * 4
-	dstStride := iw * 4
-	srcXOff := (ix0 - rect.X) * 4
-	srcYOff := iy0 - rect.Y
-
-	dataCopy := make([]byte, dstStride*ih)
-	for row := range ih {
-		srcOff := (srcYOff+row)*srcStride + srcXOff
-		dstOff := row * dstStride
-		if srcOff+dstStride <= len(rect.Data) {
-			copy(dataCopy[dstOff:dstOff+dstStride], rect.Data[srcOff:srcOff+dstStride])
-		}
-	}
-
-	return bitmapRect{
-		X:      ix0 - mon.X,
-		Y:      iy0 - mon.Y,
-		Width:  iw,
-		Height: ih,
-		Data:   dataCopy,
-	}, true
 }

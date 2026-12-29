@@ -227,7 +227,13 @@ func (d *Dispatcher) connectFailed(err error) {
 // registerCallbacks routes client's events to the active monitor
 // sessions.
 func (d *Dispatcher) registerCallbacks(client *rdp.Client) {
-	registerPaint(client, d.routeBitmaps, nil, d.log)
+	client.OnPaint(func() {
+		d.broadcast((*monitorSession).beginPaint)
+	}, func() {
+		start, timed := client.FrameStart()
+		d.broadcast(func(s *monitorSession) { s.endPaint(start, timed) })
+	})
+	registerBitmaps(client, d.routeBitmaps)
 	registerMedia(client, d.log, d.broadcast)
 	// Audio input callbacks — silence fill is handled by the client layer.
 	client.OnAudioInputOpen(func(f audin.AudioFormat) {
@@ -307,23 +313,13 @@ func (d *Dispatcher) visible(index int) MonitorRect {
 	return m
 }
 
-// routeBitmaps clips a complete batch to each connected monitor.
+// routeBitmaps lets each tab admit only its part of the decoder rows.
 func (d *Dispatcher) routeBitmaps(batch []bitmapMsg) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for i, s := range d.sessions {
-		if s == nil {
-			continue
-		}
-		part := d.visible(i)
-		var clipped []bitmapMsg
-		for _, msg := range batch {
-			if c, ok := clipBitmapToMonitor(msg, part); ok {
-				clipped = append(clipped, c)
-			}
-		}
-		if len(clipped) > 0 {
-			s.queueBitmaps(clipped)
+		if s != nil {
+			s.addBitmaps(batch, d.visible(i))
 		}
 	}
 }
@@ -642,24 +638,22 @@ func clipBitmapToMonitor(msg bitmapMsg, mon MonitorRect) (bitmapMsg, bool) {
 		return bitmapMsg{}, false
 	}
 
-	// Compute intersection of bitmap rect with monitor rect.
-	ix0 := max(msg.X, mon.X)
-	iy0 := max(msg.Y, mon.Y)
-	ix1 := min(msg.X+msg.Width, mon.X+mon.Width)
-	iy1 := min(msg.Y+msg.Height, mon.Y+mon.Height)
-	if ix0 >= ix1 || iy0 >= iy1 {
+	area := msg.visible(mon)
+	if area.Empty() {
 		return bitmapMsg{}, false
 	}
-
-	iw := ix1 - ix0
-	ih := iy1 - iy0
-
-	// If the bitmap is entirely within the monitor, just translate coords.
-	if ix0 == msg.X && iy0 == msg.Y && iw == msg.Width && ih == msg.Height {
-		out := msg
-		out.X = msg.X - mon.X
-		out.Y = msg.Y - mon.Y
-		return out, true
+	ix0, iy0 := area.Min.X, area.Min.Y
+	iw, ih := area.Dx(), area.Dy()
+	if msg.stride != 0 {
+		// The callback borrows an RGBA window into a wider surface.
+		row := msg.Width * 4
+		if msg.stride < row || len(msg.Data) < row || msg.Height-1 > (len(msg.Data)-row)/msg.stride {
+			return bitmapMsg{}, false
+		}
+		offset := (iy0-msg.Y)*msg.stride + (ix0-msg.X)*4
+		data := copyStridedPixels(iw, ih, msg.Data[offset:], msg.stride)
+		return bitmapMsg{X: ix0 - mon.X, Y: iy0 - mon.Y, Width: iw, Height: ih,
+			BitsPerPixel: 32, TopDown: true, Data: data, Frame: msg.Frame}, data != nil
 	}
 
 	// Extract sub-rectangle pixel data.

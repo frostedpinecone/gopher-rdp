@@ -322,6 +322,23 @@ func TestBrokerDisconnect(t *testing.T) {
 	}
 }
 
+// clipBitmapToMonitor returns the clipped bitmap the broker actually
+// queues on a monitor's pipe, including its local coordinates.
+func clipBitmapToMonitor(rect bitmapRect, mon MonitorInfo) (bitmapRect, bool) {
+	child := &childProc{writeCh: make(chan []byte, 1)}
+	child.queueBitmap(mon, rect)
+	select {
+	case data := <-child.writeCh:
+		if len(data) < bitmapHeader || data[4] != MsgBitmap {
+			return bitmapRect{}, false
+		}
+		x, y, w, h, rgba := DecodeBitmap(data[5:])
+		return bitmapRect{X: int(x), Y: int(y), Width: int(w), Height: int(h), Data: rgba}, true
+	default:
+		return bitmapRect{}, false
+	}
+}
+
 // TestClipBitmapToMonitor checks how rectangles clip to a monitor and
 // move to its coordinates.
 func TestClipBitmapToMonitor(t *testing.T) {

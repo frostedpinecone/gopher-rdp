@@ -1,5 +1,61 @@
 [
   {
+    "name": "Omit the encoded copy from the tab budget",
+    "file": "display/web/picture_queue.go",
+    "package": "./display/web",
+    "run": "^TestTabPaintLimit$",
+    "old": "header, bpp+4)",
+    "new": "header, bpp)"
+  },
+  {
+    "name": "Leave video out of the tab budget",
+    "file": "display/web/picture_queue.go",
+    "package": "./display/web",
+    "run": "^TestTabPaintLimit$",
+    "old": "s.frames >= maxQueuedVideo || !s.pictures.Take(size)",
+    "new": "s.frames >= maxQueuedVideo"
+  },
+  {
+    "name": "Keep copying after the tab falls behind",
+    "file": "display/web/picture_queue.go",
+    "package": "./display/web",
+    "run": "^TestTabPaintLimit$",
+    "old": "return !s.gap",
+    "new": "return true"
+  },
+  {
+    "name": "Read a snapshot from a replacement connection",
+    "file": "display/web/paint.go",
+    "package": "./display/web",
+    "run": "^TestTabSnapshotOwner$",
+    "old": "client == nil || client.Done() != q.source",
+    "new": "client == nil"
+  },
+  {
+    "name": "Keep a replaced tab's queued pictures",
+    "file": "display/web/session.go",
+    "package": "./display/web",
+    "run": "^TestTabRetirement$",
+    "old": "\tdefer s.retirePictures()\n",
+    "new": ""
+  },
+  {
+    "name": "Start the tab redraw at the desktop origin",
+    "file": "display/web/paint.go",
+    "package": "./display/web",
+    "run": "^TestTabByteLimit$",
+    "old": "picture.Stream(client, q.view,",
+    "new": "picture.Stream(client, q.view.Sub(q.view.Min),"
+  },
+  {
+    "name": "Forget the video frame limit",
+    "file": "display/web/picture_queue.go",
+    "package": "./display/web",
+    "run": "^TestVideoOverflow$",
+    "old": "s.frames >= maxQueuedVideo || !s.pictures.Take(size) {",
+    "new": "!s.pictures.Take(size) {"
+  },
+  {
     "name": "Lose signed PCM amplitude",
     "file": "display/web/resample.go",
     "package": "./display/web",

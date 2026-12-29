@@ -69,9 +69,7 @@ func (v *autoViewer) serveWS(w http.ResponseWriter, r *http.Request) {
 	v.log.Info("WebSocket connected", "remote", r.RemoteAddr)
 	s := newMonitorSession(conn, v.log, v.bufMs)
 	s.host = v
-	if r.URL.Query().Get("avc") == "1" {
-		s.h264Ch = make(chan []byte, 64)
-	}
+	s.video = r.URL.Query().Get("avc") == "1"
 	v.open(s)
 	s.run()
 	v.leave(s)
@@ -178,7 +176,7 @@ func (v *autoViewer) show(client *rdp.Client, s *monitorSession) {
 		s.resize(fw, fh)
 	}
 	close(attached)
-	registerPaint(client, s.queueBitmaps, s.h264Ch, v.log)
+	s.registerPaint(client)
 	registerMedia(client, v.log, func(send func(*monitorSession)) { send(s) })
 	client.OnAudioInputOpen(s.startAudioInput)
 	client.OnAudioInputClose(s.stopAudioInput)
@@ -278,18 +276,17 @@ func (v *autoViewer) currentClient() *rdp.Client {
 func (v *autoViewer) takeH264(s *monitorSession) {
 	v.tabMu.Lock()
 	defer v.tabMu.Unlock()
-	if s.h264Ch != nil || v.tab.session.Load() != s {
+	if s.video || v.tab.session.Load() != s {
 		return
 	}
-	s.h264Ch = make(chan []byte, 64)
-	go s.sendFrames(s.h264Ch, "H.264")
+	s.video = true
 	v.mu.Lock()
 	client, ready := v.client, v.ready
 	v.mu.Unlock()
 	if !ready {
-		return // show finds the queue
+		return // show will enable video when the client is ready
 	}
-	registerPaint(client, s.queueBitmaps, s.h264Ch, v.log)
+	s.registerPaint(client)
 	if err := client.RestartGraphics(); err != nil {
 		v.log.Debug("graphics not restarted", "error", err)
 	}

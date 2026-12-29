@@ -2,119 +2,103 @@ package web
 
 import (
 	"encoding/binary"
-	"log/slog"
+	"image"
+	"io"
 	"math"
-	"slices"
+	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/display/internal/picture"
 	"github.com/frostedpinecone/gopher-rdp/protocol/egfx"
 )
 
-// paintQueue collects a whole paint before queuing it. Updates outside a
-// paint are delivered immediately. The client's receive goroutine, which
-// runs every drawing callback, is its only user.
+// paintQueue belongs to a single tab. The budget covers the source
+// data, encoding buffer, video and the tile buffer for a snapshot.
 type paintQueue struct {
-	client *rdp.Client
-	send   func([]bitmapMsg)
-	video  chan []byte
-	log    *slog.Logger
+	batch  []bitmapMsg
+	frames [][]byte
+	bytes  int
+	wire   int
 
-	inPaint bool
-	batch   []bitmapMsg
-	frames  [][]byte
+	// Identify a snapshot by connection, without keeping the old
+	// client and its framebuffer alive while the socket is blocked.
+	source <-chan struct{}
+	view   image.Rectangle
 }
 
-// registerPaint sends what the client draws to a viewer. Only standalone
-// viewers use WebCodecs, and only with a page that decodes H.264: video is
-// nil without.
-func registerPaint(client *rdp.Client, send func([]bitmapMsg), video chan []byte, log *slog.Logger) {
-	q := &paintQueue{client: client, send: send, video: video, log: log}
-	client.OnPaint(q.begin, q.end)
-	registerBitmaps(client, q.bitmap)
-	if video == nil {
+// registerPaint sends a standalone tab the desktop. Video is enabled
+// only after the browser agrees to decode it.
+func (s *monitorSession) registerPaint(client *rdp.Client) {
+	client.OnPaint(s.beginPaint, func() { s.endPaint(client.FrameStart()) })
+	registerBitmaps(client, s.queueBitmaps)
+	if !s.video {
 		client.OnH264Frame(nil) // an earlier tab may have taken it
 		return
 	}
-	client.OnH264Frame(q.h264)
+	client.OnH264Frame(s.queueVideo)
 }
 
-// begin starts a paint.
-func (q *paintQueue) begin() {
-	q.inPaint = true
-	q.batch = nil
-	q.frames = q.frames[:0]
+// registerBitmaps borrows decoder rows only for the duration of emit.
+// Each tab clips and checks its byte allowance before copying anything.
+func registerBitmaps(client *rdp.Client, emit func([]bitmapMsg)) {
+	client.OnStridedBitmap(func(x, y, w, h int, data []byte, stride int) {
+		if stride > 0 {
+			emit([]bitmapMsg{{
+				X: x, Y: y, Width: w, Height: h,
+				BitsPerPixel: 32, TopDown: true, Data: data, stride: stride,
+			}})
+		}
+	})
+	client.OnBitmap(func(u *rdp.BitmapUpdate) {
+		emit([]bitmapMsg{{
+			X: u.X, Y: u.Y, Width: u.Width, Height: u.Height,
+			BitsPerPixel: u.BitsPerPixel, TopDown: u.TopDown, Data: u.Data,
+		}})
+	})
 }
 
-// end queues a paint's bitmaps and H.264, and asks the page when it has
-// shown them if someone wants the times.
-func (q *paintQueue) end() {
-	q.inPaint = false
-	start, timed := q.client.FrameStart()
+// finish requests a presentation time only after the corresponding
+// pixels, including video if the paint contains both.
+func (q *paintQueue) finish(start time.Time, timed bool) {
 	if timed && len(q.frames) == 0 {
 		for i := range q.batch {
 			q.batch[i].Frame = start
 		}
 	}
-	if len(q.batch) > 0 {
-		q.send(q.batch)
-		q.batch = nil
-	}
 	if timed && len(q.frames) > 0 {
 		q.frames = append(q.frames, frameRequest(frameH264, start))
 	}
-	for _, frame := range q.frames {
-		q.queueVideo(frame)
-	}
-	clear(q.frames)
-	q.frames = q.frames[:0]
 }
 
-// bitmap adds a rectangle to the paint.
-func (q *paintQueue) bitmap(msg bitmapMsg) {
-	if q.inPaint {
-		q.batch = append(q.batch, msg)
-	} else {
-		q.send([]bitmapMsg{msg})
-	}
-}
-
-// h264 adds an H.264 picture to the paint.
-func (q *paintQueue) h264(f *egfx.H264Frame) {
-	frame := h264Frame(f)
-	if frame == nil {
-		q.log.Warn("H.264 frame metadata out of range")
-		return
-	}
-	if q.inPaint {
-		q.frames = append(q.frames, frame)
-	} else {
-		q.queueVideo(frame)
-	}
-}
-
-// queueVideo queues a WebSocket frame unless the viewer has fallen behind.
-func (q *paintQueue) queueVideo(frame []byte) {
-	if queuePaint(q.video, frame) > 0 {
-		q.log.Debug("H.264 frame dropped, channel full")
-	}
-}
-
-// registerBitmaps copies decoder-owned pixels before the next update.
-func registerBitmaps(client *rdp.Client, emit func(bitmapMsg)) {
-	client.OnStridedBitmap(func(x, y, w, h int, data []byte, stride int) {
-		if pixels := copyStridedPixels(w, h, data, stride); pixels != nil {
-			emit(bitmapMsg{
-				X: x, Y: y, Width: w, Height: h,
-				BitsPerPixel: 32, TopDown: true, Data: pixels,
-			})
+// write keeps picture data charged until the whole paint has gone out.
+// One socket write can stall without blocking the other tabs' callbacks.
+func (q *paintQueue) write(w io.Writer, host sessionHost) error {
+	if q.source != nil {
+		client := host.currentClient()
+		if client == nil || client.Done() != q.source {
+			return nil
 		}
-	})
-	client.OnBitmap(func(u *rdp.BitmapUpdate) {
-		emit(bitmapMsg{
-			X: u.X, Y: u.Y, Width: u.Width, Height: u.Height,
-			BitsPerPixel: u.BitsPerPixel, TopDown: u.TopDown, Data: slices.Clone(u.Data),
+		return picture.Stream(client, q.view, q.bytes, snapshotHeader, q.source, func(r image.Rectangle, data []byte) error {
+			m := bitmapMsg{X: r.Min.X, Y: r.Min.Y, Width: r.Dx(), Height: r.Dy()}
+			if len(m.appendHeader(data[:10])) != snapshotHeader {
+				return image.ErrFormat
+			}
+			_, err := w.Write(binaryFrame(data))
+			return err
 		})
-	})
+	}
+	if len(q.batch) > 0 {
+		buf := make(bitmapBuffer, 0, q.wire)
+		if err := buf.writeBatch(w, q.batch); err != nil {
+			return err
+		}
+	}
+	for _, frame := range q.frames {
+		if _, err := w.Write(frame); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // copyStridedPixels packs RGBA rows starting at a surface offset. Only
@@ -134,6 +118,16 @@ func copyStridedPixels(width, height int, data []byte, stride int) []byte {
 	return out
 }
 
+// h264Size counts the headers, ten bytes per region and the NAL units.
+// Reject lengths whose sum would overflow before making a reservation.
+func h264Size(f *egfx.H264Frame) int {
+	const header = 10 + 14
+	if len(f.NALData) > math.MaxInt-header || len(f.Regions) > (math.MaxInt-header-len(f.NALData))/10 {
+		return 0
+	}
+	return header + 10*len(f.Regions) + len(f.NALData)
+}
+
 // h264Frame packs the destination rectangle, region table and NAL units
 // into an owned WebSocket frame. All coordinates and counts are 16-bit.
 func h264Frame(f *egfx.H264Frame) []byte {
@@ -143,11 +137,11 @@ func h264Frame(f *egfx.H264Frame) []byte {
 		regions > math.MaxUint16 {
 		return nil
 	}
-	size := 10 + 14 + 10*regions
-	if len(f.NALData) > math.MaxInt-size {
+	size := h264Size(f)
+	if size == 0 {
 		return nil
 	}
-	buf := make([]byte, 10, size+len(f.NALData))
+	buf := make([]byte, 10, size)
 	buf = append(buf, wsMsgH264)
 	buf = binary.LittleEndian.AppendUint16(buf, f.SurfaceID)
 	buf = append(buf, f.CodecMode)

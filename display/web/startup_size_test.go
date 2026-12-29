@@ -83,7 +83,7 @@ func TestResizeDuringAttach(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := newMonitorSession(&wsConn{Conn: conn}, log, 0)
-	v := &autoViewer{size: image.Pt(320, 240), log: log}
+	v := &autoViewer{size: image.Pt(320, 240), log: log, client: client}
 	shown := make(chan struct{})
 	go func() {
 		v.show(client, s)
@@ -114,9 +114,18 @@ func TestResizeDuringAttach(t *testing.T) {
 		t.Fatal("tab did not finish attaching")
 	}
 	select {
-	case batch := <-s.bitmapCh:
-		if len(batch) != 1 || batch[0].Width != 800 || batch[0].Height != 480 {
-			t.Errorf("initial picture has %d rectangles, want the full 800×480 desktop", len(batch))
+	case paint := <-s.bitmapCh:
+		if paint == nil {
+			t.Fatal("got a redraw marker instead of the initial picture")
+		}
+		var rec recordingConn
+		if err := paint.write(&rec, v); err != nil {
+			t.Fatal(err)
+		}
+		if len(rec.writes) != 1 || len(rec.writes[0]) != 19+800*480*4 ||
+			binary.LittleEndian.Uint16(rec.writes[0][15:]) != 800 ||
+			binary.LittleEndian.Uint16(rec.writes[0][17:]) != 480 {
+			t.Error("initial picture did not cover the full 800×480 desktop")
 		}
 	default:
 		t.Fatal("no initial picture")

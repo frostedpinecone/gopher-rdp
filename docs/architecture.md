@@ -82,6 +82,20 @@ The landing page maintains the control connection: closing it ends the
 session, and the handler closes it when the session ends.
 
 Each [viewer tab](../display/web/session.go) has its own output queues.
+The [picture queue](../display/web/picture_queue.go) holds up to 512
+paints. Bitmap sources, their encoded copies and H.264 frames share
+64 MiB per tab. Each [desktop child window](../display/gui/window_queue.go)
+has room for 512 pipe messages and 32 MiB of picture data. These
+[limits](../display/internal/picture/budget.go) include unfinished paints,
+redraw buffers and writes in progress. The session framebuffer, queue
+metadata, controls and audio are separate.
+
+When a picture does not fit, that output stops copying updates until
+its sender can [redraw in tiles](../display/internal/picture/tiles.go).
+The desktop pipe delivers pending size and lock messages first.
+A tab that took H.264 also requests a fresh video stream because the
+client's framebuffer lacks the pictures decoded in the browser.
+
 The dispatcher clips [paint updates](../display/web/paint.go) to each
 monitor. The [input handler](../display/web/input.go) translates pointer
 coordinates back to the virtual desktop using the current monitor position.
