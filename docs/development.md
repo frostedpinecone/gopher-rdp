@@ -635,7 +635,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   Synchronize event the client sends, and the back and forward buttons'
   extended mouse events and sideways wheel turns, which the client sends
   only to a server that announces them and announces in its own input
-  capabilities.
+  capabilities. The [pending input tests](../client_input_lifetime_test.go)
+  lose or replace the connection with an event waiting for the writer
+  or between two events of one wheel turn.
 - [Fast-path input cases](../scripts/mutants/fastpath-input-tests.json)
   check fast-path input capability advertisement, `TS_FP_INPUT_PDU` event
   and length framing (including 1-byte vs 2-byte length boundaries, inline

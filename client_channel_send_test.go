@@ -108,7 +108,7 @@ func TestChannelMessageLetsOthersPass(t *testing.T) {
 	go func() { results <- c.sendChannelData("rdpdr", chunked(first, 0)) }()
 	<-gate.writing
 	go func() { results <- c.SendKeyboard(0x1e, true) }()
-	waitBlocked(t, 1, "(*Client).sendDataPDU(", "sync.(*Mutex).Lock")
+	waitBlocked(t, 1, "(*Client).lockConnected(", "sync.(*Mutex).Lock")
 	go func() { results <- c.sendChannelData("cliprdr", []byte("clip")) }()
 	go func() { results <- c.sendChannelData("rdpdr", chunked(2, 100)) }()
 	waitBlocked(t, 2, "(*Client).sendChannelMessage(", "sync.(*Mutex).Lock")

@@ -16,39 +16,34 @@ func (c *Client) useFastPathInput() bool {
 	return c.serverInputFlags.Load()&fastPathFlags != 0
 }
 
-// sendInput sends a slow-path Input PDU and counts in [Stats.Input] how
-// long it took, most of all how long it waited for a message that was
-// being written.
-func (c *Client) sendInput(payload []byte) error {
+// lockConnected acquires writeMu only for the connection the caller
+// observed. A reset can clear the transport or install a new one while
+// we wait. Check before using its capabilities, buffers or socket.
+// The returned time includes the wait in [Stats.Input].
+func (c *Client) lockConnected(done <-chan struct{}) (time.Time, error) {
+	if c.State() != StateConnected {
+		return time.Time{}, ErrNotConnected
+	}
 	start := time.Now()
-	err := c.sendDataPDU(pdu.PDUType2Input, payload)
+	c.writeMu.Lock()
+	if c.State() != StateConnected || c.Done() != done {
+		c.writeMu.Unlock()
+		return time.Time{}, ErrNotConnected
+	}
+	return start, nil
+}
+
+// writeInputLocked writes and times a slow-path Input PDU.
+func (c *Client) writeInputLocked(start time.Time, payload []byte) error {
+	err := c.writeDataLocked(pdu.PDUType2Input, payload)
 	if err == nil {
 		c.stats.input.add(start)
 	}
 	return err
 }
 
-// sendFastPathInput frames events as a TS_FP_INPUT_PDU and counts the
-// write duration in [Stats.Input].
-func (c *Client) sendFastPathInput(numEvents int, events []byte) error {
-	start := time.Now()
-	if err := c.writeFastPathInput(numEvents, events); err != nil {
-		return err
-	}
-	c.stats.input.add(start)
-	return nil
-}
-
-// writeFastPathInput holds writeMu while assembling, encrypting when
-// Standard RDP Security is active, and writing one TS_FP_INPUT_PDU.
-func (c *Client) writeFastPathInput(numEvents int, events []byte) error {
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	return c.writeFastInputLocked(numEvents, events)
-}
-
-// writeFastInputLocked writes an input PDU while the caller owns writeMu.
-func (c *Client) writeFastInputLocked(numEvents int, events []byte) error {
+// writeFastInputLocked writes and times one TS_FP_INPUT_PDU.
+func (c *Client) writeFastInputLocked(start time.Time, numEvents int, events []byte) error {
 	buf, sigOff, err := fastpath.AppendInputPDU(c.sendBuf[:0], numEvents, events, c.crypto != nil)
 	if err != nil {
 		return err
@@ -57,16 +52,28 @@ func (c *Client) writeFastInputLocked(numEvents int, events []byte) error {
 	if c.crypto != nil {
 		c.crypto.EncryptFastPathInPlace(buf[sigOff:])
 	}
-	return c.tpktConn.WriteDirect(buf)
+	if err := c.tpktConn.WriteDirect(buf); err != nil {
+		return err
+	}
+	c.stats.input.add(start)
+	return nil
 }
 
-// sendSync sends a slow-path Synchronize input event with the toggle
-// keys in keys on. Finalization always uses slow-path framing.
+// sendSync sends the slow-path Synchronize during finalization, before
+// the connection is ready to accept the viewer's input.
 func (c *Client) sendSync(keys LockKeys) error {
+	start := time.Now()
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return c.writeSyncLocked(start, keys)
+}
+
+// writeSyncLocked sends a slow-path Synchronize with the given toggles.
+func (c *Client) writeSyncLocked(start time.Time, keys LockKeys) error {
 	var buf [pdu.InputPDUHeaderSize + pdu.SyncEventSize]byte
 	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
 	payload = pdu.AppendSyncEvent(payload, uint32(keys))
-	return c.sendInput(payload)
+	return c.writeInputLocked(start, payload)
 }
 
 // SendKeyboard sends a keyboard event
@@ -78,9 +85,11 @@ func (c *Client) SendKeyboard(scancode uint16, pressed bool) error {
 // is set. Arrows, Home, End, Insert, Delete, Page Up/Down, and the right-hand
 // modifiers need it, or the server reads them as numeric-keypad keys.
 func (c *Client) SendKeyboardExtended(scancode uint16, pressed, extended bool) error {
-	if c.State() != StateConnected {
-		return ErrNotConnected
+	start, err := c.lockConnected(c.Done())
+	if err != nil {
+		return err
 	}
+	defer c.writeMu.Unlock()
 	if c.useFastPathInput() && scancode <= math.MaxUint8 {
 		var flags byte
 		if extended {
@@ -90,7 +99,7 @@ func (c *Client) SendKeyboardExtended(scancode uint16, pressed, extended bool) e
 			flags |= fastpath.InputKbdRelease
 		}
 		var buf [fastpath.ScancodeEventSize]byte
-		return c.sendFastPathInput(1, fastpath.AppendScancodeEvent(buf[:0], byte(scancode), flags))
+		return c.writeFastInputLocked(start, 1, fastpath.AppendScancodeEvent(buf[:0], byte(scancode), flags))
 	}
 	flags := uint16(0)
 	if extended {
@@ -103,7 +112,7 @@ func (c *Client) SendKeyboardExtended(scancode uint16, pressed, extended bool) e
 	var buf [pdu.InputPDUHeaderSize + pdu.ScancodeEventSize]byte
 	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
 	payload = pdu.AppendScancodeEvent(payload, scancode, flags)
-	return c.sendInput(payload)
+	return c.writeInputLocked(start, payload)
 }
 
 // SendUnicode sends a Unicode keyboard event (TS_UNICODE_KEYBOARD_EVENT,
@@ -112,16 +121,18 @@ func (c *Client) SendKeyboardExtended(scancode uint16, pressed, extended bool) e
 // event carries one UTF-16 unit: send a character outside the Basic
 // Multilingual Plane, such as most emoji, as its two surrogates.
 func (c *Client) SendUnicode(codepoint uint16, pressed bool) error {
-	if c.State() != StateConnected {
-		return ErrNotConnected
+	start, err := c.lockConnected(c.Done())
+	if err != nil {
+		return err
 	}
+	defer c.writeMu.Unlock()
 	if c.useFastPathInput() {
 		var flags byte
 		if !pressed {
 			flags |= fastpath.InputKbdRelease
 		}
 		var buf [fastpath.UnicodeEventSize]byte
-		return c.sendFastPathInput(1, fastpath.AppendUnicodeEvent(buf[:0], codepoint, flags))
+		return c.writeFastInputLocked(start, 1, fastpath.AppendUnicodeEvent(buf[:0], codepoint, flags))
 	}
 	flags := uint16(0)
 	if !pressed {
@@ -130,7 +141,7 @@ func (c *Client) SendUnicode(codepoint uint16, pressed bool) error {
 	var buf [pdu.InputPDUHeaderSize + pdu.UnicodeEventSize]byte
 	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
 	payload = pdu.AppendUnicodeEvent(payload, codepoint, flags)
-	return c.sendInput(payload)
+	return c.writeInputLocked(start, payload)
 }
 
 // SendPause presses and releases the Pause key, which has no scancode of
@@ -140,9 +151,11 @@ func (c *Client) SendUnicode(codepoint uint16, pressed bool) error {
 // 0.10.4 drop the prefix from fast-path input (xrdp_fastpath.c), which
 // turns Pause into Ctrl+Break.
 func (c *Client) SendPause() error {
-	if c.State() != StateConnected {
-		return ErrNotConnected
+	start, err := c.lockConnected(c.Done())
+	if err != nil {
+		return err
 	}
+	defer c.writeMu.Unlock()
 	const ctrl, numLock = 0x1D, 0x45
 	var buf [pdu.InputPDUHeaderSize + 4*pdu.ScancodeEventSize]byte
 	payload := pdu.AppendInputPDUHeader(buf[:0], 4)
@@ -150,7 +163,7 @@ func (c *Client) SendPause() error {
 	payload = pdu.AppendScancodeEvent(payload, numLock, 0)
 	payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsExtended1|pdu.KbdFlagsRelease)
 	payload = pdu.AppendScancodeEvent(payload, numLock, pdu.KbdFlagsRelease)
-	return c.sendInput(payload)
+	return c.writeInputLocked(start, payload)
 }
 
 // LockKeys holds the keyboard's toggle keys that are on, with the bits
@@ -172,31 +185,40 @@ const (
 // reconnect, starts with every toggle key off, so a viewer sends the
 // local states once connected and again when it regains focus.
 func (c *Client) SendLockKeys(keys LockKeys) error {
-	if c.State() != StateConnected {
-		return ErrNotConnected
+	start, err := c.lockConnected(c.Done())
+	if err != nil {
+		return err
 	}
+	defer c.writeMu.Unlock()
 	if c.useFastPathInput() {
 		var buf [fastpath.SyncEventSize]byte
-		return c.sendFastPathInput(1, fastpath.AppendSyncEvent(buf[:0], byte(keys)))
+		return c.writeFastInputLocked(start, 1, fastpath.AppendSyncEvent(buf[:0], byte(keys)))
 	}
-	return c.sendSync(keys)
+	return c.writeSyncLocked(start, keys)
 }
 
 // SendMouse sends a mouse event. Positions outside the 16-bit range of
 // the protocol stop at its nearest edge.
 func (c *Client) SendMouse(x, y int, buttons uint16) error {
-	if c.State() != StateConnected {
-		return ErrNotConnected
+	start, err := c.lockConnected(c.Done())
+	if err != nil {
+		return err
 	}
+	defer c.writeMu.Unlock()
+	return c.writeMouseLocked(start, x, y, buttons)
+}
+
+// writeMouseLocked sends a mouse event using the current input framing.
+func (c *Client) writeMouseLocked(start time.Time, x, y int, buttons uint16) error {
 	if c.useFastPathInput() {
 		var buf [fastpath.MouseEventSize]byte
-		return c.sendFastPathInput(1, fastpath.AppendMouseEvent(buf[:0], buttons, clampUint16(x), clampUint16(y)))
+		return c.writeFastInputLocked(start, 1, fastpath.AppendMouseEvent(buf[:0], buttons, clampUint16(x), clampUint16(y)))
 	}
 	// Stack-allocated: input header (4) + mouse event (12) = 16 bytes
 	var buf [pdu.InputPDUHeaderSize + pdu.MouseEventSize]byte
 	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
 	payload = pdu.AppendMouseEvent(payload, buttons, clampUint16(x), clampUint16(y))
-	return c.sendInput(payload)
+	return c.writeInputLocked(start, payload)
 }
 
 // SendMouseX presses or releases the back or forward mouse button, the
@@ -206,20 +228,22 @@ func (c *Client) SendMouse(x, y int, buttons uint16) error {
 // It returns ErrNotSupported, and sends nothing, unless the server's
 // input capabilities announce extended mouse events.
 func (c *Client) SendMouseX(x, y int, flags uint16) error {
-	if c.State() != StateConnected {
-		return ErrNotConnected
+	start, err := c.lockConnected(c.Done())
+	if err != nil {
+		return err
 	}
+	defer c.writeMu.Unlock()
 	if c.serverInputFlags.Load()&uint32(caps.InputFlagMouseX) == 0 {
 		return ErrNotSupported
 	}
 	if c.useFastPathInput() {
 		var buf [fastpath.MouseXEventSize]byte
-		return c.sendFastPathInput(1, fastpath.AppendMouseXEvent(buf[:0], flags, clampUint16(x), clampUint16(y)))
+		return c.writeFastInputLocked(start, 1, fastpath.AppendMouseXEvent(buf[:0], flags, clampUint16(x), clampUint16(y)))
 	}
 	var buf [pdu.InputPDUHeaderSize + pdu.MouseXEventSize]byte
 	payload := pdu.AppendInputPDUHeader(buf[:0], 1)
 	payload = pdu.AppendMouseXEvent(payload, flags, clampUint16(x), clampUint16(y))
-	return c.sendInput(payload)
+	return c.writeInputLocked(start, payload)
 }
 
 // clampUint16 limits v to the range of an unsigned 16-bit field.
@@ -262,19 +286,13 @@ const wheelGap = 10 * time.Millisecond
 // nothing, unless the server's input capabilities announce horizontal
 // wheel events.
 func (c *Client) SendMouseWheel(x, y int, delta int, horizontal bool) error {
-	if c.State() != StateConnected {
-		return ErrNotConnected
-	}
-	if horizontal && c.serverInputFlags.Load()&uint32(caps.InputFlagMouseHWheel) == 0 {
-		return ErrNotSupported
+	done := c.Done()
+	if delta == 0 {
+		return c.sendWheelEvent(done, x, y, horizontal, 0)
 	}
 	clicks := maxWheelClicks
 	if delta > -maxWheelClicks && delta < maxWheelClicks {
 		clicks = max(delta, -delta)
-	}
-	flags := pdu.PtrFlagsWheel
-	if horizontal {
-		flags = pdu.PtrFlagsHWheel
 	}
 	for sent := 0; sent < clicks; sent += wheelEventClicks {
 		if sent > 0 {
@@ -289,9 +307,30 @@ func (c *Client) SendMouseWheel(x, y int, delta int, horizontal bool) error {
 		if delta < 0 {
 			rotation = pdu.PtrFlagsWheelNegative | (0x100 - rotation)
 		}
-		if err := c.SendMouse(x, y, flags|rotation); err != nil {
+		if err := c.sendWheelEvent(done, x, y, horizontal, rotation); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// sendWheelEvent checks the original connection for every event. Release
+// the writer between events so other senders need not wait for the gap.
+func (c *Client) sendWheelEvent(done <-chan struct{}, x, y int, horizontal bool, rotation uint16) error {
+	start, err := c.lockConnected(done)
+	if err != nil {
+		return err
+	}
+	defer c.writeMu.Unlock()
+	if horizontal && c.serverInputFlags.Load()&uint32(caps.InputFlagMouseHWheel) == 0 {
+		return ErrNotSupported
+	}
+	if rotation == 0 {
+		return nil
+	}
+	flags := pdu.PtrFlagsWheel
+	if horizontal {
+		flags = pdu.PtrFlagsHWheel
+	}
+	return c.writeMouseLocked(start, x, y, flags|rotation)
 }

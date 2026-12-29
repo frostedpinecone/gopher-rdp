@@ -28,8 +28,8 @@
     "file": "input.go",
     "package": ".",
     "run": "^TestWindowsLockKeys$",
-    "old": "return c.sendFastPathInput(1, fastpath.AppendSyncEvent(buf[:0], byte(keys)))",
-    "new": "return c.sendFastPathInput(1, fastpath.AppendSyncEvent(buf[:0], byte(keys)&^0x04))"
+    "old": "return c.writeFastInputLocked(start, 1, fastpath.AppendSyncEvent(buf[:0], byte(keys)))",
+    "new": "return c.writeFastInputLocked(start, 1, fastpath.AppendSyncEvent(buf[:0], byte(keys)&^0x04))"
   },
   {
     "name": "Turn the wheel down as up",
@@ -60,8 +60,8 @@
     "file": "input.go",
     "package": ".",
     "run": "^TestWindowsBackForward$",
-    "old": "return c.sendFastPathInput(1, fastpath.AppendMouseXEvent(buf[:0], flags, clampUint16(x), clampUint16(y)))",
-    "new": "return c.sendFastPathInput(1, fastpath.AppendMouseEvent(buf[:0], flags, clampUint16(x), clampUint16(y)))"
+    "old": "return c.writeFastInputLocked(start, 1, fastpath.AppendMouseXEvent(buf[:0], flags, clampUint16(x), clampUint16(y)))",
+    "new": "return c.writeFastInputLocked(start, 1, fastpath.AppendMouseEvent(buf[:0], flags, clampUint16(x), clampUint16(y)))"
   },
   {
     "name": "Read a 32-bit image's unused byte as alpha",

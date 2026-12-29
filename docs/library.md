@@ -203,10 +203,47 @@ Create a new client to connect again after closing.
 | Render updates | `OnBeginPaint` and `OnEndPaint` delimit batches: an EGFX frame, the updates of one fast-path packet, or a slow-path update. A batch ends with the end callback set with its begin; `OnPaint` sets both at once, so a replacement from another goroutine never mixes an old and a new one. Inspect `BitmapUpdate.TopDown`, `IsCompressed` and `BitsPerPixel` before interpreting `Data`. |
 | Render strided graphics | `OnStridedBitmap` borrows surface memory until the callback returns. Respect the byte stride. Keep `OnBitmap` for other paths. |
 | Show the pointer | `OnPointer` reports hidden, default, shape or cached cursor updates. A new shape carries top-down RGBA pixels and a hotspot. When the session has already shown a pointer, `OnPointer` calls the new callback with it before returning, on the goroutine that called `OnPointer`; updates that arrive meanwhile follow that call. So guard what the callback changes against that goroutine as well, and expect the current pointer first if you set the callback again to wait for the next update. After a reconnect the callback gets the default pointer until the new connection's server shows another. |
-| Send input | Use `SendKeyboard`, `SendKeyboardExtended`, `SendUnicode`, `SendPause`, `SendMouse`, `SendMouseX` or `SendMouseWheel` and handle their errors. `SendMouseX` sends the back and forward buttons, `pdu.PtrXFlagsButton1` and `pdu.PtrXFlagsButton2` with `pdu.PtrXFlagsDown` for a press, and returns `ErrNotSupported` without sending anything when the server's input capabilities leave them out. Pause has no scancode of its own: `SendPause` sends its whole press and release. `SendMouseWheel` takes whole clicks, positive up or right, at most 64 a call, and sends them as events of two clicks, 240 units, each 10 ms after the one before, because Windows can drop one of several wheel events that arrive together. It returns when the last event is sent, up to 310 ms later, so call it where that wait does no harm and keep later input behind it. Keep the fractions a touchpad gives until they make a click. A sideways turn returns `ErrNotSupported` without sending anything when the server's input capabilities leave out horizontal wheel events. Each connection and reconnect starts with Caps Lock, Num Lock and Scroll Lock off: send the local states with `SendLockKeys` once connected, after `OnReconnected`, and when the window regains focus. Its Synchronize event also releases every key and button on the server, so press the ones still held again after it. Mouse positions outside 0 to 65535 stop at the nearest edge. Each `SendUnicode` event carries one UTF-16 unit, so send a character outside the Basic Multilingual Plane, such as most emoji, as its two surrogates. `SendKeyboard` always clears the extended-key flag, so send arrows, navigation keys, right-hand Ctrl and Alt, numpad Enter and divide, Print Screen, the Windows keys and the context menu key with `SendKeyboardExtended`. |
+| Send input | Handle the errors from the [keyboard, mouse and lock key methods](#send-input), especially during connection loss. |
 | Change display layout | `Resize` requests one monitor and `ResizeMulti` requests a layout. Display control requests an even width and sides of 200 to 8192 pixels. The server chooses the active size. A request leaves the framebuffer and `Options.Width` and `Height` at that size until the server changes it. Register `OnResize` before `Connect` to receive the chosen size after the initial exchange as well as later changes. Use `RefreshRect` to request a redraw. |
 | Play or capture sound | Handle `OnAudioData` and `OnAudioClose`. For input, use `OnAudioInputOpen`, `AudioInputFormat`, `SendAudioInput` and `OnAudioInputClose`. |
 | Handle a dynamic channel | Register `OnDynChannel` before connecting. |
+
+### Send input
+
+`SendKeyboard` clears the extended-key flag. Use `SendKeyboardExtended`
+for arrows, navigation keys, right-hand Ctrl and Alt, numpad Enter and
+divide, Print Screen, the Windows keys and the context menu key.
+`SendPause` sends the whole press and release in one slow-path packet,
+even on a connection using fast-path input. `SendUnicode` takes one
+UTF-16 unit. Send characters outside the Basic Multilingual Plane,
+such as most emoji, as two surrogates.
+
+Use `SendMouse` for ordinary buttons and movement. `SendMouseX` sends
+the back and forward buttons, `pdu.PtrXFlagsButton1` and
+`pdu.PtrXFlagsButton2` with `pdu.PtrXFlagsDown` for a press. Mouse
+positions outside 0 to 65535 stop at the nearest edge.
+
+`SendMouseWheel` takes whole clicks, positive up or right, at most
+64 per call. Accumulate touchpad fractions until they make a click.
+Windows can drop wheel events that arrive together, so the client sends
+up to two clicks (240 units) per event and waits 10 ms between events.
+This adds up to 310 ms of pacing, plus the time to write. Keep later
+input behind the call. If the server lacks extended mouse buttons or
+horizontal scrolling, the corresponding call returns `ErrNotSupported`
+without sending anything.
+
+Finalization sends a Synchronize with Caps Lock, Num Lock and Scroll
+Lock off, including during server reactivation on the same connection.
+Send the local states with `SendLockKeys` once connected, after
+`OnReconnected` and when the window regains focus. Its Synchronize event
+also releases every key and button on the server, so press the ones still
+held again after it.
+
+Input calls and `RefreshRect` return `ErrNotConnected` if the connection
+ends while they wait for the writer. A wheel turn also stops if the
+connection ends between events. Earlier clicks may already have reached
+the server. Discard input still queued in the viewer on loss, since a
+new call after recovery targets the new connection.
 
 ### Resize while display control starts
 
@@ -307,9 +344,10 @@ fmt.Println(last.Received.Total(), last.Drawn.Count(), last.Drawn.Quantile(0.95)
 on the screen, turn on `TimeShownFrames`. A viewer of your own then takes
 `FrameStart` in its `OnEndPaint` callback and passes it to `FrameShown` once
 it shows the frame. The web and the desktop viewer do this already.
-`Input` times each input event from the `Send` call until the client has
-written it to the connection, which includes the wait for a message that
-was being written.
+`Input` times each successful input PDU write, including the wait for
+another writer and the Synchronize sent during finalization. Pause
+counts once. A wheel turn can contribute several samples, excluding
+the pauses between them.
 
 ### Exchange clipboard data
 

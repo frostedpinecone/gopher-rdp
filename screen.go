@@ -36,9 +36,10 @@ func (c *Client) handlePaletteUpdate(data []byte) {
 // RefreshRect requests the server to redraw the specified screen area.
 // Coordinates outside the 16-bit range stop at its nearest edge.
 func (c *Client) RefreshRect(x, y, width, height int) error {
-	if c.State() != StateConnected {
-		return ErrNotConnected
+	if _, err := c.lockConnected(c.Done()); err != nil {
+		return err
 	}
+	defer c.writeMu.Unlock()
 	// RefreshRect coordinates are inclusive: a w×h rect at (x,y) spans
 	// (x,y)..(x+w-1,y+h-1). A zero/negative size underflows x+width-1 to 0xFFFF,
 	// turning an "empty" request (e.g. the keepalive's RefreshRect(0,0,0,0)) into a
@@ -50,7 +51,7 @@ func (c *Client) RefreshRect(x, y, width, height int) error {
 	if height < 1 {
 		height = 1
 	}
-	return c.sendDataPDU(pdu.PDUType2RefreshRect,
+	return c.writeDataLocked(pdu.PDUType2RefreshRect,
 		pdu.EncodeRefreshRect(clampUint16(x), clampUint16(y), clampUint16(x+width-1), clampUint16(y+height-1)))
 }
 

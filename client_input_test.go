@@ -28,6 +28,16 @@ func connectedClient(t *testing.T) (*Client, *packetCapture) {
 	return c, conn
 }
 
+// sendFastPathInput sends a batch constructed by an input test.
+func (c *Client) sendFastPathInput(numEvents int, events []byte) error {
+	start, err := c.lockConnected(c.Done())
+	if err != nil {
+		return err
+	}
+	defer c.writeMu.Unlock()
+	return c.writeFastInputLocked(start, numEvents, events)
+}
+
 // lastWords returns the final n 16-bit values the client sent.
 func lastWords(t *testing.T, conn *packetCapture, n int) []uint16 {
 	t.Helper()

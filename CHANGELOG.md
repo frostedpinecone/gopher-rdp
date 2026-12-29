@@ -1077,6 +1077,9 @@
 - After connection setup each outgoing packet has 30 seconds to
   finish writing. A stalled or partial write ends the connection and
   allows automatic reconnect even if the server keeps sending frames.
+- Input and redraw requests waiting to be written now return
+  `ErrNotConnected` when their connection ends. A wheel turn stops
+  there too, so remaining clicks cannot reach a new desktop.
 
 ## Inherited upstream history
 

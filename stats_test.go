@@ -387,7 +387,7 @@ func TestStatsInput(t *testing.T) {
 	go func() { sent <- c.sendChannelData("rdpdr", []byte("a file's data")) }()
 	<-held.writing
 	go func() { typed <- c.SendKeyboard(0x1e, false) }()
-	waitForStack(t, "(*Client).sendDataPDU(", "sync.(*Mutex).Lock")
+	waitForStack(t, "(*Client).lockConnected(", "sync.(*Mutex).Lock")
 	time.Sleep(hold)
 	close(held.release)
 	if err := <-sent; err != nil {

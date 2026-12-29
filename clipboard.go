@@ -141,38 +141,31 @@ func (c *Client) PrepareClipboardFiles(paths []string) (*cliprdr.FileOffer, erro
 // Check ownership after waiting for the writer and send all four key
 // events in one packet so a reconnect cannot split the shortcut.
 func (c *Client) PasteClipboardFiles(offer *cliprdr.FileOffer) error {
-	if c.State() != StateConnected {
-		return ErrNotConnected
+	start, err := c.lockConnected(c.Done())
+	if err != nil {
+		return err
 	}
-	start := time.Now()
-	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	clip := loadHandler(c, &c.clipHandler)
 	if clip == nil || !clip.HasFileOffer(offer) {
 		return errors.New("clipboard changed before the file paste")
 	}
 	const ctrl, v = 0x1D, 0x2F
-	var err error
 	if c.useFastPathInput() {
 		var buf [4 * fastpath.ScancodeEventSize]byte
 		events := fastpath.AppendScancodeEvent(buf[:0], ctrl, 0)
 		events = fastpath.AppendScancodeEvent(events, v, 0)
 		events = fastpath.AppendScancodeEvent(events, v, fastpath.InputKbdRelease)
 		events = fastpath.AppendScancodeEvent(events, ctrl, fastpath.InputKbdRelease)
-		err = c.writeFastInputLocked(4, events)
-	} else {
-		var buf [pdu.InputPDUHeaderSize + 4*pdu.ScancodeEventSize]byte
-		payload := pdu.AppendInputPDUHeader(buf[:0], 4)
-		payload = pdu.AppendScancodeEvent(payload, ctrl, 0)
-		payload = pdu.AppendScancodeEvent(payload, v, 0)
-		payload = pdu.AppendScancodeEvent(payload, v, pdu.KbdFlagsRelease)
-		payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsRelease)
-		err = c.writeDataLocked(pdu.PDUType2Input, payload)
+		return c.writeFastInputLocked(start, 4, events)
 	}
-	if err == nil {
-		c.stats.input.add(start)
-	}
-	return err
+	var buf [pdu.InputPDUHeaderSize + 4*pdu.ScancodeEventSize]byte
+	payload := pdu.AppendInputPDUHeader(buf[:0], 4)
+	payload = pdu.AppendScancodeEvent(payload, ctrl, 0)
+	payload = pdu.AppendScancodeEvent(payload, v, 0)
+	payload = pdu.AppendScancodeEvent(payload, v, pdu.KbdFlagsRelease)
+	payload = pdu.AppendScancodeEvent(payload, ctrl, pdu.KbdFlagsRelease)
+	return c.writeInputLocked(start, payload)
 }
 
 // WaitClipboardAck waits up to timeout for the server to acknowledge

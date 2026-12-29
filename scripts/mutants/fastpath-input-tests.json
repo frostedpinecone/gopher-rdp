@@ -180,8 +180,8 @@
     "file": "input.go",
     "package": ".",
     "run": "^TestFastPathInput$",
-    "old": "\tif err := c.writeFastPathInput(numEvents, events); err != nil {\n\t\treturn err\n\t}\n\tc.stats.input.add(start)",
-    "new": "\tif err := c.writeFastPathInput(numEvents, events); err != nil {\n\t\treturn err\n\t}\n\t_ = start"
+    "old": "\tif err := c.tpktConn.WriteDirect(buf); err != nil {\n\t\treturn err\n\t}\n\tc.stats.input.add(start)",
+    "new": "\tif err := c.tpktConn.WriteDirect(buf); err != nil {\n\t\treturn err\n\t}\n\t_ = start"
   },
   {
     "name": "Skip encryption on fast-path input with Standard RDP Security",
@@ -197,22 +197,22 @@
     "package": ".",
     "run": "^TestFastPathInput$",
     "old": "\tvar buf [pdu.InputPDUHeaderSize + 4*pdu.ScancodeEventSize]byte\n",
-    "new": "\tif c.useFastPathInput() {\n\t\tvar buf [4 * fastpath.ScancodeEventSize]byte\n\t\tevents := fastpath.AppendScancodeEvent(buf[:0], ctrl, fastpath.InputKbdExtended1)\n\t\tevents = fastpath.AppendScancodeEvent(events, numLock, 0)\n\t\tevents = fastpath.AppendScancodeEvent(events, ctrl, fastpath.InputKbdExtended1|fastpath.InputKbdRelease)\n\t\tevents = fastpath.AppendScancodeEvent(events, numLock, fastpath.InputKbdRelease)\n\t\treturn c.sendFastPathInput(4, events)\n\t}\n\tvar buf [pdu.InputPDUHeaderSize + 4*pdu.ScancodeEventSize]byte\n"
+    "new": "\tif c.useFastPathInput() {\n\t\tvar buf [4 * fastpath.ScancodeEventSize]byte\n\t\tevents := fastpath.AppendScancodeEvent(buf[:0], ctrl, fastpath.InputKbdExtended1)\n\t\tevents = fastpath.AppendScancodeEvent(events, numLock, 0)\n\t\tevents = fastpath.AppendScancodeEvent(events, ctrl, fastpath.InputKbdExtended1|fastpath.InputKbdRelease)\n\t\tevents = fastpath.AppendScancodeEvent(events, numLock, fastpath.InputKbdRelease)\n\t\treturn c.writeFastInputLocked(start, 4, events)\n\t}\n\tvar buf [pdu.InputPDUHeaderSize + 4*pdu.ScancodeEventSize]byte\n"
   },
   {
     "name": "Send fast-path MouseX as ordinary mouse event",
     "file": "input.go",
     "package": ".",
     "run": "^TestSendMouseX$",
-    "old": "return c.sendFastPathInput(1, fastpath.AppendMouseXEvent(buf[:0], flags, clampUint16(x), clampUint16(y)))",
-    "new": "return c.sendFastPathInput(1, fastpath.AppendMouseEvent(buf[:0], flags, clampUint16(x), clampUint16(y)))"
+    "old": "return c.writeFastInputLocked(start, 1, fastpath.AppendMouseXEvent(buf[:0], flags, clampUint16(x), clampUint16(y)))",
+    "new": "return c.writeFastInputLocked(start, 1, fastpath.AppendMouseEvent(buf[:0], flags, clampUint16(x), clampUint16(y)))"
   },
   {
     "name": "Send fast-path lock keys without toggle flags",
     "file": "input.go",
     "package": ".",
     "run": "^TestFastPathInput$",
-    "old": "return c.sendFastPathInput(1, fastpath.AppendSyncEvent(buf[:0], byte(keys)))",
-    "new": "return c.sendFastPathInput(1, fastpath.AppendSyncEvent(buf[:0], 0))"
+    "old": "return c.writeFastInputLocked(start, 1, fastpath.AppendSyncEvent(buf[:0], byte(keys)))",
+    "new": "return c.writeFastInputLocked(start, 1, fastpath.AppendSyncEvent(buf[:0], 0))"
   }
 ]

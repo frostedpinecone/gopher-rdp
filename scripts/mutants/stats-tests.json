@@ -316,8 +316,8 @@
     "file": "input.go",
     "package": ".",
     "run": "^TestStatsInput$",
-    "old": "\tstart := time.Now()\n\terr := c.sendDataPDU(pdu.PDUType2Input, payload)\n",
-    "new": "\terr := c.sendDataPDU(pdu.PDUType2Input, payload)\n\tstart := time.Now()\n"
+    "old": "\tstart := time.Now()\n\tc.writeMu.Lock()\n\tif c.State()",
+    "new": "\tc.writeMu.Lock()\n\tstart := time.Now()\n\tif c.State()"
   },
   {
     "name": "Keep earlier input events in an interval",
