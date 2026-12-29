@@ -930,7 +930,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   and in order, with a copy of their data, the limits on waiting requests
   and their bytes, what closing does to waiting and running requests
   and to the device, and what the handler then logs about the queue's
-  use. They also check, with [a FIFO that waits for a
+  use. [Connection loss](../client_drive_test.go) interrupts both
+  queue limits, and the worker skips queued requests even during the
+  retry delay. The cases also check, with [a FIFO that waits for a
   writer](../client_drive_unix_test.go), that a session draws during a
   drive request and closes while one waits.
 - [Smart card cases](../scripts/mutants/rdpdr-scard-tests.json) check

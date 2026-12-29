@@ -342,6 +342,9 @@ func TestRequestQueueClose(t *testing.T) {
 		if !isClosed(waiting) {
 			qh.failf("ProcessPDU still waits for the closed queue")
 		}
+		if n := len(qh.q.waiting); n != 0 {
+			qh.failf("Close kept %d waiting requests until the drive returned", n)
+		}
 		if n := qh.dev.closes.Load(); n != 0 {
 			qh.failf("device closed %d times under the held request", n)
 		}
@@ -355,6 +358,9 @@ func TestRequestQueueClose(t *testing.T) {
 
 		qh.h.Close()
 		qh.accept(last+2, nil)
+		if n := qh.used().requests; n != int(last) {
+			t.Errorf("admitted %d requests, want the %d received before close", n, last)
+		}
 		if got, n := qh.running(), qh.dev.closes.Load(); len(got) != 0 || n != 1 {
 			qh.failf("after a second Close and a late request: started %v, device closed %d times", got, n)
 		}

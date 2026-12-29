@@ -105,7 +105,7 @@ func checkDriveShutdown(t *testing.T, dir, mode, limit string) {
 	if err := c.startSession(); err != nil {
 		t.Fatal(err)
 	}
-	reader := c.receiveLoopDone
+	reader, handler := c.receiveLoopDone, c.rdpdrHandler
 	fillDriveQueue(t, c, peer, limit)
 	if !drawn || started.Load() != 1 {
 		t.Fatalf("before loss, drawn %t and started %d, want true and 1", drawn, started.Load())
@@ -130,6 +130,8 @@ func checkDriveShutdown(t *testing.T, dir, mode, limit string) {
 	case <-reader:
 	default:
 		t.Error("session reader still waiting for the drive after transport shutdown")
+		// Release the reader even if it missed the loss signal.
+		handler.Close()
 	}
 	if mode != "close" && dials.Load() != 1 {
 		t.Errorf("started %d replacement dials, want 1", dials.Load())

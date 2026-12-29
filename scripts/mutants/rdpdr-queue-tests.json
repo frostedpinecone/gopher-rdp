@@ -12,8 +12,8 @@
     "file": "protocol/rdpdr/rdpdr.go",
     "package": "./protocol/rdpdr",
     "run": "^TestDriveQueue$",
-    "old": "h.queues[deviceID] = &requestQueue{dev: dev}",
-    "new": "_ = &requestQueue{dev: dev}"
+    "old": "h.queues[deviceID] = &requestQueue{dev: dev, done: done}",
+    "new": "_ = &requestQueue{dev: dev, done: done}"
   },
   {
     "name": "Close a drive under its queue",
@@ -96,20 +96,44 @@
     "new": "\tq.waiting, q.bytes = nil, 0\n"
   },
   {
-    "name": "Run the waiting requests after close",
+    "name": "Retain the waiting requests after close",
     "file": "protocol/rdpdr/queue.go",
     "package": "./protocol/rdpdr",
     "run": "^TestRequestQueueClose$",
-    "old": "\tq.waiting, q.bytes = nil, 0\n",
-    "new": "\tq.bytes = 0\n"
+    "old": "\tq.closed = true\n\tq.waiting, q.bytes = nil, 0\n",
+    "new": "\tq.closed = true\n\tq.bytes = 0\n"
   },
   {
     "name": "Take requests after close",
     "file": "protocol/rdpdr/queue.go",
     "package": "./protocol/rdpdr",
     "run": "^TestRequestQueueClose$",
-    "old": "\tcase q.closed:\n",
-    "new": "\tcase false && q.closed:\n"
+    "old": "\tcase q.stopped():\n",
+    "new": "\tcase false && q.stopped():\n"
+  },
+  {
+    "name": "Keep the reader waiting for space after connection loss",
+    "file": "protocol/rdpdr/queue.go",
+    "package": ".",
+    "run": "^TestDriveQueueShutdown$/^retry$",
+    "old": "\t\tcase <-q.done:\n\t\t\treturn\n",
+    "new": ""
+  },
+  {
+    "name": "Admit work during reconnect backoff",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueLoss$",
+    "old": "\tcase q.stopped():\n",
+    "new": "\tcase q.closed:\n"
+  },
+  {
+    "name": "Start queued work during reconnect backoff",
+    "file": "protocol/rdpdr/queue.go",
+    "package": "./protocol/rdpdr",
+    "run": "^TestRequestQueueLoss$",
+    "old": "\tif q.stopped() {\n",
+    "new": "\tif q.closed {\n"
   },
   {
     "name": "Close the device under a running request",
