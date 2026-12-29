@@ -215,7 +215,7 @@ Create a new client to connect again after closing.
 | Send input | Handle the errors from the [keyboard, mouse and lock key methods](#send-input), especially during connection loss. |
 | Change display layout | `Resize` requests one monitor and `ResizeMulti` requests a layout. Display control requests an even width and sides of 200 to 8192 pixels. The server chooses the active size. A request leaves the framebuffer and `Options.Width` and `Height` at that size until the server changes it. Register `OnResize` before `Connect` to receive the chosen size after the initial exchange as well as later changes. Use `RefreshRect` to request a redraw. |
 | Play or capture sound | Handle `OnAudioData` and `OnAudioClose`. For input, use `OnAudioInputOpen`, `AudioInputFormat`, `SendAudioInput` and `OnAudioInputClose`. |
-| Handle a dynamic channel | Register `OnDynChannel` before connecting. |
+| Handle a custom dynamic channel | Register `OnDynChannel` before connecting. The client refuses duplicate live IDs before calling it. For channels you manage, use `OnOpen` for work that requires a successful Create Response. Setting callbacks on built-in channels replaces the client's callbacks. |
 
 `OnAudioInputOpen` runs after the client confirms the initial format
 and again on a successful format change. Send samples in the format

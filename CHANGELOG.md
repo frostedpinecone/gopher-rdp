@@ -1104,6 +1104,9 @@
 - The client starts microphone capture only after both opening replies
   succeed. A format change now waits for the current packet to finish
   and confirms the new format before sending samples in it.
+- The client refuses a second dynamic channel with an ID still in use.
+  The original channel keeps its pending messages and close callback.
+  The server can reuse the ID once the channel closes.
 
 ## Inherited upstream history
 

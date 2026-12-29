@@ -173,8 +173,8 @@ func (c *Client) OnResizeError(fn func(error)) {
 	c.cbMu.Unlock()
 }
 
-// OnDynChannel sets the callback for when the server creates a dynamic
-// virtual channel.
+// OnDynChannel sets the callback for dynamic channel setup. The client
+// refuses duplicate live channel IDs before calling it.
 func (c *Client) OnDynChannel(fn func(name string, ch *dvc.DynChannel)) {
 	c.cbMu.Lock()
 	c.onDynChannel = fn

@@ -16,6 +16,22 @@
     "new": "if end < 0 { end = len(payload) }\n\tif end <= 0 {"
   },
   {
+    "name": "Replace a live dynamic channel on a duplicate request",
+    "file": "protocol/dvc/dvc.go",
+    "package": "./protocol/dvc",
+    "run": "^TestChannelIDReuse$",
+    "old": "if inUse {\n\t\tch.Reject()",
+    "new": "if false && inUse {\n\t\tch.Reject()"
+  },
+  {
+    "name": "Let a local close overtake the Create Response",
+    "file": "protocol/dvc/dvc.go",
+    "package": "./protocol/dvc",
+    "run": "^TestLocalCloseDuringCreate$",
+    "old": "h.sendMu.Lock()\n\terr := h.sendFn(resp)",
+    "new": "err := h.sendFn(resp)\n\th.sendMu.Lock()"
+  },
+  {
     "name": "Register a channel despite a failed reply",
     "file": "protocol/dvc/dvc.go",
     "package": "./protocol/dvc",

@@ -429,6 +429,86 @@ func TestMalformedChannelID(t *testing.T) {
 	}
 }
 
+// TestChannelIDReuse attempts to take over an ID halfway through a
+// message. A duplicate used to open B and deliver A's last byte to it.
+func TestChannelIDReuse(t *testing.T) {
+	var sent [][]byte
+	h := NewHandler(func(data []byte) error {
+		sent = append(sent, bytes.Clone(data))
+		return nil
+	}, slog.New(slog.DiscardHandler), 0)
+	var events []string
+	h.OnChannel(func(name string, ch *DynChannel) {
+		events = append(events, "setup "+name)
+		ch.OnOpen(func() { events = append(events, "open "+name) })
+		ch.SetHandler(func(data []byte) { events = append(events, name+string(data)) })
+		ch.OnClose(func() { events = append(events, "close "+name) })
+	})
+	h.ProcessPDU([]byte{0x10, 4, 'A', 0})
+	first := h.ProcessPDU([]byte{0x20, 4, 2, '1'})
+	if first == nil || !first.Partial() || !slices.Equal(events, []string{"setup A", "open A"}) {
+		t.Fatalf("first channel did not start a message: %v", events)
+	}
+	// The same numeric ID may be encoded with another width.
+	createB := []byte{0x11, 4, 0, 'B', 0}
+	h.ProcessPDU(createB)
+	got := h.ProcessPDU([]byte{0x30, 4, '2'})
+	h.ProcessPDU([]byte{0x40, 4})
+	h.ProcessPDU(createB)
+	second := h.ProcessPDU([]byte{0x30, 4, '3'})
+	h.ProcessPDU([]byte{0x40, 4})
+	want := []string{"setup A", "open A", "A12", "close A", "setup B", "open B", "B3", "close B"}
+	replies := [][]byte{{0x10, 4, 0, 0, 0, 0}, {0x11, 4, 0, 1, 0, 0, 0xc0}, {0x11, 4, 0, 0, 0, 0, 0}}
+	if got != first || second == nil || second == first || !slices.Equal(events, want) ||
+		!slices.EqualFunc(sent, replies, bytes.Equal) {
+		t.Fatalf("channel ownership: events %q, replies %x", events, sent)
+	}
+}
+
+// TestLocalCloseDuringCreate holds a successful reply in the transport.
+// A close must wait for registration before removing that channel.
+func TestLocalCloseDuringCreate(t *testing.T) {
+	var sent [][]byte
+	blocked, release := make(chan struct{}), make(chan struct{})
+	h := NewHandler(func(data []byte) error {
+		sent = append(sent, bytes.Clone(data))
+		if len(sent) == 1 {
+			close(blocked)
+			<-release
+		}
+		return nil
+	}, slog.New(slog.DiscardHandler), 0)
+	created := make(chan struct{})
+	go func() {
+		h.ProcessPDU([]byte{0x10, 4, 'A', 0})
+		close(created)
+	}()
+	select {
+	case <-created:
+		t.Fatal("creation did not reach the transport")
+	case <-blocked:
+	}
+	unlocked := h.sendMu.TryLock()
+	if unlocked {
+		h.sendMu.Unlock()
+	}
+	started, closed := make(chan struct{}), make(chan error, 1)
+	go func() {
+		close(started)
+		closed <- h.CloseChannel(4)
+	}()
+	<-started
+	close(release)
+	<-created
+	err := <-closed
+	h.ProcessPDU([]byte{0x10, 4, 'B', 0})
+	ch := h.ProcessPDU([]byte{0x30, 4, 'x'})
+	want := [][]byte{{0x10, 4, 0, 0, 0, 0}, {0x40, 4}, {0x10, 4, 0, 0, 0, 0}}
+	if unlocked || err != nil || ch == nil || ch.Name != "B" || !slices.EqualFunc(sent, want, bytes.Equal) {
+		t.Fatalf("unlocked %t, close %v, channel %v, wire %x", unlocked, err, ch, sent)
+	}
+}
+
 // TestCreateWriteFailure checks registration at the reply boundary.
 func TestCreateWriteFailure(t *testing.T) {
 	var replies, opens int

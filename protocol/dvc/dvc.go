@@ -66,7 +66,8 @@ func NewHandler(sendFn func([]byte) error, log *slog.Logger, maxPDUPayload int) 
 	}
 }
 
-// OnChannel registers the callback for server-created channels.
+// OnChannel registers the callback for server-created channels. A request
+// for an ID still in use is refused before this callback runs.
 func (h *Handler) OnChannel(fn func(name string, ch *DynChannel)) {
 	h.onChannel = fn
 }
@@ -251,7 +252,16 @@ func (h *Handler) handleCreate(id uint32, cbID byte, payload []byte) {
 		return
 	}
 	ch := &DynChannel{ID: id, Name: string(payload[:end])}
-	if h.onChannel != nil {
+	// Only the reader creates channels. A concurrent local close can
+	// free an ID but cannot claim one while setup runs. Leave both locks
+	// free for callbacks and serialize registration with CloseChannel
+	// under sendMu below.
+	h.mu.Lock()
+	inUse := h.channels[id] != nil
+	h.mu.Unlock()
+	if inUse {
+		ch.Reject()
+	} else if h.onChannel != nil {
 		h.onChannel(ch.Name, ch)
 	}
 

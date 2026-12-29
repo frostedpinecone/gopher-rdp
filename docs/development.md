@@ -937,6 +937,8 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
 - [Packet framing cases](../scripts/mutants/framing-tests.json) check dynamic
   channel fragments, monitor layouts, fast-path updates, TPKT writes and
   X.224 negotiation with in-memory transports. The
+  [channel tests](../protocol/dvc/dvc_test.go) try to reuse a live ID
+  during reassembly and overlap a local close with a Create Response. The
   [display tests](../protocol/disp/disp_test.go) check both area factors,
   large products and the pixel limit after normalizing each monitor.
 - [PPM cases](../scripts/mutants/ppm-tests.json) cover pixel output and write
