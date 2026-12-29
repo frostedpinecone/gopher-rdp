@@ -17,6 +17,7 @@ import (
 	"math"
 
 	"github.com/frostedpinecone/gopher-rdp/protocol/internal/adpcm"
+	"github.com/frostedpinecone/gopher-rdp/protocol/internal/pcm"
 	"github.com/frostedpinecone/gopher-rdp/util"
 )
 
@@ -102,8 +103,7 @@ type Handler struct {
 	filter FormatFilter
 
 	// Negotiated state
-	serverFormats []AudioFormat // all formats offered by server
-	clientFormats []AudioFormat // PCM subset we accepted
+	clientFormats []AudioFormat // formats confirmed in the last complete exchange
 	ready         bool          // handshake complete
 
 	// SNDC_WAVE two-part state (MS-RDPSND 2.2.3.3)
@@ -165,6 +165,12 @@ func (h *Handler) ProcessPDU(data []byte) {
 		h.handleWaveContinuation(data)
 		return
 	}
+	// A new offer replaces the old indices, even if its header or
+	// final reply fails. Do not start a two-part wave while waiting.
+	if len(data) > 0 && data[0] == SNDCFormats {
+		h.ready = false
+		h.clientFormats = nil
+	}
 
 	msgType, body, err := decodePDU(data)
 	if err != nil {
@@ -178,9 +184,13 @@ func (h *Handler) ProcessPDU(data []byte) {
 	case SNDCTraining:
 		h.handleTraining(body)
 	case SNDCWave:
-		h.handleWaveInfo(body)
+		if h.ready {
+			h.handleWaveInfo(body)
+		}
 	case SNDCWave2:
-		h.handleWave2(body)
+		if h.ready {
+			h.handleWave2(body)
+		}
 	case SNDCClose:
 		h.handleClose()
 	case SNDCQualityMode:
@@ -210,6 +220,9 @@ func decodePDU(data []byte) (msgType byte, body []byte, err error) {
 	}
 	msgType = data[0]
 	bodySize := int(binary.LittleEndian.Uint16(data[2:4]))
+	if msgType == SNDCFormats && bodySize > len(data)-sndPrologSize {
+		return 0, nil, fmt.Errorf("rdpsnd: truncated formats PDU")
+	}
 	end := min(sndPrologSize+bodySize, len(data))
 	return msgType, data[sndPrologSize:end], nil
 }
@@ -263,7 +276,9 @@ func encodeAudioFormat(buf []byte, off int, f *AudioFormat) int {
 func (h *Handler) acceptFormat(f AudioFormat) bool {
 	switch f.Tag {
 	case WaveFormatPCM:
-		// always acceptable codec
+		if !pcm.ValidFormat(f.Channels, f.BitsPerSample, f.BlockAlign, f.SamplesPerSec, f.AvgBytesPerSec) {
+			return false
+		}
 	case WaveFormatADPCM, WaveFormatIMAADPCM:
 		if h.filter.PCMOnly || !adpcm.ValidFormat(f.Tag, f.Channels, f.BlockAlign, f.BitsPerSample, f.SamplesPerSec, f.ExtraData) {
 			return false
@@ -326,23 +341,19 @@ func (h *Handler) handleServerFormats(body []byte) {
 	version := binary.LittleEndian.Uint16(body[17:19])
 	h.log.LogAttrs(context.Background(), slog.LevelDebug, "server formats", slog.Int("numFormats", int(numFormats)), slog.Int("version", int(version)))
 
-	// Parse all server formats, accept only PCM.
-	// wFormatNo in wave PDUs indexes into the client's format list, so the
-	// order we send back matters. We keep clientFormats in the same relative
-	// order as the server's list — the server will use our indices.
-	h.serverFormats = h.serverFormats[:0]
-	h.clientFormats = h.clientFormats[:0]
+	// wFormatNo indexes the exact list the server received. Preserve
+	// order and withhold the list until all required replies succeed.
+	var formats []AudioFormat
 	off := formatsHeaderSize
 	for i := range int(numFormats) {
 		f, consumed, err := decodeAudioFormat(body, off)
 		if err != nil {
 			h.log.LogAttrs(context.Background(), slog.LevelWarn, "audio format decode error", slog.Any("err", err))
-			break
+			return
 		}
-		h.serverFormats = append(h.serverFormats, f)
 		accepted := h.acceptFormat(f)
 		if accepted {
-			h.clientFormats = append(h.clientFormats, f)
+			formats = append(formats, f)
 		}
 		h.log.LogAttrs(context.Background(), slog.LevelDebug, "server format",
 			slog.Int("i", i),
@@ -357,23 +368,26 @@ func (h *Handler) handleServerFormats(body []byte) {
 
 	// Prefer MS-ADPCM over IMA ADPCM: if any MS-ADPCM format was accepted,
 	// drop all IMA ADPCM entries so the server doesn't pick the inferior codec.
-	h.clientFormats = preferMSADPCM(h.clientFormats)
+	formats = preferMSADPCM(formats)
 
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "accepted formats", slog.Int("accepted", len(h.clientFormats)), slog.Int("total", len(h.serverFormats)))
+	h.log.LogAttrs(context.Background(), slog.LevelDebug, "accepted formats", slog.Int("accepted", len(formats)), slog.Int("total", int(numFormats)))
 
-	h.ready = h.sendClientFormats(version)
+	if h.sendClientFormats(version, formats) {
+		h.clientFormats = formats
+		h.ready = len(formats) > 0
+	}
 }
 
 // sendClientFormats replies with the accepted formats.
 // Layout matches MS-RDPSND 2.2.2.2.
-func (h *Handler) sendClientFormats(serverVersion uint16) bool {
+func (h *Handler) sendClientFormats(serverVersion uint16, formats []AudioFormat) bool {
 	size := formatsHeaderSize
-	count := len(h.clientFormats)
+	count := len(formats)
 	if count > math.MaxUint16 {
 		return false
 	}
-	for i := range h.clientFormats {
-		extra := len(h.clientFormats[i].ExtraData)
+	for i := range formats {
+		extra := len(formats[i].ExtraData)
 		if extra > math.MaxUint16-size-audioFormatFixedSize {
 			return false
 		}
@@ -395,8 +409,8 @@ func (h *Handler) sendClientFormats(serverVersion uint16) bool {
 	// [19] bPad — 0
 
 	off := formatsHeaderSize
-	for i := range h.clientFormats {
-		off += encodeAudioFormat(body, off, &h.clientFormats[i])
+	for i := range formats {
+		off += encodeAudioFormat(body, off, &formats[i])
 	}
 
 	if err := h.sendFn(encodePDU(SNDCFormats, body[:off])); err != nil {
@@ -407,20 +421,14 @@ func (h *Handler) sendClientFormats(serverVersion uint16) bool {
 	// If both sides are version 6+, client MUST send Quality Mode PDU
 	// immediately after the format response (MS-RDPEA 2.2.2.3).
 	if ver >= 6 {
-		h.sendQualityMode(QualityModeHigh)
+		var quality [4]byte
+		binary.LittleEndian.PutUint16(quality[:2], QualityModeHigh)
+		if err := h.sendFn(encodePDU(SNDCQualityMode, quality[:])); err != nil {
+			h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send quality mode", slog.Any("err", err))
+			return false
+		}
 	}
 	return true
-}
-
-// sendQualityMode sends SNDC_QUALITYMODE to the server.
-// Body: wQualityMode(2) + Reserved(2).
-func (h *Handler) sendQualityMode(mode uint16) {
-	var body [4]byte
-	binary.LittleEndian.PutUint16(body[0:2], mode)
-	// body[2:4] = Reserved, zero
-	if err := h.sendFn(encodePDU(SNDCQualityMode, body[:])); err != nil {
-		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send quality mode", slog.Any("err", err))
-	}
 }
 
 // handleTraining echoes back the training PDU (zero-alloc).

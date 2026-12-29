@@ -3,6 +3,7 @@ package rdpsnd
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"log/slog"
 	"math"
 	"testing"
@@ -249,6 +250,107 @@ func TestHandshake_ServerFormats(t *testing.T) {
 	qm := binary.LittleEndian.Uint16(qmBody[0:2])
 	if qm != QualityModeHigh {
 		t.Errorf("wQualityMode = %d, want %d (HIGH_QUALITY)", qm, QualityModeHigh)
+	}
+}
+
+// TestPlaybackNegotiation checks failed renegotiation and a fresh offer.
+// A partial list or even a failed final write used to allow wave delivery.
+func TestPlaybackNegotiation(t *testing.T) {
+	pcm := buildPCMFormat(1, 8000, 16)
+	offer := buildServerFormatsPDU(8, []AudioFormat{pcm})
+	truncated := bytes.Clone(offer)
+	truncated[2]++ // complete entries, but the sound PDU promises another byte
+	short := bytes.Clone(offer)
+	short[18] = 2
+	extra := bytes.Clone(offer)
+	extra[len(extra)-2] = 1
+	bad := pcm
+	bad.BlockAlign = 1
+	wave := []byte{13, 0, 16, 0, 50, 0, 0, 0, 3, 0, 0, 0, 90, 0, 0, 0, 1, 2, 3, 4}
+	for _, tc := range []struct {
+		name string
+		pdu  []byte
+		fail byte
+		want []byte
+	}{
+		{"short prolog", offer[:3], 0, nil},
+		{"short header", []byte{7, 0, 1, 0, 1}, 0, nil},
+		{"short PDU", truncated, 0, nil},
+		{"missing entry", short, 0, nil},
+		{"missing extension", extra, 0, nil},
+		{"bad alignment", buildServerFormatsPDU(8, []AudioFormat{bad}), 0, []byte{7, 12}},
+		{"formats failed", offer, SNDCFormats, []byte{7}},
+		{"quality failed", offer, SNDCQualityMode, []byte{7, 12}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent []byte
+			var delivered int
+			var fail byte
+			h := NewHandler(func(data []byte) error {
+				sent = append(sent, data[0])
+				if data[0] == fail {
+					return errors.New("scripted negotiation failure")
+				}
+				return nil
+			}, slog.New(slog.DiscardHandler))
+			h.OnWaveData(func(sample *AudioSample) {
+				if !bytes.Equal(sample.Data, []byte{1, 2, 3, 4}) {
+					t.Errorf("unexpected samples %x", sample.Data)
+				}
+				delivered++
+			})
+			h.ProcessPDU(offer)
+			h.ProcessPDU(wave)
+			if !h.ready || delivered != 1 || !bytes.Equal(sent, []byte{7, 12, 5}) {
+				t.Fatalf("initial playback: callbacks %d, writes %x", delivered, sent)
+			}
+			sent, fail = nil, tc.fail
+			h.ProcessPDU(tc.pdu)
+			h.ProcessPDU(wave)
+			// A legacy WaveInfo must not consume the next offer as audio.
+			h.ProcessPDU([]byte{2, 0, 12, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 4, 5, 6})
+			if h.ready || len(h.clientFormats) != 0 || h.pendingWave || delivered != 1 || !bytes.Equal(sent, tc.want) {
+				t.Errorf("failed exchange: ready %t, callbacks %d, pending %t, writes %x", h.ready, delivered, h.pendingWave, sent)
+			}
+			sent, fail = nil, 0
+			h.ProcessPDU(offer)
+			h.ProcessPDU(wave)
+			if !h.ready || delivered != 2 || !bytes.Equal(sent, []byte{7, 12, 5}) {
+				t.Errorf("playback retry: callbacks %d, writes %x", delivered, sent)
+			}
+		})
+	}
+}
+
+// TestPlaybackPCMLayout verifies a malformed PCM entry cannot displace
+// a supported one at index zero.
+func TestPlaybackPCMLayout(t *testing.T) {
+	good := buildPCMFormat(2, 48000, 16)
+	wide := good
+	wide.Channels += 1 << 15 // same alignment if computed in 16 bits
+	badRate := good
+	badRate.AvgBytesPerSec--
+	var reply []byte
+	h := NewHandler(func(data []byte) error {
+		if data[0] == SNDCFormats {
+			reply = bytes.Clone(data)
+		}
+		return nil
+	}, slog.New(slog.DiscardHandler))
+	h.ProcessPDU(buildServerFormatsPDU(8, []AudioFormat{
+		buildPCMFormat(0, 48000, 16), buildPCMFormat(1, 0, 16), buildPCMFormat(1, 8000, 0),
+		buildPCMFormat(1, 8000, 12), wide,
+		buildPCMFormat(2, 1<<30+48000, 16), badRate, good,
+	}))
+	if !h.ready || len(reply) != 42 || reply[0] != SNDCFormats || binary.LittleEndian.Uint16(reply[18:]) != 1 ||
+		!bytes.Equal(reply[24:], buildServerFormatsPDU(8, []AudioFormat{good})[24:]) {
+		t.Fatalf("expected just stereo 48 kHz, reply %x", reply)
+	}
+	var played AudioFormat
+	h.OnWaveData(func(sample *AudioSample) { played = sample.Format })
+	h.ProcessPDU([]byte{13, 0, 16, 0, 50, 0, 0, 0, 3, 0, 0, 0, 90, 0, 0, 0, 1, 2, 3, 4})
+	if played.SamplesPerSec != 48000 || played.Channels != 2 {
+		t.Fatalf("playback index zero: %+v", played)
 	}
 }
 

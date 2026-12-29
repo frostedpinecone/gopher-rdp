@@ -214,6 +214,97 @@ func TestFormatNegotiation_NoSupported(t *testing.T) {
 	}
 }
 
+// TestCaptureNegotiation replaces a working stream. Previously a short
+// offer or failed formats reply still let the next Open start recording.
+func TestCaptureNegotiation(t *testing.T) {
+	pcm := buildPCMFormat(1, 8000, 16)
+	offer := buildFormatsPDU([]AudioFormat{pcm})
+	short := bytes.Clone(offer)
+	short[1] = 2
+	extra := bytes.Clone(offer)
+	extra[len(extra)-2] = 1
+	bad := pcm
+	bad.BlockAlign = 1
+	for _, tc := range []struct {
+		name string
+		pdu  []byte
+		fail byte
+		want []byte
+	}{
+		{"short header", offer[:5], 0, nil},
+		{"missing entry", short, 0, nil},
+		{"missing extension", extra, 0, nil},
+		{"bad alignment", buildFormatsPDU([]AudioFormat{bad}), 0, []byte{5, 2}},
+		{"announcement failed", offer, MsgDataIncoming, []byte{5}},
+		{"formats failed", offer, MsgFormats, []byte{5, 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent []byte
+			var opens, stops int
+			var fail byte
+			h := NewHandler(func(data []byte) error {
+				sent = append(sent, data[0])
+				if data[0] == fail {
+					return errors.New("scripted negotiation failure")
+				}
+				return nil
+			}, slog.New(slog.DiscardHandler))
+			h.OnOpen(func(AudioFormat) { opens++ })
+			h.OnClose(func() { stops++ })
+			open := buildOpenPDU(2, 0)
+			h.ProcessPDU(offer)
+			h.ProcessPDU(open)
+			if opens != 1 || !h.Recording() || !bytes.Equal(sent, []byte{5, 2, 4, 7}) {
+				t.Fatalf("initial capture: opens %d, writes %x", opens, sent)
+			}
+			sent, fail = nil, tc.fail
+			h.ProcessPDU(tc.pdu)
+			fail = 0
+			h.ProcessPDU(open)
+			if err := h.SendAudioData([]byte{1, 2, 3, 4}); err != nil {
+				t.Fatal(err)
+			}
+			if opens != 1 || stops != 1 || h.Recording() || len(h.clientFormats) != 0 || !bytes.Equal(sent, tc.want) {
+				t.Errorf("failed exchange: opens %d, stops %d, formats %d, writes %x", opens, stops, len(h.clientFormats), sent)
+			}
+			sent = nil
+			h.ProcessPDU(offer)
+			h.ProcessPDU(open)
+			if opens != 2 || !h.Recording() || !bytes.Equal(sent, []byte{5, 2, 4, 7}) {
+				t.Errorf("capture retry: opens %d, writes %x", opens, sent)
+			}
+		})
+	}
+}
+
+// TestCapturePCMLayout checks both the index and the reply after filtering
+// invalid geometry, including products that wrap to plausible wire values.
+func TestCapturePCMLayout(t *testing.T) {
+	good := buildPCMFormat(2, 48000, 16)
+	wide := good
+	wide.Channels += 1 << 15 // same alignment if computed in 16 bits
+	badRate := good
+	badRate.AvgBytesPerSec--
+	var reply []byte
+	h := NewHandler(func(data []byte) error {
+		reply = bytes.Clone(data)
+		return nil
+	}, slog.New(slog.DiscardHandler))
+	h.ProcessPDU(buildFormatsPDU([]AudioFormat{
+		buildPCMFormat(0, 48000, 16), buildPCMFormat(1, 0, 16), buildPCMFormat(1, 8000, 0),
+		buildPCMFormat(1, 8000, 12), wide,
+		buildPCMFormat(2, 1<<30+48000, 16), badRate, good,
+	}))
+	if len(reply) != 27 || reply[0] != MsgFormats || binary.LittleEndian.Uint32(reply[1:]) != 1 ||
+		!bytes.Equal(reply[9:], buildFormatsPDU([]AudioFormat{good})[9:]) {
+		t.Fatalf("expected just stereo 48 kHz, reply %x", reply)
+	}
+	h.ProcessPDU(buildOpenPDU(1, 0))
+	if f := h.ActiveFormat(); !h.Recording() || f.SamplesPerSec != 48000 || f.Channels != 2 {
+		t.Fatalf("capture index zero: %+v", f)
+	}
+}
+
 // TestOpenAndRecording checks open callbacks and reply order.
 func TestOpenAndRecording(t *testing.T) {
 	var sentPDUs [][]byte

@@ -1110,6 +1110,9 @@
 - Audio playback can reopen after a channel closes, a request is
   refused or the Create Response fails. A second simultaneous playback
   request now receives a refusal and the first channel keeps working.
+- Playback and microphone capture now wait for a complete format list
+  and successful replies. They skip PCM layouts with inconsistent
+  frame sizes or byte rates. A fresh offer can restart negotiation.
 
 ## Inherited upstream history
 

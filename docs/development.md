@@ -508,6 +508,10 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   split microphone samples, format changes during sends and shutdown,
   and stereo playback. [The recording tests](../protocol/audin/audin_test.go)
   also fail each opening reply and send from the format callback.
+  Both recording and [playback](../protocol/rdpsnd/rdpsnd_test.go)
+  tests retry after incomplete offers and failed replies, and check
+  [PCM frame sizes and byte rates](../protocol/internal/pcm/format.go)
+  that would overflow the wire fields.
 - [Bitmap cases](../scripts/mutants/bitmap-tests.json) check surface limits,
   NSCodec row padding and ClearCodec layers, glyphs and column caches.
 - [Bulk compression cases](../scripts/mutants/bulk-tests.json) check MPPC

@@ -219,6 +219,9 @@ Create a new client to connect again after closing.
 
 The client accepts one playback channel at a time. If the channel
 closes, the server can open another one on the same connection.
+Playback and recording require a complete format exchange. The client
+skips PCM offers whose frame size or byte rate disagrees with the
+channel count, sample width or rate.
 
 `OnAudioInputOpen` runs after the client confirms the initial format
 and again on a successful format change. Send samples in the format

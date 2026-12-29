@@ -24,6 +24,38 @@
     "new": "const maxDelta = math.MaxInt32"
   },
   {
+    "name": "Wrap the PCM frame width to its wire field",
+    "file": "protocol/internal/pcm/format.go",
+    "package": "./protocol/audin",
+    "run": "^TestCapturePCMLayout$",
+    "old": "frame := uint64(channels) * uint64(bits/8)",
+    "new": "frame := uint64(channels * (bits / 8))"
+  },
+  {
+    "name": "Wrap the PCM byte rate to its wire field",
+    "file": "protocol/internal/pcm/format.go",
+    "package": "./protocol/rdpsnd",
+    "run": "^TestPlaybackPCMLayout$",
+    "old": "frame*uint64(rate) == uint64(bytesPerSecond)",
+    "new": "uint32(frame)*rate == bytesPerSecond"
+  },
+  {
+    "name": "Use the microphone list despite a failed reply",
+    "file": "protocol/audin/audin.go",
+    "package": "./protocol/audin",
+    "run": "^TestCaptureNegotiation$",
+    "old": "if h.sendClientFormats(formats) {",
+    "new": "if h.sendClientFormats(formats) || len(formats) > 0 {"
+  },
+  {
+    "name": "Use the playback list despite a failed quality reply",
+    "file": "protocol/rdpsnd/rdpsnd.go",
+    "package": "./protocol/rdpsnd",
+    "run": "^TestPlaybackNegotiation$",
+    "old": "\"failed to send quality mode\", slog.Any(\"err\", err))\n\t\t\treturn false",
+    "new": "\"failed to send quality mode\", slog.Any(\"err\", err))\n\t\t\treturn true"
+  },
+  {
     "name": "Prefer an invalid MS format over usable IMA input",
     "file": "protocol/audin/audin.go",
     "package": "./protocol/audin",

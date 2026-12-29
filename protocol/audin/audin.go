@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 
 	"github.com/frostedpinecone/gopher-rdp/protocol/internal/adpcm"
+	"github.com/frostedpinecone/gopher-rdp/protocol/internal/pcm"
 )
 
 // PDU message types (MS-RDPEAI 2.2).
@@ -78,7 +79,6 @@ type Handler struct {
 	// sendMu serializes protocol replies, audio packets and format changes.
 	// A block and its DATA_INCOMING announcement use one format throughout.
 	sendMu        sync.Mutex
-	serverFormats []AudioFormat
 	clientFormats []AudioFormat
 	recording     atomic.Pointer[recording] // nil until the server has been answered
 
@@ -194,7 +194,9 @@ func (h *Handler) handleVersion(body []byte) {
 func (h *Handler) acceptFormat(f AudioFormat) bool {
 	switch f.Tag {
 	case WaveFormatPCM:
-		// always acceptable codec
+		if !pcm.ValidFormat(f.Channels, f.BitsPerSample, f.BlockAlign, f.SamplesPerSec, f.AvgBytesPerSec) {
+			return false
+		}
 	case WaveFormatADPCM, WaveFormatIMAADPCM:
 		if h.filter.PCMOnly || !adpcm.ValidFormat(f.Tag, f.Channels, f.BlockAlign, f.BitsPerSample, f.SamplesPerSec, f.ExtraData) {
 			return false
@@ -242,41 +244,44 @@ func preferMSADPCM(formats []AudioFormat) []AudioFormat {
 //	[4:8]  cbSizeFormatsPacket (uint32)
 //	[8:]   AUDIO_FORMAT[NumFormats]
 func (h *Handler) handleFormats(body []byte) {
+	// A new offer retires the previous indices and recording, even when
+	// it turns out to be incomplete. Stop can invoke the close callback.
+	h.Stop()
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
+	h.clientFormats = nil
 	if len(body) < 8 {
 		h.log.LogAttrs(context.Background(), slog.LevelWarn, "formats body too short", slog.Int("len", len(body)))
 		return
 	}
 
 	numFormats := binary.LittleEndian.Uint32(body[0:4])
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "server formats", slog.Int("numFormats", int(numFormats)))
-
-	h.sendMu.Lock()
-	defer h.sendMu.Unlock()
+	h.log.LogAttrs(context.Background(), slog.LevelDebug, "server formats", slog.Uint64("numFormats", uint64(numFormats)))
 
 	// Filter invalid blocks before applying codec preferences.
-	h.serverFormats = h.serverFormats[:0]
-	h.clientFormats = h.clientFormats[:0]
+	var formats []AudioFormat
 	off := 8
 	for range numFormats {
 		f, consumed, err := decodeAudioFormat(body, off)
 		if err != nil {
 			h.log.LogAttrs(context.Background(), slog.LevelWarn, "audio format decode error", slog.Any("err", err))
-			break
+			return
 		}
-		h.serverFormats = append(h.serverFormats, f)
 		if h.acceptFormat(f) {
-			h.clientFormats = append(h.clientFormats, f)
+			formats = append(formats, f)
 		}
 		off += consumed
 	}
 
 	// Prefer MS-ADPCM over IMA ADPCM: if any MS-ADPCM format was accepted,
 	// drop all IMA ADPCM entries so the server doesn't pick the inferior codec.
-	h.clientFormats = preferMSADPCM(h.clientFormats)
+	formats = preferMSADPCM(formats)
 
-	h.log.LogAttrs(context.Background(), slog.LevelDebug, "accepted formats", slog.Int("accepted", len(h.clientFormats)), slog.Int("total", len(h.serverFormats)))
+	h.log.LogAttrs(context.Background(), slog.LevelDebug, "accepted formats", slog.Int("accepted", len(formats)), slog.Uint64("total", uint64(numFormats)))
 
-	h.sendClientFormats()
+	if h.sendClientFormats(formats) {
+		h.clientFormats = formats
+	}
 }
 
 // sendClientFormats sends MSG_SNDIN_FORMATS with the accepted formats.
@@ -289,18 +294,18 @@ func (h *Handler) handleFormats(body []byte) {
 //	[9:]   AUDIO_FORMAT[NumFormats]
 //
 // Caller must hold h.sendMu.
-func (h *Handler) sendClientFormats() {
+func (h *Handler) sendClientFormats(formats []AudioFormat) bool {
 	size := uint64(9)
-	for i := range h.clientFormats {
-		extra := len(h.clientFormats[i].ExtraData)
+	for i := range formats {
+		extra := len(formats[i].ExtraData)
 		if extra > math.MaxUint16 {
-			return
+			return false
 		}
 		size += audioFormatFixedSize + uint64(extra)
 	}
-	count := len(h.clientFormats)
+	count := len(formats)
 	if size > math.MaxUint32 || size > math.MaxInt || int64(count) > math.MaxUint32 {
-		return
+		return false
 	}
 
 	buf := make([]byte, size)
@@ -308,8 +313,8 @@ func (h *Handler) sendClientFormats() {
 	binary.LittleEndian.PutUint32(buf[1:5], uint32(count))
 	binary.LittleEndian.PutUint32(buf[5:9], uint32(size))
 	off := 9
-	for i := range h.clientFormats {
-		off += encodeAudioFormat(buf, off, &h.clientFormats[i])
+	for i := range formats {
+		off += encodeAudioFormat(buf, off, &formats[i])
 	}
 
 	// Send DATA_INCOMING before formats reply — required by Windows RDP server
@@ -318,12 +323,14 @@ func (h *Handler) sendClientFormats() {
 	incoming[0] = MsgDataIncoming
 	if err := h.sendFn(incoming[:]); err != nil {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send data incoming before formats", slog.Any("err", err))
-		return
+		return false
 	}
 
 	if err := h.sendFn(buf); err != nil {
 		h.log.LogAttrs(context.Background(), slog.LevelError, "failed to send client formats", slog.Any("err", err))
+		return false
 	}
+	return true
 }
 
 // handleOpen processes MSG_SNDIN_OPEN from the server.
