@@ -1,0 +1,156 @@
+// Package krdptest starts a private KWin desktop and KRDP in a local
+// Docker image for live input tests. Its Qt window reports the buttons
+// the application receives after the server and compositor handle them.
+package krdptest
+
+import (
+	"context"
+	"crypto/rand"
+	_ "embed"
+	"errors"
+	"net"
+	"os"
+	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// session starts the compositor, event window and server inside Docker.
+//
+//go:embed session.sh
+var session string
+
+// Server is the disposable desktop published on 127.0.0.1.
+type Server struct {
+	t        *testing.T
+	id       string
+	Port     int
+	Password string
+}
+
+// Start skips the test unless GOPHER_RDP_KRDP_IMAGE names a local KDE
+// image. Each test gets a new container, port and password.
+func Start(t *testing.T) *Server {
+	t.Helper()
+	image := os.Getenv("GOPHER_RDP_KRDP_IMAGE")
+	if image == "" {
+		t.Skip("set GOPHER_RDP_KRDP_IMAGE to a local KDE image for the KRDP button tests")
+	}
+	s := &Server{t: t, Password: rand.Text()}
+	s.id = s.docker("run", "--detach", "--pull=never", "--read-only",
+		"--device=/dev/dri/renderD128:/dev/dri/renderD128:rw",
+		"--cpus=2", "--memory=2g", "--memory-swap=2g", "--pids-limit=256",
+		"--cap-drop=ALL", "--security-opt=no-new-privileges", "--tmpfs=/tmp:rw,nosuid,nodev,size=256m,mode=1777",
+		"--env=RDP_PASSWORD", "--publish=127.0.0.1::3389", "--entrypoint=timeout", "--", s.localImage(image),
+		"120s", "dbus-run-session", "bash", "-c", session)
+	t.Cleanup(s.remove)
+	host, port, err := net.SplitHostPort(s.docker("port", s.id, "3389/tcp"))
+	if err != nil || host != "127.0.0.1" {
+		t.Fatalf("KRDP port on loopback: host %q, error %v", host, err)
+	}
+	s.Port, err = strconv.Atoi(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.waitFor("ready", 30*time.Second)
+	return s
+}
+
+// localImage resolves an exact local tag before giving the image GPU access.
+func (s *Server) localImage(tag string) string {
+	s.t.Helper()
+	images := s.docker("image", "ls", "--no-trunc", "--format={{.Repository}}:{{.Tag}} {{.ID}}")
+	for line := range strings.SplitSeq(images, "\n") {
+		if name, id, ok := strings.Cut(line, " "); ok && name == tag && strings.HasPrefix(id, "sha256:") {
+			return id
+		}
+	}
+	s.t.Fatalf("no local KDE image tagged %q", tag)
+	return ""
+}
+
+// remove runs after the test context is cancelled. Give cleanup its own
+// deadline even when collecting diagnostics fails.
+func (s *Server) remove() {
+	if s.t.Failed() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		out, _ := s.command(ctx, "logs", "--tail", "20", s.id).CombinedOutput()
+		cancel()
+		s.t.Log(strings.ReplaceAll(string(out), s.Password, "[redacted]"))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := s.command(ctx, "rm", "--force", "--volumes", s.id).Run(); err != nil {
+		s.t.Errorf("removing KRDP container %s: %v", s.id, err)
+	}
+}
+
+// command keeps the temporary password out of the Docker command line.
+func (s *Server) command(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	if args[0] == "run" {
+		cmd.Env = append(os.Environ(), "RDP_PASSWORD="+s.Password)
+	}
+	return cmd
+}
+
+// docker returns standard output only. Diagnostics from the desktop go
+// to standard error, separate from the button log.
+func (s *Server) docker(args ...string) string {
+	s.t.Helper()
+	ctx, cancel := context.WithTimeout(s.t.Context(), 15*time.Second)
+	defer cancel()
+	out, err := s.command(ctx, args...).Output()
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		s.t.Fatalf("docker %s: %v: %s", args[0], err, strings.ReplaceAll(string(exit.Stderr), s.Password, "[redacted]"))
+	}
+	if err != nil {
+		s.t.Fatalf("docker %s: %v", args[0], err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// waitFor reads the container's output until the requested line arrives.
+func (s *Server) waitFor(line string, limit time.Duration) string {
+	s.t.Helper()
+	deadline := time.Now().Add(limit)
+	for {
+		log := s.docker("logs", s.id)
+		if slices.Contains(strings.Split(log, "\n"), line) {
+			return log
+		}
+		if time.Now().After(deadline) || s.docker("inspect", "--format={{.State.Status}}", s.id) != "running" {
+			s.t.Fatalf("KRDP did not report %q, got %q", line, log)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// WaitPointer waits for the Wayland window to see the pointer at (200, 150)
+// before the viewer presses a button.
+func (s *Server) WaitPointer() {
+	s.t.Helper()
+	s.waitFor("qml: target", 5*time.Second)
+}
+
+// ExpectButtons checks the two side buttons between distinct control
+// clicks, so a dropped connection or an unfocused window fails too.
+func (s *Server) ExpectButtons() {
+	s.t.Helper()
+	log := s.waitFor("qml: button release Right", 5*time.Second)
+	var buttons []string
+	for line := range strings.SplitSeq(log, "\n") {
+		if button, ok := strings.CutPrefix(line, "qml: button "); ok {
+			buttons = append(buttons, button)
+		}
+	}
+	got := strings.Join(buttons, ", ")
+	const want = "press Left, release Left, press Back, release Back, press Forward, release Forward, press Right, release Right"
+	if got != want {
+		s.t.Fatalf("Qt received %q, want %q", got, want)
+	}
+	s.t.Logf("Qt received %s", got)
+}

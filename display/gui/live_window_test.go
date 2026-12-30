@@ -14,11 +14,12 @@ import (
 	"testing"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
+	"github.com/frostedpinecone/gopher-rdp/display/h264"
 	"github.com/frostedpinecone/gopher-rdp/protocol/cliprdr"
 )
 
-// The window tests against a real server, xrdp in a container or the
-// Windows machine, run the single-window viewer with these settings.
+// The window tests against a real server run the single-window viewer
+// with these settings.
 const (
 	// windowLiveEnv makes the test binary run the viewer against a
 	// server, in "scancode" or "unicode" keyboard mode.
@@ -33,7 +34,7 @@ type liveServer struct {
 	Host, User, Password string
 	Port                 int
 	Width, Height        uint16
-	NLA                  bool
+	NLA, GFX             bool
 }
 
 // runLiveChild connects to the server in windowLiveServerEnv and runs the
@@ -49,6 +50,14 @@ func runLiveChild(mode rdp.KeyboardMode) int {
 		RequireNLA: s.NLA, Width: s.Width, Height: s.Height, Depth: 32,
 		Clipboard: true, ClipboardFiles: true, NoDPR: true, KeyboardMode: mode,
 		Logger: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))}
+	if s.GFX {
+		dec, err := h264.Find()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "H.264 decoder:", err)
+			return 1
+		}
+		opts.GFX, opts.NewH264Decoder = true, dec.New
+	}
 	client, err := rdp.NewClient(opts)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "live viewer:", err)
@@ -68,12 +77,12 @@ func runLiveChild(mode rdp.KeyboardMode) int {
 }
 
 // startLiveViewer starts the viewer with the server, account, size and
-// RequireNLA of opts in a keyboard mode, "scancode" or "unicode", and
+// NLA and graphics settings of opts in "scancode" or "unicode" mode, and
 // waits for its first tick.
 func startLiveViewer(t *testing.T, mode string, opts *rdp.Options) *windowChild {
 	t.Helper()
 	server, err := json.Marshal(liveServer{Host: opts.Host, Port: opts.Port, User: opts.Username,
-		Password: opts.Password, Width: opts.Width, Height: opts.Height, NLA: opts.RequireNLA})
+		Password: opts.Password, Width: opts.Width, Height: opts.Height, NLA: opts.RequireNLA, GFX: opts.GFX})
 	if err != nil {
 		t.Fatal(err)
 	}

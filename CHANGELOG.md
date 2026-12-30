@@ -1113,6 +1113,8 @@
 - Playback and microphone capture now wait for a complete format list
   and successful replies. They skip PCM layouts with inconsistent
   frame sizes or byte rates. A fresh offer can restart negotiation.
+- Added `just test-krdp-buttons` on Linux to check Back and Forward
+  through the library and both viewers against a local KDE Docker image.
 
 ## Inherited upstream history
 

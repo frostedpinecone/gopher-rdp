@@ -175,6 +175,30 @@ test-shadow *flags:
 test-krdp *flags:
     scripts/krdp-test.sh "$@"
 
+# Check both side buttons through the library, Chromium and Xvfb against KRDP in a trusted local Docker image (name:tag) with access to /dev/dri/renderD128.
+[group('verification')]
+[linux]
+[positional-arguments]
+test-krdp-buttons image:
+    #!/bin/sh
+    set -eu
+    export GOPHER_RDP_KRDP_IMAGE="$1"
+    : "${GOPHER_RDP_KRDP_IMAGE:?supply a local KDE image name and tag}"
+    browser="${GOPHER_RDP_BROWSER:-$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)}"
+    [ -n "$browser" ] || { echo "test-krdp-buttons needs Chromium or GOPHER_RDP_BROWSER" >&2; exit 1; }
+    export GOPHER_RDP_BROWSER="$browser"
+    result=0
+    report=$(scripts/gui-window-test.sh --exec go test -p 1 -tags gui -v -count=1 -timeout=90s \
+        -run '^TestKRDPBackForward(Page|Window)?$' . ./display/web ./display/gui) || result=$?
+    printf '%s\n' "$report"
+    [ "$result" = 0 ] || exit "$result"
+    for test in TestKRDPBackForward TestKRDPBackForwardPage TestKRDPBackForwardWindow; do
+        if ! printf '%s\n' "$report" | grep -q "^--- PASS: $test ("; then
+            echo "$test did not run to completion" >&2
+            exit 1
+        fi
+    done
+
 # Measure received bytes and frame times of both viewers during a fixed set of actions against KRDP in a private KWin session, in about a minute; needs what test-krdp needs and Xvfb.
 [group('verification')]
 [linux]

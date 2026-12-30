@@ -92,6 +92,12 @@ KRDP 6.8.4 sends its pointers as 32-bit images without an AND mask,
 which earlier builds showed transparent, or only their white parts in
 the desktop viewer.
 
+On KDE neon with KWin and KRDP 6.8.4, a native Wayland application
+received a press and a release for each of the Back and Forward mouse
+buttons through the library, the Chromium viewer and the desktop viewer.
+The [Docker tests](development.md#test-a-change) check what Qt receives.
+Each application decides how those buttons affect its navigation history.
+
 xrdp 0.10.1 offers TLS and Standard RDP Security but no NLA, so the CLI
 with `-require-nla`, or a program that sets the library's `RequireNLA`,
 cannot sign in to it. With `-require-tls` or `RequireTLS` it can, unless
