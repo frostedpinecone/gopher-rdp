@@ -180,6 +180,16 @@ func checkWindowsPointer(c *windowChild, s *wintest.Server) {
 		"button XButton2 180 120", "release XButton2 180 120")
 }
 
+// TestWindowsHistoryWindow checks that the desktop viewer's side
+// buttons navigate back and forward in File Explorer.
+func TestWindowsHistoryWindow(t *testing.T) {
+	requireWindowTest(t)
+	s := wintest.Start(t)
+	c := startWindowsViewer(t, s, "scancode")
+	s.CheckExplorerHistory(func() { c.clickAt(image.Pt(530, 330)) },
+		func() { c.hold("press 8") }, func() { c.hold("press 9") })
+}
+
 // TestWindowsUnicodeWindow checks the viewer in Unicode mode against
 // Windows: š of the local Slovenian layout arrives as that character in a
 // session with the US layout, Ctrl+C as keys, and AltGr+V's @ without

@@ -325,7 +325,13 @@ from the session. Last come the desktop viewer's
 check Win+Pause, Caps Lock changed in another window, a paste from a
 text box's menu, files pasted and dropped into a File Explorer folder,
 a copy after locking the session and signing in again, and Windows'
-Japanese input method; they need xclip.
+Japanese input method. These tests need xclip.
+
+Both viewers also navigate File Explorer back and forward between two
+temporary folders with the mouse's side buttons. The Chromium test
+checks that the local tab stays on the viewer with history entries
+available in both directions.
+
 No test expects a copy made in the session to survive a new
 connection, which empties the session's clipboard on Windows; the
 [compatibility guide](compatibility.md#servers) describes why. A
@@ -805,8 +811,8 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   back and forward buttons and inserted text, and
   [Windows window cases](../scripts/mutants/windows-window-tests.json)
   faults in the desktop viewer: the ISO key, Pause, the lock keys,
-  Unicode mode, the clipboard both ways, the approval of files and their
-  contents. Run the window cases with the
+  File Explorer's Forward button, Unicode mode, the clipboard both ways,
+  the approval of files and their contents. Run the window cases with the
   [GUI mutation command](#run-a-gui-mutation-case). Run them with
   `GOPHER_RDP_WINDOWS` naming the machine's `windows.conf`, the page
   cases also with `GOPHER_RDP_BROWSER`, while the machine runs. The xrdp

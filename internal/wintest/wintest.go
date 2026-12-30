@@ -471,6 +471,62 @@ func (s *Server) ExpectText(want string) {
 	})
 }
 
+// CheckExplorerHistory opens a private folder and navigates to its child.
+// The caller clicks at (530, 330) to focus the file list and then uses the
+// viewer's Back and Forward buttons there. Check the same Explorer window
+// after each click, independently of the viewer and the event window.
+func (s *Server) CheckExplorerHistory(focus, back, forward func()) {
+	s.t.Helper()
+	parent := "gopher-rdp-back-" + rand.Text()
+	const child = "gopher-rdp-forward"
+	paths := `$parent = Join-Path $env:TEMP '` + parent + `'
+$child = Join-Path $parent '` + child + `'
+`
+	view := paths + `$views = @((New-Object -ComObject Shell.Application).Windows() |
+    Where-Object { $_.LocationURL -and ([uri]$_.LocationURL).LocalPath -in $parent, $child })
+`
+	s.MustExec(paths + `[void](New-Item -ItemType Directory -Path $parent)`)
+	s.t.Cleanup(func() {
+		// Delete only these two empty folders after Explorer lets go of them.
+		Eventually(s.t, func() string {
+			_, err := s.Exec(view + `foreach ($w in $views) { $w.Quit() }
+foreach ($dir in $child, $parent) {
+    if ([IO.Directory]::Exists($dir)) { [IO.Directory]::Delete($dir) }
+}`)
+			if err != nil {
+				return "closing the history test window: " + err.Error()
+			}
+			return ""
+		})
+	})
+	s.MustExec(paths + `[void](New-Item -ItemType Directory -Path $child)
+Start-Process explorer.exe -ArgumentList ('"' + $parent + '"')`)
+	var window string
+	expect := func(action, want string) {
+		s.t.Helper()
+		Eventually(s.t, func() string {
+			out, err := s.Exec(view + `foreach ($w in $views) { "$($w.HWND) $($w.LocationName)" }`)
+			id, name, _ := strings.Cut(out, " ")
+			if err != nil || id == "" || name != want || window != "" && window != id {
+				return fmt.Sprintf("Explorer after %s: got %q (%v), want window %q showing %s", action, out, err, window, want)
+			}
+			window = id
+			return ""
+		})
+	}
+	expect("open", parent)
+	s.MustExec(view + `if ($views.Count -ne 1) { throw 'Expected one history window' }
+$w = $views[0]
+$w.Left = 10; $w.Top = 10; $w.Width = 740; $w.Height = 520
+$w.Navigate($child)`)
+	expect("entering the child", child)
+	s.FocusWindow(child, focus)
+	back()
+	expect("Back", parent)
+	forward()
+	expect("Forward", child)
+}
+
 // folderName names the folder OpenFolder shows, and its window's title
 // starts with it.
 const folderName = "gopher-rdp-files"

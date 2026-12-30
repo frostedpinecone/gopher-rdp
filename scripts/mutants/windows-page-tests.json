@@ -40,6 +40,14 @@
     "new": ""
   },
   {
+    "name": "Send Explorer's Back button as Forward",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestWindowsPageHistory$",
+    "old": "{mask: 8, type: 0x0A, flag: 0x0001}",
+    "new": "{mask: 8, type: 0x0A, flag: 0x0002}"
+  },
+  {
     "name": "Drop inserted text",
     "file": "display/web/index.html",
     "package": "./display/web",

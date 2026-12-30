@@ -145,6 +145,10 @@ Japanese input method in scancode mode. In Unicode mode, characters
 typed with AltGr, such as `@` on the Slovenian layout, arrive from both
 viewers.
 
+In File Explorer, Back and Forward navigate between folders through
+both the Chromium viewer and the desktop viewer. Chromium stays on the
+session page even with local history available in both directions.
+
 Windows can paste an older copy when a new one follows a paste at once.
 Text copied locally right after a paste in the session, and offered to
 Windows within a few milliseconds, was not what the next Ctrl+V pasted,

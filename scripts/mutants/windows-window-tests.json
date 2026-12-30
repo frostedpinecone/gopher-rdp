@@ -1,5 +1,13 @@
 [
   {
+    "name": "Drop Explorer's Forward button",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestWindowsHistoryWindow$",
+    "old": "func (s clientSink) mouseX(x, y int, flags uint16) {",
+    "new": "func (s clientSink) mouseX(x, y int, flags uint16) {\n\tif flags&pdu.PtrXFlagsButton2 != 0 { return }"
+  },
+  {
     "name": "Send the ISO key as Z",
     "file": "display/gui/gui.go",
     "package": "./display/gui",

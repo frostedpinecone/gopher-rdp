@@ -138,6 +138,23 @@ func TestWindowsPage(t *testing.T) {
 		"release XButton1 180 120", "release XButton2 180 120")
 }
 
+// TestWindowsPageHistory checks that Back and Forward navigate Explorer
+// while the browser remains on the viewer.
+func TestWindowsPageHistory(t *testing.T) {
+	s := wintest.Start(t)
+	page := openBrowser(t, "--disable-background-networking", "--disable-component-update")
+	resizePage{browserPage: page}.window(1024, 768, 1)
+	p := openWindowsPage(t, s, page, rdp.KeyboardScancode)
+	page.watchHistory()
+	click := func(name string, mask int) {
+		p.mouseAt("mouseMoved", 530, 330, "none", 0)
+		p.mouseAt("mousePressed", 530, 330, name, mask)
+		p.mouseAt("mouseReleased", 530, 330, name, 0)
+	}
+	s.CheckExplorerHistory(func() { click("left", 1) }, func() { click("back", 8) }, func() { click("forward", 16) })
+	page.expectNoNavigation()
+}
+
 // TestWindowsPageUnicode checks the page in Unicode mode against Windows:
 // @, also typed with AltGr, é, a character of a Japanese input method and
 // an emoji arrive as those characters, the emoji as its two UTF-16 units,

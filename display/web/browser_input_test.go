@@ -27,6 +27,29 @@ func (v *viewerSocket) inputBeforeF9(t *testing.T, page *browserPage) [][]byte {
 	}
 }
 
+// watchHistory puts the viewer between two entries so either side button
+// can navigate locally if it escapes the canvas.
+func (page *browserPage) watchHistory() {
+	page.t.Helper()
+	page.eval(`history.pushState(null, "", "#viewer");
+		history.pushState(null, "", "#later");
+		history.back()`, nil)
+	waitFor(page.t, page, `location.hash === "#viewer"`)
+	page.eval(`window.historyMoves = 0;
+		addEventListener("popstate", () => window.historyMoves++)`, nil)
+}
+
+// expectNoNavigation waits for Chromium to act on the button release.
+func (page *browserPage) expectNoNavigation() {
+	page.t.Helper()
+	page.call("Runtime.evaluate", map[string]any{"expression": "new Promise(r => setTimeout(r, 500))", "awaitPromise": true})
+	var stayed bool
+	page.eval(`location.hash === "#viewer" && window.historyMoves === 0`, &stayed)
+	if !stayed {
+		page.t.Fatal("side buttons navigated browser history")
+	}
+}
+
 // A button change while another button is down is a pointermove in
 // Chromium. Check the browser's own sequence, including both release
 // orders and side buttons, with the last release outside the canvas.
@@ -34,13 +57,7 @@ func TestPageButtonChords(t *testing.T) {
 	page := openBrowser(t, "--disable-background-networking", "--disable-component-update")
 	v := serveViewerPage(t)
 	left, top := openViewer(t, page, v, "scancode")
-	// Both history directions must be available to catch local navigation.
-	page.eval(`history.pushState(null, "", "#viewer");
-		history.pushState(null, "", "#later");
-		history.back()`, nil)
-	waitFor(t, page, `location.hash === "#viewer"`)
-	page.eval(`window.historyMoves = 0;
-		addEventListener("popstate", () => window.historyMoves++)`, nil)
+	page.watchHistory()
 	type button struct {
 		name string
 		mask int
@@ -76,12 +93,7 @@ func TestPageButtonChords(t *testing.T) {
 			}
 		}
 	}
-	page.call("Runtime.evaluate", map[string]any{"expression": "new Promise(r => setTimeout(r, 500))", "awaitPromise": true})
-	var stayed bool
-	page.eval(`location.hash === "#viewer" && window.historyMoves === 0`, &stayed)
-	if !stayed {
-		t.Fatal("overlapping side buttons navigated browser history")
-	}
+	page.expectNoNavigation()
 }
 
 // buttonChange is a regular or extended mouse press or release on the wire.
