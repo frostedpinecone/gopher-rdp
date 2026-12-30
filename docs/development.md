@@ -781,10 +781,13 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   canvas, proportional wheel steps, and Back and Forward without local
   navigation. Keyboard cases cover the ISO, Brazilian and Japanese keys,
   Pause and Break, emoji and composed text in Unicode mode, pasting
-  changed text and restoring held input after a lock sync. Other cases
-  check the pointer's hotspot in the image's own pixels, that one
-  decoder reads every H.264 picture, which pictures the page shows
-  and where. Set `GOPHER_RDP_BROWSER` to a Chromium binary to run them.
+  changed text and restoring held input after a lock sync. The
+  [recovery checks](../display/web/browser_recovery_input_test.go)
+  also exercise input before the socket opens and in the second before
+  the reconnect dialog appears. Other cases check the pointer's hotspot
+  in the image's own pixels and how a single decoder reads all H.264
+  pictures. They check which pictures the page shows and where.
+  Set `GOPHER_RDP_BROWSER` to a Chromium binary to run them.
   The tests skip without it.
 - [Browser dialog cases](../scripts/mutants/web-dialog-tests.json) check
   the look, words and size of the browser's dialogs and display list, the

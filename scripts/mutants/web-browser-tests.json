@@ -64,6 +64,62 @@
     "new": "    sendKey(e.code, false);"
   },
   {
+    "name": "Accept a wheel event before the socket opens",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageEarlyInput$",
+    "old": "    if (!inputReady()) return;\n    syncLocks(e);\n    var rect = canvas.getBoundingClientRect();",
+    "new": "    syncLocks(e);\n    var rect = canvas.getBoundingClientRect();"
+  },
+  {
+    "name": "Forward input until the reconnect dialog appears",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageReconnectKeys$",
+    "old": "return ws.readyState === WebSocket.OPEN && !away && !ended && !dialogShown();",
+    "new": "return ws.readyState === WebSocket.OPEN && !ended && !dialogShown();"
+  },
+  {
+    "name": "Start a held key from a repeat after reconnect",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageReconnectKeys$",
+    "old": "    if (ignoredKeys.has(e.code)) {",
+    "new": "    if (false) {"
+  },
+  {
+    "name": "Restore a new button on the first move after reconnect",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageReconnectButtons$",
+    "old": "      if (e.pointerId === dragPointer) ignoredButtons = e.buttons & ~keepPressedButtons(e.buttons);",
+    "new": "      if (e.pointerId === dragPointer) keepPressedButtons(e.buttons);"
+  },
+  {
+    "name": "Press a button on its first release after reconnect",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageReconnectRelease$",
+    "old": "    if (e.pointerId === dragPointer) keepPressedButtons(e.buttons);\n",
+    "new": ""
+  },
+  {
+    "name": "Send composed text during a reconnect",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageReconnectText$",
+    "old": "  function sendText(text) {\n    if (!inputReady()) return;",
+    "new": "  function sendText(text) {"
+  },
+  {
+    "name": "Let Forward navigate away from the reconnect dialog",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageReconnectHistory$",
+    "old": "  overlay.addEventListener(\"pointerup\", keepSessionPage);\n",
+    "new": ""
+  },
+  {
     "name": "Release nothing on focus loss",
     "file": "display/web/index.html",
     "package": "./display/web",
@@ -436,8 +492,8 @@
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageText$",
-    "old": "    e.preventDefault();\n    if (textField) textField.focus({preventScroll: true});",
-    "new": "    e.preventDefault();"
+    "old": "    syncLocks(e);\n    if (textField) textField.focus({preventScroll: true});",
+    "new": "    syncLocks(e);"
   },
   {
     "name": "Make the text field in scancode mode too",
@@ -452,8 +508,8 @@
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageClipboardPaste$",
-    "old": "if (text && text !== lastSharedClipText && ws.readyState === WebSocket.OPEN) {",
-    "new": "if (text && ws.readyState === WebSocket.OPEN) {"
+    "old": "if (text && text !== lastSharedClipText) {",
+    "new": "if (text) {"
   },
   {
     "name": "Send back as forward",
@@ -948,7 +1004,7 @@
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageAltGr$",
-    "old": "    altGrHeld = false;\n    if (ws.readyState",
-    "new": "    if (ws.readyState"
+    "old": "    altGrHeld = false;\n    if (inputReady())",
+    "new": "    if (inputReady())"
   }
 ]

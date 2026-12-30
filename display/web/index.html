@@ -908,6 +908,11 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
     return !overlay.classList.contains("hidden");
   }
 
+  // A short reconnect can finish without ever showing a dialog.
+  function inputReady() {
+    return ws.readyState === WebSocket.OPEN && !away && !ended && !dialogShown();
+  }
+
   // showDialog covers the session with a dialog that has a title, text,
   // progress, a muted detail, a mark such as "ended" from dialog.css, and
   // Cancel or Retry if canCancel or canRetry is set. The dialog takes the
@@ -1402,6 +1407,8 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
   // Keys this page holds pressed in the session, by e.code. A tab that
   // loses focus gets no keyup for them, so releaseHeld sends their release.
   var heldKeys = new Set();
+  // A press that began while disconnected stays local through its repeats.
+  var ignoredKeys = new Set();
 
   // Right Alt is AltGr on many layouts. In Unicode mode the characters
   // typed with it go as Unicode, and Windows gives a program no character
@@ -1471,6 +1478,7 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
   // character outside the Basic Multilingual Plane, such as an emoji,
   // goes as its surrogate pair.
   function sendText(text) {
+    if (!inputReady()) return;
     for (var i = 0; i < text.length; i++) {
       var unit = text.charCodeAt(i);
       sendUnicode(unit, true);
@@ -1525,8 +1533,12 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
     var send = checkLocks && flags !== seenLocks;
     checkLocks = false;
     seenLocks = flags;
-    if (!send || ws.readyState !== WebSocket.OPEN) return;
+    if (!send) return;
     ws.send(new Uint8Array([0x08, flags]));
+    // The first event back can itself be a release. Restoring that
+    // press would turn a release into a new shortcut or click.
+    if (e.type === "keyup") heldKeys.delete(e.code);
+    if (e.pointerId === dragPointer) keepPressedButtons(e.buttons);
     heldKeys.forEach(function(code) { sendKey(code, true); });
     heldButtons.forEach(function(button) { sendButton(button, true); });
   }
@@ -1538,15 +1550,22 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
   // gets no other key: F5 would end the viewer. Once it ended the browser
   // gets them all.
   function dialogKey(e) {
-    if (!dialogShown()) return false;
-    var forDialog = e.code === "Tab" || e.code === "Enter" || e.code === "NumpadEnter" || e.code === "Space" ||
-      e.code === "F11" || (e.code === "KeyC" && (e.ctrlKey || e.metaKey));
-    if (e.type === "keydown" && away && !ended && !forDialog) e.preventDefault();
+    if (inputReady()) return false;
+    var forDialog = e.code === "F11" || (dialogShown() && (e.code === "Tab" || e.code === "Enter" ||
+      e.code === "NumpadEnter" || e.code === "Space" || (e.code === "KeyC" && (e.ctrlKey || e.metaKey))));
+    if (e.type === "keydown" && !ended && !forDialog) e.preventDefault();
     return true;
   }
 
   document.addEventListener("keydown", function(e) {
-    if (dialogKey(e)) return;
+    if (dialogKey(e)) {
+      if (e.code && !heldKeys.has(e.code) && !(e.code === "AltRight" && altGrHeld)) ignoredKeys.add(e.code);
+      return;
+    }
+    if (ignoredKeys.has(e.code)) {
+      e.preventDefault();
+      return;
+    }
     syncLocks(e);
     // Ctrl+V / Cmd+V: let browser fire paste event (handled below).
     // Do NOT preventDefault — that would suppress the paste event.
@@ -1600,7 +1619,7 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
   // (Safari/Firefox), inject stored remote clipboard text on user Cmd+C.
   if (isMac) {
     document.addEventListener("copy", function(e) {
-      if (remoteClipText && !dialogShown()) {
+      if (remoteClipText && inputReady()) {
         e.preventDefault();
         e.clipboardData.setData("text/plain", remoteClipText);
       }
@@ -1610,9 +1629,9 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
   // Paste event: browser provides clipboard data without permission prompt
   document.addEventListener("paste", function(e) {
     e.preventDefault();
-    if (dialogShown()) return;
+    if (!inputReady()) return;
     var text = (e.clipboardData || window.clipboardData).getData("text/plain");
-    if (text && text !== lastSharedClipText && ws.readyState === WebSocket.OPEN) {
+    if (text && text !== lastSharedClipText) {
       lastSharedClipText = text;
       var encoded = new TextEncoder().encode(text);
       var msg = new Uint8Array(1 + encoded.length);
@@ -1633,6 +1652,7 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
     }
   });
   document.addEventListener("keyup", function(e) {
+    if (ignoredKeys.delete(e.code)) return;
     if (dialogKey(e)) {
       heldKeys.delete(e.code); // the next connection must not hold it
       if (e.code === "AltRight") altGrHeld = false;
@@ -1659,7 +1679,7 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
   // which the session takes only when its server supports them. The
   // canvas captures the pointer while a button is held, so that moves and
   // the release arrive even outside it.
-  var heldButtons = new Set(), dragPointer = null, lastX = 0, lastY = 0;
+  var heldButtons = new Set(), ignoredButtons = 0, dragPointer = null, lastX = 0, lastY = 0;
   // Indexed by PointerEvent.button. The buttons mask puts right before middle.
   var pointerButtons = [
     {mask: 1, type: 0x02, flag: 0x1000},  // left
@@ -1686,10 +1706,25 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
     lastY = Math.min(Math.max(Math.round((e.clientY - rect.top) * (H / rect.height)), 0), H - 1);
   }
 
+  // Keep only buttons that the session and the pointer still hold.
+  // Return their mask so later moves can ignore new presses until release.
+  function keepPressedButtons(mask) {
+    var kept = 0;
+    heldButtons.forEach(function(button) {
+      if (mask & button.mask) kept |= button.mask;
+      else heldButtons.delete(button);
+    });
+    return kept;
+  }
+
   canvas.addEventListener("pointermove", function(e) {
     // Intermediate releases can paste or navigate even after capture loss.
     if (pointerButtons[e.button]) e.preventDefault();
     if (dragPointer !== null && e.pointerId !== dragPointer) return;
+    if (!inputReady()) {
+      if (e.pointerId === dragPointer) ignoredButtons = e.buttons & ~keepPressedButtons(e.buttons);
+      return;
+    }
     syncLocks(e);
     pointerPosition(e);
     if (e.pointerId === dragPointer) updateButtons(e);
@@ -1704,8 +1739,9 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
   // Only the first press and last release get pointerdown and pointerup.
   // In between, pointermove carries changes to the complete button mask.
   function updateButtons(e) {
+    ignoredButtons &= e.buttons;
     for (var button of pointerButtons) {
-      var pressed = (e.buttons & button.mask) !== 0;
+      var pressed = (e.buttons & ~ignoredButtons & button.mask) !== 0;
       if (heldButtons.has(button) === pressed) continue;
       if (pressed) {
         needAltGr();
@@ -1719,7 +1755,8 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
 
   function releaseButtons() {
     dragPointer = null;
-    if (ws.readyState === WebSocket.OPEN) {
+    ignoredButtons = 0;
+    if (inputReady()) {
       heldButtons.forEach(function(button) { sendButton(button, false); });
     }
     heldButtons.clear();
@@ -1727,9 +1764,10 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
 
   canvas.addEventListener("pointerdown", function(e) {
     if (dragPointer !== null || !pointerButtons[e.button]) return;
-    syncLocks(e);
     // The click keeps the focus where it is, so give it back to the text field.
     e.preventDefault();
+    if (!inputReady()) return;
+    syncLocks(e);
     if (textField) textField.focus({preventScroll: true});
     canvas.setPointerCapture(e.pointerId);
     dragPointer = e.pointerId;
@@ -1742,10 +1780,19 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
     // forward on those two buttons.
     e.preventDefault();
     if (e.pointerId !== dragPointer) return;
-    syncLocks(e);
-    pointerPosition(e);
+    if (inputReady()) {
+      syncLocks(e);
+      pointerPosition(e);
+    }
     releaseButtons();
   });
+
+  // During recovery a side button can instead land on the dialog.
+  function keepSessionPage(e) {
+    if (!ended && (e.button === 3 || e.button === 4)) e.preventDefault();
+  }
+  overlay.addEventListener("pointermove", keepSessionPage);
+  overlay.addEventListener("pointerup", keepSessionPage);
 
   function cancelDrag(e) {
     if (e.pointerId === dragPointer) releaseButtons();
@@ -1757,10 +1804,12 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
   // the page can no longer see the release: when the tab loses focus,
   // which switching tabs and minimizing the window also do.
   function releaseHeld() {
+    ignoredKeys.clear();
     altGrHeld = false;
-    if (ws.readyState === WebSocket.OPEN) {
+    if (inputReady()) {
       heldKeys.forEach(function(code) { sendKey(code, false); });
     }
+    heldKeys.clear();
     releaseButtons();
   }
   window.addEventListener("blur", releaseHeld);
@@ -1798,8 +1847,9 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
   }
 
   canvas.addEventListener("wheel", function(e) {
-    syncLocks(e);
     e.preventDefault();
+    if (!inputReady()) return;
+    syncLocks(e);
     var rect = canvas.getBoundingClientRect();
     var x = Math.round((e.clientX - rect.left) * (W / rect.width));
     var y = Math.round((e.clientY - rect.top) * (H / rect.height));

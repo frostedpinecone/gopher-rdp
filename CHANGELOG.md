@@ -1131,6 +1131,9 @@
 - In the browser viewer's Unicode mode, releasing Ctrl or Alt before a
   shortcut's letter now releases the letter too. The viewer also avoids
   extra releases for typed text and keys it released on focus loss.
+- The browser viewer discards input during a reconnect, even before
+  the dialog appears. It no longer replays new keys or clicks after
+  recovery. Back and Forward on the dialog leave the tab in place.
 
 ## Inherited upstream history
 

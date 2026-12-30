@@ -252,7 +252,7 @@
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageCancelKeys$/^scancode$",
-    "old": "    if (!dialogShown()) return false;\n",
+    "old": "    if (inputReady()) return false;\n",
     "new": "    return false;\n"
   },
   {

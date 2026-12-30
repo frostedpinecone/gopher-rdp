@@ -37,9 +37,12 @@ if it takes longer than a second.
 
 Click **Cancel** to stop reconnecting, which ends the session for every
 tab. To cancel with the keyboard, press Tab to focus Cancel, then Enter
-or Space. Other keys and clicks are discarded meanwhile, F5 included, so
-that typing meant for the remote desktop neither stops the reconnect nor
-reloads the page.
+or Space. The page discards new keys, clicks, wheel movements and pastes
+as soon as it learns of a connection loss, even before the dialog appears.
+F5 cannot reload the page and the mouse's side buttons cannot navigate
+away from the dialog. After recovery the page restores only keys and
+buttons held since before the loss. Release a key or button first
+pressed during the outage and press it again to use it.
 
 When the session ends, the dialog is titled **Disconnected** and says
 why, with the error below, such as `ERRINFO_LOGOFF_BY_USER` after a
