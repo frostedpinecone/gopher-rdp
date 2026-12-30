@@ -221,7 +221,14 @@ pointer moves: the notice of a connection that
 [does not answer](gui-viewer.md#lost-and-ended-connections) must show
 within eight seconds. The [library test](../client_krdp_test.go)
 breaks the TCP connection after Back, requires NLA on the automatic
-reconnect and sends Forward after the first new frame. The tests use
+reconnect and sends Forward after the first new frame. Both viewers
+make the same reconnect through a
+[relay](../internal/krdptest/relay.go) that the test cuts, and click
+Forward as soon as the reconnect dialog closes: the desktop viewer's
+test hears of the tick that closes it and the page's test polls every
+20 ms. A second library test clicks every five milliseconds from the
+reconnect and logs how many clicks KRDP missed and when its first new
+frame came. It fails if a click sent after that frame is lost. The tests use
 simulated input and remove the containers afterwards. They never pull an image
 or mount host files.
 
@@ -878,10 +885,19 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   faults in the desktop viewer's and the page's back and forward button
   code that the Dolphin and Firefox tests must catch. The window list
   also takes the stall watcher out of a session whose network the test
-  cuts. Run them with
+  cuts. Both lists keep a viewer's reconnect dialog open after the
+  client is back and lose the click that follows it. Run them with
   `GOPHER_RDP_KRDP_IMAGE` naming the local KDE image, the window cases
   with the [GUI mutation command](#run-a-gui-mutation-case) and the page
   cases with `GOPHER_RDP_BROWSER`.
+- [KRDP library cases](../scripts/mutants/krdp-tests.json) make the
+  client lose Forward after a reconnect and ignore the mouse for the
+  new connection's first 200 ms, which the library's reconnect and
+  input gap tests must catch. Run them with `GOPHER_RDP_KRDP_IMAGE`.
+- [KRDP relay cases](../scripts/mutants/krdp-relay-tests.json) check
+  the relay of the reconnect tests without Docker: a cut that leaves
+  the client's or the desktop's end open, and a relay that takes no
+  connection after the cut.
 - [xrdp page cases](../scripts/mutants/xrdp-page-tests.json) and
   [xrdp window cases](../scripts/mutants/xrdp-window-tests.json) plant
   faults in the web viewer's page and in the desktop viewer that the

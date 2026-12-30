@@ -114,9 +114,22 @@ number, which `plasmashell --version` prints in the session.
 
 With `RequireNLA` enabled, KRDP 6.8.4 and Windows 11 Enterprise 26H2
 both returned to the existing desktop after a broken TCP connection
-without asking for another sign-in. On KRDP, Dolphin missed a Forward
-click sent as soon as the client reported recovery. It worked after the
+without asking for another sign-in. KRDP starts a new connection's
+input a moment after the client reports recovery: a click sent in that
+instant was lost, and one sent five milliseconds later arrived. Both
+viewers resume input with that report. In twelve reconnects each, a
+Forward click made as the reconnect dialog closed changed Dolphin's
+folder: within 5 ms of the dialog's end in the desktop viewer and
+about 20 ms in the browser. A program that sends input at once can
+wait for the
 [first frame on the new connection](library.md#send-input).
+
+According to its
+[source](https://github.com/KDE/krdp/blob/v6.8.4/src/InputHandler.cpp),
+KRDP 6.8.4 ignores the Caps Lock, Num Lock and Scroll Lock states in a
+client's Synchronize event and only releases the keys it still holds.
+The session therefore keeps its own lock states when a viewer
+[sends the local ones](gui-viewer.md#session-shortcuts).
 
 xrdp 0.10.1 offers TLS and Standard RDP Security but no NLA, so the CLI
 with `-require-nla`, or a program that sets the library's `RequireNLA`,

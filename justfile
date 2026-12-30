@@ -189,10 +189,10 @@ test-krdp-buttons image:
     export GOPHER_RDP_BROWSER="$browser"
     result=0
     report=$(scripts/gui-window-test.sh --exec go test -p 1 -tags gui -v -count=1 -timeout=90s \
-        -run '^TestKRDP(BackForward(Page|Window)?|(History|Firefox)(Page|Window)|StallWindow|Reconnect)$' . ./display/web ./display/gui) || result=$?
+        -run '^TestKRDP(BackForward(Page|Window)?|(History|Firefox)(Page|Window)|StallWindow|Reconnect(Page|Window)?|InputGap)$' . ./display/web ./display/gui) || result=$?
     printf '%s\n' "$report"
     [ "$result" = 0 ] || exit "$result"
-    for test in TestKRDPBackForward TestKRDPBackForwardPage TestKRDPBackForwardWindow TestKRDPHistoryPage TestKRDPHistoryWindow TestKRDPFirefoxPage TestKRDPFirefoxWindow TestKRDPStallWindow TestKRDPReconnect; do
+    for test in TestKRDPBackForward TestKRDPBackForwardPage TestKRDPBackForwardWindow TestKRDPHistoryPage TestKRDPHistoryWindow TestKRDPFirefoxPage TestKRDPFirefoxWindow TestKRDPStallWindow TestKRDPReconnect TestKRDPReconnectPage TestKRDPReconnectWindow TestKRDPInputGap; do
         if ! printf '%s\n' "$report" | grep -q "^--- PASS: $test ("; then
             echo "$test did not run to completion" >&2
             exit 1

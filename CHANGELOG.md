@@ -1152,6 +1152,13 @@
   goes on meanwhile. The library reports it through the new `OnStall`
   callback and `Stalled`. Neither appears on other systems or with the
   heartbeat off.
+- The KDE test suite now reconnects both viewers through a relay that it
+  cuts, and clicks as their reconnect dialog closes. KRDP 6.8.4 loses
+  only input sent in the instant the client reports the new connection,
+  so the first click after the dialog arrives; the library and
+  compatibility guides give the measured times. A new library test logs
+  that gap against the first new frame. The compatibility guide also
+  notes that KRDP ignores the lock keys' states a client sends.
 
 ## Inherited upstream history
 

@@ -46,5 +46,21 @@
     "run": "^TestKRDPStallWindow$",
     "old": "\t\tc.timers.Go(c.stallLoop)\n",
     "new": ""
+  },
+  {
+    "name": "Keep the reconnect dialog when the desktop viewer is back",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestKRDPReconnectWindow$",
+    "old": "\t\tg.dialog.reconnected()\n",
+    "new": ""
+  },
+  {
+    "name": "Drop the Forward press that follows the desktop viewer's reconnect",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestKRDPReconnectWindow$",
+    "old": "func (s clientSink) mouseX(x, y int, flags uint16) {",
+    "new": "func (s clientSink) mouseX(x, y int, flags uint16) {\n\tif flags&pdu.PtrXFlagsButton2 != 0 { return }"
   }
 ]

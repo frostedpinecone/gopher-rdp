@@ -193,6 +193,19 @@ func (s *Server) Disconnect() {
 	s.docker("network", "disconnect", "bridge", s.id)
 }
 
+// Events returns how often the Qt window has reported an event so far,
+// such as "button press Left".
+func (s *Server) Events(event string) int {
+	s.t.Helper()
+	count := 0
+	for line := range strings.SplitSeq(s.docker("logs", s.id), "\n") {
+		if line == "qml: "+event {
+			count++
+		}
+	}
+	return count
+}
+
 // WaitPointer waits for the Wayland window to see the pointer at (200, 150)
 // before the viewer presses a button.
 func (s *Server) WaitPointer() {

@@ -2,6 +2,7 @@ package rdp
 
 import (
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -65,6 +66,49 @@ func TestKRDPReconnect(t *testing.T) {
 		waitForKRDPPicture(t, c, next)
 		sideClick(t, c, 530, 330, pdu.PtrXFlagsButton2)
 	})
+}
+
+// TestKRDPInputGap measures how long KRDP ignores input after an
+// automatic reconnect. It clicks every five milliseconds from the moment
+// the client reports the new connection and counts the clicks that the
+// Qt window saw. No click sent after the first new frame may be lost:
+// that frame is what the library guide tells a program to wait for.
+func TestKRDPInputGap(t *testing.T) {
+	s := krdptest.Start(t, "buttons")
+	c := krdpClient(t, s, true)
+	if err := c.SendMouse(200, 150, pdu.PtrFlagsMove); err != nil {
+		t.Fatal(err)
+	}
+	s.WaitPointer()
+	var framed atomic.Int64
+	old := c.Done()
+	c.OnH264Frame(func(*egfx.H264Frame) {
+		if c.Done() != old {
+			framed.CompareAndSwap(0, time.Now().UnixNano())
+		}
+	})
+	interruptDesktop(t, c)
+	back := time.Now()
+	const clicks, every = 100, 5 * time.Millisecond
+	for i := range clicks {
+		time.Sleep(time.Until(back.Add(time.Duration(i) * every)))
+		click(t, c, 200, 150)
+	}
+	time.Sleep(time.Second) // for the last clicks to reach the window
+	lost := clicks - s.Events("button press Left")
+	if lost < 0 || lost == clicks {
+		t.Fatalf("%d of %d clicks are missing after the reconnect", lost, clicks)
+	}
+	if framed.Load() == 0 {
+		t.Fatal("no frame on the new connection")
+	}
+	frame := time.Unix(0, framed.Load()).Sub(back)
+	t.Logf("KRDP missed %d of %d clicks sent every %v from the reconnect, and its first frame came %v after it",
+		lost, clicks, every, frame.Round(time.Millisecond))
+	// The window reports no times. The clicks KRDP misses are the first.
+	if lastLost := time.Duration(lost-1) * every; lost > 0 && lastLost >= frame {
+		t.Fatalf("KRDP missed a click sent %v after the reconnect, later than its first frame at %v", lastLost, frame)
+	}
 }
 
 // TestKRDPBackForward checks the application on Wayland, including both

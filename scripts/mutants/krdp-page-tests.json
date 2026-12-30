@@ -30,5 +30,21 @@
     "run": "^TestKRDPFirefoxPage$",
     "old": "sendPointer(lastX, lastY, (pressed ? 0x8000 : 0) | button.flag, button.type);",
     "new": "sendPointer(lastX, lastY, (pressed ? 0x8000 : 0) | button.flag);"
+  },
+  {
+    "name": "Leave the page's reconnect dialog up when the client is back",
+    "file": "display/web/recovery.go",
+    "package": "./display/web",
+    "run": "^TestKRDPReconnectPage$",
+    "old": "\t\ttabs(func(b browserControls) { b.status(statusConnected) })\n",
+    "new": ""
+  },
+  {
+    "name": "Send Dolphin's Forward button as Back after the page's reconnect",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestKRDPReconnectPage$",
+    "old": "{mask: 16, type: 0x0A, flag: 0x0002}",
+    "new": "{mask: 16, type: 0x0A, flag: 0x0001}"
   }
 ]

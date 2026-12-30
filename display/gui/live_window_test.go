@@ -32,12 +32,35 @@ const (
 
 // liveServer is what the viewer's process needs of a server's options.
 // Heartbeat is zero, which turns the heartbeat off, unless a test sets it.
+// Reconnect lets the client recover a lost connection.
 type liveServer struct {
 	Host, User, Password string
 	Port                 int
 	Width, Height        uint16
-	NLA, GFX             bool
+	NLA, GFX, Reconnect  bool
 	Heartbeat            time.Duration
+}
+
+// liveGame reports on stdout when the session's dialog opens and closes,
+// before the tick that first sees the change handles its input.
+type liveGame struct {
+	*readyGame
+	shown bool
+}
+
+// Update reports a change of the dialog, then runs the session.
+func (l *liveGame) Update() error {
+	if shown := l.dialog.active(); shown != l.shown {
+		l.shown = shown
+		state := []byte{0}
+		if shown {
+			state[0] = 1
+		}
+		if err := WriteMsg(os.Stdout, msgSessionDialog, state); err != nil {
+			return err
+		}
+	}
+	return l.readyGame.Update()
 }
 
 // runLiveChild connects to the server in windowLiveServerEnv and runs the
@@ -51,7 +74,7 @@ func runLiveChild(mode rdp.KeyboardMode) int {
 	}
 	opts := &rdp.Options{Host: s.Host, Port: s.Port, Username: s.User, Password: s.Password,
 		RequireNLA: s.NLA, Width: s.Width, Height: s.Height, Depth: 32, HeartbeatTimeout: s.Heartbeat,
-		Clipboard: true, ClipboardFiles: true, NoDPR: true, KeyboardMode: mode,
+		AutoReconnect: s.Reconnect, Clipboard: true, ClipboardFiles: true, NoDPR: true, KeyboardMode: mode,
 		Logger: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))}
 	if s.GFX {
 		dec, err := h264.Find()
@@ -72,7 +95,7 @@ func runLiveChild(mode rdp.KeyboardMode) int {
 		return 1
 	}
 	g := newGame(client, opts, int(s.Width), int(s.Height))
-	if err := runWindow(&readyGame{game: g}, int(s.Width), int(s.Height), true, "gopher-rdp"); err != nil {
+	if err := runWindow(&liveGame{readyGame: &readyGame{game: g}}, int(s.Width), int(s.Height), true, "gopher-rdp"); err != nil {
 		fmt.Fprintln(os.Stderr, "live viewer:", err)
 		return 1
 	}
@@ -80,13 +103,13 @@ func runLiveChild(mode rdp.KeyboardMode) int {
 }
 
 // startLiveViewer starts the viewer with the server, account, size and
-// NLA and graphics settings of opts in "scancode" or "unicode" mode, and
-// waits for its first tick.
+// NLA, graphics, heartbeat and reconnect settings of opts in "scancode"
+// or "unicode" mode, and waits for its first tick.
 func startLiveViewer(t *testing.T, mode string, opts *rdp.Options) *windowChild {
 	t.Helper()
 	server, err := json.Marshal(liveServer{Host: opts.Host, Port: opts.Port, User: opts.Username,
 		Password: opts.Password, Width: opts.Width, Height: opts.Height, NLA: opts.RequireNLA, GFX: opts.GFX,
-		Heartbeat: opts.HeartbeatTimeout})
+		Heartbeat: opts.HeartbeatTimeout, Reconnect: opts.AutoReconnect})
 	if err != nil {
 		t.Fatal(err)
 	}

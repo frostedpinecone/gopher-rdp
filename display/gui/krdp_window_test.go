@@ -97,3 +97,28 @@ func TestKRDPStallWindow(t *testing.T) {
 	t.Logf("the notice showed %v after the network's loss", time.Since(cut).Round(100*time.Millisecond))
 	c.saveScreenshot("stall-krdp")
 }
+
+// TestKRDPReconnectWindow drops the desktop viewer's connection after
+// Back took Dolphin to the child folder. The viewer reconnects, and the
+// test presses Forward at the tick that closes the reconnect dialog: the
+// first click after it must reach Dolphin.
+func TestKRDPReconnectWindow(t *testing.T) {
+	requireWindowTest(t)
+	s := krdptest.Start(t, "dolphin")
+	relay := s.Relay()
+	c := startLiveViewer(t, "scancode", &rdp.Options{Host: "127.0.0.1", Port: relay.Port, Username: "test",
+		Password: s.Password, Width: 1024, Height: 768, RequireNLA: true, GFX: true, AutoReconnect: true})
+	c.run("windowmove", "--sync", c.window, "0", "0")
+	c.focus()
+	c.hold("mousemove --window " + c.window + " 530 330")
+	s.CheckDolphinHistory(func() { c.hold("press 8") }, func() {
+		relay.Cut()
+		c.expect(msgSessionDialog, []byte{1})
+		c.expect(msgSessionDialog, []byte{0})
+		closed := time.Now()
+		c.run("mousedown", "9")
+		t.Logf("Forward went down within %v of the dialog's end", time.Since(closed).Round(time.Millisecond))
+		time.Sleep(inputHold)
+		c.hold("mouseup 9")
+	})
+}

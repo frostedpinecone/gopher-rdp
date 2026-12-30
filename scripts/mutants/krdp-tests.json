@@ -1,0 +1,18 @@
+[
+  {
+    "name": "Drop Forward after the client's reconnect",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestKRDPReconnect$",
+    "old": "func (c *Client) SendMouseX(x, y int, flags uint16) error {",
+    "new": "func (c *Client) SendMouseX(x, y int, flags uint16) error {\n\tif flags&pdu.PtrXFlagsButton2 != 0 {\n\t\treturn nil\n\t}"
+  },
+  {
+    "name": "Ignore the mouse for a new connection's first 200 ms",
+    "file": "input.go",
+    "package": ".",
+    "run": "^TestKRDPInputGap$",
+    "old": "func (c *Client) SendMouse(x, y int, buttons uint16) error {",
+    "new": "func (c *Client) SendMouse(x, y int, buttons uint16) error {\n\tif c.announced != nil && time.Since(c.connectedAt) < 200*time.Millisecond {\n\t\treturn nil\n\t}"
+  }
+]

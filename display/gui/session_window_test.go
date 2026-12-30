@@ -65,6 +65,10 @@ const (
 	// client's stall callback: the connection stopped answering, or
 	// answers again.
 	msgSessionStall byte = 0x5C
+	// msgSessionDialog tells the test, from the viewer of a real server,
+	// that the session's dialog opened, [1], or closed, [0], at the tick
+	// that first saw the change.
+	msgSessionDialog byte = 0x5D
 )
 
 // TestForwardKeyboard checks that the broker keeps the release and

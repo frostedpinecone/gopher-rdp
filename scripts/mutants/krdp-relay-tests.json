@@ -1,0 +1,34 @@
+[
+  {
+    "name": "Leave relayed connections open at a cut",
+    "file": "internal/krdptest/relay.go",
+    "package": "./internal/krdptest",
+    "run": "^TestRelayCut$",
+    "old": "\tfor _, c := range conns {\n\t\t_ = c.Close()\n\t}\n",
+    "new": "\t_ = conns\n"
+  },
+  {
+    "name": "Forget the connections a relay forwards",
+    "file": "internal/krdptest/relay.go",
+    "package": "./internal/krdptest",
+    "run": "^TestRelayCut$",
+    "old": "\tr.conns = append(r.conns, in)\n",
+    "new": ""
+  },
+  {
+    "name": "Keep the target's end open when the client's end closes",
+    "file": "internal/krdptest/relay.go",
+    "package": "./internal/krdptest",
+    "run": "^TestRelayCut$",
+    "old": "\t_ = dst.Close()\n\t_ = src.Close()\n",
+    "new": "\t_ = src.Close()\n"
+  },
+  {
+    "name": "Stop a relay after its first connection",
+    "file": "internal/krdptest/relay.go",
+    "package": "./internal/krdptest",
+    "run": "^TestRelayCut$",
+    "old": "\t\tgo r.forward(ctx, in)\n",
+    "new": "\t\tgo r.forward(ctx, in)\n\t\treturn\n"
+  }
+]
