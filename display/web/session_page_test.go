@@ -100,9 +100,9 @@ func (p *sessionPage) wheel(x, y int, deltaX, deltaY float64) {
 }
 
 // keys sends key events, each "down CODE KEY VK [MODIFIERS]" or
-// "up CODE KEY VK [MODIFIERS]", with CDP's modifier mask: 2 for Ctrl, 8
-// for Shift.
-func (p *sessionPage) keys(events ...string) {
+// "up CODE KEY VK [MODIFIERS]", with CDP's modifier mask: 1 for Alt,
+// 2 for Ctrl, 8 for Shift.
+func (p *browserPage) keys(events ...string) {
 	p.t.Helper()
 	for _, e := range events {
 		var kind, code, key string

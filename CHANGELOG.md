@@ -1128,6 +1128,9 @@
   library reaches the same desktop after an automatic reconnect with
   NLA required. The local image for `just test-krdp-buttons` now needs
   Dolphin and `qdbus6`.
+- In the browser viewer's Unicode mode, releasing Ctrl or Alt before a
+  shortcut's letter now releases the letter too. The viewer also avoids
+  extra releases for typed text and keys it released on focus loss.
 
 ## Inherited upstream history
 

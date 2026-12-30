@@ -1647,11 +1647,9 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
       releaseAltGr();
       return;
     }
-    if (kbMode === "unicode" && !controlKeyCodes.has(e.code) && !e.ctrlKey && !e.altKey && !e.metaKey) {
-      // In unicode mode, key release for printable chars already sent above
-      return;
-    }
-    sendKey(e.code, false);
+    // A shortcut's modifier can come up first. Release only keys sent
+    // as scancodes and still down, including V sent by the paste event.
+    if (heldKeys.has(e.code)) sendKey(e.code, false);
   });
 
   // Mouse input: [0x02][x:u16 LE][y:u16 LE][flags:u16 LE]. A move carries

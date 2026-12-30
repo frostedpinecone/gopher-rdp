@@ -27,6 +27,59 @@ func (v *viewerSocket) inputBeforeF9(t *testing.T, page *browserPage) [][]byte {
 	}
 }
 
+// expectInput checks the entire sequence, including any extra releases.
+func (v *viewerSocket) expectInput(page *browserPage, when string, want ...[]byte) {
+	page.t.Helper()
+	if got := v.inputBeforeF9(page.t, page); !slices.EqualFunc(got, want, bytes.Equal) {
+		page.t.Errorf("%s: got %x, want %x", when, got, want)
+	}
+}
+
+// TestPageShortcutRelease changes the modifiers between a letter's
+// press and release. A physical key needs one release in either order,
+// even when the press came from paste. Unicode text has its own release.
+func TestPageShortcutRelease(t *testing.T) {
+	page := openBrowser(t, "--disable-background-networking", "--disable-component-update")
+	v := serveViewerPage(t)
+	openViewer(t, page, v, "unicode")
+	v.expectInput(page, "initial locks", []byte{8, 0})
+
+	const ctrl, ctrlUp = "down ControlLeft Control 17 2", "up ControlLeft Control 17"
+	const alt, altUp = "down AltLeft Alt 18 1", "up AltLeft Alt 18"
+	press := func(sc byte) []byte { return []byte{1, sc, 0, 0, 0} }
+	release := func(sc byte) []byte { return []byte{1, sc, 0, 0, 0x80} }
+	page.keys(ctrl, "down KeyC c 67 2")
+	page.eval(`window.dispatchEvent(new Event("blur"))`, nil)
+	page.keys("up KeyC c 67 2", ctrlUp)
+	v.expectInput(page, "focus loss", press(0x1d), press(0x2e), release(0x1d), release(0x2e))
+	page.keys("down KeyB b 66", ctrl, "up KeyB b 66 2", ctrlUp)
+	v.expectInput(page, "Ctrl after B", []byte{6, 'b', 0, 0, 0}, []byte{6, 'b', 0, 0, 0x80}, press(0x1d), release(0x1d))
+
+	page.keys(ctrl, "down KeyC c 67 2", "up KeyC c 67 2", ctrlUp)
+	v.expectInput(page, "C first", press(0x1d), press(0x2e), release(0x2e), release(0x1d))
+	page.keys(alt, "down KeyC c 67 1", "up KeyC c 67 1", altUp)
+	v.expectInput(page, "C before Alt", press(0x38), press(0x2e), release(0x2e), release(0x38))
+	page.keys(ctrl, "down KeyC c 67 2", ctrlUp, "up KeyC c 67")
+	v.expectInput(page, "Ctrl first", press(0x1d), press(0x2e), release(0x1d), release(0x2e))
+	page.keys(alt, "down KeyC c 67 1", altUp, "up KeyC c 67")
+	v.expectInput(page, "Alt first", press(0x38), press(0x2e), release(0x38), release(0x2e))
+
+	// A paste supplies V's press without reading the system clipboard.
+	const paste = `(function() {
+		const data = new DataTransfer();
+		data.setData("text/plain", "x");
+		document.dispatchEvent(new ClipboardEvent("paste", {clipboardData: data, cancelable: true}));
+	})()`
+	page.keys(ctrl)
+	page.eval(paste, nil)
+	page.keys("up KeyV v 86 2", ctrlUp)
+	v.expectInput(page, "paste, V first", press(0x1d), []byte{5, 'x'}, press(0x2f), release(0x2f), release(0x1d))
+	page.keys(ctrl)
+	page.eval(paste, nil)
+	page.keys(ctrlUp, "up KeyV v 86")
+	v.expectInput(page, "same paste, Ctrl first", press(0x1d), press(0x2f), release(0x1d), release(0x2f))
+}
+
 // watchHistory puts the viewer between two entries so either side button
 // can navigate locally if it escapes the canvas.
 func (page *browserPage) watchHistory() {

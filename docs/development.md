@@ -775,18 +775,17 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   [desktop](../display/gui/startup_size_test.go) checks exercise the
   saved settings and the screen size on initial connection and Retry.
 - [Browser page cases](../scripts/mutants/web-browser-tests.json) check
-  that the page releases held keys and buttons when it loses focus,
-  sends drag moves without button flags, keeps a captured pointer's
-  release on the desktop, sends the ISO, Brazilian and Japanese keys,
-  Pause and Break, wheel steps in proportion, the back and forward
-  buttons without the browser going back, emoji and composed text in
-  Unicode mode, pasted text only when it changed, and sends the lock keys
-  when it should, pressing held keys and buttons again after them; and
-  that it gives the pointer's hotspot in the image's own pixels. They
-  also check that one decoder reads every H.264 picture, which of them the
-  page shows, and where. Run
-  the list with `GOPHER_RDP_BROWSER` set to a Chromium binary; without
-  it the tests skip.
+  that the page releases held keys and buttons when it loses focus and
+  releases a shortcut's letter once, even if its modifier came up first.
+  They cover drag moves without button flags, releases outside the
+  canvas, proportional wheel steps, and Back and Forward without local
+  navigation. Keyboard cases cover the ISO, Brazilian and Japanese keys,
+  Pause and Break, emoji and composed text in Unicode mode, pasting
+  changed text and restoring held input after a lock sync. Other cases
+  check the pointer's hotspot in the image's own pixels, that one
+  decoder reads every H.264 picture, which pictures the page shows
+  and where. Set `GOPHER_RDP_BROWSER` to a Chromium binary to run them.
+  The tests skip without it.
 - [Browser dialog cases](../scripts/mutants/web-dialog-tests.json) check
   the look, words and size of the browser's dialogs and display list, the
   picture behind them, the token in the list's links and button, and that

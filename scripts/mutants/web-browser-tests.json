@@ -48,6 +48,22 @@
     "new": "    releaseButtons();"
   },
   {
+    "name": "Lose the shortcut release when its modifier comes up first",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageShortcutRelease$",
+    "old": "    if (heldKeys.has(e.code)) sendKey(e.code, false);",
+    "new": "    if (heldKeys.has(e.code) && (controlKeyCodes.has(e.code) || e.ctrlKey || e.altKey || e.metaKey)) sendKey(e.code, false);"
+  },
+  {
+    "name": "Release a text key or a key already released on blur",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageShortcutRelease$",
+    "old": "    if (heldKeys.has(e.code)) sendKey(e.code, false);",
+    "new": "    sendKey(e.code, false);"
+  },
+  {
     "name": "Release nothing on focus loss",
     "file": "display/web/index.html",
     "package": "./display/web",
