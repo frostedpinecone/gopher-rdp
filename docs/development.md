@@ -209,10 +209,12 @@ sequence. Each gets its own container, random password, loopback port
 and virtual Wayland desktop. A Qt window checks that each button goes
 down and up between left and right control clicks. Chromium also
 presses Forward while holding Back and releases Back first. Both
-viewers then navigate between two temporary folders in Dolphin. Its
+viewers navigate between two temporary folders in Dolphin. Its
 private D-Bus session reports which folder is open. Chromium also
-checks that the local tab stays on the viewer. The tests use simulated
-input and remove the containers afterwards. They never pull an image
+checks that the local tab stays on the viewer. The [library test](../client_krdp_test.go)
+breaks the TCP connection after Back, requires NLA on the automatic
+reconnect and sends Forward after the first new frame. The tests use
+simulated input and remove the containers afterwards. They never pull an image
 or mount host files.
 
 To compare speed and bandwidth before and after a change, the next recipe
@@ -333,7 +335,9 @@ Japanese input method. These tests need xclip.
 Both viewers also navigate File Explorer back and forward between two
 temporary folders with the mouse's side buttons. The Chromium test
 checks that the local tab stays on the viewer with history entries
-available in both directions.
+available in both directions. [TestWindowsReconnect](../client_winvm_test.go)
+breaks the TCP connection between Back and Forward. It requires NLA
+and checks that the same File Explorer window responds after recovery.
 
 No test expects a copy made in the session to survive a new
 connection, which empties the session's clipboard on Windows; the

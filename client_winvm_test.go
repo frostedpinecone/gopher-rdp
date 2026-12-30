@@ -13,6 +13,7 @@ import (
 
 	"github.com/frostedpinecone/gopher-rdp/internal/wintest"
 	"github.com/frostedpinecone/gopher-rdp/internal/xrdptest"
+	"github.com/frostedpinecone/gopher-rdp/protocol/pdu"
 )
 
 // windowsClient signs the test account in to the Windows machine at
@@ -330,18 +331,43 @@ func TestWindowsWheel(t *testing.T) {
 	}
 }
 
+// sideClick presses and releases a side button at a desktop position.
+func sideClick(t *testing.T, c *Client, x, y int, button uint16) {
+	t.Helper()
+	if err := c.SendMouse(x, y, pdu.PtrFlagsMove); err != nil {
+		t.Fatal(err)
+	}
+	for _, down := range []uint16{pdu.PtrXFlagsDown, 0} {
+		if err := c.SendMouseX(x, y, button|down); err != nil {
+			t.Fatalf("SendMouseX %#04x: %v", button|down, err)
+		}
+	}
+}
+
+// TestWindowsReconnect requires NLA for both sign-ins. Verify a real
+// Explorer window responds on each side of the connection loss.
+func TestWindowsReconnect(t *testing.T) {
+	s := wintest.Start(t)
+	c := windowsClient(t, s, func(c *Client) {
+		c.opts.AutoReconnect, c.opts.MaxReconnectAttempts = true, 1
+	})
+	s.CheckExplorerHistory(func() { click(t, c, 530, 330) }, func() {
+		sideClick(t, c, 530, 330, pdu.PtrXFlagsButton1)
+	}, func() {
+		interruptDesktop(t, c)
+		s.WaitSession()
+		sideClick(t, c, 530, 330, pdu.PtrXFlagsButton2)
+	})
+}
+
 // TestWindowsBackForward presses the back and forward buttons over the
 // event window: Windows reports them as its first and second X buttons.
 func TestWindowsBackForward(t *testing.T) {
 	s := wintest.Start(t)
 	c := windowsClient(t, s, nil)
 	windowsEvents(t, s, c, "en-US")
-	for _, button := range []uint16{0x0001, 0x0002} { // PTRXFLAGS_BUTTON1, back, and 2, forward
-		for _, down := range []uint16{0x8000, 0} { // PTRXFLAGS_DOWN, then the release
-			if err := c.SendMouseX(200, 150, button|down); err != nil {
-				t.Fatalf("SendMouseX %#04x: %v", button|down, err)
-			}
-		}
+	for _, button := range []uint16{pdu.PtrXFlagsButton1, pdu.PtrXFlagsButton2} {
+		sideClick(t, c, 200, 150, button)
 	}
 	s.ExpectEvents("button XButton1 200 150", "release XButton1 200 150",
 		"button XButton2 200 150", "release XButton2 200 150")

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,6 +14,42 @@ import (
 	"github.com/frostedpinecone/gopher-rdp/protocol/tpkt"
 	"github.com/frostedpinecone/gopher-rdp/protocol/x224"
 )
+
+// interruptDesktop closes just the TCP connection of a signed-in test
+// client. Let the normal reader detect the loss and start recovery.
+// The caller checks the desktop responds to fresh input afterwards.
+func interruptDesktop(t *testing.T, c *Client) {
+	t.Helper()
+	if !c.opts.RequireNLA || c.State() != StateConnected {
+		t.Fatal("expected a connected client with NLA required")
+	}
+	ready := make(chan struct{})
+	c.OnReconnected(sync.OnceFunc(func() { close(ready) }))
+	c.closeMu.Lock()
+	conn, done := c.conn, c.done
+	c.closeMu.Unlock()
+	if conn == nil {
+		t.Fatal("no transport to interrupt")
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatalf("interrupting the transport: %v", err)
+	}
+	select {
+	case <-ready:
+	case <-c.SessionDone():
+		t.Fatalf("session ended instead of reconnecting: %v", c.DisconnectCause())
+	case <-time.After(30 * time.Second):
+		t.Fatal("automatic reconnect did not complete")
+	}
+	select {
+	case <-done:
+	default:
+		t.Fatal("the old connection is still active")
+	}
+	if c.Done() == done || c.State() != StateConnected {
+		t.Fatal("recovery did not establish a new connection")
+	}
+}
 
 // reconnectClient models a connected client. Only the replacement
 // connections use the supplied dialer.

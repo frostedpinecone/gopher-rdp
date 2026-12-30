@@ -1124,8 +1124,10 @@
   overlap, including Back and Forward. Cancelling a drag or losing
   pointer capture releases the remaining buttons in the session.
 - The Windows and KDE test suites now check Back and Forward in File
-  Explorer and Dolphin through both viewers. The local image for
-  `just test-krdp-buttons` now needs Dolphin and `qdbus6`.
+  Explorer and Dolphin through both viewers. They also check that the
+  library reaches the same desktop after an automatic reconnect with
+  NLA required. The local image for `just test-krdp-buttons` now needs
+  Dolphin and `qdbus6`.
 
 ## Inherited upstream history
 

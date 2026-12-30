@@ -248,6 +248,12 @@ microphone channel at a time.
 
 ### Send input
 
+`OnReconnected` can run before the remote desktop accepts input.
+On [KRDP 6.8.4](compatibility.md#servers),
+wait for the first new frame before sending a click. The
+[reconnect test](../client_krdp_test.go) registers its frame callback
+before the interruption and uses `Done()` to ignore old frames.
+
 `SendKeyboard` clears the extended-key flag. Use `SendKeyboardExtended`
 for arrows, navigation keys, right-hand Ctrl and Alt, numpad Enter and
 divide, Print Screen, the Windows keys and the context menu key.

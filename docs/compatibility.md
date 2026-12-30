@@ -100,6 +100,12 @@ navigation in Dolphin 26.08.3 through both viewers. Back and Forward
 changed folders and the local Chromium tab stayed on the viewer.
 Other applications decide how to use those buttons.
 
+With `RequireNLA` enabled, KRDP 6.8.4 and Windows 11 Enterprise 26H2
+both returned to the existing desktop after a broken TCP connection
+without asking for another sign-in. On KRDP, Dolphin missed a Forward
+click sent as soon as the client reported recovery. It worked after the
+[first frame on the new connection](library.md#send-input).
+
 xrdp 0.10.1 offers TLS and Standard RDP Security but no NLA, so the CLI
 with `-require-nla`, or a program that sets the library's `RequireNLA`,
 cannot sign in to it. With `-require-tls` or `RequireTLS` it can, unless
