@@ -319,6 +319,7 @@ func (c *Client) startSession() error {
 		c.lastReceived.Store(time.Now().UnixNano())
 		c.timers.Go(c.keepAliveLoop)
 		c.timers.Go(c.heartbeatLoop)
+		c.timers.Go(c.stallLoop)
 	}
 	c.closeMu.Unlock()
 

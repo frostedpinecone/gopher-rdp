@@ -238,6 +238,11 @@ type game struct {
 	// about its connection, and view draws that dialog on the game loop.
 	dialog sessionDialog
 	view   dialogView
+	// stalled is the client's last word that the connection does not
+	// answer, under mu, and stall then shows the picture in grey under a
+	// notice.
+	stalled bool
+	stall   stallView
 	// viewScale is the number of session pixels to a logical window
 	// pixel, which LayoutF finds and the dialog is drawn at.
 	viewScale float64
@@ -502,8 +507,9 @@ func (g *game) resized(newW, newH int) {
 	}
 }
 
-// registerSession registers the disconnect, reconnect and pointer
-// callbacks, keeping the disconnect and reconnect callbacks the CLI set.
+// registerSession registers the disconnect, reconnect, stall and pointer
+// callbacks, keeping the disconnect, reconnect and stall callbacks set
+// before.
 func (g *game) registerSession() {
 	prevDisconnect := g.client.GetOnDisconnect()
 	g.client.OnDisconnect(func(err error) {
@@ -521,6 +527,15 @@ func (g *game) registerSession() {
 		g.dialog.reconnecting(time.Now())
 		if prevReconnecting != nil {
 			prevReconnecting()
+		}
+	})
+	prevStall := g.client.GetOnStall()
+	g.client.OnStall(func(stalled bool) {
+		g.mu.Lock()
+		g.stalled = stalled
+		g.mu.Unlock()
+		if prevStall != nil {
+			prevStall(stalled)
 		}
 	})
 	prevAttempt := g.client.GetOnReconnectAttempt()
@@ -837,12 +852,18 @@ func (g *game) dumpAll() {
 	}
 }
 
-// Draw shows the session's screen and the remote pointer, or its last
-// frame dimmed under the dialog about its connection.
+// Draw shows the session's screen and the remote pointer, in grey under
+// a notice while the connection does not answer, or its last frame
+// dimmed under the dialog about its connection.
 func (g *game) Draw(screen *ebiten.Image) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	screen.DrawImage(g.screen, nil)
+	stalled := g.stalled
+	if stalled {
+		g.stall.picture(screen, g.screen)
+	} else {
+		screen.DrawImage(g.screen, nil)
+	}
 	for _, start := range g.unshown {
 		g.client.FrameShown(start)
 	}
@@ -860,6 +881,9 @@ func (g *game) Draw(screen *ebiten.Image) {
 	current := g.cursor
 	g.cursorMu.Unlock()
 	current.draw(screen)
+	if stalled {
+		g.stall.draw(screen, g.viewScale)
+	}
 }
 
 // DrawFinalScreen scales the offscreen buffer to the physical screen:

@@ -38,5 +38,13 @@
     "run": "^TestKRDPFirefoxWindow$",
     "old": "{ebiten.MouseButton3, pdu.PtrXFlagsButton1, true}, // back",
     "new": "{ebiten.MouseButton3, pdu.PtrXFlagsButton2, true}, // back"
+  },
+  {
+    "name": "Leave the stall watcher out of a live session",
+    "file": "connect.go",
+    "package": "./display/gui",
+    "run": "^TestKRDPStallWindow$",
+    "old": "\t\tc.timers.Go(c.stallLoop)\n",
+    "new": ""
   }
 ]

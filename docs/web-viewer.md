@@ -27,6 +27,15 @@ over the session with the picture the viewer already has.
 
 ## Lost and ended connections
 
+When the remote computer stops answering, the picture turns grey under
+the notice **The remote computer is not responding…**, two seconds
+after something the viewer sent went unanswered. Keys and clicks still
+go to the session and arrive once it answers, and the colours return
+with the answer. If it stays silent, the client gives the connection up
+after the [heartbeat's timeout](cli.md#session) and the dialog below
+takes over. The notice needs the viewer's program to run on Linux, and
+it shares [the heartbeat's blind spots](library.md#defaults).
+
 If the network drops the RDP connection, the open tabs keep the
 session's last picture, dimmed, and show a **Reconnecting** dialog like
 the [desktop viewer's](gui-viewer.md#lost-and-ended-connections) while

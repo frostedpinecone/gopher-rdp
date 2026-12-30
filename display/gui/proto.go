@@ -27,6 +27,9 @@ const (
 	// MsgDialog says which dialog about the connection covers the
 	// session, or that none does.
 	MsgDialog byte = 0x0A // [dialogState as JSON]
+	// MsgStall says that the server's computer stopped acknowledging
+	// what the client sends, or that the wait is over.
+	MsgStall byte = 0x0B // [stalled:u8]
 )
 
 // Child → Broker message types. Positions are relative to the child's

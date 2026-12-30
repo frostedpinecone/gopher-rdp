@@ -277,6 +277,6 @@
     "package": ".",
     "run": "^TestHeartbeatQuietServer$/^wrapped_TCP$",
     "old": "\t\tconn = wrapped.NetConn()\n",
-    "new": "\t\tconn = wrapped.NetConn()\n\t\treturn 0, false\n"
+    "new": "\t\tconn = wrapped.NetConn()\n\t\treturn nil, false\n"
   }
 ]

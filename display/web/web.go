@@ -28,6 +28,7 @@ const (
 	wsMsgCameraData byte = 0x0C // browser→server: camera H.264 [0x0C][nalData...]
 	wsMsgStatus     byte = 0x0E // session status: [0x0E][statusConnected, statusReconnecting, statusAttempt with attemptStatus as JSON or statusConnecting]
 	wsMsgAttached   byte = 0x14 // initial tab state: [0x14][statusConnected or statusReconnecting]
+	wsMsgStall      byte = 0x15 // the server's computer stopped acknowledging what the client sends: [0x15][1], or answers again or the connection ended: [0x15][0]
 )
 
 // Cursor subtypes (second byte after wsMsgCursor).

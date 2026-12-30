@@ -21,6 +21,7 @@ are separate steps.
 | --- | --- |
 | Browser shows `forbidden` | Use the complete URL printed by the current process on the same computer. A bookmark from a previous launch is stale. |
 | Browser opens but never shows a desktop | Check the terminal for a connection failure. A [single-display session](web-viewer.md#open-a-session) can start before the tab connects. Stop the client with Ctrl+C before changing the profile and starting again. |
+| The picture turns grey under **The remote computer is not responding…** | The remote computer has not acknowledged what the client sent for two seconds, as when a network or VPN drops or the computer sleeps. It clears when the computer answers. Otherwise the client [reconnects](web-viewer.md#lost-and-ended-connections) after the heartbeat's timeout. |
 | `Connection lost, reconnecting...` while the picture was still changing | Look for `writing session packet` in the last error. A server can keep sending frames while a write to it stalls. The [30-second write deadline](library.md#defaults) applies even with the heartbeat off. |
 | `connection failed` | Confirm the configured host and RDP port with the server administrator. The local browser port is separate. |
 | `the server received another security request than the client sent` | Something between the computers, such as a proxy or an attacker, changed the connection request, or the server repeats it wrongly. Connect without the proxy. If a server does this by itself, report it with its name and version. |

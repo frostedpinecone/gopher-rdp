@@ -1,0 +1,98 @@
+[
+  {
+    "name": "Send every stall as its end",
+    "file": "display/web/controls.go",
+    "package": "./display/web",
+    "run": "^TestBrowserControls$",
+    "old": "\tstate := byte(0)\n\tif stalled {\n\t\tstate = 1\n\t}\n",
+    "new": "\tstate := byte(0)\n"
+  },
+  {
+    "name": "Keep a stall from the tabs",
+    "file": "display/web/recovery.go",
+    "package": "./display/web",
+    "run": "^TestStallReachesTabs$",
+    "old": "\t\ttabs(func(b browserControls) { b.stall(stalled) })\n",
+    "new": ""
+  },
+  {
+    "name": "Drop the stall callback set before the viewer's",
+    "file": "display/web/recovery.go",
+    "package": "./display/web",
+    "run": "^TestStallReachesTabs$",
+    "old": "\t\tif stall != nil {\n\t\t\tstall(stalled)\n\t\t}\n",
+    "new": "\t\t_ = stall\n"
+  },
+  {
+    "name": "Tell a new tab nothing of a stall",
+    "file": "display/web/controls.go",
+    "package": "./display/web",
+    "run": "^TestStallOnAttach$",
+    "old": "\tif client.Stalled() {\n\t\tb.stall(true)\n\t}\n",
+    "new": ""
+  },
+  {
+    "name": "Tell every new tab of a stall",
+    "file": "display/web/controls.go",
+    "package": "./display/web",
+    "run": "^TestStallOnAttach$",
+    "old": "\tif client.Stalled() {\n",
+    "new": "\tif true || client.Stalled() {\n"
+  },
+  {
+    "name": "Keep the picture's colours during a stall",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageStall$",
+    "old": "canvas.classList.toggle(\"stalled\", stalled);",
+    "new": "canvas.classList.toggle(\"stalled\", false && stalled);"
+  },
+  {
+    "name": "Show no notice during a stall",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageStall$",
+    "old": "stallNotice.textContent = stalled ? \"The remote computer is not responding…\" : \"\";",
+    "new": "stallNotice.textContent = \"\";"
+  },
+  {
+    "name": "Let the notice take the pointer",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageStall$",
+    "old": " pointer-events: none;",
+    "new": ""
+  },
+  {
+    "name": "Keep the page grey through a reconnect",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageStall$",
+    "old": "      // A stall belongs to one connection, and its end can come first.\n      setStalled(false);\n",
+    "new": ""
+  },
+  {
+    "name": "Keep the page grey after an end that offers Retry",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageStall$",
+    "old": "      awaitingSession = false;\n      setStalled(false);\n",
+    "new": "      awaitingSession = false;\n"
+  },
+  {
+    "name": "Keep the page grey when the viewer goes away",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageStall$",
+    "old": "    stopCapture();\n    setStalled(false);\n",
+    "new": "    stopCapture();\n"
+  },
+  {
+    "name": "Ignore the stall message",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageStall$",
+    "old": "    } else if (msgType === 0x15) {",
+    "new": "    } else if (msgType === 0x16) {"
+  }
+]

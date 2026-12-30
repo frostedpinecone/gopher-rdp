@@ -53,6 +53,16 @@ flags or in the profile as before.
 
 ## Lost and ended connections
 
+When the remote computer stops answering, the picture turns grey under
+the notice **The remote computer is not responding…**, two seconds
+after something the viewer sent went unanswered. Keys and clicks still
+go to the session and arrive once it answers, and the colours return
+with the answer. With several monitors every window shows it. If the
+computer stays silent, the client gives the connection up after the
+[heartbeat's timeout](cli.md#session) and the dialog takes over. The
+notice appears on Linux only, and it shares
+[the heartbeat's blind spots](library.md#defaults).
+
 When the connection drops or the session ends, the viewer keeps the
 session's last picture, dimmed, and shows a dialog over it. Keys and
 clicks go to the dialog, not to the remote desktop, and the keyboard

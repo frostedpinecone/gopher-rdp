@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"image/color"
 	"os"
 	"sync"
 	"testing"
@@ -57,8 +58,13 @@ const (
 	// callback with errTestLogoff, as a server logoff does.
 	msgSessionEnd byte = 0x5A
 	// msgSessionFill, sent to the viewer, fills its screen with white,
-	// as a session's drawing does.
+	// or with the red, green and blue bytes it carries, as a session's
+	// drawing does.
 	msgSessionFill byte = 0x5B
+	// msgSessionStall, sent to the viewer with [1] or [0], runs its
+	// client's stall callback: the connection stopped answering, or
+	// answers again.
+	msgSessionStall byte = 0x5C
 )
 
 // TestForwardKeyboard checks that the broker keeps the release and
@@ -211,8 +217,9 @@ func runSessionChild(grabKeyboard bool, mode rdp.KeyboardMode) int {
 // a msgSessionReconnect runs the reconnected callback, a
 // msgSessionPointer gives the viewer a pointer shape, which a
 // msgSessionPointerAgain repeats, a msgSessionEnd ends the session as a
-// logoff does, and a msgSessionFill fills the screen. Closing stdin ends
-// the session, so that the window shows the ended dialog.
+// logoff does, a msgSessionFill fills the screen and a msgSessionStall
+// runs the stall callback. Closing stdin ends the session, so that the
+// window shows the ended dialog.
 func serveSessionChild(g *game, sink *stdoutSink) {
 	var last *rdp.PointerUpdate
 	for {
@@ -231,9 +238,15 @@ func serveSessionChild(g *game, sink *stdoutSink) {
 		case msgSessionEnd:
 			g.client.GetOnDisconnect()(errTestLogoff)
 		case msgSessionFill:
+			fill := white
+			if len(payload) == 3 {
+				fill = color.NRGBA{payload[0], payload[1], payload[2], 0xFF}
+			}
 			g.mu.Lock()
-			g.screen.Fill(white)
+			g.screen.Fill(fill)
 			g.mu.Unlock()
+		case msgSessionStall:
+			g.client.GetOnStall()(len(payload) == 1 && payload[0] == 1)
 		}
 	}
 	g.dialog.ended(nil, time.Now())

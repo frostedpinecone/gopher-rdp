@@ -58,14 +58,23 @@ func expectDialog(t *testing.T, page *browserPage, name, title, text, edge strin
 	if got.Edge != edge || got.Panel != "rgb(41, 44, 48)" || got.Size != "13.3333px" || got.Title != "17.3333px" {
 		t.Errorf("%s: the dialog has another look: %+v, want edge %s", name, got, edge)
 	}
-	if dir := os.Getenv("GOPHER_RDP_SCREENSHOTS"); dir != "" {
-		var shot struct{ Data []byte }
-		if err := json.Unmarshal(page.call("Page.captureScreenshot", map[string]any{"format": "png"}), &shot); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, name+".png"), shot.Data, 0o600); err != nil {
-			t.Fatal(err)
-		}
+	page.saveScreenshot(name)
+}
+
+// saveScreenshot saves the page's picture if GOPHER_RDP_SCREENSHOTS names
+// a directory for it.
+func (p *browserPage) saveScreenshot(name string) {
+	p.t.Helper()
+	dir := os.Getenv("GOPHER_RDP_SCREENSHOTS")
+	if dir == "" {
+		return
+	}
+	var shot struct{ Data []byte }
+	if err := json.Unmarshal(p.call("Page.captureScreenshot", map[string]any{"format": "png"}), &shot); err != nil {
+		p.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name+".png"), shot.Data, 0o600); err != nil {
+		p.t.Fatal(err)
 	}
 }
 

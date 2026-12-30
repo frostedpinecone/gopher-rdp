@@ -55,6 +55,10 @@ type childGame struct {
 	viewScale float64 // session pixels to a logical window pixel
 	here      atomic.Bool
 	session   int
+	// stalled is the broker's last MsgStall: the connection does not
+	// answer, and stall shows the picture in grey under a notice.
+	stalled atomic.Bool
+	stall   stallView
 
 	// Pipe output
 	outMu  sync.Mutex
@@ -179,6 +183,8 @@ func (g *childGame) recvLoop(r io.Reader) {
 			g.handleAudio(payload)
 		case MsgResendLocks:
 			g.input.locksSent.Store(false)
+		case MsgStall:
+			g.stalled.Store(len(payload) == 1 && payload[0] == 1)
 		}
 	}
 }
@@ -202,6 +208,8 @@ func (g *childGame) handleDialog(payload []byte) {
 		g.clip.forget()
 	}
 	g.here.Store(state.Here)
+	// A stall belongs to one connection, whose end this can tell first.
+	g.stalled.Store(false)
 	g.dialog.apply(state, time.Now())
 }
 
@@ -426,17 +434,26 @@ func (g *childGame) updateDialog(now time.Time) error {
 	return nil
 }
 
-// Draw shows the session's screen and the remote pointer, or its last
-// frame dimmed, under the dialog if that is in this window.
+// Draw shows the session's screen and the remote pointer, in grey under
+// a notice while the connection does not answer, or its last frame
+// dimmed, under the dialog if that is in this window.
 func (g *childGame) Draw(screen *ebiten.Image) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	screen.DrawImage(g.screen, nil)
+	stalled := g.stalled.Load()
+	if stalled {
+		g.stall.picture(screen, g.screen)
+	} else {
+		screen.DrawImage(g.screen, nil)
+	}
 	if g.dialog.active() {
 		g.view.cover(screen, &g.dialog, g.viewScale, g.here.Load(), time.Now())
 		return
 	}
 	g.cursor.draw(screen)
+	if stalled {
+		g.stall.draw(screen, g.viewScale)
+	}
 }
 
 // DrawFinalScreen disables filtering for pixel-perfect output.

@@ -174,6 +174,25 @@ func (s *Server) CheckFirefoxHistory(link, back, forward func()) {
 	s.t.Log("Firefox went back to the first page and forward to the second")
 }
 
+// BridgeAddress returns the container's own address on Docker's bridge.
+// A connection to it has no proxy in between, unlike one to Port, so it
+// loses its packets after Disconnect.
+func (s *Server) BridgeAddress() string {
+	s.t.Helper()
+	address := s.docker("inspect", "--format={{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", s.id)
+	if net.ParseIP(address) == nil {
+		s.t.Fatalf("the container's bridge address is %q", address)
+	}
+	return address
+}
+
+// Disconnect takes the container off Docker's bridge, as a network that
+// went away does: packets for BridgeAddress get no answer from then on.
+func (s *Server) Disconnect() {
+	s.t.Helper()
+	s.docker("network", "disconnect", "bridge", s.id)
+}
+
 // WaitPointer waits for the Wayland window to see the pointer at (200, 150)
 // before the viewer presses a button.
 func (s *Server) WaitPointer() {

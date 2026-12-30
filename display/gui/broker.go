@@ -725,6 +725,13 @@ func (s *brokerState) registerBrokerCallbacks(client *rdp.Client) {
 			prevAttempt(a)
 		}
 	})
+	prevStall := client.GetOnStall()
+	client.OnStall(func(stalled bool) {
+		s.sendToAllChildren(MsgStall, stallPayload(stalled))
+		if prevStall != nil {
+			prevStall(stalled)
+		}
+	})
 	prevDisconnect := client.GetOnDisconnect()
 	client.OnDisconnect(func(err error) {
 		s.log.Info("RDP disconnected", "error", err)
@@ -741,6 +748,14 @@ func (s *brokerState) registerBrokerCallbacks(client *rdp.Client) {
 			prevReconnected()
 		}
 	})
+}
+
+// stallPayload encodes a MsgStall.
+func stallPayload(stalled bool) []byte {
+	if stalled {
+		return []byte{1}
+	}
+	return []byte{0}
 }
 
 // catchUp shows the dialog of a reconnect that began before the callbacks

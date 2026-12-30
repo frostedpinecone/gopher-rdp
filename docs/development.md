@@ -215,7 +215,11 @@ second local page in Firefox with a left click, then go back and
 forward between the two pages. Each page reports when Firefox has
 painted it, and a dead proxy in the test profile keeps Firefox off the
 network. Chromium also
-checks that the local tab stays on the viewer. The [library test](../client_krdp_test.go)
+checks that the local tab stays on the viewer. The desktop viewer also
+connects to a container's own address and loses its network while the
+pointer moves: the notice of a connection that
+[does not answer](gui-viewer.md#lost-and-ended-connections) must show
+within eight seconds. The [library test](../client_krdp_test.go)
 breaks the TCP connection after Back, requires NLA on the automatic
 reconnect and sends Forward after the first new frame. The tests use
 simulated input and remove the containers afterwards. They never pull an image
@@ -672,6 +676,12 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   presses. The tests also check that reconnects discard old events and
   held keys and buttons, and that the worker stops on close and
   `SessionDone`. Run the list with `GOFLAGS=-tags=gui`.
+- [GUI stall cases](../scripts/mutants/gui-stall-tests.json) check the
+  notice the desktop viewer draws over a connection that stopped
+  answering, the broker's message to its windows and, in real windows,
+  the grey picture under the notice and its end. Run the list with the
+  [GUI mutation command](#run-a-gui-mutation-case).
+  `GOPHER_RDP_SCREENSHOTS` saves the windows' pictures.
 - [GUI window cases](../scripts/mutants/gui-window-tests.json) check bitmap
   placement and clipping, key and mouse flags, drags past the window's
   edge, surrogate pairs and shortcuts in Unicode mode, the order of
@@ -790,6 +800,12 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   exhaustion and the CLI's attempt lines and default limit. The
   [tests](../client_backoff_test.go) compare each announced wait with the
   simulated time until the next dial.
+- [Web stall cases](../scripts/mutants/web-stall-tests.json) check that
+  open and new tabs hear of a connection that stopped answering and,
+  with `GOPHER_RDP_BROWSER`, that the page turns the picture grey under
+  a notice that takes no focus or pointer, and what ends that. With
+  `GOPHER_RDP_SCREENSHOTS` naming a directory the page test saves a
+  picture of it.
 - [Web recovery cases](../scripts/mutants/web-recovery-tests.json) check
   that single and multi-monitor browser tabs stay open through a lost
   connection, hear when recovery starts and ends and redraw the desktop,
@@ -860,7 +876,9 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
 - [KRDP window cases](../scripts/mutants/krdp-window-tests.json) and
   [KRDP page cases](../scripts/mutants/krdp-page-tests.json) plant
   faults in the desktop viewer's and the page's back and forward button
-  code that the Dolphin and Firefox tests must catch. Run them with
+  code that the Dolphin and Firefox tests must catch. The window list
+  also takes the stall watcher out of a session whose network the test
+  cuts. Run them with
   `GOPHER_RDP_KRDP_IMAGE` naming the local KDE image, the window cases
   with the [GUI mutation command](#run-a-gui-mutation-case) and the page
   cases with `GOPHER_RDP_BROWSER`.
@@ -892,6 +910,11 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   waiting and complete a new TLS handshake after a timeout. On Linux the
   [quiet server](../heartbeat_linux_test.go) says nothing and then drops
   what the client sends.
+- [Stall cases](../scripts/mutants/client-stall-tests.json) check on
+  Linux that a [sending client](../stall_linux_test.go) reports a server
+  whose computer stops acknowledging after its limit and not before, the
+  recovery and the connection's end, and how the
+  [wait is counted](../stall_test.go) for busy and idle connections.
 - [Refusal cases](../scripts/mutants/client-refusal-tests.json) check
   that certificate and credential refusals, unsupported monitor layouts,
   server disconnects and redirects stop retries.

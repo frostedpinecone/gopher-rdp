@@ -30,6 +30,8 @@ func TestBrowserControls(t *testing.T) {
 		{"camera stop", browserControls.stopCamera, []byte{0x82, 2, 11, 2}},
 		{"resize", func(b browserControls) { b.resize(1920, 1080) },
 			[]byte{0x82, 5, 4, 0x80, 7, 0x38, 4}},
+		{"connection stall", func(b browserControls) { b.stall(true) }, []byte{0x82, 2, 0x15, 1}},
+		{"connection stall", func(b browserControls) { b.stall(false) }, []byte{0x82, 2, 0x15, 0}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.op, func(t *testing.T) {

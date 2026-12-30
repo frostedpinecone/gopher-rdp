@@ -1,0 +1,138 @@
+[
+  {
+    "name": "Keep the session window's colours during a stall",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionStallWindow$",
+    "old": "\tstalled := g.stalled\n",
+    "new": "\tstalled := false && g.stalled\n"
+  },
+  {
+    "name": "Leave the notice out of the session window",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionStallWindow$",
+    "old": "\tif stalled {\n\t\tg.stall.draw(screen, g.viewScale)\n\t}\n}\n\n// DrawFinalScreen scales",
+    "new": "}\n\n// DrawFinalScreen scales"
+  },
+  {
+    "name": "Draw the stalled session window in colour",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionStallWindow$",
+    "old": "\t\tg.stall.picture(screen, g.screen)\n\t} else {\n\t\tscreen.DrawImage(g.screen, nil)\n\t}\n\tfor _, start := range g.unshown {",
+    "new": "\t\tscreen.DrawImage(g.screen, nil)\n\t} else {\n\t\tscreen.DrawImage(g.screen, nil)\n\t}\n\tfor _, start := range g.unshown {"
+  },
+  {
+    "name": "Ignore the client's stall in the session window",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionStall$",
+    "old": "\t\tg.stalled = stalled\n",
+    "new": "\t\tg.stalled = false && stalled\n"
+  },
+  {
+    "name": "Drop the stall callback set before the session window's",
+    "file": "display/gui/gui.go",
+    "package": "./display/gui",
+    "run": "^TestSessionStall$",
+    "old": "\t\tif prevStall != nil {\n\t\t\tprevStall(stalled)\n\t\t}\n",
+    "new": "\t\t_ = prevStall\n"
+  },
+  {
+    "name": "Keep the picture's colours in the grey matrix",
+    "file": "display/gui/stall.go",
+    "package": "./display/gui",
+    "run": "^TestSessionStallWindow$|^TestChildStallWindow$",
+    "old": "grey.ChangeHSV(0, 0, 1)",
+    "new": "grey.ChangeHSV(0, 1, 1)"
+  },
+  {
+    "name": "Ignore the broker's stall message in a window",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildStallWindow$",
+    "old": "g.stalled.Store(len(payload) == 1 && payload[0] == 1)",
+    "new": "g.stalled.Store(false && len(payload) == 1 && payload[0] == 1)"
+  },
+  {
+    "name": "Keep a window grey after its stall ended",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildStallWindow$",
+    "old": "g.stalled.Store(len(payload) == 1 && payload[0] == 1)",
+    "new": "g.stalled.Store(len(payload) == 1)"
+  },
+  {
+    "name": "Keep a window grey when the dialog's word comes first",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildStallWindow$",
+    "old": "\t// A stall belongs to one connection, whose end this can tell first.\n\tg.stalled.Store(false)\n",
+    "new": ""
+  },
+  {
+    "name": "Leave the notice out of a child window",
+    "file": "display/gui/child.go",
+    "package": "./display/gui",
+    "run": "^TestChildStallWindow$",
+    "old": "\tif stalled {\n\t\tg.stall.draw(screen, g.viewScale)\n\t}\n}\n\n// DrawFinalScreen disables",
+    "new": "}\n\n// DrawFinalScreen disables"
+  },
+  {
+    "name": "Keep a stall from the windows",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerStall$",
+    "old": "\t\ts.sendToAllChildren(MsgStall, stallPayload(stalled))\n",
+    "new": ""
+  },
+  {
+    "name": "Send every stall to the windows as its end",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerStall$",
+    "old": "\tif stalled {\n\t\treturn []byte{1}\n\t}\n",
+    "new": ""
+  },
+  {
+    "name": "Drop the stall callback set before the broker's",
+    "file": "display/gui/broker.go",
+    "package": "./display/gui",
+    "run": "^TestBrokerStall$",
+    "old": "\t\tif prevStall != nil {\n\t\t\tprevStall(stalled)\n\t\t}\n",
+    "new": "\t\t_ = prevStall\n"
+  },
+  {
+    "name": "Draw the notice without its mark",
+    "file": "display/gui/stall.go",
+    "package": "./display/gui",
+    "run": "^TestStallNotice$",
+    "old": "\tfill(dst, image.Rect(0, 0, mark, b.Max.Y), formAccent)\n",
+    "new": ""
+  },
+  {
+    "name": "Draw the notice without its words",
+    "file": "display/gui/stall.go",
+    "package": "./display/gui",
+    "run": "^TestStallNotice$",
+    "old": "\tdrawText(dst, face, stallText, image.Pt(mark+padX, padY+ascent(face)), formText)\n",
+    "new": ""
+  },
+  {
+    "name": "Put the notice at the window's left edge",
+    "file": "display/gui/stall.go",
+    "package": "./display/gui",
+    "run": "^TestStallNoticeAt$",
+    "old": "image.Pt(max((window-notice)/2, 0), int(math.Round(10*scale)))",
+    "new": "image.Pt(max((window-notice)/2*0, 0), int(math.Round(10*scale)))"
+  },
+  {
+    "name": "Let a narrow window push the notice off its left edge",
+    "file": "display/gui/stall.go",
+    "package": "./display/gui",
+    "run": "^TestStallNoticeAt$",
+    "old": "image.Pt(max((window-notice)/2, 0), int(math.Round(10*scale)))",
+    "new": "image.Pt((window-notice)/2, int(math.Round(10*scale)))"
+  }
+]

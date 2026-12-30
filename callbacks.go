@@ -231,6 +231,28 @@ func (c *Client) OnReconnected(fn func()) {
 	c.cbMu.Unlock()
 }
 
+// OnStall sets the callback fired with true when the server's computer
+// has left what the client sent unacknowledged for about two seconds,
+// and with false when it answers again or the connection ends. With an
+// [Options.HeartbeatTimeout] under eight seconds the wait is a quarter of
+// it. The callback needs the heartbeat and Linux, and never fires
+// elsewhere. A loss shows only while the client has something to send,
+// such as input or the heartbeat's keep-alive. A server that hangs while
+// its computer still acknowledges stays unseen. Return promptly: a
+// reconnect waits for the callback.
+func (c *Client) OnStall(fn func(stalled bool)) {
+	c.cbMu.Lock()
+	c.onStall = fn
+	c.cbMu.Unlock()
+}
+
+// GetOnStall returns the current stall callback.
+func (c *Client) GetOnStall() func(stalled bool) { return loadCallback(c, &c.onStall) }
+
+// Stalled reports whether the connection counts as not responding, as
+// the [Client.OnStall] callback was last told.
+func (c *Client) Stalled() bool { return c.stalled.Load() }
+
 // GetOnDisconnect returns the current disconnect callback.
 func (c *Client) GetOnDisconnect() func(error) { return loadCallback(c, &c.onDisconnect) }
 

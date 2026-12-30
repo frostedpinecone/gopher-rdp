@@ -68,6 +68,21 @@ other systems silence alone ends the connection. A
 a negative one and one under two nanoseconds, whose half, the
 keep-alive interval, would be zero.
 
+Before the heartbeat gives a connection up, `OnStall` tells that it
+stopped answering. On Linux the callback gets `true` once the server's
+computer has left the client's data unacknowledged for two seconds, or
+for a quarter of a `HeartbeatTimeout` under eight seconds, and `false`
+when it answers again or the connection ends. `Stalled` returns the
+last report. A loss shows only while the client has something to send:
+right after its limit while it sends input, and after the next
+keep-alive, up to half the heartbeat timeout later, while it is idle.
+When the network returns, TCP sends again only as its retry timer runs
+out, which doubles with each try, so the end of a stall can trail the
+network by seconds. The callback has the heartbeat's blind spots: a
+server that hangs on a running computer, and a tunnel or proxy. It never
+fires on other systems or with the heartbeat off. Return from it
+promptly, since a reconnect waits for it.
+
 After setup, each outgoing packet has a 30-second write deadline,
 even with the heartbeat off or while frames keep arriving. A large
 channel message gets a fresh deadline for each chunk. A timeout,

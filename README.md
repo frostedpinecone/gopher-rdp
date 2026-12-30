@@ -68,7 +68,8 @@ adds the desktop viewer.
 - Audio playback and optional browser microphone and camera input.
 - Directory, printer, serial, parallel, smartcard and Linux USB redirection.
 - Connection events, heartbeat monitoring and [automatic reconnection](docs/cli.md#session)
-  after a lost connection or a stalled write.
+  after a lost connection or a stalled write. On Linux the picture turns
+  grey under a notice while the remote computer does not answer.
 
 Availability depends on both ends of a session. Check the
 [compatibility matrix](docs/compatibility.md) and

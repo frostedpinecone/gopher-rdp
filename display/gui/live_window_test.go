@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"testing"
+	"time"
 
 	rdp "github.com/frostedpinecone/gopher-rdp"
 	"github.com/frostedpinecone/gopher-rdp/display/h264"
@@ -30,11 +31,13 @@ const (
 )
 
 // liveServer is what the viewer's process needs of a server's options.
+// Heartbeat is zero, which turns the heartbeat off, unless a test sets it.
 type liveServer struct {
 	Host, User, Password string
 	Port                 int
 	Width, Height        uint16
 	NLA, GFX             bool
+	Heartbeat            time.Duration
 }
 
 // runLiveChild connects to the server in windowLiveServerEnv and runs the
@@ -47,7 +50,7 @@ func runLiveChild(mode rdp.KeyboardMode) int {
 		return 1
 	}
 	opts := &rdp.Options{Host: s.Host, Port: s.Port, Username: s.User, Password: s.Password,
-		RequireNLA: s.NLA, Width: s.Width, Height: s.Height, Depth: 32,
+		RequireNLA: s.NLA, Width: s.Width, Height: s.Height, Depth: 32, HeartbeatTimeout: s.Heartbeat,
 		Clipboard: true, ClipboardFiles: true, NoDPR: true, KeyboardMode: mode,
 		Logger: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))}
 	if s.GFX {
@@ -82,7 +85,8 @@ func runLiveChild(mode rdp.KeyboardMode) int {
 func startLiveViewer(t *testing.T, mode string, opts *rdp.Options) *windowChild {
 	t.Helper()
 	server, err := json.Marshal(liveServer{Host: opts.Host, Port: opts.Port, User: opts.Username,
-		Password: opts.Password, Width: opts.Width, Height: opts.Height, NLA: opts.RequireNLA, GFX: opts.GFX})
+		Password: opts.Password, Width: opts.Width, Height: opts.Height, NLA: opts.RequireNLA, GFX: opts.GFX,
+		Heartbeat: opts.HeartbeatTimeout})
 	if err != nil {
 		t.Fatal(err)
 	}

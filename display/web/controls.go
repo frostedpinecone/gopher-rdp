@@ -71,15 +71,35 @@ func (b browserControls) stopCamera() {
 	b.send("camera stop", []byte{wsMsgCameraCtrl, 0x02})
 }
 
-// attached tells a new tab when its session can accept input. The
-// socket can open before sign-in, or in the middle of recovery. The
-// page ignores this snapshot if a live status reached it first.
-func (b browserControls) attached(client *rdp.Client) {
+// sessionState is what a new tab has to know of its client.
+type sessionState interface {
+	State() rdp.ConnectionState
+	Stalled() bool
+}
+
+// attached tells a new tab when its session can accept input, and that
+// its connection is not answering at present. The socket can open
+// before sign-in, or in the middle of recovery. The page ignores this
+// snapshot if a live status reached it first.
+func (b browserControls) attached(client sessionState) {
 	state := statusConnected
 	if client.State() != rdp.StateConnected {
 		state = statusReconnecting
 	}
 	b.send("tab attached", []byte{wsMsgAttached, state})
+	if client.Stalled() {
+		b.stall(true)
+	}
+}
+
+// stall tells the viewer that the server's computer stopped
+// acknowledging what the client sends, or that the wait is over.
+func (b browserControls) stall(stalled bool) {
+	state := byte(0)
+	if stalled {
+		state = 1
+	}
+	b.send("connection stall", []byte{wsMsgStall, state}, "stalled", stalled)
 }
 
 // status tells the viewer whether the client is reconnecting.

@@ -270,6 +270,7 @@ type Client struct {
 	onReconnecting    func()
 	onReconnectTry    func(ReconnectAttempt)
 	onReconnected     func()
+	onStall           func(stalled bool)
 	onClipboardUpdate func(hasText, hasImage bool)
 	// clipUnreported holds a remote copy that found no OnClipboardUpdate
 	// callback, for the callback set next; a local copy drops it.
@@ -291,6 +292,8 @@ type Client struct {
 
 	// Heartbeat: last time we received any data from server (unix nanos)
 	lastReceived atomic.Int64
+	// stalled is what stallLoop last told the OnStall callback.
+	stalled atomic.Bool
 
 	// Control
 	lifetime        context.Context // canceled on final shutdown, survives individual connections

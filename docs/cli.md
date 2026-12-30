@@ -60,6 +60,11 @@ layout, retry with `-display 1`.
 | `-reconnect-attempts` | 10 | Attempts per lost connection (0 = unlimited). The client accepts negative counts and skips all retries |
 | `-exit-on-disconnect` | false | With `-web`, stop when the session is lost or cannot start, instead of offering [Retry](web-viewer.md#lost-and-ended-connections); refused with `-gui` |
 
+On Linux the viewers turn the picture grey under a notice once the
+remote computer has left what the client sent unanswered for two
+seconds, or for a quarter of a `-heartbeat` under 8.
+`-heartbeat 0` turns that notice off too.
+
 The retry limit applies to unexpected connection loss. After setup,
 each outgoing packet has a [30-second write deadline](library.md#defaults).
 A timeout can trigger reconnection even with `-heartbeat 0`.

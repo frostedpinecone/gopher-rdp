@@ -1145,6 +1145,13 @@
   `scripts/webkit-buttons-probe.sh` shows what WebKitGTK tells a page
   about them: both arrive as a left button with nothing held, so the
   browser viewer's page cannot send them from a WebKitGTK view.
+- On Linux both viewers now show when the remote computer stops
+  answering, before the heartbeat gives the connection up. The picture
+  turns grey under a notice two seconds after something the client sent
+  went unacknowledged, and the colours return with the answer. Input
+  goes on meanwhile. The library reports it through the new `OnStall`
+  callback and `Stalled`. Neither appears on other systems or with the
+  heartbeat off.
 
 ## Inherited upstream history
 

@@ -1,0 +1,82 @@
+[
+  {
+    "name": "Never report a stall",
+    "file": "stall.go",
+    "package": ".",
+    "run": "^TestStallReported$",
+    "old": "if !c.setStalled(waited >= limit) {",
+    "new": "if !c.setStalled(false && waited >= limit) {"
+  },
+  {
+    "name": "Report a stall for any wait",
+    "file": "stall.go",
+    "package": ".",
+    "run": "^TestStallReported$",
+    "old": "if !c.setStalled(waited >= limit) {",
+    "new": "if !c.setStalled(waited >= limit/64) {"
+  },
+  {
+    "name": "Leave the stall watcher out of a session",
+    "file": "connect.go",
+    "package": ".",
+    "run": "^TestStallReported$",
+    "old": "\t\tc.timers.Go(c.stallLoop)\n",
+    "new": ""
+  },
+  {
+    "name": "Keep a stall past the connection's end",
+    "file": "stall.go",
+    "package": ".",
+    "run": "^TestStallReported$",
+    "old": "\tdefer c.setStalled(false)\n",
+    "new": ""
+  },
+  {
+    "name": "Tell the callback nothing",
+    "file": "stall.go",
+    "package": ".",
+    "run": "^TestStallReported$",
+    "old": "\tif fn := loadCallback(c, &c.onStall); fn != nil {\n\t\tfn(stalled)\n\t}\n",
+    "new": ""
+  },
+  {
+    "name": "Report a stall without recording it",
+    "file": "callbacks.go",
+    "package": ".",
+    "run": "^TestStallReported$",
+    "old": "func (c *Client) Stalled() bool { return c.stalled.Load() }",
+    "new": "func (c *Client) Stalled() bool { return false && c.stalled.Load() }"
+  },
+  {
+    "name": "Count an old acknowledgement against the first send",
+    "file": "stall.go",
+    "package": ".",
+    "run": "^TestStallWatch$",
+    "old": "\treturn min(now.Sub(w.since), ackAge)\n",
+    "new": "\treturn max(ackAge, 0*now.Sub(w.since))\n"
+  },
+  {
+    "name": "Count a busy connection's outstanding segments as a wait",
+    "file": "stall.go",
+    "package": ".",
+    "run": "^TestStallWatch$",
+    "old": "\treturn min(now.Sub(w.since), ackAge)\n",
+    "new": "\treturn max(now.Sub(w.since), 0*ackAge)\n"
+  },
+  {
+    "name": "Keep the wait's start after everything was acknowledged",
+    "file": "stall.go",
+    "package": ".",
+    "run": "^TestStallWatch$",
+    "old": "\t\tw.since = time.Time{}\n\t\treturn 0\n",
+    "new": "\t\treturn 0\n"
+  },
+  {
+    "name": "Wait two seconds whatever the heartbeat",
+    "file": "stall.go",
+    "package": ".",
+    "run": "^TestStallLimit$",
+    "old": "\treturn min(maxStallLimit, heartbeat/4)\n",
+    "new": "\treturn min(maxStallLimit, maxStallLimit+0*heartbeat)\n"
+  }
+]
