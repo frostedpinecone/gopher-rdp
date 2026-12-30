@@ -237,7 +237,8 @@ To see what a WebKitGTK build tells a page about those buttons, run the
 next probe. It opens a blank page in WebKitGTK's `MiniBrowser` on a
 private Xvfb display, presses X11 buttons 1, 8 and 9 and prints each
 event's `button`, `buttons` and `which`. It needs the window tests'
-tools, Python 3 and `MiniBrowser`. With webkit2gtk-4.1 2.54.6 both
+tools, Python 3 and `MiniBrowser`. With webkit2gtk-4.1 2.54.6, and
+with webkitgtk-6.0 2.54.6 named in `GOPHER_RDP_MINIBROWSER`, both
 side buttons arrived as button 0 with no button held, which the viewer
 page cannot send.
 
