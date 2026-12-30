@@ -1115,6 +1115,9 @@
   frame sizes or byte rates. A fresh offer can restart negotiation.
 - Added `just test-krdp-buttons` on Linux to check Back and Forward
   through the library and both viewers against a local KDE Docker image.
+- Microphone PCM packets now contain the number of frames requested
+  by the server, even when a sample spans two calls. The client rejects
+  requests for zero frames or more than 1 MiB of PCM per packet.
 
 ## Inherited upstream history
 

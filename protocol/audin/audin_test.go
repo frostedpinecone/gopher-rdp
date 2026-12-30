@@ -477,7 +477,7 @@ func TestSendAudioData(t *testing.T) {
 	// Set up recording
 	pcm := buildPCMFormat(1, 8000, 16)
 	h.ProcessPDU(buildFormatsPDU([]AudioFormat{pcm}))
-	h.ProcessPDU(buildOpenPDU(1024, 0))
+	h.ProcessPDU(buildOpenPDU(2, 0))
 	sentPDUs = sentPDUs[:0]
 
 	// Send audio data
@@ -505,6 +505,154 @@ func TestSendAudioData(t *testing.T) {
 	for i, b := range audio {
 		if sentPDUs[1][1+i] != b {
 			t.Errorf("DATA[%d] = 0x%02X, want 0x%02X", i, sentPDUs[1][1+i], b)
+		}
+	}
+}
+
+// TestPCMPacketPartitions sends the same four frames with every possible
+// set of byte boundaries, including cuts inside a sample or stereo pair.
+func TestPCMPacketPartitions(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		format AudioFormat
+		audio  []byte
+	}{
+		{"mono", buildPCMFormat(1, 8000, 16), []byte{1, 2, 3, 4, 5, 6, 7, 8}},
+		{"stereo", buildPCMFormat(2, 44100, 16), []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}},
+		{"silence", buildPCMFormat(2, 8000, 8), bytes.Repeat([]byte{128}, 8)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent [][]byte
+			h := NewHandler(func(data []byte) error {
+				sent = append(sent, bytes.Clone(data))
+				return nil
+			}, slog.New(slog.DiscardHandler))
+			h.ProcessPDU(buildFormatsPDU([]AudioFormat{tc.format}))
+			h.ProcessPDU(buildOpenPDU(2, 0))
+			if !h.Recording() || h.ActiveFormat().BlockAlign != tc.format.BlockAlign {
+				t.Fatal("PCM format did not open")
+			}
+			half := len(tc.audio) / 2
+			want := [][]byte{{5}, append([]byte{6}, tc.audio[:half]...), {5}, append([]byte{6}, tc.audio[half:]...)}
+			for cuts := range 1 << (len(tc.audio) - 1) {
+				sent = sent[:0]
+				start := 0
+				for end := 1; end <= len(tc.audio); end++ {
+					if end != len(tc.audio) && cuts&(1<<(end-1)) == 0 {
+						continue
+					}
+					if err := h.SendAudioData(tc.audio[start:end]); err != nil {
+						t.Fatal(err)
+					}
+					if !slices.EqualFunc(sent, want[:2*(end/half)], bytes.Equal) {
+						t.Fatalf("cuts %b, after byte %d: sent %x, want %x", cuts, end, sent, want[:2*(end/half)])
+					}
+					start = end
+				}
+			}
+		})
+	}
+}
+
+// TestPCMPacketLimits rejects empty and oversized packets before any
+// success reply. A format change must check the size at the new width.
+func TestPCMPacketLimits(t *testing.T) {
+	var sent []byte
+	h := NewHandler(func(data []byte) error {
+		sent = append(sent, data[0])
+		return nil
+	}, slog.New(slog.DiscardHandler))
+	h.ProcessPDU(buildFormatsPDU([]AudioFormat{buildPCMFormat(1, 8000, 8), buildPCMFormat(2, 48000, 16)}))
+	if !bytes.Equal(sent, []byte{5, 2}) || len(h.clientFormats) != 2 {
+		t.Fatalf("initial formats: %x", sent)
+	}
+	var opens int
+	h.OnOpen(func(AudioFormat) { opens++ })
+	sent = nil
+	for _, frames := range []uint32{0, 1<<18 + 1, 1<<30 + 1, math.MaxUint32} {
+		h.ProcessPDU(buildOpenPDU(frames, 1))
+		if h.Recording() || opens != 0 || len(sent) != 0 {
+			t.Errorf("accepted %d stereo frames: callbacks %d, messages %x", frames, opens, sent)
+		}
+		h.Stop()
+		opens, sent = 0, nil
+	}
+	h.ProcessPDU(buildOpenPDU(1<<20, 0))
+	if opens != 1 || !h.Recording() || !bytes.Equal(sent, []byte{4, 7}) {
+		t.Fatalf("failed to open a 1 MiB packet: callbacks %d, messages %x", opens, sent)
+	}
+	sent = nil
+	h.ProcessPDU(buildFormatChangePDU(1))
+	if opens != 1 || len(sent) != 0 || h.ActiveFormat().BlockAlign != 1 {
+		t.Errorf("oversized format change: callbacks %d, messages %x, format %+v", opens, sent, h.ActiveFormat())
+	}
+}
+
+// TestPCMPacketBoundary keeps a split sample across a failed change,
+// discards it on success and forgets the old packet size on a new Open.
+func TestPCMPacketBoundary(t *testing.T) {
+	var sent [][]byte
+	var fail bool
+	h := NewHandler(func(data []byte) error {
+		sent = append(sent, bytes.Clone(data))
+		if fail && data[0] == MsgFormatChange {
+			return errors.New("scripted change failure")
+		}
+		return nil
+	}, slog.New(slog.DiscardHandler))
+	h.ProcessPDU(buildFormatsPDU([]AudioFormat{buildPCMFormat(1, 8000, 16), buildPCMFormat(2, 16000, 16)}))
+	h.ProcessPDU(buildOpenPDU(2, 0))
+	if !h.Recording() {
+		t.Fatal("initial format did not open")
+	}
+	send := func(data ...byte) {
+		t.Helper()
+		if err := h.SendAudioData(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sent = nil
+	send(1, 2, 3)
+	fail = true
+	h.ProcessPDU(buildFormatChangePDU(1))
+	fail = false
+	send(4, 0xff)
+	h.ProcessPDU(buildFormatChangePDU(1))
+	send(5, 6, 7, 8)
+	send(9, 10, 11, 12, 0xff)
+	h.Stop()
+	h.ProcessPDU(buildOpenPDU(1, 0))
+	send(13, 14)
+	want := [][]byte{
+		{7, 1, 0, 0, 0}, {5}, {6, 1, 2, 3, 4},
+		{7, 1, 0, 0, 0}, {5}, {6, 5, 6, 7, 8, 9, 10, 11, 12},
+		{4, 0, 0, 0, 0}, {7, 0, 0, 0, 0}, {5}, {6, 13, 14},
+	}
+	if !slices.EqualFunc(sent, want, bytes.Equal) {
+		t.Fatalf("across format changes and stop: sent %x, want %x", sent, want)
+	}
+}
+
+// TestPCMPacketWriteFailure stops a batch at the first failed announcement
+// or payload and returns the transport error to the caller.
+func TestPCMPacketWriteFailure(t *testing.T) {
+	h := NewHandler(func([]byte) error { return nil }, slog.New(slog.DiscardHandler))
+	h.ProcessPDU(buildFormatsPDU([]AudioFormat{buildPCMFormat(1, 8000, 16)}))
+	h.ProcessPDU(buildOpenPDU(2, 0))
+	failure := errors.New("scripted transport failure")
+	for _, failAt := range []int{3, 4} {
+		var sent [][]byte
+		h.SetSendFn(func(data []byte) error {
+			sent = append(sent, bytes.Clone(data))
+			if len(sent) == failAt {
+				return failure
+			}
+			return nil
+		})
+		err := h.SendAudioData([]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12})
+		want := [][]byte{{5}, {6, 1, 2, 3, 4}, {5}, {6, 5, 6, 7, 8}}
+		if !errors.Is(err, failure) || !slices.EqualFunc(sent, want[:failAt], bytes.Equal) {
+			t.Errorf("failed write %d: sent %x, err %v", failAt, sent, err)
 		}
 	}
 }
@@ -690,7 +838,7 @@ func TestCaptureBlocks(t *testing.T) {
 	if len(sent) != 2 || len(h.clientFormats) != 2 || h.clientFormats[0].Tag != WaveFormatIMAADPCM {
 		t.Fatalf("wrong formats after filtering invalid MS block: %+v", h.clientFormats)
 	}
-	h.ProcessPDU(buildOpenPDU(3, 0))
+	h.ProcessPDU(buildOpenPDU(2, 0)) // IMA still needs whole three-frame blocks.
 	if !h.Recording() || h.ActiveFormat().SamplesPerSec != 8000 {
 		t.Fatal("initial format did not open")
 	}

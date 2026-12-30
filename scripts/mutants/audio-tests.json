@@ -64,6 +64,30 @@
     "new": "h.filter.PCMOnly || false && !adpcm.ValidFormat"
   },
   {
+    "name": "Send PCM chunks without waiting for the requested frame count",
+    "file": "protocol/audin/audin.go",
+    "package": "./protocol/audin",
+    "run": "^TestPCMPacketPartitions$",
+    "old": "blockBytes := current.blockBytes",
+    "new": "if current.wire.Tag == WaveFormatPCM { return h.sendPacket(current, pcm) }\n\tblockBytes := current.blockBytes"
+  },
+  {
+    "name": "Wrap the requested PCM packet size before checking the limit",
+    "file": "protocol/audin/audin.go",
+    "package": "./protocol/audin",
+    "run": "^TestPCMPacketLimits$",
+    "old": "size := uint64(frames) * uint64(f.BlockAlign)",
+    "new": "size := uint64(frames * uint32(f.BlockAlign))"
+  },
+  {
+    "name": "Forget the requested frame count on a format change",
+    "file": "protocol/audin/audin.go",
+    "package": "./protocol/audin",
+    "run": "^TestPCMPacketBoundary$",
+    "old": "frames = current.framesPerPacket",
+    "new": "frames = 1"
+  },
+  {
     "name": "Discard the split PCM sample",
     "file": "protocol/audin/audin.go",
     "package": "./protocol/audin",

@@ -227,6 +227,14 @@ channel count, sample width or rate.
 and again on a successful format change. Send samples in the format
 passed to the callback. A failed change keeps the previous format.
 
+`SendAudioInput` accepts chunks of any size. For direct PCM, the
+client collects the number of frames the server requested in the
+[Open PDU](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeai/97db7244-249b-4a79-ad50-7e45e2f760a0).
+For ADPCM, it encodes complete codec blocks. The client rejects
+requests for zero frames or more than 1 MiB of input PCM per packet.
+It discards any partial packet when recording ends or the server
+successfully changes the format.
+
 Stop the local microphone in `OnAudioInputClose`. It runs once per
 active recording when the channel closes, the client shuts down or the
 connection is lost. It can call `Close`. Wait for `OnAudioInputOpen`
