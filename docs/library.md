@@ -227,6 +227,11 @@ channel count, sample width or rate.
 and again on a successful format change. Send samples in the format
 passed to the callback. A failed change keeps the previous format.
 
+Until the first nonempty call to `SendAudioInput`, the client sends
+silence while you start capture or wait for permission. Empty calls
+leave that timer running. For direct PCM, use the negotiated sample
+width (unsigned for 8-bit). For ADPCM, supply 16-bit little-endian PCM.
+
 `SendAudioInput` accepts chunks of any size. For direct PCM, the
 client collects the number of frames the server requested in the
 [Open PDU](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeai/97db7244-249b-4a79-ad50-7e45e2f760a0).

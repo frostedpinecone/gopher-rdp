@@ -36,6 +36,69 @@ func (s *dynamicSession) openMicrophone(bits byte) {
 	}
 }
 
+// TestMicrophoneSilence checks the actual AUDIO_INPUT payload while the
+// caller waits for permission, then switches to a split packet of real PCM.
+func TestMicrophoneSilence(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		bits     byte
+		midpoint byte
+		empty    []byte
+	}{
+		{"unsigned8/nil", 8, 128, nil},
+		{"unsigned8/empty", 8, 128, []byte{}},
+		{"signed16/nil", 16, 0, nil},
+		{"signed16/empty", 16, 0, []byte{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := newDynamicSession(t, nil)
+				defer s.c.closeHandlers()
+				s.openMicrophone(tc.bits)
+				s.c.writeMu.Lock()
+				before := len(s.conn.packets)
+				s.c.writeMu.Unlock()
+				check := func(after time.Duration, want []byte) {
+					t.Helper()
+					time.Sleep(after)
+					synctest.Wait()
+					s.c.writeMu.Lock()
+					defer s.c.writeMu.Unlock()
+					writes := s.conn.packets[before:]
+					before += len(writes)
+					if want == nil {
+						if len(writes) != 0 {
+							t.Fatalf("unexpected microphone writes: %x", writes)
+						}
+						return
+					}
+					if len(writes) != 2 || !bytes.HasSuffix(writes[0], []byte{0x30, 9, audin.MsgDataIncoming}) ||
+						!bytes.HasSuffix(writes[1], append([]byte{0x30, 9, audin.MsgData}, want...)) {
+						t.Fatalf("expected one pair with %d bytes starting %x, got %x", len(want), want[:4], writes)
+					}
+				}
+				send := func(data []byte) {
+					t.Helper()
+					if err := s.c.SendAudioInput(data); err != nil {
+						t.Fatal(err)
+					}
+				}
+				silence := bytes.Repeat([]byte{tc.midpoint}, 80*int(tc.bits/8))
+				check(10*time.Millisecond, silence)
+				send(tc.empty)
+				check(0, nil)
+				check(10*time.Millisecond, silence)
+				realPCM := bytes.Repeat([]byte{1, 2}, len(silence)/2)
+				send(realPCM[:1])
+				check(10*time.Millisecond, nil)
+				send(realPCM[1:])
+				check(0, realPCM)
+				check(30*time.Millisecond, nil)
+			})
+		})
+	}
+}
+
 // TestMicrophoneStop checks a close callback can itself close the client.
 // Session shutdown used to leave recording active with zero close calls.
 func TestMicrophoneStop(t *testing.T) {

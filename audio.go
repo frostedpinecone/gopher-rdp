@@ -37,12 +37,14 @@ func (c *Client) OnAudioInputClose(fn func()) {
 	c.cbMu.Unlock()
 }
 
-// SendAudioInput sends raw PCM microphone audio to the server.
-// Stops the silence fill on first call with real data.
-// No-op if audio input is not active.
+// SendAudioInput accepts PCM in the format from [Client.AudioInputFormat].
+// Direct PCM uses the negotiated sample width. For ADPCM, supply 16-bit
+// little-endian PCM. The first nonempty chunk stops the automatic silence,
+// even if more samples are needed to complete the packet. Empty input and
+// calls outside a recording have no effect.
 func (c *Client) SendAudioInput(pcm []byte) error {
 	input := loadHandler(c, &c.audinHandler)
-	if input == nil || !input.Recording() {
+	if len(pcm) == 0 || input == nil || !input.Recording() {
 		return nil
 	}
 	c.silenceMu.Lock()

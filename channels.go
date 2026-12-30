@@ -570,9 +570,13 @@ func (c *Client) startSilenceFill(handler *audin.Handler, f audin.AudioFormat) {
 	c.silenceStop, c.silenceDone = stop, stopped
 	c.silenceMu.Unlock()
 
-	bytesPerFrame := int(f.Channels) * int(f.BitsPerSample) / 8
-	framesPerTick := int(f.SamplesPerSec) / 100 // 10ms
-	silent := make([]byte, framesPerTick*bytesPerFrame)
+	framesPerTick := int(f.SamplesPerSec / 100)
+	silent := make([]byte, framesPerTick*int(f.BlockAlign))
+	if f.BitsPerSample == 8 {
+		for i := range silent {
+			silent[i] = 128 // unsigned PCM
+		}
+	}
 	c.closeMu.Lock()
 	done := c.done
 	c.closeMu.Unlock()

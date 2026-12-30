@@ -1118,6 +1118,8 @@
 - Microphone PCM packets now contain the number of frames requested
   by the server, even when a sample spans two calls. The client rejects
   requests for zero frames or more than 1 MiB of PCM per packet.
+- Empty microphone input keeps the silence timer running. While waiting
+  for capture, 8-bit microphones now send the unsigned midpoint, 128.
 
 ## Inherited upstream history
 

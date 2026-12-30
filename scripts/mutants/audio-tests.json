@@ -64,6 +64,22 @@
     "new": "h.filter.PCMOnly || false && !adpcm.ValidFormat"
   },
   {
+    "name": "Stop microphone silence on an empty sample",
+    "file": "audio.go",
+    "package": ".",
+    "run": "^TestMicrophoneSilence$",
+    "old": "if len(pcm) == 0 || input == nil || !input.Recording() {",
+    "new": "if input == nil || !input.Recording() {"
+  },
+  {
+    "name": "Use the unsigned minimum for microphone silence",
+    "file": "channels.go",
+    "package": ".",
+    "run": "^TestMicrophoneSilence$",
+    "old": "silent[i] = 128",
+    "new": "silent[i] = 0"
+  },
+  {
     "name": "Send PCM chunks without waiting for the requested frame count",
     "file": "protocol/audin/audin.go",
     "package": "./protocol/audin",
