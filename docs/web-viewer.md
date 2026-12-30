@@ -9,7 +9,8 @@ mouse and optional media input. There is no separate web build step.
 1. Follow the [quick start](../README.md#quick-start). Leave the terminal open.
 2. Open the full URL printed by the current process on that computer.
    The URL includes a private token and changes on each launch.
-3. The page sends its display size to the viewer. Look for the remote
+3. The page sends its display size to the viewer. While **Connecting**
+   is visible, the page discards typing and clicks. Wait for the remote
    desktop or sign-in screen. If the page stays blank, check the
    [diagnostic table](troubleshooting.md#connecting-and-displaying-a-session).
 4. Sign out within the remote OS if you want to end the remote login.

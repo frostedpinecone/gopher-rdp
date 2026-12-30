@@ -80,6 +80,11 @@ The [web dispatcher](../display/web/dispatcher.go) attaches browser tabs
 to monitors in a shared session. All tabs share one Windows login.
 It connects the client without holding its own lock, which the
 client's callbacks take, some of them before `Connect` returns.
+Each [page](../display/web/index.html) waits for the viewer to confirm
+that its session is connected before forwarding input. The WebSocket
+can already be open during sign-in. A tab that replaces another during
+recovery waits too. A newer session status takes precedence over the
+[initial state](../display/web/controls.go) sent to the tab.
 The landing page maintains the control connection: closing it ends the
 session, and the handler closes it when the session ends.
 

@@ -1134,6 +1134,9 @@
 - The browser viewer discards input during a reconnect, even before
   the dialog appears. It no longer replays new keys or clicks after
   recovery. Back and Forward on the dialog leave the tab in place.
+- A new browser tab waits for the RDP connection before forwarding
+  input. Keystrokes during multi-display sign-in no longer land on
+  the desktop when sign-in finishes.
 
 ## Inherited upstream history
 

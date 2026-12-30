@@ -1,5 +1,13 @@
 [
   {
+    "name": "Tell a replacement tab that a disconnected client is ready",
+    "file": "display/web/controls.go",
+    "package": "./display/web",
+    "run": "^TestMonitorWriteFailureReleasesReader$",
+    "old": "if client.State() != rdp.StateConnected {",
+    "new": "if false {"
+  },
+  {
     "name": "Log the width twice at viewer startup",
     "file": "display/web/web.go",
     "package": "./display/web",

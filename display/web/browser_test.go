@@ -211,8 +211,15 @@ type viewerSocket struct {
 	out      chan []byte
 }
 
-// serveViewerPage starts a server for the page and its WebSocket.
+// serveViewerPage attaches each tab to an already connected session.
 func serveViewerPage(t *testing.T) *viewerSocket {
+	t.Helper()
+	return servePageWithStatus(t, []byte{wsMsgAttached, statusConnected})
+}
+
+// servePageWithStatus starts a server for the page and its WebSocket.
+// Each tab gets first before the messages on out.
+func servePageWithStatus(t *testing.T, first []byte) *viewerSocket {
 	t.Helper()
 	v := &viewerSocket{queries: make(chan string, 16), messages: make(chan []byte, 256), out: make(chan []byte, 16)}
 	mux := http.NewServeMux()
@@ -226,6 +233,9 @@ func serveViewerPage(t *testing.T) *viewerSocket {
 			return
 		}
 		defer conn.shutdown(slog.New(slog.DiscardHandler), nil)
+		if err := writeWSFrame(conn, first); err != nil {
+			return
+		}
 		done := make(chan struct{})
 		defer close(done)
 		go func() {
@@ -284,6 +294,7 @@ func openViewer(t *testing.T, page *browserPage, v *viewerSocket, keyboard strin
 	t.Helper()
 	page.call("Page.navigate", map[string]any{"url": v.url + "/?w=320&h=240&kb=" + keyboard + "&nodpr=1"})
 	v.next(t, 0x0D) // the renderer report the page sends on open
+	waitFor(t, page, `document.getElementById("overlay").classList.contains("hidden")`)
 	var rect struct{ Left, Top float64 }
 	page.eval("(function(r){return {left: r.left, top: r.top}})(document.querySelector('canvas').getBoundingClientRect())", &rect)
 	return rect.Left, rect.Top

@@ -83,6 +83,11 @@ func TestMonitorWriteFailureReleasesReader(t *testing.T) {
 		conn := &wsConn{Conn: server, br: bufio.NewReader(server), done: make(chan struct{})}
 		result := make(chan error, 1)
 		go func() { result <- d.Attach(0, conn, 8, 8) }()
+		// The stand-in client has no live connection. Read its initial
+		// status so the session can start reading the partial frame.
+		if got := nextMessage(t, peer, wsMsgAttached); !bytes.Equal(got, []byte{wsMsgAttached, statusReconnecting}) {
+			t.Fatalf("attachment with no live connection: %x", got)
+		}
 		if err := peer.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
 			t.Fatal(err)
 		}

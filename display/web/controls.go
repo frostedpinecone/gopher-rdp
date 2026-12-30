@@ -71,6 +71,17 @@ func (b browserControls) stopCamera() {
 	b.send("camera stop", []byte{wsMsgCameraCtrl, 0x02})
 }
 
+// attached tells a new tab when its session can accept input. The
+// socket can open before sign-in, or in the middle of recovery. The
+// page ignores this snapshot if a live status reached it first.
+func (b browserControls) attached(client *rdp.Client) {
+	state := statusConnected
+	if client.State() != rdp.StateConnected {
+		state = statusReconnecting
+	}
+	b.send("tab attached", []byte{wsMsgAttached, state})
+}
+
 // status tells the viewer whether the client is reconnecting.
 func (b browserControls) status(state byte) {
 	b.send("session status", []byte{wsMsgStatus, state}, "reconnecting", state == statusReconnecting)

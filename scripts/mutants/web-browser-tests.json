@@ -64,6 +64,22 @@
     "new": "    sendKey(e.code, false);"
   },
   {
+    "name": "Enable input as soon as the browser socket opens",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageMonitorConnecting$",
+    "old": "    overlay.classList.remove(\"starting\");",
+    "new": "    overlay.classList.remove(\"starting\");\n    away = false;\n    hideDialog();"
+  },
+  {
+    "name": "Use a late attachment in place of a newer status",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageLateAttachment$",
+    "old": "      if (msgType === 0x14 && !awaitingSession) return;\n",
+    "new": ""
+  },
+  {
     "name": "Accept a wheel event before the socket opens",
     "file": "display/web/index.html",
     "package": "./display/web",

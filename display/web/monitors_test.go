@@ -126,11 +126,9 @@ func TestMonitorsServerSize(t *testing.T) {
 	}
 }
 
-// TestMonitorsEarlyPaint attaches the first monitor's tab to a server
-// that draws before its Font Map, which the dispatcher's paint callback
-// handles while the client connects. Connecting must not wait on the
-// dispatcher's lock: the tab asks for its redraw and draws a frame.
-func TestMonitorsEarlyPaint(t *testing.T) {
+// listenForDesktop lets a test delay the last step of the RDP handshake.
+func listenForDesktop(t *testing.T) (*net.TCPListener, *rdp.Options) {
+	t.Helper()
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -149,6 +147,15 @@ func TestMonitorsEarlyPaint(t *testing.T) {
 	}
 	opts := rdp.DefaultOptions()
 	opts.Host, opts.Port, opts.HeartbeatTimeout = "127.0.0.1", addr.Port, 0
+	return tcp, opts
+}
+
+// TestMonitorsEarlyPaint attaches the first monitor's tab to a server
+// that draws before its Font Map, which the dispatcher's paint callback
+// handles while the client connects. Connecting must not wait on the
+// dispatcher's lock: the tab asks for its redraw and draws a frame.
+func TestMonitorsEarlyPaint(t *testing.T) {
+	ln, opts := listenForDesktop(t)
 	d := NewDispatcher(opts, []MonitorRect{{Index: 0, Primary: true}}, slog.New(slog.DiscardHandler),
 		rdp.KeyboardScancode, nil)
 	// A dispatcher stuck on its own lock would block Close for ever.

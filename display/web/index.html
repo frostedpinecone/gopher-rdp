@@ -819,7 +819,8 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
     if (ws.readyState === WebSocket.CONNECTING) ws.addEventListener("open", tell);
     else if (ws.readyState === WebSocket.OPEN) tell();
   });
-  var away = false; // the session is recovering, or waits for Retry
+  var awaitingSession = true; // until the first attachment or status
+  var away = true; // the session is starting, recovering or waiting for Retry
 
   // H.264 decoder state. AVC420 pictures and both pictures of AVC444 are one
   // stream for one decoder, since each can refer to any earlier picture
@@ -990,7 +991,6 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
   ws.onopen = function() {
     closeReason = "This page is no longer connected to the session.";
     overlay.classList.remove("starting");
-    hideDialog();
     // Log renderer type to server
     var rendererMsg = gl
       ? "canvas: using WebGL (" + gl.getParameter(gl.VERSION) + ") filter=" + (glFilter === gl.NEAREST ? "NEAREST" : "LINEAR")
@@ -1019,6 +1019,7 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
     if (buf[0] === 0x03) {
       // The session ended, or the viewer could not start one: [0x03][JSON].
       // The connection stays open while the viewer waits for Retry.
+      awaitingSession = false;
       var end = buf.length > 1 ? JSON.parse(new TextDecoder().decode(buf.subarray(1))) : {};
       showDialog({title: end.title || "Disconnected", text: end.reason || "The session ended.", detail: end.detail,
         mark: end.byUser ? "closed" : "ended", canRetry: end.retry});
@@ -1056,7 +1057,11 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
         off += 9 + size;
       }
       if (gl) glFlush();
-    } else if (msgType === 0x0E) {
+    } else if (msgType === 0x0E || msgType === 0x14) {
+      // The socket may open before the session is ready. The initial
+      // snapshot (0x14) cannot overrule a newer status or Retry offer.
+      if (msgType === 0x14 && !awaitingSession) return;
+      awaitingSession = false;
       // Session status: [0x0E][1] when a reconnect starts, [0x0E][2][JSON]
       // before each attempt, [0x0E][3] when Retry starts a new client and
       // [0x0E][0] once the client is connected
@@ -1872,6 +1877,7 @@ Promise.race([h264Test, new Promise(function(resolve) { setTimeout(resolve, 300,
 
   function requestSize() {
     // The session takes no input until it is back.
+    if (ended) return;
     if (away) {
       resizeTimer = setTimeout(requestSize, 200);
       return;

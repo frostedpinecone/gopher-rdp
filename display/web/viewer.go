@@ -145,6 +145,7 @@ func (v *autoViewer) open(s *monitorSession) {
 	switch {
 	case ready:
 		v.show(client, s)
+		s.attached(client)
 	case waiting:
 		s.send("retry offer", last)
 	case over:

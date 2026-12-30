@@ -385,6 +385,7 @@ func (d *Dispatcher) Attach(monitorIndex int, conn *wsConn, w, h int) error {
 	d.attachMu.Unlock()
 	if !retry {
 		d.showMonitor(client, s, part)
+		s.attached(client)
 	}
 
 	// Run send/recv loops (blocks until done).
