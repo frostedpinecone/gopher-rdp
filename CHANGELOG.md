@@ -1120,6 +1120,9 @@
   requests for zero frames or more than 1 MiB of PCM per packet.
 - Empty microphone input keeps the silence timer running. While waiting
   for capture, 8-bit microphones now send the unsigned midpoint, 128.
+- The browser viewer now sends each press and release when mouse buttons
+  overlap, including Back and Forward. Cancelling a drag or losing
+  pointer capture releases the remaining buttons in the session.
 
 ## Inherited upstream history
 

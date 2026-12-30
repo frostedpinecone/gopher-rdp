@@ -28,8 +28,16 @@
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestWindowsPage$",
-    "old": "sendPointer(lastX, lastY, (pressed ? 0x8000 : 0) | b[1], b[0]);",
-    "new": "sendPointer(lastX, lastY, (pressed ? 0x8000 : 0) | b[1]);"
+    "old": "sendPointer(lastX, lastY, (pressed ? 0x8000 : 0) | button.flag, button.type);",
+    "new": "sendPointer(lastX, lastY, (pressed ? 0x8000 : 0) | button.flag);"
+  },
+  {
+    "name": "Miss an overlapping side button in the browser",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestWindowsPage$",
+    "old": "    if (e.pointerId === dragPointer) updateButtons(e);",
+    "new": ""
   },
   {
     "name": "Drop inserted text",

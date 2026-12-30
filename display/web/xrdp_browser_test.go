@@ -87,8 +87,8 @@ func TestXrdpPage(t *testing.T) {
 
 	s.ClearPresses()
 	p.mouseAt("mousePressed", 60, 60, "left", 1)
-	p.mouseAt("mouseMoved", 120, 90, "none", 1)
-	p.mouseAt("mouseMoved", 180, 120, "none", 1)
+	p.mouseAt("mouseMoved", 120, 90, "left", 1)
+	p.mouseAt("mouseMoved", 180, 120, "left", 1)
 	p.mouseAt("mouseReleased", 180, 120, "left", 0)
 	want := []xrdptest.Event{{Button: 1, X: 60, Y: 60}, {Button: 1, Released: true, X: 180, Y: 120}}
 	xrdptest.Eventually(t, func() string {

@@ -190,8 +190,14 @@ func (p *browserPage) mouse(kind string, x, y float64, held bool) {
 	if held {
 		buttons = 1
 	}
+	p.pointer(kind, x, y, "left", buttons)
+}
+
+// pointer tells Chromium the changed button and the full held mask.
+func (p *browserPage) pointer(kind string, x, y float64, button string, buttons int) {
+	p.t.Helper()
 	p.call("Input.dispatchMouseEvent", map[string]any{
-		"type": kind, "x": x, "y": y, "button": "left", "buttons": buttons, "clickCount": 1,
+		"type": kind, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": 1,
 	})
 }
 
@@ -742,9 +748,7 @@ func TestPageBackForward(t *testing.T) {
 	left, top := openViewer(t, page, v, "scancode")
 	page.eval(`window.testMarker = 1`, nil)
 	press := func(kind, button string, buttons int) {
-		page.call("Input.dispatchMouseEvent", map[string]any{
-			"type": kind, "x": left + 40, "y": top + 30, "button": button, "buttons": buttons, "clickCount": 1,
-		})
+		page.pointer(kind, left+40, top+30, button, buttons)
 	}
 	expect := func(what string, want []byte) {
 		t.Helper()

@@ -104,8 +104,8 @@ func TestWindowsPage(t *testing.T) {
 
 	s.ClearEvents()
 	p.mouseAt("mousePressed", 60, 60, "left", 1)
-	p.mouseAt("mouseMoved", 120, 90, "none", 1)
-	p.mouseAt("mouseMoved", 180, 120, "none", 1)
+	p.mouseAt("mouseMoved", 120, 90, "left", 1)
+	p.mouseAt("mouseMoved", 180, 120, "left", 1)
 	p.mouseAt("mouseReleased", 180, 120, "left", 0)
 	s.ExpectEvents("button Left 60 60", "release Left 180 120")
 
@@ -131,6 +131,11 @@ func TestWindowsPage(t *testing.T) {
 	}
 	s.ExpectEvents("button XButton1 180 120", "release XButton1 180 120",
 		"button XButton2 180 120", "release XButton2 180 120")
+
+	s.ClearEvents()
+	p.overlapSideButtons(180, 120)
+	s.ExpectEvents("button XButton1 180 120", "button XButton2 180 120",
+		"release XButton1 180 120", "release XButton2 180 120")
 }
 
 // TestWindowsPageUnicode checks the page in Unicode mode against Windows:

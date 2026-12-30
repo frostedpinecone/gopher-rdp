@@ -5,7 +5,47 @@
     "package": "./display/web",
     "run": "^TestPageReleasesHeldInput$",
     "old": "    sendPointer(lastX, lastY, 0x0800); // PTRFLAGS_MOVE",
-    "new": "    sendPointer(lastX, lastY, 0x0800 | heldButtons); // PTRFLAGS_MOVE"
+    "new": "    sendPointer(lastX, lastY, 0x0800 | (heldButtons.size ? 0x1000 : 0)); // PTRFLAGS_MOVE"
+  },
+  {
+    "name": "Miss button transitions during a drag",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageButtonChords$",
+    "old": "    if (e.pointerId === dragPointer) updateButtons(e);",
+    "new": ""
+  },
+  {
+    "name": "Let a middle release inside a chord paste locally",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageButtonChords$",
+    "old": "    if (pointerButtons[e.button]) e.preventDefault();",
+    "new": ""
+  },
+  {
+    "name": "Keep a drag after pointer cancellation",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageButtonCleanup$",
+    "old": "  canvas.addEventListener(\"pointercancel\", cancelDrag);",
+    "new": ""
+  },
+  {
+    "name": "Keep a drag after losing pointer capture",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageButtonCleanup$",
+    "old": "  canvas.addEventListener(\"lostpointercapture\", cancelDrag);",
+    "new": ""
+  },
+  {
+    "name": "End a drag when another pointer loses capture",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestPageButtonCleanup$",
+    "old": "    if (e.pointerId === dragPointer) releaseButtons();",
+    "new": "    releaseButtons();"
   },
   {
     "name": "Release nothing on focus loss",
@@ -404,16 +444,16 @@
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageBackForward$",
-    "old": "3: [0x0A, 0x0001], 4: [0x0A, 0x0002]",
-    "new": "3: [0x0A, 0x0002], 4: [0x0A, 0x0002]"
+    "old": "{mask: 8, type: 0x0A, flag: 0x0001}",
+    "new": "{mask: 8, type: 0x0A, flag: 0x0002}"
   },
   {
     "name": "Send back and forward as ordinary buttons",
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageBackForward$",
-    "old": "sendPointer(lastX, lastY, (pressed ? 0x8000 : 0) | b[1], b[0]);",
-    "new": "sendPointer(lastX, lastY, (pressed ? 0x8000 : 0) | b[1]);"
+    "old": "sendPointer(lastX, lastY, (pressed ? 0x8000 : 0) | button.flag, button.type);",
+    "new": "sendPointer(lastX, lastY, (pressed ? 0x8000 : 0) | button.flag);"
   },
   {
     "name": "Let the browser go back or forward",
@@ -876,8 +916,8 @@
     "file": "display/web/index.html",
     "package": "./display/web",
     "run": "^TestPageAltGr$",
-    "old": "    needAltGr();\n    sendButton(e.button, true);\n",
-    "new": "    sendButton(e.button, true);\n"
+    "old": "        needAltGr();\n        heldButtons.add(button);",
+    "new": "        heldButtons.add(button);"
   },
   {
     "name": "Send a key without the held Right Alt",

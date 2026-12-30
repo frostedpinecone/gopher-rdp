@@ -207,9 +207,10 @@ just test-krdp-buttons kde-neon:local
 The recipe runs the library, Chromium page and desktop window in
 sequence. Each gets its own container, random password, loopback port
 and virtual Wayland desktop. A Qt window checks that each button goes
-down and up between left and right control clicks. The tests use
-simulated input and remove the containers afterwards. They never pull
-an image or mount host files.
+down and up between left and right control clicks. Chromium also
+presses Forward while holding Back and releases Back first. The tests
+use simulated input and remove the containers afterwards. They never
+pull an image or mount host files.
 
 To compare speed and bandwidth before and after a change, the next recipe
 runs `gopher-rdp -stats` with the web and the desktop viewer against the same

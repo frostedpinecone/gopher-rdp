@@ -92,9 +92,10 @@ need those options.
   mobile keyboards; a hidden text field holds the focus for them. Right
   Alt, which is AltGr on many layouts, goes to the session only with a
   key that types no character, with a mouse button, or tapped alone.
-- Sideways scrolling and the mouse's back and forward buttons go to the
-  session when its server supports them. Over the desktop the page keeps the browser from
-  going back or forward on them, as checked in Chromium.
+- Sideways scrolling and the mouse's Back and Forward buttons go to the
+  session when its server supports them. You can hold more than one
+  button and release them in either order. In Chromium, the page also
+  prevents those clicks from navigating the browser's history.
 - The page gives the session the local Caps Lock, Num Lock and Scroll
   Lock states with the first key press, click or pointer move after it
   connects or reconnects, and after the tab regains the focus when they
@@ -111,9 +112,10 @@ need those options.
   viewer waits up to 250 ms for a reply, then forwards the paste key
   even on timeout. Check the [pasted text](troubleshooting.md#connecting-and-displaying-a-session)
   before using it.
-- When the tab loses focus, as switching tabs or windows does, it releases
-  the keys and mouse buttons it held in the session. A drag goes on
-  outside the page until the button is released.
+- When the tab loses focus, it releases the keys and mouse buttons it
+  held in the session. A drag continues outside the canvas. If the
+  browser cancels the drag or takes pointer capture away from the
+  canvas, the page releases the remaining buttons.
 - Clipboard access depends on browser permissions and user interaction.
   The example session profile disables clipboard sharing. Remove that
   setting only when you want to share clipboard contents.

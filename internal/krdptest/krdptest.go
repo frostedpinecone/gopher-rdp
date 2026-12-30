@@ -136,9 +136,10 @@ func (s *Server) WaitPointer() {
 	s.waitFor("qml: target", 5*time.Second)
 }
 
-// ExpectButtons checks the two side buttons between distinct control
-// clicks, so a dropped connection or an unfocused window fails too.
-func (s *Server) ExpectButtons() {
+// ExpectButtons checks the two side buttons and any extra events between
+// distinct control clicks, so a dropped connection or an unfocused window
+// fails too.
+func (s *Server) ExpectButtons(extra ...string) {
 	s.t.Helper()
 	log := s.waitFor("qml: button release Right", 5*time.Second)
 	var buttons []string
@@ -148,7 +149,11 @@ func (s *Server) ExpectButtons() {
 		}
 	}
 	got := strings.Join(buttons, ", ")
-	const want = "press Left, release Left, press Back, release Back, press Forward, release Forward, press Right, release Right"
+	want := "press Left, release Left, press Back, release Back, press Forward, release Forward, "
+	if len(extra) > 0 {
+		want += strings.Join(extra, ", ") + ", "
+	}
+	want += "press Right, release Right"
 	if got != want {
 		s.t.Fatalf("Qt received %q, want %q", got, want)
 	}

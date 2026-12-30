@@ -26,9 +26,12 @@ func TestKRDPBackForwardPage(t *testing.T) {
 	for _, b := range []struct {
 		name    string
 		buttons int
-	}{{"left", 1}, {"back", 8}, {"forward", 16}, {"right", 2}} {
+	}{{"left", 1}, {"back", 8}, {"forward", 16}} {
 		p.mouseAt("mousePressed", 200, 150, b.name, b.buttons)
 		p.mouseAt("mouseReleased", 200, 150, b.name, 0)
 	}
-	s.ExpectButtons()
+	p.overlapSideButtons(200, 150)
+	p.mouseAt("mousePressed", 200, 150, "right", 2)
+	p.mouseAt("mouseReleased", 200, 150, "right", 0)
+	s.ExpectButtons("press Back", "press Forward", "release Back", "release Forward")
 }
