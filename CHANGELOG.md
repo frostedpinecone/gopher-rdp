@@ -1137,6 +1137,14 @@
 - A new browser tab waits for the RDP connection before forwarding
   input. Keystrokes during multi-display sign-in no longer land on
   the desktop when sign-in finishes.
+- The KDE test suite now also checks Back and Forward in Firefox through
+  both viewers, and `scripts/krdp-buttons-manual.sh` opens the desktop
+  viewer on the same guest to try a real mouse. The local image for
+  `just test-krdp-buttons` now also needs Firefox and Python 3. The
+  compatibility guide notes that KRDP before 6.8.0 drops both buttons.
+  `scripts/webkit-buttons-probe.sh` shows what WebKitGTK tells a page
+  about them: both arrive as a left button with nothing held, so the
+  browser viewer's page cannot send them from a WebKitGTK view.
 
 ## Inherited upstream history
 

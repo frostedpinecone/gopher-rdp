@@ -39,3 +39,15 @@ func TestKRDPHistoryWindow(t *testing.T) {
 	c.hold("mousemove --window " + c.window + " 530 330")
 	s.CheckDolphinHistory(func() { c.hold("press 8") }, func() { c.hold("press 9") })
 }
+
+// TestKRDPFirefoxWindow checks that X11 buttons 8 and 9 navigate Firefox
+// after a left click opened the second page.
+func TestKRDPFirefoxWindow(t *testing.T) {
+	requireWindowTest(t)
+	s := krdptest.Start(t, "firefox")
+	c := startKRDPWindow(t, s)
+	c.hold("mousemove --window " + c.window + " 530 330")
+	// The move gives the new window the pointer before the click.
+	link := func() { c.hold("mousemove --window "+c.window+" 532 332", "press 1") }
+	s.CheckFirefoxHistory(link, func() { c.hold("press 8") }, func() { c.hold("press 9") })
+}

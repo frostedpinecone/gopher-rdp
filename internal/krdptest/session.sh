@@ -3,12 +3,13 @@
 # Repository:    gopher-rdp
 # Path:          internal/krdptest/session.sh
 # Last changed:  2026-12-30
-# Summary:       Check mouse events or Dolphin history on KRDP's virtual desktop.
+# Summary:       Check mouse events or Dolphin and Firefox history on KRDP's virtual desktop.
 #
 # Description:
 #   krdptest.Start runs this inside a disposable container on its own D-Bus session.
-#   Its argument selects the Qt event window (buttons) or a file manager (dolphin).
-#   Leave standard output for the readiness marker, Qt events and folder changes.
+#   Its argument selects the Qt event window (buttons), a file manager (dolphin) or a
+#   browser with two local pages served by Python 3 (firefox).
+#   Leave standard output for the readiness marker, Qt events and folder or page changes.
 #   Docker publishes only the RDP port, on a random port on the host's loopback interface.
 
 set -euo pipefail
@@ -142,9 +143,120 @@ run_dolphin() {
 	wait "$dolphin_pid"
 }
 
+# Each page reports itself once Firefox has painted it, also when Back or
+# Forward restores it from memory without a new request.
+write_page() {
+	cat >"site/$1.html" <<HTML
+<!doctype html>
+<meta charset="utf-8">
+<title>$1</title>
+<body style="margin:0;background:white">
+$2
+<script>
+addEventListener("pageshow", () => requestAnimationFrame(() => requestAnimationFrame(
+	() => fetch("/shown/$1", {cache: "no-store"}))));
+</script>
+HTML
+}
+
+# Fail on any other page, such as one that Back skipped to.
+expect_page() {
+	local shown
+	if ! IFS= read -r -t 30 shown <&"${pages[0]}"; then
+		echo "Firefox showed no page while waiting for $1" >&2
+		return 1
+	fi
+	if [[ $shown != "$1" ]]; then
+		echo "Firefox showed $shown, not $1" >&2
+		return 1
+	fi
+}
+
+run_firefox() {
+	mkdir site profile
+	# Firefox skips history entries without user interaction, so the
+	# viewer opens the second page by clicking this page-sized link.
+	write_page first '<a href="second.html" style="position:fixed;inset:0"></a>'
+	write_page second ''
+	cat >pages.py <<'PY'
+"""Serve the two test pages and print the name of each page shown."""
+
+import functools
+import http.server
+
+
+class Pages(http.server.SimpleHTTPRequestHandler):
+    """Serve static files and /shown/NAME, which a painted page requests."""
+
+    def do_GET(self) -> None:
+        """Print the name of a shown page or serve a file."""
+        if self.path.startswith("/shown/"):
+            print(self.path.removeprefix("/shown/"), flush=True)
+            self.send_response(204)
+            self.end_headers()
+            return
+        super().do_GET()
+
+    def log_request(self, code: object = "-", size: object = "-") -> None:
+        """Leave successful requests out of the diagnostics."""
+
+
+# Port 8000 on loopback is private to the container.
+http.server.ThreadingHTTPServer(
+    ("127.0.0.1", 8000), functools.partial(Pages, directory="site")
+).serve_forever()
+PY
+	# A dead proxy keeps Firefox's own services off the network. Loopback
+	# addresses bypass it.
+	cat >profile/user.js <<'PREFS'
+user_pref("network.proxy.type", 1);
+user_pref("network.proxy.http", "127.0.0.1");
+user_pref("network.proxy.http_port", 9);
+user_pref("network.proxy.ssl", "127.0.0.1");
+user_pref("network.proxy.ssl_port", 9);
+user_pref("network.trr.mode", 5);
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("browser.preonboarding.enabled", false);
+user_pref("termsofuse.bypassNotification", true);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.startup.homepage_override.mstone", "ignore");
+user_pref("startup.homepage_welcome_url", "");
+user_pref("startup.homepage_welcome_url.additional", "");
+user_pref("datareporting.policy.dataSubmissionEnabled", false);
+user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);
+user_pref("browser.cache.disk.enable", false);
+user_pref("widget.use-xdg-desktop-portal.settings", 0);
+user_pref("widget.use-xdg-desktop-portal.file-picker", 0);
+user_pref("widget.use-xdg-desktop-portal.mime-handler", 0);
+user_pref("widget.use-xdg-desktop-portal.open-uri", 0);
+PREFS
+	coproc pages { exec python3 -u pages.py; }
+	for _ in {1..50}; do
+		[[ -n $(ss -ltnH 'sport = :8000') ]] && break
+		sleep 0.1
+	done
+	if [[ -z $(ss -ltnH 'sport = :8000') ]]; then
+		echo "The page server did not listen on port 8000" >&2
+		return 1
+	fi
+	MOZ_ENABLE_WAYLAND=1 firefox --no-remote --profile "$HOME/profile" \
+		http://127.0.0.1:8000/first.html >&2 &
+	firefox_pid=$!
+	expect_page first
+	echo "Firefox ready on first"
+	expect_page second
+	echo "Firefox opened second"
+	expect_page first
+	echo "Firefox Back to first"
+	expect_page second
+	echo "Firefox Forward to second"
+	wait "$firefox_pid"
+}
+
 case "$1" in
 buttons) run_buttons & ;;
 dolphin) run_dolphin & ;;
+firefox) run_firefox & ;;
 *) echo "Unknown test window" >&2; exit 1 ;;
 esac
 window=$!

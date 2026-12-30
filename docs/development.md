@@ -196,9 +196,9 @@ exact tag of a **trusted local KDE image** in place of `kde-neon:local`.
 Docker gives it access to the GPU render node `/dev/dri/renderD128`.
 The [test setup](../internal/krdptest/session.sh) needs a non-root
 image user, Bash, D-Bus, KWin, KRDP, PipeWire, WirePlumber, OpenSSL,
-`ss`, Qt Quick with `/usr/lib/qt6/bin/qml`, Dolphin and `qdbus6`. The
-host needs Chromium, the window tests' tools and a working H.264
-decoder for the desktop viewer.
+`ss`, Qt Quick with `/usr/lib/qt6/bin/qml`, Dolphin, `qdbus6`, Firefox
+and Python 3. The host needs Chromium, the window tests' tools and a
+working H.264 decoder for the desktop viewer.
 
 ```bash
 just test-krdp-buttons kde-neon:local
@@ -210,12 +210,40 @@ and virtual Wayland desktop. A Qt window checks that each button goes
 down and up between left and right control clicks. Chromium also
 presses Forward while holding Back and releases Back first. Both
 viewers navigate between two temporary folders in Dolphin. Its
-private D-Bus session reports which folder is open. Chromium also
+private D-Bus session reports which folder is open. Both also open a
+second local page in Firefox with a left click, then go back and
+forward between the two pages. Each page reports when Firefox has
+painted it, and a dead proxy in the test profile keeps Firefox off the
+network. Chromium also
 checks that the local tab stays on the viewer. The [library test](../client_krdp_test.go)
 breaks the TCP connection after Back, requires NLA on the automatic
 reconnect and sends Forward after the first new frame. The tests use
 simulated input and remove the containers afterwards. They never pull an image
 or mount host files.
+
+To try a real mouse, run the next script with the same image after
+`just build`. It opens the desktop viewer on the guest's event window in
+your own desktop session. Click once in the viewer, press the mouse's
+Back and Forward buttons and close the window. The script then prints
+each press and release that the guest's application received. It tells
+a mouse or desktop that gives the viewer no side buttons apart from a
+server that drops them.
+
+```bash
+scripts/krdp-buttons-manual.sh kde-neon:local
+```
+
+To see what a WebKitGTK build tells a page about those buttons, run the
+next probe. It opens a blank page in WebKitGTK's `MiniBrowser` on a
+private Xvfb display, presses X11 buttons 1, 8 and 9 and prints each
+event's `button`, `buttons` and `which`. It needs the window tests'
+tools, Python 3 and `MiniBrowser`. With webkit2gtk-4.1 2.54.6 both
+side buttons arrived as button 0 with no button held, which the viewer
+page cannot send.
+
+```bash
+scripts/webkit-buttons-probe.sh
+```
 
 To compare speed and bandwidth before and after a change, the next recipe
 runs `gopher-rdp -stats` with the web and the desktop viewer against the same
@@ -828,6 +856,13 @@ python3 -B scripts/mutants/retarget.py client.go scripts/mutants/*.json --into c
   page list's drag fault is left out: Windows takes a pointer move that
   carries a button's flag as a move, so the drag still ends where it
   should.
+- [KRDP window cases](../scripts/mutants/krdp-window-tests.json) and
+  [KRDP page cases](../scripts/mutants/krdp-page-tests.json) plant
+  faults in the desktop viewer's and the page's back and forward button
+  code that the Dolphin and Firefox tests must catch. Run them with
+  `GOPHER_RDP_KRDP_IMAGE` naming the local KDE image, the window cases
+  with the [GUI mutation command](#run-a-gui-mutation-case) and the page
+  cases with `GOPHER_RDP_BROWSER`.
 - [xrdp page cases](../scripts/mutants/xrdp-page-tests.json) and
   [xrdp window cases](../scripts/mutants/xrdp-window-tests.json) plant
   faults in the web viewer's page and in the desktop viewer that the

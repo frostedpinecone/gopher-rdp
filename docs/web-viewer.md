@@ -100,6 +100,11 @@ need those options.
   session when its server supports them. You can hold more than one
   button and release them in either order. In Chromium, the page also
   prevents those clicks from navigating the browser's history.
+  WebKitGTK 2.54.6 with GTK 3 reports both side buttons to a page as
+  button 0 with no button held, so the page cannot tell them apart and
+  sends neither. A program that shows the page in such a view has to
+  send them itself with the library's [SendMouseX](library.md#send-input).
+  Firefox is unchecked.
 - The page gives the session the local Caps Lock, Num Lock and Scroll
   Lock states with the first key press, click or pointer move after it
   connects or reconnects, and after the tab regains the focus when they

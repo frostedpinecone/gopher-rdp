@@ -274,7 +274,8 @@ up to two clicks (240 units) per event and waits 10 ms between events.
 This adds up to 310 ms of pacing, plus the time to write. Keep later
 input behind the call. If the server lacks extended mouse buttons or
 horizontal scrolling, the corresponding call returns `ErrNotSupported`
-without sending anything.
+without sending anything. A server can also announce the buttons and
+drop them, as [KRDP before 6.8.0](compatibility.md#servers) does.
 
 Finalization sends a Synchronize with Caps Lock, Num Lock and Scroll
 Lock off, including during server reactivation on the same connection.

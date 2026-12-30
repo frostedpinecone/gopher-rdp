@@ -96,9 +96,21 @@ On KDE neon with KWin and KRDP 6.8.4, a native Wayland application
 received a press and a release for each of the Back and Forward mouse
 buttons through the library, the Chromium viewer and the desktop viewer.
 The [Docker tests](development.md#test-a-change) also checked folder
-navigation in Dolphin 26.08.3 through both viewers. Back and Forward
-changed folders and the local Chromium tab stayed on the viewer.
+navigation in Dolphin 26.08.3 and page navigation in Firefox 162
+through both viewers. Back and Forward changed folders and pages, and
+the local Chromium tab stayed on the viewer.
 Other applications decide how to use those buttons.
+
+KRDP before 6.8.0 does not pass Back and Forward on. According to its
+source it announces extended mouse events and accepts them, but its
+sessions map only the left, middle and right buttons and log
+`Unsupported mouse button` for any other
+([6.7.5](https://github.com/KDE/krdp/blob/v6.7.5/src/PortalSession.cpp)).
+From 6.8.0 it sends them to KWin as `BTN_SIDE` and `BTN_EXTRA`
+([6.8.0](https://github.com/KDE/krdp/blob/v6.8.0/src/EiConnection.cpp)).
+The client cannot tell the two apart, so on an older KDE host both
+buttons do nothing in every application. KRDP carries Plasma's version
+number, which `plasmashell --version` prints in the session.
 
 With `RequireNLA` enabled, KRDP 6.8.4 and Windows 11 Enterprise 26H2
 both returned to the existing desktop after a broken TCP connection

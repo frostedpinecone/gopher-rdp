@@ -52,3 +52,15 @@ func TestKRDPHistoryPage(t *testing.T) {
 	s.CheckDolphinHistory(func() { p.clickAt(530, 330, "back", 8) }, func() { p.clickAt(530, 330, "forward", 16) })
 	p.expectNoNavigation()
 }
+
+// TestKRDPFirefoxPage checks that Back and Forward navigate Firefox in
+// the session, after a left click opened its second page, without
+// moving through the local browser's own history.
+func TestKRDPFirefoxPage(t *testing.T) {
+	s := krdptest.Start(t, "firefox")
+	p := openKRDPPage(t, s)
+	p.watchHistory()
+	s.CheckFirefoxHistory(func() { p.clickAt(532, 332, "left", 1) },
+		func() { p.clickAt(530, 330, "back", 8) }, func() { p.clickAt(530, 330, "forward", 16) })
+	p.expectNoNavigation()
+}

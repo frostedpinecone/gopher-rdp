@@ -1,0 +1,34 @@
+[
+  {
+    "name": "Send Dolphin's Back button as Forward",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestKRDPHistoryPage$",
+    "old": "{mask: 8, type: 0x0A, flag: 0x0001}",
+    "new": "{mask: 8, type: 0x0A, flag: 0x0002}"
+  },
+  {
+    "name": "Send Firefox's Back button as Forward",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestKRDPFirefoxPage$",
+    "old": "{mask: 8, type: 0x0A, flag: 0x0001}",
+    "new": "{mask: 8, type: 0x0A, flag: 0x0002}"
+  },
+  {
+    "name": "Send Firefox's Forward button as Back",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestKRDPFirefoxPage$",
+    "old": "{mask: 16, type: 0x0A, flag: 0x0002}",
+    "new": "{mask: 16, type: 0x0A, flag: 0x0001}"
+  },
+  {
+    "name": "Send Firefox's side buttons as ordinary buttons",
+    "file": "display/web/index.html",
+    "package": "./display/web",
+    "run": "^TestKRDPFirefoxPage$",
+    "old": "sendPointer(lastX, lastY, (pressed ? 0x8000 : 0) | button.flag, button.type);",
+    "new": "sendPointer(lastX, lastY, (pressed ? 0x8000 : 0) | button.flag);"
+  }
+]

@@ -1,6 +1,7 @@
 // Package krdptest starts a private KWin desktop and KRDP in a local
 // Docker image for live input tests. A Qt window reports the buttons
-// the application receives. Dolphin reports the folder it shows.
+// the application receives. Dolphin reports the folder it shows and
+// Firefox the page.
 package krdptest
 
 import (
@@ -31,9 +32,9 @@ type Server struct {
 	Password string
 }
 
-// Start runs the "buttons" or "dolphin" window. It skips the test unless
-// GOPHER_RDP_KRDP_IMAGE names a local KDE image. Each test gets a fresh
-// container, port and password.
+// Start runs the "buttons", "dolphin" or "firefox" window. It skips the
+// test unless GOPHER_RDP_KRDP_IMAGE names a local KDE image. Each test
+// gets a fresh container, port and password.
 func Start(t *testing.T, window string) *Server {
 	t.Helper()
 	image := os.Getenv("GOPHER_RDP_KRDP_IMAGE")
@@ -41,9 +42,15 @@ func Start(t *testing.T, window string) *Server {
 		t.Skip("set GOPHER_RDP_KRDP_IMAGE to a local KDE image for the KRDP button tests")
 	}
 	s := &Server{t: t, Password: rand.Text()}
+	// Docker counts threads: the Firefox guest reached 405 and the
+	// Dolphin guest 227.
+	tasks := "256"
+	if window == "firefox" {
+		tasks = "1024"
+	}
 	s.id = s.docker("run", "--detach", "--pull=never", "--read-only",
 		"--device=/dev/dri/renderD128:/dev/dri/renderD128:rw",
-		"--cpus=2", "--memory=2g", "--memory-swap=2g", "--pids-limit=256",
+		"--cpus=2", "--memory=2g", "--memory-swap=2g", "--pids-limit="+tasks,
 		"--cap-drop=ALL", "--security-opt=no-new-privileges", "--tmpfs=/tmp:rw,nosuid,nodev,size=256m,mode=1777",
 		"--tmpfs=/run/openers:rw,nosuid,nodev,exec,size=64k,mode=1777",
 		"--env=RDP_PASSWORD", "--publish=127.0.0.1::3389", "--entrypoint=timeout", "--", s.localImage(image),
@@ -149,6 +156,22 @@ func (s *Server) CheckDolphinHistory(back, forward func()) {
 	forward()
 	s.waitFor("Dolphin Forward to parent", 5*time.Second)
 	s.t.Log("Dolphin went back to the child folder and forward to its parent")
+}
+
+// CheckFirefoxHistory waits for Firefox to paint the first page. The
+// link callback opens the second page with a left click, which gives
+// the first one the user interaction that Back requires. Then the
+// viewer must return to the first page and go forward to the second.
+func (s *Server) CheckFirefoxHistory(link, back, forward func()) {
+	s.t.Helper()
+	s.waitFor("Firefox ready on first", 30*time.Second)
+	link()
+	s.waitFor("Firefox opened second", 10*time.Second)
+	back()
+	s.waitFor("Firefox Back to first", 5*time.Second)
+	forward()
+	s.waitFor("Firefox Forward to second", 5*time.Second)
+	s.t.Log("Firefox went back to the first page and forward to the second")
 }
 
 // WaitPointer waits for the Wayland window to see the pointer at (200, 150)

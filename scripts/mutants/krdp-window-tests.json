@@ -1,0 +1,42 @@
+[
+  {
+    "name": "Drop Dolphin's Back button",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestKRDPHistoryWindow$",
+    "old": "func (s clientSink) mouseX(x, y int, flags uint16) {",
+    "new": "func (s clientSink) mouseX(x, y int, flags uint16) {\n\tif flags&pdu.PtrXFlagsButton1 != 0 { return }"
+  },
+  {
+    "name": "Drop Dolphin's Forward button",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestKRDPHistoryWindow$",
+    "old": "func (s clientSink) mouseX(x, y int, flags uint16) {",
+    "new": "func (s clientSink) mouseX(x, y int, flags uint16) {\n\tif flags&pdu.PtrXFlagsButton2 != 0 { return }"
+  },
+  {
+    "name": "Drop Firefox's Back button",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestKRDPFirefoxWindow$",
+    "old": "func (s clientSink) mouseX(x, y int, flags uint16) {",
+    "new": "func (s clientSink) mouseX(x, y int, flags uint16) {\n\tif flags&pdu.PtrXFlagsButton1 != 0 { return }"
+  },
+  {
+    "name": "Drop Firefox's Forward button",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestKRDPFirefoxWindow$",
+    "old": "func (s clientSink) mouseX(x, y int, flags uint16) {",
+    "new": "func (s clientSink) mouseX(x, y int, flags uint16) {\n\tif flags&pdu.PtrXFlagsButton2 != 0 { return }"
+  },
+  {
+    "name": "Send Firefox's Back button as Forward",
+    "file": "display/gui/input.go",
+    "package": "./display/gui",
+    "run": "^TestKRDPFirefoxWindow$",
+    "old": "{ebiten.MouseButton3, pdu.PtrXFlagsButton1, true}, // back",
+    "new": "{ebiten.MouseButton3, pdu.PtrXFlagsButton2, true}, // back"
+  }
+]
