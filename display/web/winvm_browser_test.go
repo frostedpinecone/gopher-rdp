@@ -42,11 +42,7 @@ func openWindowsPage(t *testing.T, s *wintest.Server, page *browserPage, mode rd
 func (p *windowsPage) events(layout string) {
 	p.t.Helper()
 	p.s.StartEvents(layout)
-	p.s.FocusEvents(func() {
-		p.mouseAt("mouseMoved", 200, 150, "none", 0)
-		p.mouseAt("mousePressed", 200, 150, "left", 1)
-		p.mouseAt("mouseReleased", 200, 150, "left", 0)
-	})
+	p.s.FocusEvents(func() { p.clickAt(200, 150, "left", 1) })
 }
 
 // expectLocks waits until Caps Lock and Num Lock are on or off in the
@@ -146,12 +142,8 @@ func TestWindowsPageHistory(t *testing.T) {
 	resizePage{browserPage: page}.window(1024, 768, 1)
 	p := openWindowsPage(t, s, page, rdp.KeyboardScancode)
 	page.watchHistory()
-	click := func(name string, mask int) {
-		p.mouseAt("mouseMoved", 530, 330, "none", 0)
-		p.mouseAt("mousePressed", 530, 330, name, mask)
-		p.mouseAt("mouseReleased", 530, 330, name, 0)
-	}
-	s.CheckExplorerHistory(func() { click("left", 1) }, func() { click("back", 8) }, func() { click("forward", 16) })
+	s.CheckExplorerHistory(func() { p.clickAt(530, 330, "left", 1) },
+		func() { p.clickAt(530, 330, "back", 8) }, func() { p.clickAt(530, 330, "forward", 16) })
 	page.expectNoNavigation()
 }
 

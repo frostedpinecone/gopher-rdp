@@ -1,6 +1,6 @@
 // Package krdptest starts a private KWin desktop and KRDP in a local
-// Docker image for live input tests. Its Qt window reports the buttons
-// the application receives after the server and compositor handle them.
+// Docker image for live input tests. A Qt window reports the buttons
+// the application receives. Dolphin reports the folder it shows.
 package krdptest
 
 import (
@@ -31,9 +31,10 @@ type Server struct {
 	Password string
 }
 
-// Start skips the test unless GOPHER_RDP_KRDP_IMAGE names a local KDE
-// image. Each test gets a new container, port and password.
-func Start(t *testing.T) *Server {
+// Start runs the "buttons" or "dolphin" window. It skips the test unless
+// GOPHER_RDP_KRDP_IMAGE names a local KDE image. Each test gets a fresh
+// container, port and password.
+func Start(t *testing.T, window string) *Server {
 	t.Helper()
 	image := os.Getenv("GOPHER_RDP_KRDP_IMAGE")
 	if image == "" {
@@ -44,8 +45,9 @@ func Start(t *testing.T) *Server {
 		"--device=/dev/dri/renderD128:/dev/dri/renderD128:rw",
 		"--cpus=2", "--memory=2g", "--memory-swap=2g", "--pids-limit=256",
 		"--cap-drop=ALL", "--security-opt=no-new-privileges", "--tmpfs=/tmp:rw,nosuid,nodev,size=256m,mode=1777",
+		"--tmpfs=/run/openers:rw,nosuid,nodev,exec,size=64k,mode=1777",
 		"--env=RDP_PASSWORD", "--publish=127.0.0.1::3389", "--entrypoint=timeout", "--", s.localImage(image),
-		"120s", "dbus-run-session", "bash", "-c", session)
+		"120s", "dbus-run-session", "bash", "-c", session, "session.sh", window)
 	t.Cleanup(s.remove)
 	host, port, err := net.SplitHostPort(s.docker("port", s.id, "3389/tcp"))
 	if err != nil || host != "127.0.0.1" {
@@ -75,6 +77,13 @@ func (s *Server) localImage(tag string) string {
 // remove runs after the test context is cancelled. Give cleanup its own
 // deadline even when collecting diagnostics fails.
 func (s *Server) remove() {
+	// Each guest opener stub ran once as a control before the desktop started.
+	check, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	calls, err := s.command(check, "exec", s.id, "cat", "/tmp/home/opener.log").Output()
+	stop()
+	if err != nil || string(calls) != "called\ncalled\ncalled\n" {
+		s.t.Errorf("guest opener check: %v, expected just the three control calls", err)
+	}
 	if s.t.Failed() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		out, _ := s.command(ctx, "logs", "--tail", "20", s.id).CombinedOutput()
@@ -127,6 +136,19 @@ func (s *Server) waitFor(line string, limit time.Duration) string {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// CheckDolphinHistory waits for Dolphin to go up from a child folder,
+// then verifies that the viewer can return to the child and go forward
+// to the parent again.
+func (s *Server) CheckDolphinHistory(back, forward func()) {
+	s.t.Helper()
+	s.waitFor("Dolphin ready in parent", 10*time.Second)
+	back()
+	s.waitFor("Dolphin Back to child", 5*time.Second)
+	forward()
+	s.waitFor("Dolphin Forward to parent", 5*time.Second)
+	s.t.Log("Dolphin went back to the child folder and forward to its parent")
 }
 
 // WaitPointer waits for the Wayland window to see the pointer at (200, 150)

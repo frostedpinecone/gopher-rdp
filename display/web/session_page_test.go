@@ -72,6 +72,14 @@ func (p *sessionPage) mouseAt(kind string, x, y int, button string, buttons int)
 	p.pointer(kind, px, py, button, buttons)
 }
 
+// clickAt moves the session pointer to a point and clicks one button.
+func (p *sessionPage) clickAt(x, y int, name string, mask int) {
+	p.t.Helper()
+	p.mouseAt("mouseMoved", x, y, "none", 0)
+	p.mouseAt("mousePressed", x, y, name, mask)
+	p.mouseAt("mouseReleased", x, y, name, 0)
+}
+
 // overlapSideButtons presses Forward while Back is still held, then
 // releases Back first. Chromium reports both middle events as moves.
 func (p *sessionPage) overlapSideButtons(x, y int) {

@@ -95,8 +95,10 @@ the desktop viewer.
 On KDE neon with KWin and KRDP 6.8.4, a native Wayland application
 received a press and a release for each of the Back and Forward mouse
 buttons through the library, the Chromium viewer and the desktop viewer.
-The [Docker tests](development.md#test-a-change) check what Qt receives.
-Each application decides how those buttons affect its navigation history.
+The [Docker tests](development.md#test-a-change) also checked folder
+navigation in Dolphin 26.08.3 through both viewers. Back and Forward
+changed folders and the local Chromium tab stayed on the viewer.
+Other applications decide how to use those buttons.
 
 xrdp 0.10.1 offers TLS and Standard RDP Security but no NLA, so the CLI
 with `-require-nla`, or a program that sets the library's `RequireNLA`,

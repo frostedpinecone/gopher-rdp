@@ -196,9 +196,9 @@ exact tag of a **trusted local KDE image** in place of `kde-neon:local`.
 Docker gives it access to the GPU render node `/dev/dri/renderD128`.
 The [test setup](../internal/krdptest/session.sh) needs a non-root
 image user, Bash, D-Bus, KWin, KRDP, PipeWire, WirePlumber, OpenSSL,
-`ss` and Qt Quick with `/usr/lib/qt6/bin/qml`. The host needs Chromium,
-the window tests' tools and a working H.264 decoder for the desktop
-viewer.
+`ss`, Qt Quick with `/usr/lib/qt6/bin/qml`, Dolphin and `qdbus6`. The
+host needs Chromium, the window tests' tools and a working H.264
+decoder for the desktop viewer.
 
 ```bash
 just test-krdp-buttons kde-neon:local
@@ -208,9 +208,12 @@ The recipe runs the library, Chromium page and desktop window in
 sequence. Each gets its own container, random password, loopback port
 and virtual Wayland desktop. A Qt window checks that each button goes
 down and up between left and right control clicks. Chromium also
-presses Forward while holding Back and releases Back first. The tests
-use simulated input and remove the containers afterwards. They never
-pull an image or mount host files.
+presses Forward while holding Back and releases Back first. Both
+viewers then navigate between two temporary folders in Dolphin. Its
+private D-Bus session reports which folder is open. Chromium also
+checks that the local tab stays on the viewer. The tests use simulated
+input and remove the containers afterwards. They never pull an image
+or mount host files.
 
 To compare speed and bandwidth before and after a change, the next recipe
 runs `gopher-rdp -stats` with the web and the desktop viewer against the same

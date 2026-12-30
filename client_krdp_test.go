@@ -13,7 +13,7 @@ import (
 // TestKRDPBackForward checks the application on Wayland, including both
 // releases. Wait for the first picture before sending input.
 func TestKRDPBackForward(t *testing.T) {
-	s := krdptest.Start(t)
+	s := krdptest.Start(t, "buttons")
 	c, err := NewClient(&Options{Host: "127.0.0.1", Port: s.Port, Username: "test", Password: s.Password,
 		RequireNLA: true, GFX: true, Clipboard: true, Width: 1024, Height: 768, Depth: 32})
 	if err != nil {

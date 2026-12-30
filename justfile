@@ -175,7 +175,7 @@ test-shadow *flags:
 test-krdp *flags:
     scripts/krdp-test.sh "$@"
 
-# Check both side buttons through the library, Chromium and Xvfb against KRDP in a trusted local Docker image (name:tag) with access to /dev/dri/renderD128.
+# Check both side buttons and Dolphin navigation against KRDP in a trusted local Docker image (name:tag) with access to /dev/dri/renderD128.
 [group('verification')]
 [linux]
 [positional-arguments]
@@ -189,10 +189,10 @@ test-krdp-buttons image:
     export GOPHER_RDP_BROWSER="$browser"
     result=0
     report=$(scripts/gui-window-test.sh --exec go test -p 1 -tags gui -v -count=1 -timeout=90s \
-        -run '^TestKRDPBackForward(Page|Window)?$' . ./display/web ./display/gui) || result=$?
+        -run '^TestKRDP(BackForward(Page|Window)?|History(Page|Window))$' . ./display/web ./display/gui) || result=$?
     printf '%s\n' "$report"
     [ "$result" = 0 ] || exit "$result"
-    for test in TestKRDPBackForward TestKRDPBackForwardPage TestKRDPBackForwardWindow; do
+    for test in TestKRDPBackForward TestKRDPBackForwardPage TestKRDPBackForwardWindow TestKRDPHistoryPage TestKRDPHistoryWindow; do
         if ! printf '%s\n' "$report" | grep -q "^--- PASS: $test ("; then
             echo "$test did not run to completion" >&2
             exit 1
